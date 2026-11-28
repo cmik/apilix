@@ -75,6 +75,22 @@ describe('generateLocalRows', () => {
     for (const r of generateLocalRows(fields, ['injection-lite'], 50)) expect(r.expected_status).toBe(400);
   });
 
+  it('email and url baselines respect maxLength and minLength', () => {
+    for (const max of [15, 10, 8]) {
+      const f: DataGenField = { name: 'e', type: 'email', maxLength: max, required: true };
+      for (let i = 0; i < 12; i++) { const v = validValue(f, i); expect(v).toMatch(/^[^@\s]+@[^@\s]+$/); expect(v.length).toBeLessThanOrEqual(max); }
+    }
+    for (const max of [30, 20, 15]) {
+      const f: DataGenField = { name: 'u', type: 'url', maxLength: max, required: true };
+      for (let i = 0; i < 12; i++) { const v = validValue(f, i); expect(v).toMatch(/^https?:\/\//); expect(v.length).toBeLessThanOrEqual(max); }
+    }
+    const padded = validValue({ name: 'e', type: 'email', minLength: 20, maxLength: 24, required: true }, 0);
+    expect(padded.length).toBeGreaterThanOrEqual(20);
+    expect(padded.length).toBeLessThanOrEqual(24);
+    // Unbounded stays as before.
+    expect(validValue({ name: 'e', type: 'email' }, 0)).toBe('user1@example.com');
+  });
+
   it('respects length and numeric limits on valid values and boundaries', () => {
     const f: DataGenField = { name: 'code', type: 'string', minLength: 3, maxLength: 5, required: true };
     for (let i = 0; i < 10; i++) { const v = validValue(f, i); expect(v.length).toBeGreaterThanOrEqual(3); expect(v.length).toBeLessThanOrEqual(5); }

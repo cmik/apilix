@@ -77,6 +77,14 @@ function hex(n: number, len: number): string {
 }
 
 /** A valid value of the field. `i` varies it (deterministically) from one row to the next. */
+/** First candidate (longest to shortest) that respects the length bounds; the shortest one when none does. Short ones are padded up to minLength. */
+function fitLength(candidates: string[], f: DataGenField): string {
+  const max = f.maxLength;
+  let pick = candidates.find(c => max === undefined || c.length <= max) ?? candidates[candidates.length - 1];
+  if (f.minLength && pick.length < f.minLength) pick = pick.replace(/^([^@/]*)/, (m0) => m0 + rep('x', f.minLength! - pick.length));
+  return pick;
+}
+
 export function validValue(f: DataGenField, i = 0): string {
   if (f.enum && f.enum.length) return f.enum[i % f.enum.length];
   switch (f.type) {
@@ -92,11 +100,11 @@ export function validValue(f: DataGenField, i = 0): string {
       return String(Math.min(hi, Math.max(lo, 1.5 + i)));
     }
     case 'boolean': return i % 2 === 0 ? 'true' : 'false';
-    case 'email': return `user${i + 1}@example.com`;
+    case 'email': return fitLength([`user${i + 1}@example.com`, `u${i + 1}@example.com`, `u${i + 1}@ex.co`, `${i + 1}@e.co`], f);
     case 'date': return `2024-0${(i % 9) + 1}-1${i % 9}`;
     case 'datetime': return `2024-0${(i % 9) + 1}-1${i % 9}T10:30:00Z`;
     case 'uuid': return `${hex(0x123e4567 + i, 8)}-e89b-42d3-a456-${hex(0x426614174000 + i, 12)}`;
-    case 'url': return `https://example.com/item/${i + 1}`;
+    case 'url': return fitLength([`https://example.com/item/${i + 1}`, `https://example.com/${i + 1}`, `https://e.co/${i + 1}`, `http://e.co/${i + 1}`], f);
     default: {
       let s = i === 0 ? 'sample' : `sample${i + 1}`;
       if (f.minLength && s.length < f.minLength) s += rep('x', f.minLength - s.length);
