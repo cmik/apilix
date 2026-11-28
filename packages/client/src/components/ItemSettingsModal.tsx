@@ -362,7 +362,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 block mb-1">Password</label>
-                    <input type="password" value={authBasicPass} onChange={e => setAuthBasicPass(e.target.value)}
+                    <VarInput type="password" value={authBasicPass} onChange={setAuthBasicPass} variableSuggestions={variableSuggestions}
                       className="w-full bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500" />
                   </div>
                 </div>

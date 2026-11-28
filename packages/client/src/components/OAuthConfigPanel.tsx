@@ -173,10 +173,11 @@ export default function OAuthConfigPanel({
         <label className="text-xs text-slate-400">
           Client Secret <span className="text-red-500">*</span>
         </label>
-        <input
+        <VarInput
           type="password"
           value={config.clientSecret ?? ''}
-          onChange={e => handleClientSecretChange(e.target.value)}
+          onChange={handleClientSecretChange}
+          variableSuggestions={variableSuggestions}
           placeholder="{{clientSecret}}"
           className="w-full bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500"
         />
@@ -377,10 +378,11 @@ export default function OAuthConfigPanel({
               <label className="text-xs text-slate-400">
                 Refresh Token <span className="text-red-500">*</span>
               </label>
-              <input
+              <VarInput
                 type="password"
                 value={config.refreshToken ?? ''}
-                onChange={e => handleRefreshTokenChange(e.target.value)}
+                onChange={handleRefreshTokenChange}
+                variableSuggestions={variableSuggestions}
                 placeholder="{{refreshToken}}"
                 className="w-full bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500"
               />

@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import VarInput from './VarInput';
 import { useApp, generateId } from '../store';
 import { useDatabaseConnectionActions } from '../hooks/useDatabaseConnectionActions';
 import type {
@@ -422,7 +423,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                     </div>
                     <div>
                       <label className={labelClass}>Password</label>
-                      <input className={inputClass} type="password" value={mongoAuthPassword} onChange={e => setMongoAuthPassword(e.target.value)} placeholder="••••••••" />
+                      <VarInput className={inputClass} type="password" value={mongoAuthPassword} onChange={setMongoAuthPassword} placeholder="••••••••" />
                     </div>
                   </div>
                 )}
@@ -489,7 +490,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                 </div>
                 <div>
                   <label className={labelClass}>Password</label>
-                  <input className={inputClass} type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" />
+                  <VarInput className={inputClass} type="password" value={password} onChange={setPassword} placeholder="••••••••" />
                 </div>
               </div>
               <div>
@@ -527,7 +528,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                 </div>
                 <div>
                   <label className={labelClass}>Password</label>
-                  <input className={inputClass} type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" />
+                  <VarInput className={inputClass} type="password" value={password} onChange={setPassword} placeholder="••••••••" />
                 </div>
               </div>
             </>
@@ -552,7 +553,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
               </div>
               <div>
                 <label className={labelClass}>Secret Access Key (optional)</label>
-                <input className={inputClass} type="password" value={secretAccessKey} onChange={e => setSecretAccessKey(e.target.value)} placeholder="••••••••" />
+                <VarInput className={inputClass} type="password" value={secretAccessKey} onChange={setSecretAccessKey} placeholder="••••••••" />
               </div>
               <div>
                 <label className={labelClass}>Session Token (optional)</label>
@@ -595,7 +596,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                 </div>
                 <div>
                   <label className={labelClass}>Password</label>
-                  <input className={inputClass} type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" />
+                  <VarInput className={inputClass} type="password" value={password} onChange={setPassword} placeholder="••••••••" />
                 </div>
               </div>
               <div>
@@ -629,7 +630,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                 </div>
                 <div>
                   <label className={labelClass}>Password</label>
-                  <input className={inputClass} type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" />
+                  <VarInput className={inputClass} type="password" value={password} onChange={setPassword} placeholder="••••••••" />
                 </div>
               </div>
               {type === 'mssql' && (
