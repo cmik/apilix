@@ -198,6 +198,20 @@ describe('extractCurl', () => {
   });
 });
 
+describe('worst cases on a million characters (the documented bound)', () => {
+  it('curl extraction and the whole analysis stay within a few seconds on hostile 1M inputs', () => {
+    const inputs = [
+      'curl https://x.test \\\n'.repeat(50000),
+      "curl https://x.test -d '\n".repeat(40000),
+      ('curl ' + 'a'.repeat(380) + ' \\\n').repeat(2600),
+      'curl https://x.test/a\n'.repeat(45000),
+    ];
+    const t0 = Date.now();
+    for (const raw of inputs) { const i = raw.slice(0, MAX_INPUT_CHARS); extractCurl(i); analyzeDocs(i); }
+    expect(Date.now() - t0).toBeLessThan(8000);
+  });
+});
+
 describe('extractOpenApi', () => {
   it('parses a whole spec', () => {
     const r = extractOpenApi(SPEC_YAML);
