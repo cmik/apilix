@@ -409,7 +409,7 @@ export default function GraphQLPanel({
         <button
           onClick={handleIntrospect}
           disabled={introspecting}
-          className="px-3 py-1 bg-violet-700 hover:bg-violet-600 disabled:bg-slate-600 disabled:text-slate-500 text-white text-xs font-medium rounded transition-colors flex items-center gap-1.5 shrink-0"
+          className="px-3 py-1 bg-orange-600 hover:bg-orange-500 disabled:bg-orange-900 disabled:hover:bg-orange-900 disabled:text-orange-200 disabled:cursor-wait text-white text-xs font-medium rounded transition-colors flex items-center gap-1.5 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-300 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-900"
         >
           {introspecting ? (
             <>
