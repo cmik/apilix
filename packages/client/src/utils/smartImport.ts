@@ -115,6 +115,7 @@ export interface ImportVariable {
 
 const SENSITIVE_KEY_RE = /passw|secret|token|api[_-]?key|apikey|credential|private[_-]?key|signature|bearer|access[_-]?key|^pwd$/i;
 const NOT_A_VALUE_KEY_RE = /(?:type|expires?|expiry|ttl|length|url|uri|endpoint|header|param|location|name|field|in)s?$/i;
+const PASSWORD_KEY_RE = /passw|pwd/i;
 const SKIP_KEYS = new Set(['authorization', 'cookie', 'set-cookie', 'proxy-authorization']);
 const PLACEHOLDER_RE = /^(?:<[^<>]{1,60}>|\[[^[\]]{1,60}\]|\{[^{}]{1,60}\}|\$\{?\w{1,40}\}?|:\w{1,40}|\.{3,}|…|x{3,}|\*{3,}|-{3,}|your[\w-]{0,45}|replace[\w-]{0,45}|insert[\w-]{0,45}|example[\w-]{0,45}|placeholder[\w-]{0,45}|my[_-][\w-]{1,45}|token|key|secret|password|passwd|api[_-]?key|access[_-]?token|[A-Z][A-Z0-9_]{2,40}_(?:HERE|TOKEN|KEY|SECRET))$/i;
 const TYPE_WORD_RE = /^(?:string|number|integer|int|boolean|bool|object|array|null|true|false|none|undefined|required|optional|text|bytes?|uuid|jwt|bearer|basic|json|base64)$/i;
@@ -156,6 +157,61 @@ function protect(reg: Registry, base: string, value: string): string | null {
   return `{{${reg.add(base, value, true)}}}`;
 }
 
+const HEADER_NAME_RE = /\b(Proxy-Authorization|Authorization|Set-Cookie|Cookie)["']?[ \t]{0,5}:[ \t]{0,5}/gi;
+const MAX_HEADER_VALUE = 1000;
+
+/**
+ * Authorization / Proxy-Authorization / Cookie / Set-Cookie values, in every form documentation uses: bare
+ * (`Authorization: Bearer x`), quoted inside a curl argument, or as a JSON / JS key (`"Authorization": "Bearer x"`,
+ * `'Authorization': '...'`). The value is read by a bounded scanner (quotes and backslash escapes honoured), not a regex.
+ * Any scheme is covered (Bearer, Basic, Token, Negotiate, NTLM, Digest...): the scheme stays, what follows becomes a
+ * variable. A Digest header is replaced as a whole (`response=`, `nonce=`... are all secrets).
+ */
+function protectHeaders(reg: Registry, text: string): string {
+  const edits: Array<[number, number, string]> = [];
+  let floor = 0;
+  for (const m of text.matchAll(HEADER_NAME_RE)) {
+    const start = (m.index ?? 0) + m[0].length;
+    if (start < floor) continue;
+    const name = m[1].toLowerCase();
+    const q = text[start] === '"' || text[start] === "'" ? text[start] : '';
+    const from = q ? start + 1 : start;
+    const limit = Math.min(text.length, from + MAX_HEADER_VALUE);
+    let i = from;
+    if (q) {
+      while (i < limit && text[i] !== q && text[i] !== '\n') { if (text[i] === '\\') i++; i++; }
+    } else {
+      // Bare: up to a quote (end of a curl argument) or the end of the line.
+      // A Digest header carries quoted parameters (response="..."): it runs to the end of the line.
+      const stops = /^digest[ \t]/i.test(text.slice(from, from + 7)) ? "\n'" : `\n"'`;
+      while (i < limit && !stops.includes(text[i])) i++;
+    }
+    const end = Math.min(i, limit);
+    const value = text.slice(from, end);
+    if (!value.trim() || value.startsWith('{{')) continue;
+    let credFrom = 0;
+    let base = name.includes('cookie') ? 'cookie' : 'token';
+    if (!name.includes('cookie')) {
+      const sch = /^([A-Za-z][\w-]{0,30})([ \t]{1,5})/.exec(value);
+      if (sch) {
+        credFrom = sch[0].length;
+        if (/^basic$/i.test(sch[1])) base = 'basicAuth';
+        else if (/^digest$/i.test(sch[1])) base = 'digestAuth';
+      }
+    }
+    const cred = value.slice(credFrom).trimEnd();
+    if (!cred || cred.startsWith('{{')) continue;
+    const v = protect(reg, base, cred);
+    if (!v) continue;
+    edits.push([from + credFrom, from + credFrom + cred.length, v]);
+    floor = end;
+  }
+  let out = '';
+  let last = 0;
+  for (const [a, b, v] of edits) { out += text.slice(last, a) + v; last = b; }
+  return out + text.slice(last);
+}
+
 /**
  * Replace the credentials found in documentation text by {{variables}}. Detected: Authorization schemes, API-key and
  * token headers, cookies, `curl -u user:pass`, `user:pass@host`, credential-looking query parameters and
@@ -166,19 +222,11 @@ export function protectSecrets(text: string): { text: string; variables: ImportV
   const reg = new Registry();
   let s = text;
 
-  s = s.replace(/(\bAuthorization[ \t]{0,5}:[ \t]{0,5})(Bearer|Basic|Token|Digest)([ \t]{1,5})(?!\{\{)([^\s'"\\]{1,500})/gi, (m, head: string, scheme: string, ws: string, cred: string) => {
-    const v = protect(reg, /^basic$/i.test(scheme) ? 'basicAuth' : 'token', cred);
-    return v ? `${head}${scheme}${ws}${v}` : m;
-  });
+  s = protectHeaders(reg, s);
 
   s = s.replace(/(\b(?:x-api-key|api-key|apikey|x-auth-token|x-access-token|x-token|x-secret|x-client-secret)[ \t]{0,5}:[ \t]{0,5})(?!\{\{)([^\s'"\\]{1,500})/gi, (m, head: string, val: string) => {
     const header = head.slice(0, head.indexOf(':')).trim();
     const v = protect(reg, /^(?:x-)?api-?key$/i.test(header) ? 'apiKey' : camel(header), val);
-    return v ? `${head}${v}` : m;
-  });
-
-  s = s.replace(/(\b(?:Cookie|Set-Cookie)[ \t]{0,5}:[ \t]{0,5})(?!\{\{)([^'"\\\n]{4,1000})/gi, (m, head: string, val: string) => {
-    const v = protect(reg, 'cookie', val.trim());
     return v ? `${head}${v}` : m;
   });
 
@@ -201,11 +249,12 @@ export function protectSecrets(text: string): { text: string; variables: ImportV
     return v ? `${sep}${name}=${v}` : m;
   });
 
-  s = s.replace(/(?<![\w.-])(["']?)([A-Za-z_][\w.-]{0,39})\1([ \t]{0,20}[:=][ \t]{0,20})(?:"([^"\\\n]{1,300})"|'([^'\\\n]{1,300})'|([^\s"'&,;}\]\\]{4,300}))/g,
+  s = s.replace(/(?<![\w.-])(["']?)([A-Za-z_][\w.-]{0,39})\1([ \t]{0,20}[:=][ \t]{0,20})(?:"((?:[^"\\\n]|\\.){1,300})"|'((?:[^'\\\n]|\\.){1,300})'|([^\s"'&,;}\]\\]{1,300}))/g,
     (m, kq: string, key: string, sep: string, dq?: string, sq?: string, bare?: string) => {
       if (!SENSITIVE_KEY_RE.test(key) || NOT_A_VALUE_KEY_RE.test(key) || SKIP_KEYS.has(key.toLowerCase())) return m;
       const raw = dq ?? sq ?? bare ?? '';
-      if (raw.length < 4 && bare === undefined) return m;
+      // A short value is only a credential for a password-like key ("password": "abc").
+      if (raw.length < 4 && !PASSWORD_KEY_RE.test(key)) return m;
       const v = protect(reg, key.toLowerCase().replace(/[.-]+/g, '_'), raw);
       if (!v) return m;
       const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '';

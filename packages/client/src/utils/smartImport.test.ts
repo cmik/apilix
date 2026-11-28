@@ -80,6 +80,47 @@ describe('protectSecrets', () => {
     expect(text).toContain('grant_type=password');
   });
 
+  it('covers Authorization and Cookie in every written form: quoted, JSON/JS keys, any scheme, Digest', () => {
+    const forms: Array<[string, string]> = [
+      ['{"Authorization": "Bearer SECRETAAA1111bbbb"}', 'SECRETAAA1111bbbb'],
+      ["{'Authorization': 'Bearer SECRETBBB2222cccc'}", 'SECRETBBB2222cccc'],
+      ['headers: { "authorization": "Token SECRETCCC3333dddd" }', 'SECRETCCC3333dddd'],
+      ['Authorization: "Negotiate SECRETDDD4444eeee"', 'SECRETDDD4444eeee'],
+      ['Authorization: NTLM SECRETEEE5555ffff', 'SECRETEEE5555ffff'],
+      ['Authorization: Digest username="u", realm="r", nonce="SECRETFFF6666gggg", response="SECRETGGG7777hhhh"', 'SECRETGGG7777hhhh'],
+      ["curl -H 'Authorization: Basic SECRETHHH8888iiii' https://x.test", 'SECRETHHH8888iiii'],
+      ['curl -H "Authorization: Bearer SECRETIII9999jjjj" https://x.test', 'SECRETIII9999jjjj'],
+      ['{"Authorization": "Digest response=\\"SECRETJJJ0000kkkk\\", nonce=\\"n\\""}', 'SECRETJJJ0000kkkk'],
+      ['{"Proxy-Authorization": "Basic SECRETKKK1212llll"}', 'SECRETKKK1212llll'],
+      ['{"Cookie": "sid=SECRETLLL3434mmmm; a=b"}', 'SECRETLLL3434mmmm'],
+      ["'Set-Cookie': 'sid=SECRETMMM5656nnnn'", 'SECRETMMM5656nnnn'],
+    ];
+    for (const [src, secret] of forms) {
+      const { text, variables } = protectSecrets(src);
+      expect(text, src).not.toContain(secret);
+      expect(variables.some(v => v.value.includes(secret) && v.secret), src).toBe(true);
+    }
+    expect(protectSecrets('{"Authorization": "Bearer SECRETAAA1111bbbb"}').text).toBe('{"Authorization": "Bearer {{token}}"}');
+    expect(protectSecrets('Authorization: Bearer {{token}}').variables).toEqual([]);
+  });
+
+  it('protects short passwords and values with escaped quotes', () => {
+    const cases: Array<[string, string]> = [
+      ['{"password":"abc"}', 'abc'],
+      ["{'pwd': 'xy'}", 'xy'],
+      ['password=ab', 'ab'],
+      ['{"client_secret": "pa\\"ss\\"word99"}', 'pa\\"ss\\"word99'],
+      ["{'api_key': 'it\\'s-a-KEY-12345'}", "it\\'s-a-KEY-12345"],
+    ];
+    for (const [src, secret] of cases) {
+      const { text } = protectSecrets(src);
+      expect(text, src).not.toContain(secret);
+      expect(text, src).toContain('{{');
+    }
+    // A short value under a non-password key is not a credential.
+    expect(protectSecrets('{"token": "ab"}').text).toBe('{"token": "ab"}');
+  });
+
   it('turns documentation placeholders into empty, non-secret variables and leaves type words alone', () => {
     const { text, variables } = protectSecrets('Authorization: Bearer <your-token>\nX-API-Key: YOUR_API_KEY\n"token": "string"\ntoken_type: bearer\n"password": "required"');
     expect(text).toContain('Bearer {{token}}');
@@ -117,6 +158,7 @@ describe('protectSecrets', () => {
       'a'.repeat(200000), 'password' + ' '.repeat(100000) + ':', ('a:' + ' '.repeat(50)).repeat(5000), 'Authorization:' + ' '.repeat(100000) + 'Bearer',
       '"' + 'password"'.repeat(20000), 'eyJ' + 'a'.repeat(100000), '?token=' + 'x'.repeat(100000), 'http://' + 'a:'.repeat(50000) + '@', '-u ' + 'a'.repeat(100000),
       ('token=' + 'x'.repeat(10) + '&').repeat(20000), 'Cookie:' + 'a=b; '.repeat(40000),
+      '"Authorization": "' + 'a'.repeat(100000), 'Authorization:'.repeat(20000), ('"password": "' + 'a\\"').repeat(20000),
       Array.from({ length: 30000 }, (_, i) => `?token=distinct${i}secret`).join(' '),
     ];
     const t0 = Date.now();
