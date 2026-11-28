@@ -49,6 +49,13 @@ function dropBlocks(html: string, tag: string): string {
   return out;
 }
 
+/** Strip trailing spaces and tabs with a loop (a `[ \t]+\n` regex rescans every whitespace run once per start position). */
+function rtrim(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
+  return end === line.length ? line : line.slice(0, end);
+}
+
 /** Remove `<!-- ... -->` with indexOf only (a lazy regex would rescan to the end for every unterminated opener). */
 function dropComments(html: string): string {
   let out = '';
@@ -91,7 +98,7 @@ export function htmlToText(html: string): string {
   }
   return out
     .replace(/&(?:lt|gt|amp|quot|apos|nbsp|#39);/g, m => ENTITIES[m] ?? m)
-    .replace(/[ \t]+\n/g, '\n')
+    .split('\n').map(rtrim).join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

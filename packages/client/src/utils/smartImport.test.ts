@@ -206,6 +206,9 @@ describe('html', () => {
     htmlToText('<a '.repeat(30000) + '>');
     htmlToText('<!--'.repeat(40000));
     htmlToText('<'.repeat(300000));
+    htmlToText('<p>' + ' '.repeat(200000) + 'x');
+    htmlToText('<p>' + '\t'.repeat(200000) + 'x');
+    htmlToText('<p>' + ' \t'.repeat(100000) + 'x');
     htmlToText('<a'.repeat(100000));
     expect(Date.now() - t0).toBeLessThan(2000);
   });
