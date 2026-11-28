@@ -119,6 +119,47 @@ describe('SmartImportPanel', () => {
     expect(screen.getByText('/a')).toBeInTheDocument();
   });
 
+  it('a late answer for text A never lands in the analysis of text B, and the panel is usable again', async () => {
+    const dispatch = mockApp(true);
+    let resolveA: (v: unknown) => void = () => {};
+    aiImportDocs.mockImplementationOnce(() => new Promise(r => { resolveA = r; }));
+    render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste('# A\n' + 'Alpha documentation describing the alpha endpoint in plain prose only. '.repeat(3));
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    expect(screen.getByRole('button', { name: 'Analyze' })).toBeDisabled();
+    // Editing the text while a run is in flight cancels it.
+    fireEvent.change(screen.getByLabelText('Documentation text'), { target: { value: '# B\n' + 'Bravo documentation describing the bravo endpoint in plain prose only. '.repeat(3) } });
+    expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    resolveA({ endpoints: [{ name: 'Alpha', method: 'GET', url: '/alpha' }], dropped: 0, duplicates: 0, warnings: [] });
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText('/alpha')).toBeNull();
+    expect(screen.getByRole('button', { name: /Extract the rest with AI/ })).toBeEnabled();
+    expect(dispatch.mock.calls.filter(c => c[0].type === 'AI_REQUEST_DONE').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('keeps a deselection while later sections add more requests', async () => {
+    mockApp(true);
+    const long = Array.from({ length: 60 }, (_, i) => `## Topic ${i}\n${'This topic describes behaviour of the shop API in plain prose. '.repeat(8)}\n`).join('\n');
+    let resolveSecond: (v: unknown) => void = () => {};
+    aiImportDocs
+      .mockResolvedValueOnce({ endpoints: [{ name: 'A', method: 'GET', url: '/a' }, { name: 'B', method: 'GET', url: '/b' }], dropped: 0, duplicates: 0, warnings: [] })
+      .mockImplementationOnce(() => new Promise(r => { resolveSecond = r; }))
+      .mockResolvedValue({ endpoints: [], dropped: 0, duplicates: 0, warnings: [] });
+    render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste(long);
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    await waitFor(() => expect(screen.getByText('/b')).toBeInTheDocument());
+    const boxB = screen.getByText('/b').closest('label')!.querySelector('input')!;
+    await userEvent.click(boxB);
+    expect(boxB).not.toBeChecked();
+    resolveSecond({ endpoints: [{ name: 'C', method: 'GET', url: '/c' }], dropped: 0, duplicates: 0, warnings: [] });
+    await waitFor(() => expect(screen.getByText('/c')).toBeInTheDocument());
+    expect(screen.getByText('/b').closest('label')!.querySelector('input')!).not.toBeChecked();
+    expect(screen.getByText('/a').closest('label')!.querySelector('input')!).toBeChecked();
+    expect(screen.getByText('/c').closest('label')!.querySelector('input')!).toBeChecked();
+  });
+
   it('refuses a PDF and non-text files without reading them', async () => {
     mockApp(false);
     const { container } = render(<SmartImportPanel onClose={vi.fn()} />);

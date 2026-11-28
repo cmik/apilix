@@ -7,7 +7,7 @@ import { aiFeatureReady } from '../utils/ai/nlContext';
 import { buildAllSecretValues } from '../utils/secretMask';
 import { AI_PROVIDER_DEFAULT_BASE } from '../utils/aiDefaults';
 import {
-  analyzeDocs, buildCollection, countRequests, endpointKey, endpointsToItems, flattenRequests, MAX_ENDPOINTS, MAX_INPUT_CHARS, MAX_SECTIONS, MAX_SENT_CHARS,
+  analyzeDocs, buildCollection, countRequests, endpointKey, endpointsToItems, flattenRequests, itemKey, MAX_ENDPOINTS, MAX_INPUT_CHARS, MAX_SECTIONS, MAX_SENT_CHARS,
   proposeEnvironment, type DocsAnalysis, type Rejected,
 } from '../utils/smartImport';
 import { useToast } from './Toast';
@@ -24,6 +24,10 @@ function rowsOf(items: CollectionItem[], source: Source): Row[] {
     const u = item.request?.url;
     return { id: item.id ?? item.name, name: item.name, method: item.request?.method ?? 'GET', url: typeof u === 'string' ? u : u?.raw ?? '', source, path };
   });
+}
+
+function stableIds(items: CollectionItem[]): CollectionItem[] {
+  return items.map(it => (it.item ? { ...it, item: stableIds(it.item) } : { ...it, id: `ai:${itemKey(it)}` }));
 }
 
 function keepIds(items: CollectionItem[], ids: Set<string>): CollectionItem[] {
@@ -64,9 +68,23 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
   const [result, setResult] = useState<{ imported: number; rejected: Rejected[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Every analysis and every extraction gets a number; a result that is not from the current run is ignored.
+  const runRef = useRef(0);
+  const knownIds = useRef<Set<string>>(new Set());
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const aiItems = useMemo(() => endpointsToItems(aiEndpoints), [aiEndpoints]);
+  /** Stop the extraction in flight (if any) and make its late results harmless. */
+  function cancelRun(wasBusy = busy) {
+    runRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setProgress(null);
+    if (wasBusy) dispatch({ type: 'AI_REQUEST_DONE', payload: 'smartImport' });
+  }
+
+  // Stable ids for model-extracted requests (their key), so selections survive each update of the list.
+  const aiItems = useMemo(() => stableIds(endpointsToItems(aiEndpoints)), [aiEndpoints]);
   const rows = useMemo<Row[]>(
     () => (analysis ? [...rowsOf(analysis.openApiItems, 'OpenAPI'), ...rowsOf(analysis.curlItems, 'curl'), ...rowsOf(aiItems, 'AI')] : []),
     [analysis, aiItems],
@@ -74,6 +92,9 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
   const destination = settings?.baseUrl || (settings?.provider === 'anthropic' ? 'Anthropic' : settings ? AI_PROVIDER_DEFAULT_BASE[settings.provider] : '');
 
   function analyze() {
+    if (busy) return;
+    cancelRun(false);
+    knownIds.current = new Set();
     setError(null);
     setResult(null);
     setAiEndpoints([]);
@@ -91,18 +112,24 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
   }
 
   async function loadFile(file: File | undefined) {
+    cancelRun();
     setError(null);
     if (!file) return;
     if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') { setError('PDF is not supported yet. Export it as text or Markdown, or paste the text.'); return; }
     if (!TEXT_FILE_RE.test(file.name) && !file.type.startsWith('text/')) { setError('Only text, Markdown or HTML files are supported here.'); return; }
     if (file.size > MAX_INPUT_CHARS * 4) { setError(`The file is too large (limit about ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters).`); return; }
-    setText(await file.text());
+    const content = await file.text();
+    cancelRun(false);
+    setText(content);
     setAnalysis(null);
+    setAiEndpoints([]);
   }
 
   async function extractWithAi() {
     if (!analysis || busy || analysis.sections.length === 0) return;
     abortRef.current?.abort();
+    const run = ++runRef.current;
+    const current = () => runRef.current === run;
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true);
@@ -114,7 +141,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     const notes: string[] = [];
     try {
       for (let i = 0; i < analysis.sections.length; i++) {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || !current()) return;
         dispatch({ type: 'AI_REQUEST_START', payload: 'smartImport' });
         const r = await aiImportDocs({
           text: analysis.sections[i],
@@ -122,6 +149,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
           secretValues: Array.from(secrets),
         }, ac.signal);
         dispatch({ type: 'AI_REQUEST_DONE', payload: 'smartImport' });
+        if (!current()) return;
         for (const e of r.endpoints) {
           const k = endpointKey(e.method, e.url);
           if (keys.has(k) || found.length >= MAX_ENDPOINTS) continue;
@@ -134,14 +162,17 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
       }
       if (found.length >= MAX_ENDPOINTS) notes.push(`Stopped at ${MAX_ENDPOINTS} endpoints.`);
     } catch (err) {
-      if (ac.signal.aborted) { dispatch({ type: 'AI_REQUEST_DONE', payload: 'smartImport' }); return; }
+      if (ac.signal.aborted || !current()) return;
       const e = toAiApiError(err);
       dispatch({ type: 'AI_REQUEST_FAIL', payload: { feature: 'smartImport', code: e.code, message: e.message } });
       setError(`${e.message}${found.length ? ` The ${found.length} endpoint(s) found so far are kept below.` : ''}`);
     } finally {
-      setAiEndpoints([...found]);
-      setAiNotes(notes);
-      if (abortRef.current === ac) { setBusy(false); setProgress(null); }
+      if (current()) {
+        setAiEndpoints([...found]);
+        setAiNotes(notes);
+        setBusy(false);
+        setProgress(null);
+      }
     }
   }
 
@@ -149,7 +180,12 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!analysis) return;
     const local = new Set([...rowsOf(analysis.openApiItems, 'OpenAPI'), ...rowsOf(analysis.curlItems, 'curl')].map(r => r.id));
-    setSelected(prev => { const next = new Set([...prev].filter(id => local.has(id))); for (const r of rowsOf(aiItems, 'AI')) next.add(r.id); return next; });
+    // Only requests not seen before start selected: a deselection made while the list grows is kept.
+    setSelected(prev => {
+      const next = new Set([...prev].filter(id => local.has(id) || rowsOf(aiItems, 'AI').some(r => r.id === id)));
+      for (const r of rowsOf(aiItems, 'AI')) if (!knownIds.current.has(r.id)) { next.add(r.id); knownIds.current.add(r.id); }
+      return next;
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiItems]);
 
@@ -195,7 +231,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
       </p>
       <textarea
         value={text}
-        onChange={e => { setText(e.target.value); setAnalysis(null); setError(null); }}
+        onChange={e => { cancelRun(); setText(e.target.value); setAnalysis(null); setAiEndpoints([]); setError(null); }}
         rows={9}
         spellCheck={false}
         aria-label="Documentation text"
@@ -206,7 +242,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
         <input ref={fileRef} type="file" accept=".txt,.text,.md,.markdown,.html,.htm,.rst,.adoc,text/*" className="hidden" onChange={e => { void loadFile(e.target.files?.[0]); e.target.value = ''; }} />
         <button onClick={() => fileRef.current?.click()} className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors">Load text file…</button>
         <span className="text-[11px] text-slate-500">{text.length.toLocaleString('en-US')} characters</span>
-        <button onClick={analyze} disabled={!text.trim()} className="ml-auto px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed">Analyze</button>
+        <button onClick={analyze} disabled={!text.trim() || busy} className="ml-auto px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed">Analyze</button>
       </div>
       {error && <p role="alert" className="text-red-400 text-sm bg-red-900/20 border border-red-700 rounded p-2">{error}</p>}
 
@@ -238,7 +274,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
                 <IconSparkle className="w-3.5 h-3.5" />
                 {busy ? `Asking the model… ${progress ? `${progress.done}/${progress.total}` : ''}` : aiEndpoints.length ? 'Extract again with AI' : 'Extract the rest with AI'}
               </button>
-              {busy && <button className="text-xs text-slate-400 hover:text-slate-200" onClick={() => { abortRef.current?.abort(); setBusy(false); setProgress(null); dispatch({ type: 'AI_REQUEST_DONE', payload: 'smartImport' }); }}>Cancel</button>}
+              {busy && <button className="text-xs text-slate-400 hover:text-slate-200" onClick={() => cancelRun()}>Cancel</button>}
               <button type="button" className="text-[11px] text-slate-500 underline hover:text-slate-300" onClick={() => setShowPreview(true)}>Preview what is sent (first section)</button>
             </div>
           )}
