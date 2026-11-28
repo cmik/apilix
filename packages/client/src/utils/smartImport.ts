@@ -124,7 +124,7 @@ export interface ImportVariable {
 }
 
 const SENSITIVE_KEY_RE = /passw|secret|token|api[_-]?key|apikey|credential|private[_-]?key|signature|bearer|access[_-]?key|^pwd$/i;
-const NOT_A_VALUE_KEY_RE = /(?:type|expires?|expiry|ttl|length|url|uri|endpoint|header|param|location|name|field|in)s?$/i;
+const NOT_A_VALUE_KEY_RE = /(?:type|expires?|expiry|ttl|length|url|uri|endpoint|header|param|location|name|field|format|scheme|flow|in)s?$/i;
 const PASSWORD_KEY_RE = /passw|pwd/i;
 const SKIP_KEYS = new Set(['authorization', 'cookie', 'set-cookie', 'proxy-authorization']);
 const PLACEHOLDER_RE = /^(?:<[^<>]{1,60}>|\[[^[\]]{1,60}\]|\{[^{}]{1,60}\}|\$\{?\w{1,40}\}?|:\w{1,40}|\.{3,}|…|x{3,}|\*{3,}|-{3,}|your[\w-]{0,45}|replace[\w-]{0,45}|insert[\w-]{0,45}|example[\w-]{0,45}|placeholder[\w-]{0,45}|my[_-][\w-]{1,45}|token|key|secret|password|passwd|api[_-]?key|access[_-]?token|[A-Z][A-Z0-9_]{2,40}_(?:HERE|TOKEN|KEY|SECRET))$/i;
@@ -259,12 +259,14 @@ export function protectSecrets(text: string): { text: string; variables: ImportV
     return v ? `${sep}${name}=${v}` : m;
   });
 
-  s = s.replace(/(?<![\w.-])(["']?)([A-Za-z_][\w.-]{0,39})\1([ \t]{0,20}[:=][ \t]{0,20})(?:"((?:[^"\\\n]|\\.){1,300})"|'((?:[^'\\\n]|\\.){1,300})'|([^\s"'&,;}\]\\]{1,300}))/g,
+  s = s.replace(/(?<![\w.-])(["']?)([A-Za-z_][\w.-]{0,39})\1([ \t]{0,20}[:=][ \t]{0,20})(?:"((?:[^"\\\n]|\\.){1,300})"|'((?:[^'\\\n]|\\.){1,300})'|([^\s"'&,;}\]\\]{4,300}))/g,
     (m, kq: string, key: string, sep: string, dq?: string, sq?: string, bare?: string) => {
       if (!SENSITIVE_KEY_RE.test(key) || NOT_A_VALUE_KEY_RE.test(key) || SKIP_KEYS.has(key.toLowerCase())) return m;
       const raw = dq ?? sq ?? bare ?? '';
-      // A short value is only a credential for a password-like key ("password": "abc").
-      if (raw.length < 4 && !PASSWORD_KEY_RE.test(key)) return m;
+      // A bare value that opens a structure or a block scalar (`{type: string}`, `[a]`, `|`, `>`, `-`) is schema or YAML, not a secret.
+      if (bare !== undefined && /^[{[|>-]/.test(bare)) return m;
+      // A short value is only a credential for a password-like key with a closing quote ("password": "abc").
+      if (raw.length < 4 && !(bare === undefined && PASSWORD_KEY_RE.test(key))) return m;
       const v = protect(reg, key.toLowerCase().replace(/[.-]+/g, '_'), raw);
       if (!v) return m;
       const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '';
@@ -548,9 +550,10 @@ export function analyzeDocs(raw: string, maxContextTokens = 8000): DocsAnalysis 
   if (raw.length > MAX_INPUT_CHARS) throw new Error(`The text is larger than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters. Split it, or import only the relevant sections.`);
   const normalized = raw.replace(/\r\n?/g, '\n');
   const text = looksLikeHtml(normalized) ? htmlToText(normalized) : normalized;
-  const prot = protectSecrets(text);
-  const oa = extractOpenApi(prot.text);
-  const curl = extractCurl(oa.remainder);
+  // OpenAPI first, on the text as written: a spec is never rewritten by the secret pass, whose output is for the model.
+  const oa = extractOpenApi(text);
+  const prot = protectSecrets(oa.remainder);
+  const curl = extractCurl(prot.text);
   const remainder = curl.remainder.replace(/^```[\w-]{0,20}\n[ \t\n]{0,40}```$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   const meaningful = remainder.replace(/[\s`#*_>|-]+/g, '').length >= MIN_REMAINDER_CHARS;
   const all = meaningful ? splitSections(remainder, sectionChars(maxContextTokens)) : [];

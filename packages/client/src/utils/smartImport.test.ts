@@ -108,7 +108,6 @@ describe('protectSecrets', () => {
     const cases: Array<[string, string]> = [
       ['{"password":"abc"}', 'abc'],
       ["{'pwd': 'xy'}", 'xy'],
-      ['password=ab', 'ab'],
       ['{"client_secret": "pa\\"ss\\"word99"}', 'pa\\"ss\\"word99'],
       ["{'api_key': 'it\\'s-a-KEY-12345'}", "it\\'s-a-KEY-12345"],
     ];
@@ -209,6 +208,36 @@ describe('worst cases on a million characters (the documented bound)', () => {
     const t0 = Date.now();
     for (const raw of inputs) { const i = raw.slice(0, MAX_INPUT_CHARS); extractCurl(i); analyzeDocs(i); }
     expect(Date.now() - t0).toBeLessThan(8000);
+  });
+});
+
+describe('OpenAPI documents with credential-looking property names are never rewritten', () => {
+  const spec = {
+    openapi: '3.0.0', info: { title: 'Auth', version: '1' },
+    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'opaque' } } },
+    paths: {
+      '/login': { post: { summary: 'Log in', requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { username: { type: 'string' }, password: { type: 'string' }, token: { type: 'string' }, secret: { type: 'object' } } } } } }, responses: { '200': { description: 'ok' } } } },
+      '/me': { get: { summary: 'Me', responses: { '200': { description: 'ok' } } } },
+    },
+  };
+  const yaml = "openapi: 3.0.0\ninfo: {title: t, version: '1'}\ncomponents:\n  securitySchemes:\n    b: {type: http, scheme: bearer, bearerFormat: opaque}\npaths:\n  /login:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: object\n              properties:\n                password: {type: string}\n                token: {type: string}\n                secret:\n                  type: string\n      responses:\n        '200': {description: ok}\n  /me:\n    get:\n      responses:\n        '200': {description: ok}\n";
+  it('imports every operation from pretty JSON, minified JSON and YAML (flow and block)', () => {
+    for (const [label, text] of [['pretty', JSON.stringify(spec, null, 2)], ['minified', JSON.stringify(spec)], ['yaml', yaml], ['fenced', '# Docs\n\n```yaml\n' + yaml + '```\n']] as const) {
+      const a = analyzeDocs(text);
+      expect(flattenRequests(a.openApiItems).length, label).toBe(2);
+      expect(a.variables, label).toEqual([]);
+    }
+  });
+  it('the secret pass itself leaves schema-shaped values alone', () => {
+    for (const src of ['"password": {"type":"string"}', 'password: {type: string}', 'token: {type: string}', 'bearerFormat: opaque', 'password: [a, b]', 'secret: |\n  text', 'password: >\n  text', 'password: -']) {
+      const { text, variables } = protectSecrets(src);
+      expect(text, src).toBe(src);
+      expect(variables, src).toEqual([]);
+    }
+  });
+  it('a short quoted password is still protected', () => {
+    const { text } = protectSecrets('{"password":"abc"}');
+    expect(text).toBe('{"password":"{{password}}"}');
   });
 });
 
