@@ -609,6 +609,9 @@ Upload a data file to drive iterations with real data. Each row (CSV) or object 
 
 ### CSV Files
 
+> **Generate dataset…** (next to **Data File**) builds a CSV for the selected requests' `{{variables}}`: valid, boundary, invalid, unicode and input-validation (injection-lite) values, with `case` and `expected_status` columns. It works without AI; see [AI Features](AI-Features#generate-test-data-runner). Only use it against APIs you are responsible for.
+
+
 ```csv
 username,password,expectedRole
 alice,secret1,admin
