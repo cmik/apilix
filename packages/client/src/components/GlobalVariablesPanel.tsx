@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import VarInput from './VarInput';
 import { useApp } from '../store';
 import { normalizeVariableName, storageKeyError } from '../utils/variableUtils';
 import { IconEnvironments, IconGlobals, IconScopeInspector, IconSearch, IconClose, IconPlus, IconDelete, IconSuccess } from './Icons';
@@ -271,10 +272,11 @@ export default function GlobalVariablesPanel() {
                         />
                       </td>
                       <td className="py-1 pr-2">
-                        <input
+                        <VarInput
+                          key={`${i}:${row.key}`}
                           type={row.secret ? 'password' : 'text'}
                           value={row.value}
-                          onChange={e => updateRow(i, 'value', e.target.value)}
+                          onChange={v => updateRow(i, 'value', v)}
                           placeholder="value"
                           className="w-full bg-slate-700/50 border border-transparent focus:border-slate-500 rounded px-2 py-0.5 text-slate-200 font-mono text-xs focus:outline-none placeholder-slate-600"
                         />

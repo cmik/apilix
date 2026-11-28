@@ -1,4 +1,5 @@
 import SQLConnectionForm from './SQLConnectionForm';
+import VarInput from './VarInput';
 import MongoDBConnectionForm from './MongoDBConnectionForm';
 import { makeDatabasePreset } from '../constants/databasePresets';
 import type { DatabaseConnection, DatabaseType, MongoDBConnectionConfig, SQLConnectionConfig } from '../types';
@@ -188,7 +189,7 @@ export default function DatabaseConnectionForm({
             </div>
             <div>
               <label className={labelClass}>Password</label>
-              <input type="password" value={(value as Extract<DatabaseConnection, { type: 'redis' }>).password ?? ''} onChange={e => onChange({ ...value, password: e.target.value })} placeholder="••••••••" className={inputClass} />
+              <VarInput type="password" value={(value as Extract<DatabaseConnection, { type: 'redis' }>).password ?? ''} onChange={v => onChange({ ...value, password: v })} variableSuggestions={variableSuggestions} placeholder="••••••••" className={inputClass} />
             </div>
           </div>
           <div>
@@ -229,7 +230,7 @@ export default function DatabaseConnectionForm({
             </div>
             <div>
               <label className={labelClass}>Password</label>
-              <input type="password" value={(value as Extract<DatabaseConnection, { type: 'cassandra' }>).password ?? ''} onChange={e => onChange({ ...value, password: e.target.value })} placeholder="••••••••" className={inputClass} />
+              <VarInput type="password" value={(value as Extract<DatabaseConnection, { type: 'cassandra' }>).password ?? ''} onChange={v => onChange({ ...value, password: v })} variableSuggestions={variableSuggestions} placeholder="••••••••" className={inputClass} />
             </div>
           </div>
         </div>
@@ -251,7 +252,7 @@ export default function DatabaseConnectionForm({
           </div>
           <div>
             <label className={labelClass}>Secret Access Key (optional)</label>
-            <input type="password" value={(value as Extract<DatabaseConnection, { type: 'dynamodb' }>).secretAccessKey ?? ''} onChange={e => onChange({ ...value, secretAccessKey: e.target.value })} placeholder="••••••••" className={inputClass} />
+            <VarInput type="password" value={(value as Extract<DatabaseConnection, { type: 'dynamodb' }>).secretAccessKey ?? ''} onChange={v => onChange({ ...value, secretAccessKey: v })} variableSuggestions={variableSuggestions} placeholder="••••••••" className={inputClass} />
           </div>
           <div>
             <label className={labelClass}>Session Token (optional)</label>
@@ -291,7 +292,7 @@ export default function DatabaseConnectionForm({
             </div>
             <div>
               <label className={labelClass}>Password</label>
-              <input type="password" value={(value as Extract<DatabaseConnection, { type: 'oracle' }>).password} onChange={e => onChange({ ...value, password: e.target.value })} placeholder="••••••••" className={inputClass} />
+              <VarInput type="password" value={(value as Extract<DatabaseConnection, { type: 'oracle' }>).password} onChange={v => onChange({ ...value, password: v })} variableSuggestions={variableSuggestions} placeholder="••••••••" className={inputClass} />
             </div>
           </div>
           <div>
@@ -322,7 +323,7 @@ export default function DatabaseConnectionForm({
             </div>
             <div>
               <label className={labelClass}>Password</label>
-              <input type="password" value={(value as Extract<DatabaseConnection, { type: 'mssql' }>).password} onChange={e => onChange({ ...value, password: e.target.value })} placeholder="••••••••" className={inputClass} />
+              <VarInput type="password" value={(value as Extract<DatabaseConnection, { type: 'mssql' }>).password} onChange={v => onChange({ ...value, password: v })} variableSuggestions={variableSuggestions} placeholder="••••••••" className={inputClass} />
             </div>
           </div>
           <div>

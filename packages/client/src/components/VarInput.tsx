@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   findVariableToken,
@@ -7,6 +7,7 @@ import {
   previewVariableValue,
 } from '../utils/variableAutocomplete';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
+import { IconEye, IconEyeOff } from './Icons';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,8 +31,13 @@ export default function VarInput({
   onKeyDown,
   onBlur,
   className,
+  type,
   ...rest
 }: VarInputProps) {
+  const isPassword = type === 'password';
+  const [revealed, setRevealed] = useState(false);
+  // Never carry a revealed state over when the field switches between secret and plain.
+  useEffect(() => { setRevealed(false); }, [type]);
   const inputRef = useRef<HTMLInputElement>(null);
   const [acSuggestions, setAcSuggestions] = useState<VariableSuggestion[]>([]);
   const [acIndex, setAcIndex] = useState(0);
@@ -119,9 +125,23 @@ export default function VarInput({
         }}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
-        className={className}
+        type={isPassword && revealed ? 'text' : type}
+        className={isPassword ? `${className ?? ''} w-full pr-8` : className}
         {...rest}
       />
+      {isPassword && (
+        <button
+          type="button"
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => setRevealed(r => !r)}
+          aria-pressed={revealed}
+          aria-label={revealed ? 'Hide value' : 'Reveal value'}
+          title={revealed ? 'Hide value' : 'Reveal value'}
+          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-500 hover:text-slate-300 transition-colors"
+        >
+          {revealed ? <IconEyeOff className="w-3.5 h-3.5" /> : <IconEye className="w-3.5 h-3.5" />}
+        </button>
+      )}
       {acSuggestions.length > 0 && dropdownPos && createPortal(
         <div
           style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, minWidth: Math.max(dropdownPos.width, 208), zIndex: 9999 }}

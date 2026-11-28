@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
+import VarInput from './components/VarInput';
 import { API_BASE } from './api';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
@@ -221,10 +222,11 @@ function EnvQuickPanel({ env, onClose }: { env: AppEnvironment; onClose: () => v
                       keyErr ? 'border-red-500 focus:border-red-400' : 'border-slate-700 focus:border-orange-500'
                     } ${!row.enabled ? 'opacity-40' : ''}`}
                   />
-                  <input
+                  <VarInput
+                    key={`${i}:${row.key}`}
                     type={row.secret ? 'password' : 'text'}
                     value={row.value}
-                    onChange={e => update(i, 'value', e.target.value)}
+                    onChange={v => update(i, 'value', v)}
                     placeholder="value"
                     className={`flex-1 min-w-0 bg-slate-800 border border-slate-700 focus:border-orange-500 rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none ${!row.enabled ? 'opacity-40' : ''}`}
                   />

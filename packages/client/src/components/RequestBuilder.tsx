@@ -2823,10 +2823,11 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
                 </div>
                 <div>
                   <label className="text-xs text-slate-400">Password</label>
-                  <input
+                  <VarInput
                     type="password"
                     value={edit.authBasicPass}
-                    onChange={e => setEdit(x => x ? { ...x, authBasicPass: e.target.value } : x)}
+                    onChange={v => setEdit(x => x ? { ...x, authBasicPass: v } : x)}
+                    variableSuggestions={variableSuggestions}
                     className="mt-1 w-full bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-orange-500"
                   />
                 </div>

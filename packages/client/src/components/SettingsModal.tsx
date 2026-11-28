@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import VarInput from './VarInput';
 import { useApp } from '../store';
 import type { AppSettings, ClientCertificate } from '../types';
 import apilixLogo from '../assets/apilix1.svg';
@@ -424,11 +425,11 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
                   {/* Passphrase */}
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] text-slate-500 w-14 shrink-0">PASS</span>
-                    <input
+                    <VarInput
                       type="password"
                       value={entry.passphrase ?? ''}
-                      onChange={e => updateCertEntry(idx, { passphrase: e.target.value })}
-                      placeholder="Key passphrase (optional)"
+                      onChange={v => updateCertEntry(idx, { passphrase: v })}
+                      placeholder="Key passphrase (optional, supports {{variables}})"
                       className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-0.5 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-orange-500"
                     />
                   </div>

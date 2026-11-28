@@ -782,7 +782,7 @@ function matchSpecificity(pattern) {
  *   exact host  >  *.wildcard (longer suffix first)  >  bare *
  * This makes selection deterministic regardless of list order.
  */
-function buildAgentExtra(url, cfg = executorConfig) {
+function buildAgentExtra(url, cfg = executorConfig, vars = undefined) {
   const extra = {};
   if (cfg.customCAs) extra.ca = cfg.customCAs;
   const hostname = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
@@ -792,7 +792,7 @@ function buildAgentExtra(url, cfg = executorConfig) {
   if (match) {
     extra.cert = match.cert;
     extra.key  = match.key;
-    if (match.passphrase) extra.passphrase = match.passphrase;
+    if (match.passphrase) extra.passphrase = vars ? resolveVariables(match.passphrase, vars) : match.passphrase;
   }
   return extra;
 }
@@ -1163,7 +1163,7 @@ function serializeCertChain(cert) {
   return chain;
 }
 
-function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = executorConfig) {
+function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = executorConfig, vars = undefined) {
   const timings = { dns: 0, tcp: 0, tls: 0 };
   const certHolder = { chain: null };
   let captured = false;
@@ -1188,7 +1188,7 @@ function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = ex
     }
   }
 
-  const httpsTimingAgent = makeHttpsAgent(rejectUnauthorized, buildAgentExtra(url || '', cfg));
+  const httpsTimingAgent = makeHttpsAgent(rejectUnauthorized, buildAgentExtra(url || '', cfg, vars));
   const _origHttps = httpsTimingAgent.createConnection.bind(httpsTimingAgent);
   httpsTimingAgent.createConnection = function (opts, cb) {
     const sock = _origHttps(opts, cb);
@@ -1393,7 +1393,7 @@ async function executeRequest(item, context) {
   }
 
   // Per-request agent with timing and TLS capture
-  const _tc = makeTimingAndCertContext(effectiveConfig.sslVerification === true, url, effectiveConfig);
+  const _tc = makeTimingAndCertContext(effectiveConfig.sslVerification === true, url, effectiveConfig, vars);
   const startTime = Date.now();
   let testChildRequests = [];
   let nextRequestSignal = undefined; // set by pm.execution.setNextRequest()
@@ -1627,7 +1627,7 @@ async function executeRequest(item, context) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
       // Per-hop HTTPS agent — only build when used (non-initial HTTPS hops).
       const hopHttpsAgent = (hop > 0 && _isHopHttps)
-        ? makeHttpsAgent(rejectUnauthorized, buildAgentExtra(curUrl, effectiveConfig))
+        ? makeHttpsAgent(rejectUnauthorized, buildAgentExtra(curUrl, effectiveConfig, vars))
         : undefined;
       // Only instrument the timing agent on the first hop (timing agent reuses same TLS setting)
       const agentOpts = hop === 0
@@ -1946,4 +1946,4 @@ function flattenItemsWithScripts(items, collectionEvents) {
   return walk(items, colPrereq ? [colPrereq] : [], colTest ? [colTest] : []);
 }
 
-module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi };
+module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi };
