@@ -71,7 +71,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, showPreview]);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { if (abortRef.current) { abortRef.current.abort(); dispatch({ type: 'AI_REQUEST_DONE', payload: 'dataGen' }); } }, [dispatch]);
 
   const selected = fields.filter(f => f.selected && !f.reserved);
   const cats = DATA_GEN_CATEGORIES.map(c => c.key).filter(k => categories.has(k));
@@ -130,7 +130,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
       dispatch({ type: 'AI_REQUEST_FAIL', payload: { feature: 'dataGen', code: e.code, message: e.message } });
       setError(e.message);
     } finally {
-      if (abortRef.current === ac) setBusy(false);
+      if (abortRef.current === ac) { setBusy(false); abortRef.current = null; }
     }
   }
 

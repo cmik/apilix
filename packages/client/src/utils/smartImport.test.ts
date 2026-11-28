@@ -353,6 +353,13 @@ describe('html', () => {
     expect(u).not.toContain('steal');
   });
 
+  it('only a real <script>/<style> tag starts a dropped block (<scripture> is kept)', () => {
+    const t = htmlToText('<p>x</p><scripture>keep me</scripture><p>y</p><style>p{}</style><stylesheet>and me</stylesheet>');
+    expect(t).toContain('keep me');
+    expect(t).toContain('and me');
+    expect(t).not.toContain('p{}');
+  });
+
   it('decodes named and numeric entities, once, and leaves invalid ones alone', () => {
     expect(htmlToText('<p>a&#39;b &#x27;c&#X27; &#65;&#x42; &lt;x&gt; &amp;amp; &quot;q&quot;</p>')).toBe(`a'b 'c' AB <x> &amp; "q"`);
     expect(htmlToText('<p>&#0; &#xD800; &#1114112; &#12345678; &#x;</p>')).toBe('&#0; &#xD800; &#1114112; &#12345678; &#x;');

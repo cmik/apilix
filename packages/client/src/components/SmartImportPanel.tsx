@@ -76,7 +76,8 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
   // Every analysis and every extraction gets a number; a result that is not from the current run is ignored.
   const runRef = useRef(0);
   const knownIds = useRef<Set<string>>(new Set());
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // On unmount: stop the call in flight and clear its in-flight flag.
+  useEffect(() => () => { if (abortRef.current) { abortRef.current.abort(); dispatch({ type: 'AI_REQUEST_DONE', payload: 'smartImport' }); } }, [dispatch]);
 
   /** Stop the extraction in flight (if any) and make its late results harmless. */
   function cancelRun(wasBusy = busy) {
@@ -134,6 +135,8 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     if (!analysis || busy || analysis.sections.length === 0) return;
     abortRef.current?.abort();
     const run = ++runRef.current;
+    const previous = aiEndpoints;
+    let completed = 0;
     const current = () => runRef.current === run;
     const ac = new AbortController();
     abortRef.current = ac;
@@ -167,6 +170,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
         duplicates += r.duplicates;
         for (const k of r.duplicateKeys ?? []) if (!skipped.includes(k)) skipped.push(k);
         for (const w of r.warnings) if (!notes.includes(w)) notes.push(w);
+        completed++;
         setAiEndpoints([...found]);
         setProgress({ done: i + 1, total: analysis.sections.length });
       }
@@ -176,11 +180,13 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
       if (ac.signal.aborted || !current()) return;
       const e = toAiApiError(err);
       dispatch({ type: 'AI_REQUEST_FAIL', payload: { feature: 'smartImport', code: e.code, message: e.message } });
-      setError(`${e.message}${found.length ? ` The ${found.length} endpoint(s) found so far are kept below.` : ''}`);
+      const msg = /[.!?]$/.test(e.message) ? e.message : `${e.message}.`;
+      setError(`${msg}${found.length ? ` The ${found.length} endpoint(s) found so far are kept below.` : completed === 0 && previous.length ? ' The previous results are kept below.' : ''}`);
     } finally {
       if (current()) {
-        setAiEndpoints([...found]);
-        setAiNotes(notes);
+        // A run that failed before any section returned must not wipe the previous results.
+        if (completed > 0 || previous.length === 0) { setAiEndpoints([...found]); setAiNotes(notes); }
+        abortRef.current = null;
         setBusy(false);
         setProgress(null);
       }
@@ -202,6 +208,8 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
 
   function doImport() {
     if (!analysis) return;
+    // An extraction still running would keep calling the model after the import.
+    cancelRun();
     const lists = [analysis.openApiItems, analysis.curlItems, aiItems].map(l => keepIds(l, selected));
     const built = buildCollection(name, lists, generateId());
     if (!built.valid) { setError('The collection as a whole did not pass the Postman v2.1 validation: nothing was imported.'); setResult({ imported: 0, rejected: built.rejected }); return; }

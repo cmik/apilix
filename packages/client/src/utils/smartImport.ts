@@ -48,7 +48,9 @@ function dropBlocks(html: string, tag: string): string {
   let out = '';
   let i = 0;
   while (i < html.length) {
-    const start = lower.indexOf(open, i);
+    let start = lower.indexOf(open, i);
+    // `<script` must end at a tag boundary: `<scripture>` is not a script.
+    while (start !== -1 && /[A-Za-z0-9-]/.test(lower[start + open.length] ?? '')) start = lower.indexOf(open, start + 1);
     if (start === -1) { out += html.slice(i); break; }
     out += html.slice(i, start);
     const end = lower.indexOf(close, start);

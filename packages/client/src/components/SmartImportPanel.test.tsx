@@ -173,6 +173,50 @@ describe('SmartImportPanel', () => {
     expect(screen.getByText(/GET \/v1\/orders, GET \/v1\/customers, POST \/v1\/customers/)).toBeInTheDocument();
   });
 
+  const LONG = Array.from({ length: 60 }, (_, i) => `## Topic ${i}\n${'This topic describes behaviour of the shop API in plain prose. '.repeat(8)}\n`).join('\n');
+
+  it('Import stops the extraction in flight: no further model calls after it', async () => {
+    mockApp(true);
+    let resolveSecond: (v: unknown) => void = () => {};
+    aiImportDocs
+      .mockResolvedValueOnce({ endpoints: [{ name: 'A', method: 'GET', url: '/a' }], dropped: 0, duplicates: 0, warnings: [] })
+      .mockImplementationOnce(() => new Promise(r => { resolveSecond = r; }))
+      .mockResolvedValue({ endpoints: [{ name: 'Z', method: 'GET', url: '/z' }], dropped: 0, duplicates: 0, warnings: [] });
+    render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste(LONG);
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    await waitFor(() => expect(screen.getByText('/a')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /Import 1 request/ }));
+    resolveSecond({ endpoints: [{ name: 'B', method: 'GET', url: '/b' }], dropped: 0, duplicates: 0, warnings: [] });
+    await new Promise(r => setTimeout(r, 30));
+    expect(aiImportDocs).toHaveBeenCalledTimes(2);
+  });
+
+  it('a re-extraction that fails before any section returns keeps the previous results and says so', async () => {
+    mockApp(true);
+    aiImportDocs
+      .mockResolvedValueOnce({ endpoints: [{ name: 'A', method: 'GET', url: '/a' }], dropped: 0, duplicates: 0, warnings: [] })
+      .mockRejectedValueOnce({ code: 'RATE_LIMIT', message: 'Too many AI requests' });
+    render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste(DOC);
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    await waitFor(() => expect(screen.getByText('/a')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /Extract again with AI/ }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/Too many AI requests\. The previous results are kept below\./));
+    expect(screen.getByText('/a')).toBeInTheDocument();
+  });
+
+  it('unmounting during an extraction clears the in-flight flag', async () => {
+    const dispatch = mockApp(true);
+    aiImportDocs.mockImplementation(() => new Promise(() => {}));
+    const { unmount } = render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste(DOC);
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    dispatch.mockClear();
+    unmount();
+    expect(dispatch).toHaveBeenCalledWith({ type: 'AI_REQUEST_DONE', payload: 'smartImport' });
+  });
+
   it('refuses a PDF and non-text files without reading them', async () => {
     mockApp(false);
     const { container } = render(<SmartImportPanel onClose={vi.fn()} />);

@@ -141,4 +141,14 @@ describe('DataGenDialog', () => {
     expect(screen.getByRole('checkbox', { name: 'Use case' })).not.toBeChecked();
     expect(screen.getByText(/reserved: case is a column of the dataset itself/)).toBeInTheDocument();
   });
+
+  it('unmounting during an AI call clears the in-flight flag', async () => {
+    const dispatch = mockApp(true);
+    aiGenerateData.mockImplementation(() => new Promise(() => {}));
+    const { unmount } = render(<DataGenDialog items={items} onUse={vi.fn()} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Generate with AI/ }));
+    dispatch.mockClear();
+    unmount();
+    expect(dispatch).toHaveBeenCalledWith({ type: 'AI_REQUEST_DONE', payload: 'dataGen' });
+  });
 });
