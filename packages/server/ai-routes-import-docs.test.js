@@ -101,3 +101,14 @@ test('/import-docs: flag off, empty text, oversized section, and the preview', a
     });
   } finally { await fake.close(); }
 });
+
+test('/preview for import-docs lists the known endpoints as they would be sent', async () => {
+  await withAiServer(async ({ call }) => {
+    await call('PUT', '/config', { settings: settings({ features: { smartImport: true } }), apiKey: KEY });
+    const r = await call('POST', '/preview', { importDocs: { text: 'GET /x', knownEndpoints: [{ method: 'POST', url: 'https://h.test/v1/orders/42?a=b' }] } });
+    assert.equal(r.status, 200);
+    const text = JSON.stringify(r.json);
+    assert.ok(text.includes('POST /v1/orders/:id'));
+    assert.ok(!text.includes('h.test') && !text.includes('a=b'));
+  });
+});

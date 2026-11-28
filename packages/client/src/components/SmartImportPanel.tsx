@@ -26,6 +26,11 @@ function rowsOf(items: CollectionItem[], source: Source): Row[] {
   });
 }
 
+/** Requests found without AI, as method + URL: what the model is told is already known. */
+function localKnown(a: DocsAnalysis): Array<{ method: string; url: string }> {
+  return [...flattenRequests(a.openApiItems), ...flattenRequests(a.curlItems)].map(({ item }) => ({ method: item.request?.method ?? 'GET', url: typeof item.request?.url === 'string' ? item.request.url : item.request?.url?.raw ?? '' }));
+}
+
 function stableIds(items: CollectionItem[]): CollectionItem[] {
   return items.map(it => (it.item ? { ...it, item: stableIds(it.item) } : { ...it, id: `ai:${itemKey(it)}` }));
 }
@@ -136,7 +141,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     setError(null);
     setProgress({ done: 0, total: analysis.sections.length });
     const found: AiImportEndpoint[] = [];
-    const known = [...flattenRequests(analysis.openApiItems), ...flattenRequests(analysis.curlItems)].map(({ item }) => ({ method: item.request?.method ?? 'GET', url: typeof item.request?.url === 'string' ? item.request.url : item.request?.url?.raw ?? '' }));
+    const known = localKnown(analysis);
     const keys = new Set(known.map(k => endpointKey(k.method, k.url)));
     const notes: string[] = [];
     try {
@@ -319,7 +324,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
           )}
         </div>
       )}
-      {showPreview && analysis?.sections[0] && <AiPreviewDialog onClose={() => setShowPreview(false)} importDocs={{ text: analysis.sections[0] }} />}
+      {showPreview && analysis?.sections[0] && <AiPreviewDialog onClose={() => setShowPreview(false)} importDocs={{ text: analysis.sections[0], knownEndpoints: localKnown(analysis).slice(-150) }} />}
     </div>
   );
 }

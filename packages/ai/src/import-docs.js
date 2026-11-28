@@ -42,7 +42,10 @@ function isParamSegment(seg) {
   if ((first === '{' && last === '}') || (first === '<' && last === '>') || (first === '[' && last === ']')) return true;
   if (/^\d{1,30}$/.test(seg)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
-  return /^[0-9a-f]{24,64}$/i.test(seg);
+  if (/^[0-9a-f]{24,64}$/i.test(seg)) return true;
+  // Long opaque segments (session ids, tokens, slugs with digits) and e-mail addresses are values, not endpoint names.
+  if (seg.includes('@')) return true;
+  return seg.length >= 20 && /\d/.test(seg) && /^[A-Za-z0-9_.~%=-]+$/.test(seg);
 }
 
 /**
@@ -94,8 +97,9 @@ function describeImportDocs(input) {
   const redactSecrets = input.redactSecrets !== false;
   const text = cleanChunk(input.text, { redactSecrets, secretValues: input.secretValues });
   return [
-    { label: 'Mode', text: 'Only the documentation text that the deterministic extraction did not already turn into requests is sent, after secret detection (credentials become {{variables}}). Your collections, environments and variable values are not sent.', truncated: false },
+    { label: 'Mode', text: 'Only the documentation text that the deterministic extraction did not already turn into requests is sent, after secret detection (credentials become {{variables}}), with the list of endpoints already found as method and path templates (hosts, query values and id-like path segments removed). Your collections, environments and variable values are not sent.', truncated: false },
     { label: 'Documentation (as sent)', text, truncated: typeof input.text === 'string' && input.text.length > MAX_TEXT_CHARS },
+    { label: 'Endpoints already found (as sent, to avoid duplicates)', text: JSON.stringify([...knownKeys(input.knownEndpoints)], null, 1), truncated: Array.isArray(input.knownEndpoints) && input.knownEndpoints.length > MAX_KNOWN },
   ];
 }
 

@@ -414,7 +414,9 @@ function isParamSegment(seg: string): boolean {
   if ((first === '{' && last === '}') || (first === '<' && last === '>') || (first === '[' && last === ']')) return true;
   if (/^\d{1,30}$/.test(seg)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
-  return /^[0-9a-f]{24,64}$/i.test(seg);
+  if (/^[0-9a-f]{24,64}$/i.test(seg)) return true;
+  if (seg.includes('@')) return true;
+  return seg.length >= 20 && /\d/.test(seg) && /^[A-Za-z0-9_.~%=-]+$/.test(seg);
 }
 
 /** Same identity as the server's `endpointKey`: "GET /users/:id", host, query and parameter names ignored. */

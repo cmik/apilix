@@ -90,3 +90,23 @@ test('the preview shows exactly the scrubbed text that would be sent', () => {
   assert.ok(shown.includes('GET /v1/users'));
   assert.ok(!shown.includes(SECRET) && !shown.includes('abcdefghijklmnopqrstuvwxyz'));
 });
+
+test('opaque long path segments and e-mail segments are values, not endpoint names, in every key', () => {
+  const opaque = 'a1b2c3d4e5f6g7h8i9j0k1l2m3';
+  assert.equal(endpointKey('GET', `https://x.test/v1/sessions/${opaque}`), 'GET /v1/sessions/:id');
+  assert.equal(endpointKey('GET', '/v1/users/john.doe@corp.test/profile'), 'GET /v1/users/:id/profile');
+  assert.equal(endpointKey('GET', '/v1/authentication-and-authorization'), 'GET /v1/authentication-and-authorization', 'long words without digits stay');
+});
+
+test('the preview shows the known-endpoint list exactly as it is sent, and nothing from the host or the ids', async () => {
+  const known = [{ method: 'GET', url: 'https://internal.corp.test/v1/sessions/a1b2c3d4e5f6g7h8i9j0k1l2m3?token=zzz' }];
+  const provider = fake({ endpoints: [] });
+  await importDocs({ provider, text: DOC, knownEndpoints: known });
+  const shown = describeImportDocs({ text: DOC, knownEndpoints: known });
+  const knownSection = shown.find(s => /already found/.test(s.label));
+  assert.ok(knownSection);
+  assert.deepEqual(JSON.parse(knownSection.text), ['GET /v1/sessions/:id']);
+  const sent = provider.calls[0].messages[0].content;
+  assert.ok(sent.includes('GET /v1/sessions/:id'));
+  for (const text of [sent, knownSection.text]) for (const leaked of ['internal.corp.test', 'a1b2c3d4e5f6g7h8i9j0k1l2m3', 'zzz']) assert.ok(!text.includes(leaked), leaked);
+});

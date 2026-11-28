@@ -23,7 +23,7 @@ interface Props {
   /** "Generate dataset": preview the field names, types and constraints that would be sent. */
   dataGen?: Omit<AiGenerateDataPayload, 'secretValues' | 'language'>;
   /** "Smart import": preview the documentation section that would be sent. */
-  importDocs?: { text: string };
+  importDocs?: { text: string; knownEndpoints?: Array<{ method: string; url: string }> };
 }
 
 /**

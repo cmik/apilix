@@ -262,6 +262,11 @@ describe('endpointKey / dedupe', () => {
     expect(new Set(keys).size).toBe(1);
     expect(endpointKey('POST', '/v1/users')).not.toBe(endpointKey('GET', '/v1/users'));
   });
+  it('treats long opaque segments and e-mails as values, like the server key', () => {
+    expect(endpointKey('GET', 'https://x.test/v1/sessions/a1b2c3d4e5f6g7h8i9j0k1l2m3')).toBe('GET /v1/sessions/:id');
+    expect(endpointKey('GET', '/v1/users/john.doe@corp.test/profile')).toBe('GET /v1/users/:id/profile');
+    expect(endpointKey('GET', '/v1/authentication-and-authorization')).toBe('GET /v1/authentication-and-authorization');
+  });
   it('keeps the first of each endpoint, inside folders too', () => {
     const mk = (name: string, url: string, method = 'GET'): CollectionItem => ({ id: name, name, request: { method, url: { raw: url } } } as CollectionItem);
     const a = [mk('curl list', 'https://a.test/v1/users')];

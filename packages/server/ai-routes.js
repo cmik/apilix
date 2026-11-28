@@ -487,7 +487,8 @@ function createAiRouter(deps = {}) {
       const id = req.body.importDocs;
       if (!isObj(id) || typeof id.text !== 'string') return res.status(400).json({ error: 'importDocs must be an object with text', code: 'BAD_REQUEST' });
       const sections = describeImportDocs({
-        text: id.text, secretValues: secrets, redactSecrets: merged.redactSecrets !== false,
+        text: id.text, knownEndpoints: Array.isArray(id.knownEndpoints) ? id.knownEndpoints.slice(0, 300) : [],
+        secretValues: secrets, redactSecrets: merged.redactSecrets !== false,
       });
       return res.json({ sections, estimatedTokens: sections.reduce((n, sec) => n + Math.ceil(sec.text.length / 4), 0), redactions: 0 });
     }
