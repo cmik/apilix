@@ -104,6 +104,66 @@ describe('protectSecrets', () => {
     expect(protectSecrets('Authorization: Bearer {{token}}').variables).toEqual([]);
   });
 
+  it('covers Markdown, table, "=" and prose forms of the header name', () => {
+    const forms: Array<[string, string]> = [
+      ['**Authorization**: Bearer MDSECRET1111aaaa', 'MDSECRET1111aaaa'],
+      ['* `Authorization`: `Bearer MDSECRET2222bbbb`', 'MDSECRET2222bbbb'],
+      ['__Authorization__: Bearer MDSECRET3333cccc', 'MDSECRET3333cccc'],
+      ['Authorization = Bearer MDSECRET4444dddd', 'MDSECRET4444dddd'],
+      ['| Authorization | Bearer MDSECRET5555eeee |', 'MDSECRET5555eeee'],
+      ['| `Authorization` | `Basic MDSECRET6666ffff` | required |', 'MDSECRET6666ffff'],
+      ['Send the header Authorization with value Bearer MDSECRET7777gggg to authenticate.', 'MDSECRET7777gggg'],
+      ['The Authorization value is Bearer MDSECRET8888hhhh.', 'MDSECRET8888hhhh'],
+      ['**Cookie**: sid=MDSECRET9999iiii; a=b', 'MDSECRET9999iiii'],
+      ['| Cookie | sid=MDSECRET0000jjjj |', 'MDSECRET0000jjjj'],
+    ];
+    for (const [src, secret] of forms) {
+      const { text, variables } = protectSecrets(src);
+      expect(text, src).not.toContain(secret);
+      expect(variables.some(v => v.value.includes(secret)), src).toBe(true);
+    }
+    expect(protectSecrets('**Authorization**: Bearer MDSECRET1111aaaa').text).toBe('**Authorization**: Bearer {{token}}');
+    expect(protectSecrets('| Authorization | Bearer MDSECRET5555eeee |').text).toBe('| Authorization | Bearer {{token}} |');
+  });
+
+  it('a long value is never cut at a cap: nothing of the tail is left', () => {
+    const cookie = `session=${'A1b2'.repeat(375)}END-OF-COOKIE`;
+    const { text } = protectSecrets(`Cookie: ${cookie}\nnext line`);
+    expect(text).not.toContain('END-OF-COOKIE');
+    expect(text).not.toMatch(/A1b2A1b2/);
+    expect(text.endsWith('\nnext line')).toBe(true);
+    const bearer = `Bearer ${'xYz9'.repeat(400)}TAILMARK`;
+    expect(protectSecrets(`Authorization: ${bearer}`).text).not.toContain('TAILMARK');
+    expect(protectSecrets(`{"Authorization": "${bearer}"}`).text).not.toContain('TAILMARK');
+  });
+
+  it('a bare value stops after the credential token: trailing text, templates and comments are untouched', () => {
+    expect(protectSecrets('Authorization: Bearer abcDEF123456 # the token\nnext').text).toBe('Authorization: Bearer {{token}} # the token\nnext');
+    expect(protectSecrets('Authorization: Bearer abcDEF123456, then retry the call').text).toBe('Authorization: Bearer {{token}}, then retry the call');
+    expect(protectSecrets('Authorization: Bearer abcDEF123456 for admins').text).toBe('Authorization: Bearer {{token}} for admins');
+    expect(protectSecrets('const h = `Authorization: Bearer ${token}`;').text).toBe('const h = `Authorization: Bearer ${token}`;');
+    expect(protectSecrets("headers: { Authorization: `Bearer ${token}`, Accept: 'x' }").text).toBe("headers: { Authorization: `Bearer ${token}`, Accept: 'x' }");
+    expect(protectSecrets('Authorization: Bearer abcDEF123456&quot; tail').text).toBe('Authorization: Bearer {{token}}&quot; tail');
+    // Cookie and Digest keep the whole line.
+    expect(protectSecrets('Cookie: a=b; c=d e').text).toBe('Cookie: {{cookie}}');
+    expect(protectSecrets('Authorization: Digest username="u", response="r1234567"').text).toBe('Authorization: Digest {{digestAuth}}');
+  });
+
+  it('an escaped quote inside a quoted or curl-argument header does not leak the tail', () => {
+    for (const src of [
+      '{"Authorization": "Bearer abc\\"LEAKTAIL12345"}',
+      "curl -H \"Authorization: Bearer abc\\\"LEAKTAIL12345\" https://x.test",
+      "{'Authorization': 'Bearer abc\\'LEAKTAIL12345'}",
+    ]) expect(protectSecrets(src).text, src).not.toContain('LEAKTAIL12345');
+  });
+
+  it('is linear on hostile Markdown-style header input (1M characters)', () => {
+    const inputs = ['**Authorization**:'.repeat(55000), '| Authorization |'.repeat(60000), ('`Authorization` `' + 'a'.repeat(30)).repeat(30000), 'Authorization with value '.repeat(40000), 'Cookie: ' + 'x'.repeat(990000), ('Authorization: "' + 'q'.repeat(10)).repeat(60000)];
+    const t0 = Date.now();
+    for (const i of inputs) protectSecrets(i.slice(0, 1_000_000));
+    expect(Date.now() - t0).toBeLessThan(6000);
+  });
+
   it('protects short passwords and values with escaped quotes', () => {
     const cases: Array<[string, string]> = [
       ['{"password":"abc"}', 'abc'],

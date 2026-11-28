@@ -167,41 +167,67 @@ function protect(reg: Registry, base: string, value: string): string | null {
   return `{{${reg.add(base, value, true)}}}`;
 }
 
-const HEADER_NAME_RE = /\b(Proxy-Authorization|Authorization|Set-Cookie|Cookie)["']?[ \t]{0,5}:[ \t]{0,5}/gi;
-const MAX_HEADER_VALUE = 1000;
+// The name may be wrapped in Markdown (`**Authorization**`, `` `Authorization` ``); the separator may be `:`, `=`, a table
+// pipe, or the prose "with value" / "value is".
+const HEADER_NAME_RE = /(?<![A-Za-z0-9-])(Proxy-Authorization|Authorization|Set-Cookie|Cookie)[*_`]{0,3}["']?[ \t]{0,5}(?:[:=]|\||[ \t]{1,3}with[ \t]{1,3}value|[ \t]{1,3}value[ \t]{1,3}is)[ \t]{0,5}/gi;
+/** Longest header value read (a safety bound, far above any real header). A value that reaches it is redacted up to it. */
+const HARD_HEADER_VALUE = 20000;
 
 /**
  * Authorization / Proxy-Authorization / Cookie / Set-Cookie values, in every form documentation uses: bare
- * (`Authorization: Bearer x`), quoted inside a curl argument, or as a JSON / JS key (`"Authorization": "Bearer x"`,
- * `'Authorization': '...'`). The value is read by a bounded scanner (quotes and backslash escapes honoured), not a regex.
- * Any scheme is covered (Bearer, Basic, Token, Negotiate, NTLM, Digest...): the scheme stays, what follows becomes a
- * variable. A Digest header is replaced as a whole (`response=`, `nonce=`... are all secrets).
+ * (`Authorization: Bearer x`), quoted inside a curl argument, a JSON / JS key (`"Authorization": "Bearer x"`), Markdown
+ * (`**Authorization**: Bearer x`, `` `Authorization`: `Bearer x` ``, a table row, "Authorization with value Bearer x") and
+ * `Authorization = Bearer x`. The value is read by a bounded scanner (quotes, wrapping backticks or asterisks and
+ * backslash escapes honoured), not a regex:
+ *  - quoted / wrapped: up to the closing mark;
+ *  - bare Cookie, Set-Cookie and Digest: to the end of the line (a quote, backtick, `&quot;` or table pipe also ends it);
+ *  - any other bare value: the scheme and ONE credential token (so a trailing `# comment` or sentence is untouched);
+ *  - a template (`Bearer ${token}`) or an existing {{variable}} is left alone.
+ * The scheme stays, what follows becomes a variable. A Digest header is replaced as a whole (`response=`, `nonce=`).
  */
 function protectHeaders(reg: Registry, text: string): string {
   const edits: Array<[number, number, string]> = [];
   let floor = 0;
+  const isQuote = (c: string) => c === '"' || c === "'";
   for (const m of text.matchAll(HEADER_NAME_RE)) {
     const start = (m.index ?? 0) + m[0].length;
     if (start < floor) continue;
     const name = m[1].toLowerCase();
-    const q = text[start] === '"' || text[start] === "'" ? text[start] : '';
-    const from = q ? start + 1 : start;
-    const limit = Math.min(text.length, from + MAX_HEADER_VALUE);
+    const isCookie = name.includes('cookie');
+    const table = m[0].trimEnd().endsWith('|');
+    // Optional wrapper around the value: a quote, or a run of backticks or asterisks (at most two).
+    let wrapper = '';
+    const c = text[start];
+    if (isQuote(c)) wrapper = c;
+    else if (c === '`' || c === '*') wrapper = text[start + 1] === c ? c + c : c;
+    const from = start + wrapper.length;
+    const limit = Math.min(text.length, from + HARD_HEADER_VALUE);
     let i = from;
-    if (q) {
-      while (i < limit && text[i] !== q && text[i] !== '\n') { if (text[i] === '\\') i++; i++; }
+    let end: number;
+    if (wrapper) {
+      while (i < limit && text[i] !== '\n' && !text.startsWith(wrapper, i)) { if (text[i] === '\\') i++; i++; }
+      end = Math.min(i, limit);
     } else {
-      // Bare: up to a quote (end of a curl argument) or the end of the line.
-      // A Digest header carries quoted parameters (response="..."): it runs to the end of the line.
-      const stops = /^digest[ \t]/i.test(text.slice(from, from + 7)) ? "\n'" : `\n"'`;
-      while (i < limit && !stops.includes(text[i])) i++;
+      const digest = /^digest[ \t]/i.test(text.slice(from, from + 7));
+      const wide = isCookie || digest;
+      const sch = !wide ? /^([A-Za-z][\w-]{0,30})[ \t]{1,5}(?=\S)/.exec(text.slice(from, from + 60)) : null;
+      i = from + (sch ? sch[0].length : 0);
+      while (i < limit) {
+        const ch = text[i];
+        if (ch === '\n' || ch === '`' || (table && ch === '|') || text.startsWith('&quot;', i)) break;
+        if (isQuote(ch) && !(digest && ch === '"')) break;
+        // An escaped quote belongs to the value.
+        if (ch === '\\' && isQuote(text[i + 1] ?? '')) { i += 2; continue; }
+        if (!wide && (ch === ' ' || ch === '\t' || ch === ',' || ch === ';')) break;
+        i++;
+      }
+      end = Math.min(i, limit);
     }
-    const end = Math.min(i, limit);
     const value = text.slice(from, end);
-    if (!value.trim() || value.startsWith('{{')) continue;
+    if (!value.trim() || value.startsWith('{{') || value.includes('${')) continue;
     let credFrom = 0;
-    let base = name.includes('cookie') ? 'cookie' : 'token';
-    if (!name.includes('cookie')) {
+    let base = isCookie ? 'cookie' : 'token';
+    if (!isCookie) {
       const sch = /^([A-Za-z][\w-]{0,30})([ \t]{1,5})/.exec(value);
       if (sch) {
         credFrom = sch[0].length;
@@ -210,7 +236,7 @@ function protectHeaders(reg: Registry, text: string): string {
       }
     }
     const cred = value.slice(credFrom).trimEnd();
-    if (!cred || cred.startsWith('{{')) continue;
+    if (!cred || cred.startsWith('{{') || cred.startsWith('${')) continue;
     const v = protect(reg, base, cred);
     if (!v) continue;
     edits.push([from + credFrom, from + credFrom + cred.length, v]);
