@@ -110,6 +110,8 @@ function sanitizeEndpoints(data, { known, warnings }) {
   const seen = new Set(known);
   for (const e of Array.isArray(isObj(data) ? data.endpoints : undefined) ? data.endpoints : []) {
     if (!isObj(e) || out.length >= MAX_ENDPOINTS) { dropped++; continue; }
+    // sanitizeDraft turns an unknown method into GET, which would invent a request: check the model's own value first.
+    if (!METHODS.has(e.method)) { dropped++; continue; }
     const local = [];
     const d = sanitizeDraft({ ...e, tests: '', preRequest: '', variablesToCapture: [] }, local);
     for (const w of local) if (!warnings.includes(w)) warnings.push(w);

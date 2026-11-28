@@ -110,3 +110,10 @@ test('the preview shows the known-endpoint list exactly as it is sent, and nothi
   assert.ok(sent.includes('GET /v1/sessions/:id'));
   for (const text of [sent, knownSection.text]) for (const leaked of ['internal.corp.test', 'a1b2c3d4e5f6g7h8i9j0k1l2m3', 'zzz']) assert.ok(!text.includes(leaked), leaked);
 });
+
+test('an endpoint with an unknown or missing method is dropped, not turned into a GET', () => {
+  const warnings = [];
+  const out = sanitizeEndpoints({ endpoints: [ep({ method: 'TRACE', url: '/a' }), ep({ method: 'get', url: '/b' }), ep({ method: undefined, url: '/c' }), ep({ method: 'GET', url: '/d' })] }, { known: new Set(), warnings });
+  assert.deepEqual(out.endpoints.map(e => e.url), ['/d']);
+  assert.equal(out.dropped, 3);
+});
