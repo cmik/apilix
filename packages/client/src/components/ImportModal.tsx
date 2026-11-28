@@ -12,6 +12,7 @@ import { parseHarFile } from '../utils/harUtils';
 import { parseWsdlToCollection } from '../utils/wsdlUtils';
 import { fetchWsdl } from '../api';
 import { useToast } from './Toast';
+import SmartImportPanel from './SmartImportPanel';
 import { useImportFile } from '../utils/useImportFile';
 import type { CollectionItem, CollectionAuth, CollectionBody } from '../types';
 
@@ -88,7 +89,7 @@ export default function ImportModal({ onClose }: ImportModalProps) {
   const { state, dispatch } = useApp();
   const toast = useToast();
   const importFile = useImportFile();
-  const [tab, setTab] = useState<'file' | 'url' | 'paste'>('file');
+  const [tab, setTab] = useState<'file' | 'url' | 'paste' | 'smart'>('file');
   const [pasteFormat, setPasteFormat] = useState<PasteFormat>('json');
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
@@ -450,7 +451,7 @@ export default function ImportModal({ onClose }: ImportModalProps) {
 
         {/* Tabs */}
         <div className="flex border-b border-slate-600 overflow-x-auto">
-          {(['file', 'url', 'paste'] as const).map(t => (
+          {(['file', 'url', 'paste', 'smart'] as const).map(t => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -460,7 +461,7 @@ export default function ImportModal({ onClose }: ImportModalProps) {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {t === 'file' ? 'Upload File' : t === 'url' ? 'URL' : 'Paste'}
+              {t === 'file' ? 'Upload File' : t === 'url' ? 'URL' : t === 'paste' ? 'Paste' : 'From docs'}
             </button>
           ))}
         </div>
@@ -712,6 +713,8 @@ export default function ImportModal({ onClose }: ImportModalProps) {
               </button>
             </div>
           )}
+
+          {tab === 'smart' && <SmartImportPanel onClose={onClose} />}
 
           {tab === 'file' && error && (
             <p className="mt-3 text-red-400 text-sm bg-red-900/20 border border-red-700 rounded p-2">{error}</p>

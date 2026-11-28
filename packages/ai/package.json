@@ -22,7 +22,8 @@
     "./script-assist": { "require": "./src/script-assist.js", "default": "./src/script-assist.js" },
     "./script-convert": { "require": "./src/script-convert.js", "default": "./src/script-convert.js" },
     "./script-screen": { "require": "./src/script-screen.js", "default": "./src/script-screen.js" },
-    "./data-gen": { "require": "./src/data-gen.js", "default": "./src/data-gen.js" }
+    "./data-gen": { "require": "./src/data-gen.js", "default": "./src/data-gen.js" },
+    "./import-docs": { "require": "./src/import-docs.js", "default": "./src/import-docs.js" }
   },
   "files": ["src"],
   "engines": { "node": ">=22.12.0" },

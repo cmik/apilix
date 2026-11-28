@@ -130,3 +130,18 @@ export interface AiGenerateDataResult {
   /** Only names, types and numeric/length limits were sent. */
   shapeOnly: boolean;
 }
+
+/** One endpoint extracted from documentation by POST /api/ai/import-docs (a request draft without scripts). */
+export interface AiImportEndpoint extends Omit<RequestDraft, 'tests' | 'preRequest' | 'variablesToCapture'> {
+  folder?: string;
+  description?: string;
+}
+
+export interface AiImportDocsResult {
+  endpoints: AiImportEndpoint[];
+  /** Entries of the answer that were not usable. */
+  dropped: number;
+  /** Endpoints removed because they were already known or repeated. */
+  duplicates: number;
+  warnings: string[];
+}

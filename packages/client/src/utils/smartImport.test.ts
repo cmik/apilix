@@ -1,0 +1,350 @@
+import { describe, it, expect } from 'vitest';
+import type { CollectionItem } from '../types';
+import { validatePostmanCollection } from './postmanValidator';
+import {
+  analyzeDocs, buildCollection, dedupeItems, endpointKey, endpointsToItems, extractCurl, extractOpenApi, flattenRequests, htmlToText,
+  itemKey, looksLikeHtml, MAX_INPUT_CHARS, MAX_SECTIONS, MAX_SENT_CHARS, proposeEnvironment, protectSecrets, referencedVariables, sectionChars, splitSections,
+} from './smartImport';
+
+const TOKEN = 'abcdef1234567890abcdef1234567890';
+const PASS = 'hunter2-Secret!';
+
+const CURLS = `
+# Examples
+
+$ curl -X POST https://api.shop.test/v1/orders \\
+  -H 'Authorization: Bearer ${TOKEN}' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"sku": "A1", "qty": 2}'
+
+curl https://api.shop.test/v1/orders/42 -H "X-API-Key: ${TOKEN}"
+
+curl -u alice:${PASS} https://api.shop.test/v1/me
+
+curl "https://api.shop.test/v1/search?q=shoes&api_key=${TOKEN}"
+
+curl -X PUT https://api.shop.test/v1/orders/7 -H 'Content-Type: application/json' -d '{
+  "status": "shipped"
+}'
+`;
+
+const SPEC_YAML = `openapi: 3.0.0
+info:
+  title: Shop
+  version: 1.0.0
+paths:
+  /products:
+    get:
+      summary: List products
+      tags: [Products]
+  /products/{id}:
+    get:
+      summary: Get a product
+      tags: [Products]
+`;
+
+const PROSE = `# Shop API
+
+Welcome to the shop API. This text documents the endpoints in plain language so a person can read it.
+
+## Customers
+
+GET /v1/customers lists customers. POST /v1/customers creates one; the body has name and email fields.
+`;
+
+describe('protectSecrets', () => {
+  it('replaces credentials by variables and keeps the values locally', () => {
+    const { text, variables } = protectSecrets(CURLS);
+    for (const leaked of [TOKEN, PASS, 'alice']) expect(text).not.toContain(leaked);
+    expect(text).toContain('Authorization: Bearer {{token}}');
+    expect(text).toContain('X-API-Key: {{apiKey}}');
+    expect(text).toContain('-u {{username}}:{{password}}');
+    expect(text).toContain('api_key={{api_key}}');
+    const byName = Object.fromEntries(variables.map(v => [v.name, v]));
+    expect(byName.token).toMatchObject({ value: TOKEN, secret: true });
+    expect(byName.password).toMatchObject({ value: PASS, secret: true });
+  });
+
+  it('handles quoted and bare key/value pairs, URL credentials, cookies and token shapes', () => {
+    const src = [
+      '{"user": "bob", "password": "p4ss word!", "client_secret": "s3cr3t-xyz"}',
+      'password=abcd1234&grant_type=password',
+      'access_token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.abcdefghijk',
+      'curl https://admin:topsecret@api.test/x',
+      "Cookie: session=abc123def456; theme=dark",
+      'key ghp_abcdefghijklmnopqrstuvwxyz0123456789 and AKIAABCDEFGHIJKLMNOP',
+    ].join('\n');
+    const { text } = protectSecrets(src);
+    for (const leaked of ['p4ss word!', 's3cr3t-xyz', 'abcd1234', 'eyJhbGci', 'topsecret', 'abc123def456', 'ghp_abcdef', 'AKIAABCDEFGHIJKLMNOP']) expect(text, leaked).not.toContain(leaked);
+    expect(text).toContain('"user": "bob"');
+    expect(text).toContain('grant_type=password');
+  });
+
+  it('turns documentation placeholders into empty, non-secret variables and leaves type words alone', () => {
+    const { text, variables } = protectSecrets('Authorization: Bearer <your-token>\nX-API-Key: YOUR_API_KEY\n"token": "string"\ntoken_type: bearer\n"password": "required"');
+    expect(text).toContain('Bearer {{token}}');
+    expect(text).toContain('X-API-Key: {{apiKey}}');
+    expect(variables.every(v => v.value === '' && !v.secret)).toBe(true);
+    expect(text).toContain('"token": "string"');
+    expect(text).toContain('token_type: bearer');
+    expect(text).toContain('"password": "required"');
+  });
+
+  it('does not touch what is already a variable, nor ordinary pairs', () => {
+    const src = 'Authorization: Bearer {{token}}\n"password": "{{pwd}}"\nname: alice\nkey: color\n"key": "name", "value": "red"';
+    const { text, variables } = protectSecrets(src);
+    expect(text).toBe(src);
+    expect(variables).toEqual([]);
+  });
+
+  it('caps the number of variables but still removes every credential from the text', () => {
+    const src = Array.from({ length: 700 }, (_, i) => `?token=distinct${String(i).padStart(4, '0')}value`).join(' ');
+    const { text, variables } = protectSecrets(src);
+    expect(variables.length).toBeLessThanOrEqual(501);
+    expect(text).not.toMatch(/distinct\d{4}value/);
+    expect(variables.find(v => v.name === 'redacted')).toMatchObject({ value: '', secret: false });
+  });
+
+  it('reuses one variable for one value and numbers a different value', () => {
+    const { text, variables } = protectSecrets('Authorization: Bearer aaaa1111bbbb2222\nAuthorization: Bearer aaaa1111bbbb2222\nAuthorization: Bearer cccc3333dddd4444');
+    expect(text.match(/\{\{token\}\}/g)).toHaveLength(2);
+    expect(text).toContain('{{token_2}}');
+    expect(variables.map(v => v.name)).toEqual(['token', 'token_2']);
+  });
+
+  it('is linear on hostile input', () => {
+    const hostile = [
+      'a'.repeat(200000), 'password' + ' '.repeat(100000) + ':', ('a:' + ' '.repeat(50)).repeat(5000), 'Authorization:' + ' '.repeat(100000) + 'Bearer',
+      '"' + 'password"'.repeat(20000), 'eyJ' + 'a'.repeat(100000), '?token=' + 'x'.repeat(100000), 'http://' + 'a:'.repeat(50000) + '@', '-u ' + 'a'.repeat(100000),
+      ('token=' + 'x'.repeat(10) + '&').repeat(20000), 'Cookie:' + 'a=b; '.repeat(40000),
+      Array.from({ length: 30000 }, (_, i) => `?token=distinct${i}secret`).join(' '),
+    ];
+    const t0 = Date.now();
+    for (const h of hostile) protectSecrets(h);
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
+describe('extractCurl', () => {
+  it('parses continuation lines, prompts and multi-line quoted bodies, and removes them from the text', () => {
+    const { items, remainder, found } = extractCurl(protectSecrets(CURLS).text);
+    expect(found).toBe(5);
+    expect(items.map(i => i.name)).toEqual(['POST /v1/orders', 'GET /v1/orders/42', 'GET /v1/me', 'GET /v1/search', 'PUT /v1/orders/7']);
+    expect(remainder).not.toMatch(/curl/);
+    expect(remainder).toContain('# Examples');
+    const post = items[0].request!;
+    expect(post.method).toBe('POST');
+    expect(post.header!.find(h => h.key === 'Authorization')!.value).toBe('Bearer {{token}}');
+    expect(post.body!.raw).toContain('"sku"');
+    expect(items[4].request!.body!.raw).toContain('shipped');
+    expect(items[2].request!.auth).toMatchObject({ type: 'basic' });
+  });
+
+  it('keeps an unparseable command in the text and says so', () => {
+    const r = extractCurl('before\ncurl --silent\nafter');
+    expect(r.items).toEqual([]);
+    expect(r.remainder).toContain('curl --silent');
+    expect(r.notes[0]).toMatch(/could not be parsed/);
+  });
+
+  it('does not run away on an unbalanced quote or a huge command', () => {
+    const t0 = Date.now();
+    extractCurl(`curl https://x.test -d '${'{"a":1}\n'.repeat(5000)}`);
+    extractCurl('curl ' + "'".repeat(50000));
+    extractCurl(('curl https://x.test \\\n').repeat(20000));
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('extractOpenApi', () => {
+  it('parses a whole spec', () => {
+    const r = extractOpenApi(SPEC_YAML);
+    expect(r.found).toBe(2);
+    expect(r.remainder).toBe('');
+  });
+
+  it('parses fenced blocks (complete spec and bare paths fragment) and leaves the prose and other code', () => {
+    const md = `${PROSE}\n\`\`\`yaml\n${SPEC_YAML}\`\`\`\n\nMore text.\n\n\`\`\`yaml\npaths:\n  /health:\n    get:\n      summary: Health\n\`\`\`\n\n\`\`\`bash\nnpm install\n\`\`\`\n`;
+    const r = extractOpenApi(md);
+    expect(r.found).toBe(3);
+    expect(r.remainder).toContain('Welcome to the shop API');
+    expect(r.remainder).toContain('npm install');
+    expect(r.remainder).not.toContain('openapi: 3.0.0');
+    expect(r.remainder).not.toContain('/health');
+  });
+
+  it('parses a JSON paths fragment', () => {
+    const md = '```json\n{"paths": {"/ping": {"get": {"summary": "Ping"}}}}\n```';
+    expect(extractOpenApi(md).found).toBe(1);
+  });
+
+  it('leaves a block that is not a spec in the text', () => {
+    const md = '```yaml\nname: my-app\nversion: 1\n```\n';
+    const r = extractOpenApi(md);
+    expect(r.found).toBe(0);
+    expect(r.remainder).toContain('name: my-app');
+  });
+});
+
+describe('html', () => {
+  const HTML = '<html><head><style>body{}</style><script>alert(1)</script></head><body><h2>Orders</h2><p>GET /v1/orders &amp; more</p><pre>curl https://x.test/a</pre><ul><li>one</li></ul></body></html>';
+  it('detects HTML and converts it to text with cues, dropping scripts and styles', () => {
+    expect(looksLikeHtml(HTML)).toBe(true);
+    expect(looksLikeHtml('GET /x')).toBe(false);
+    const t = htmlToText(HTML);
+    expect(t).toContain('## Orders');
+    expect(t).toContain('GET /v1/orders & more');
+    expect(t).toContain('curl https://x.test/a');
+    expect(t).not.toMatch(/alert|<|body\{/);
+  });
+  it('is linear on hostile HTML', () => {
+    const t0 = Date.now();
+    htmlToText('<'.repeat(100000));
+    htmlToText('<script>' + 'a'.repeat(100000));
+    htmlToText('<p'.repeat(50000));
+    htmlToText('<!--' + 'x'.repeat(100000));
+    htmlToText('<a '.repeat(30000) + '>');
+    htmlToText('<!--'.repeat(40000));
+    htmlToText('<'.repeat(300000));
+    htmlToText('<a'.repeat(100000));
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('endpointKey / dedupe', () => {
+  it('ignores host, query, parameter names and case', () => {
+    const keys = [['GET', 'https://a.test/v1/users/42'], ['get', '{{baseUrl}}/v1/users/:id'], ['GET', '/v1/Users/{uid}?x=1']].map(([m, u]) => endpointKey(m, u));
+    expect(new Set(keys).size).toBe(1);
+    expect(endpointKey('POST', '/v1/users')).not.toBe(endpointKey('GET', '/v1/users'));
+  });
+  it('keeps the first of each endpoint, inside folders too', () => {
+    const mk = (name: string, url: string, method = 'GET'): CollectionItem => ({ id: name, name, request: { method, url: { raw: url } } } as CollectionItem);
+    const a = [mk('curl list', 'https://a.test/v1/users')];
+    const b = [{ id: 'f', name: 'F', item: [mk('ai list', '{{baseUrl}}/v1/users'), mk('ai get', '{{baseUrl}}/v1/users/{id}')] } as CollectionItem];
+    const r = dedupeItems([a, b]);
+    expect(r.removed).toBe(1);
+    expect(flattenRequests(r.items).map(x => x.item.name)).toEqual(['curl list', 'ai get']);
+    expect(itemKey(a[0])).toBe('GET /v1/users');
+  });
+  it('is linear on hostile urls', () => {
+    const t0 = Date.now();
+    for (const u of ['{{' + 'a'.repeat(100000), '/' + 'a/'.repeat(50000), 'http://' + 'a'.repeat(100000)]) endpointKey('GET', u);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+});
+
+describe('splitSections', () => {
+  it('cuts at headings and blank lines, never above the limit, and loses nothing', () => {
+    const text = Array.from({ length: 30 }, (_, i) => `## Section ${i}\n${'line of documentation text\n'.repeat(12)}`).join('\n');
+    const parts = splitSections(text, 1200);
+    expect(parts.length).toBeGreaterThan(5);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(1200);
+    expect(parts.filter(p => p.startsWith('## Section')).length).toBeGreaterThan(5);
+    expect(parts.join('\n')).toContain('## Section 29');
+    expect(parts.join('').replace(/\s/g, '').length).toBe(text.replace(/\s/g, '').length);
+  });
+  it('hard-splits a single huge line and handles empty text', () => {
+    const parts = splitSections('x'.repeat(5000), 1000);
+    expect(parts).toHaveLength(5);
+    expect(splitSections('', 1000)).toEqual([]);
+  });
+  it('the section size follows the context limit', () => {
+    expect(sectionChars(8000)).toBe(7200);
+    expect(sectionChars(1000)).toBe(1500);
+    expect(sectionChars(200000)).toBe(60000);
+  });
+});
+
+describe('analyzeDocs', () => {
+  const doc = `${PROSE}\n${CURLS}\n\`\`\`yaml\n${SPEC_YAML}\`\`\`\n`;
+
+  it('extracts deterministically first, replaces secrets before anything is sent, and keeps only the rest for the model', () => {
+    const a = analyzeDocs(doc);
+    expect(a.curlItems).toHaveLength(5);
+    expect(a.openApiItems.length).toBeGreaterThan(0);
+    expect(flattenRequests(a.openApiItems)).toHaveLength(2);
+    const sent = a.sections.join('\n');
+    for (const leaked of [TOKEN, PASS, 'curl ', 'openapi:', '/products']) expect(sent, leaked).not.toContain(leaked);
+    expect(sent).toContain('Welcome to the shop API');
+    expect(a.variables.map(v => v.name)).toEqual(expect.arrayContaining(['token', 'apiKey', 'username', 'password']));
+    expect(JSON.stringify([...a.curlItems, ...a.openApiItems])).not.toContain(TOKEN);
+    expect(a.truncated).toBe(false);
+    expect(a.sentChars).toBe(a.sections.reduce((n, s) => n + s.length, 0));
+  });
+
+  it('sends nothing when the deterministic pass explains everything', () => {
+    const a = analyzeDocs(`${CURLS}\n`);
+    expect(a.sections).toEqual([]);
+    expect(a.remainder).toBe('');
+    expect(a.curlItems).toHaveLength(5);
+  });
+
+  it('caps what would be sent and says it was truncated', () => {
+    const big = Array.from({ length: 3000 }, (_, i) => `## Topic ${i}\nThis topic explains how the endpoint number ${i} behaves in detail, with prose only.\n`).join('\n');
+    const a = analyzeDocs(big, 8000);
+    expect(a.truncated).toBe(true);
+    expect(a.sections.length).toBeLessThanOrEqual(MAX_SECTIONS);
+    expect(a.sentChars).toBeLessThanOrEqual(MAX_SENT_CHARS);
+    expect(a.remainderChars).toBeGreaterThan(a.sentChars);
+  });
+
+  it('converts HTML first and refuses an input above the hard limit', () => {
+    const a = analyzeDocs('<html><body><h1>API</h1><p>' + 'The orders endpoint lists orders for a customer. '.repeat(5) + '</p><pre>curl https://x.test/a -H "Authorization: Bearer ' + TOKEN + '"</pre></body></html>');
+    expect(a.curlItems).toHaveLength(1);
+    expect(JSON.stringify([a.protectedText, a.sections, a.curlItems])).not.toContain(TOKEN);
+    expect(a.sections.join('')).not.toMatch(/```\s*```/);
+    expect(() => analyzeDocs('x'.repeat(MAX_INPUT_CHARS + 1))).toThrow(/larger than/);
+  });
+});
+
+describe('from model output to a valid collection', () => {
+  const eps = [
+    { name: 'List customers', method: 'GET' as const, url: '{{baseUrl}}/v1/customers', folder: 'Customers' },
+    { name: 'Create customer', method: 'POST' as const, url: '{{baseUrl}}/v1/customers', folder: 'Customers', headers: [{ key: 'Content-Type', value: 'application/json' }, { key: 'Authorization', value: 'Bearer {{token}}' }], body: { mode: 'raw' as const, language: 'json' as const, raw: '{"name":"x","email":"y@z.test"}' }, description: 'Creates one.' },
+    { name: 'Bad', method: 'GET' as const, url: 'javascript:alert(1)' },
+    { name: 'Form', method: 'POST' as const, url: '/v1/login', body: { mode: 'urlencoded' as const, urlencoded: [{ key: 'user', value: '{{username}}' }, { key: 'password', value: '{{password}}' }] }, auth: { type: 'bearer' as const, token: 'literal-secret-token' } },
+  ];
+
+  it('always yields items that pass the Postman v2.1 validator, with folders', () => {
+    const items = endpointsToItems(eps as never);
+    const built = buildCollection('Docs', [items], 'col1');
+    expect(validatePostmanCollection(built.collection).valid).toBe(true);
+    expect(built.rejected).toEqual([]);
+    expect(built.count).toBe(4);
+    expect(built.collection.item.find(i => i.name === 'Customers')!.item).toHaveLength(2);
+    expect(JSON.stringify(built.collection)).not.toContain('literal-secret-token');
+  });
+
+  it('rejects a request that does not pass the schema, lists it with the reason, and keeps the rest', () => {
+    const good = endpointsToItems(eps.slice(0, 1) as never);
+    const broken = { id: 'x', name: 'Broken one', request: { method: 'GET', url: 42, header: 'nope' } } as unknown as CollectionItem;
+    const built = buildCollection('Docs', [good, [broken]], 'col2');
+    expect(built.rejected).toHaveLength(1);
+    expect(built.rejected[0].name).toBe('Broken one');
+    expect(built.rejected[0].errors.length).toBeGreaterThan(0);
+    expect(built.count).toBe(1);
+    expect(validatePostmanCollection(built.collection).valid).toBe(true);
+  });
+
+  it('deterministic items win over the model for the same endpoint, and ids are fresh', () => {
+    const det = extractCurl('curl https://api.shop.test/v1/customers').items;
+    const ai = endpointsToItems(eps.slice(0, 2) as never);
+    const built = buildCollection('Docs', [det, ai], 'col3');
+    const names = flattenRequests(built.collection.item).map(x => x.item.name);
+    expect(names).toContain('GET /v1/customers');
+    expect(names).not.toContain('List customers');
+    expect(names).toContain('Create customer');
+    const ids = flattenRequests(built.collection.item).map(x => x.item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('proposes an environment with detected credentials as secrets and any other referenced variable empty', () => {
+    const items = endpointsToItems(eps as never);
+    const { variables } = protectSecrets('Authorization: Bearer abcdef1234567890abcdef');
+    const env = proposeEnvironment(variables, items);
+    expect(env.find(v => v.key === 'token')).toMatchObject({ value: 'abcdef1234567890abcdef', secret: true });
+    expect(env.find(v => v.key === 'baseUrl')).toMatchObject({ value: '' });
+    expect(env.find(v => v.key === 'baseUrl')!.secret).toBeUndefined();
+    expect(referencedVariables(items)).toEqual(expect.arrayContaining(['baseUrl', 'token', 'username', 'password']));
+  });
+});

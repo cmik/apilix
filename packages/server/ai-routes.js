@@ -14,7 +14,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary, generateData, describeDataGen } = require('@apilix/ai');
+const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary, generateData, describeDataGen, importDocs, describeImportDocs } = require('@apilix/ai');
 const { buildDocModel } = require('@apilix/core/docs');
 
 const PROVIDERS = ['anthropic', 'openai-compat'];
@@ -434,6 +434,25 @@ function createAiRouter(deps = {}) {
     };
   }, { featureFlag: 'dataGen' }));
 
+  // Smart import (feature flag `smartImport`): one section of documentation in, endpoints out. The client converts
+  // them to Postman items and validates them; nothing is applied here.
+  router.post('/import-docs', (req, res) => runAiCall(req, res, 'smartImport', async ({ provider, settings, signal }) => {
+    const { text, knownEndpoints, language, secretValues } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) throw bad('text must be a non-empty string');
+    if (knownEndpoints !== undefined && !Array.isArray(knownEndpoints)) throw bad('knownEndpoints must be an array');
+    checkLanguage(language);
+    const r = await importDocs({
+      provider, text,
+      knownEndpoints: (knownEndpoints || []).slice(0, 300),
+      maxContextTokens: settings.maxContextTokens,
+      redactSecrets: settings.redactSecrets,
+      secretValues: secretList(secretValues),
+      language: language ? language.trim() : settings.outputLanguage,
+      signal,
+    });
+    return { body: { endpoints: r.endpoints, dropped: r.dropped, duplicates: r.duplicates, warnings: r.warnings }, usage: r.usage, model: r.model, latencyMs: r.latencyMs };
+  }, { featureFlag: 'smartImport' }));
+
   router.post('/preview', (req, res) => {
     const { item, response, variables, secretValues, settings, explain } = req.body || {};
     if ((item !== undefined && (typeof item !== 'object' || item === null))
@@ -461,6 +480,14 @@ function createAiRouter(deps = {}) {
         fields: dg.fields.slice(0, 100), categories: Array.isArray(dg.categories) ? dg.categories : [], count: dg.count,
         okStatus: dg.okStatus, invalidStatus: dg.invalidStatus, constraints: dg.constraints,
         secretValues: secrets, redactSecrets: merged.redactSecrets !== false, sendResponseBodies: merged.sendResponseBodies,
+      });
+      return res.json({ sections, estimatedTokens: sections.reduce((n, sec) => n + Math.ceil(sec.text.length / 4), 0), redactions: 0 });
+    }
+    if (req.body && req.body.importDocs !== undefined) {
+      const id = req.body.importDocs;
+      if (!isObj(id) || typeof id.text !== 'string') return res.status(400).json({ error: 'importDocs must be an object with text', code: 'BAD_REQUEST' });
+      const sections = describeImportDocs({
+        text: id.text, secretValues: secrets, redactSecrets: merged.redactSecrets !== false,
       });
       return res.json({ sections, estimatedTokens: sections.reduce((n, sec) => n + Math.ceil(sec.text.length / 4), 0), redactions: 0 });
     }

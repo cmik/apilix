@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiGenerateDataResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
+import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
 import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
@@ -512,6 +512,8 @@ export interface AiPreviewPayload {
   runSummary?: AiRunSummaryPayload;
   /** "Generate dataset": preview the field names, types and constraints that would be sent. */
   dataGen?: Omit<AiGenerateDataPayload, 'secretValues' | 'language'>;
+  /** "Smart import": preview the (secret-free) documentation section that would be sent. */
+  importDocs?: { text: string };
 }
 
 export interface AiPreviewResult {
@@ -728,6 +730,25 @@ export interface AiGenerateDataPayload {
 export async function aiGenerateData(payload: AiGenerateDataPayload, signal?: AbortSignal): Promise<AiGenerateDataResult> {
   try {
     const res = await api.post<AiGenerateDataResult>('/ai/generate-data', payload, { timeout: 180000, signal });
+    return res.data;
+  } catch (err) {
+    throw toAiApiError(err);
+  }
+}
+
+export interface AiImportDocsPayload {
+  /** One section of documentation, already stripped of secrets (they are {{variables}}). */
+  text: string;
+  /** Endpoints already found: the server returns only new ones. */
+  knownEndpoints?: Array<{ method: string; url: string }>;
+  secretValues?: string[];
+  language?: string;
+}
+
+/** Ask the model to extract endpoints from one section of documentation. Nothing is applied by this call. */
+export async function aiImportDocs(payload: AiImportDocsPayload, signal?: AbortSignal): Promise<AiImportDocsResult> {
+  try {
+    const res = await api.post<AiImportDocsResult>('/ai/import-docs', payload, { timeout: 180000, signal });
     return res.data;
   } catch (err) {
     throw toAiApiError(err);

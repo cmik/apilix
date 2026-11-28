@@ -22,13 +22,15 @@ interface Props {
   runSummary?: Omit<AiRunSummaryPayload, 'secretValues' | 'language'>;
   /** "Generate dataset": preview the field names, types and constraints that would be sent. */
   dataGen?: Omit<AiGenerateDataPayload, 'secretValues' | 'language'>;
+  /** "Smart import": preview the documentation section that would be sent. */
+  importDocs?: { text: string };
 }
 
 /**
  * Shows exactly what an AI feature would send for the active request/response, after
  * redaction. Makes no call to the AI provider (only to the local Apilix server).
  */
-export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSummary, dataGen }: Props) {
+export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSummary, dataGen, importDocs }: Props) {
   const { state, dispatch } = useApp();
   const [result, setResult] = useState<AiPreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +60,7 @@ export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSum
     ];
 
     aiPreview({
-      ...(dataGen ? { dataGen } : runSummary ? { runSummary } : scriptAssist ? { scriptAssist } : {
+      ...(dataGen ? { dataGen } : importDocs ? { importDocs } : runSummary ? { runSummary } : scriptAssist ? { scriptAssist } : {
         item: activeRequest?.item,
         response: response ? { status: response.status, statusText: response.statusText, headers: response.headers, body: response.body } : undefined,
         variables,
@@ -106,6 +108,8 @@ export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSum
           <p className="text-xs text-slate-500 leading-relaxed">
             {dataGen
               ? 'Preview of the field names, types and constraints that would be sent, after redaction. Nothing is sent to the AI provider by this preview.'
+              : importDocs
+              ? 'Preview of the documentation section that would be sent (first section), after secret detection. Nothing is sent to the AI provider by this preview.'
               : runSummary
               ? 'Preview of the failure groups that would be sent, after redaction. Nothing is sent to the AI provider by this preview.'
               : scriptAssist
