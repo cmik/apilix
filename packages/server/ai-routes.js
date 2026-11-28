@@ -14,7 +14,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary } = require('@apilix/ai');
+const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary, generateData, describeDataGen, importDocs, describeImportDocs } = require('@apilix/ai');
 const { buildDocModel } = require('@apilix/core/docs');
 
 const PROVIDERS = ['anthropic', 'openai-compat'];
@@ -406,6 +406,53 @@ function createAiRouter(deps = {}) {
     return { body: { draft: r.draft, validation: r.validation, warnings: r.warnings, retried: r.retried }, usage: r.usage, latencyMs: Date.now() - started };
   }, { featureFlag: 'nlGenerate', rateLimited: true }));
 
+  // Test data generation (feature flag `dataGen`): field names, types and constraints in, structured rows out.
+  // The CSV is built by the client from these rows, never taken from the model. Nothing is applied or run here.
+  router.post('/generate-data', (req, res) => runAiCall(req, res, 'dataGen', async ({ provider, settings, signal }) => {
+    const { fields, categories, count, okStatus, invalidStatus, constraints, language, secretValues } = req.body || {};
+    if (!Array.isArray(fields) || !fields.some(isObj)) throw bad('fields must list at least one variable');
+    if (!Array.isArray(categories) || !categories.some(c => typeof c === 'string')) throw bad('categories must be a non-empty array');
+    if (count !== undefined && !Number.isInteger(count)) throw bad('count must be an integer');
+    if (constraints !== undefined && typeof constraints !== 'string') throw bad('constraints must be a string');
+    checkLanguage(language);
+    const r = await generateData({
+      provider,
+      fields: fields.slice(0, 100),
+      categories: categories.slice(0, 10),
+      count: count === undefined ? undefined : Math.min(Math.max(count, 1), 200),
+      okStatus, invalidStatus, constraints,
+      maxContextTokens: settings.maxContextTokens,
+      redactSecrets: settings.redactSecrets,
+      sendResponseBodies: settings.sendResponseBodies,
+      secretValues: secretList(secretValues),
+      language: language ? language.trim() : settings.outputLanguage,
+      signal,
+    });
+    return {
+      body: { rows: r.rows, columns: r.columns, requested: r.requested, returned: r.returned, dropped: r.dropped, blocked: r.blocked, warnings: r.warnings, shapeOnly: r.shapeOnly },
+      usage: r.usage, model: r.model, latencyMs: r.latencyMs,
+    };
+  }, { featureFlag: 'dataGen' }));
+
+  // Smart import (feature flag `smartImport`): one section of documentation in, endpoints out. The client converts
+  // them to Postman items and validates them; nothing is applied here.
+  router.post('/import-docs', (req, res) => runAiCall(req, res, 'smartImport', async ({ provider, settings, signal }) => {
+    const { text, knownEndpoints, language, secretValues } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) throw bad('text must be a non-empty string');
+    if (knownEndpoints !== undefined && !Array.isArray(knownEndpoints)) throw bad('knownEndpoints must be an array');
+    checkLanguage(language);
+    const r = await importDocs({
+      provider, text,
+      knownEndpoints: (knownEndpoints || []).slice(0, 300),
+      maxContextTokens: settings.maxContextTokens,
+      redactSecrets: settings.redactSecrets,
+      secretValues: secretList(secretValues),
+      language: language ? language.trim() : settings.outputLanguage,
+      signal,
+    });
+    return { body: { endpoints: r.endpoints, dropped: r.dropped, duplicates: r.duplicates, duplicateKeys: r.duplicateKeys, warnings: r.warnings }, usage: r.usage, model: r.model, latencyMs: r.latencyMs };
+  }, { featureFlag: 'smartImport' }));
+
   router.post('/preview', (req, res) => {
     const { item, response, variables, secretValues, settings, explain } = req.body || {};
     if ((item !== undefined && (typeof item !== 'object' || item === null))
@@ -426,6 +473,25 @@ function createAiRouter(deps = {}) {
       .filter(v => v && typeof v.name === 'string')
       .map(v => ({ name: v.name.slice(0, 200), scope: typeof v.scope === 'string' ? v.scope.slice(0, 40) : undefined, secret: v.secret === true }));
     const secrets = (secretValues || []).slice(0, 1000).filter(s => typeof s === 'string');
+    if (req.body && req.body.dataGen !== undefined) {
+      const dg = req.body.dataGen;
+      if (!isObj(dg) || !Array.isArray(dg.fields)) return res.status(400).json({ error: 'dataGen must be an object with fields[]', code: 'BAD_REQUEST' });
+      const sections = describeDataGen({
+        fields: dg.fields.slice(0, 100), categories: Array.isArray(dg.categories) ? dg.categories : [], count: dg.count,
+        okStatus: dg.okStatus, invalidStatus: dg.invalidStatus, constraints: dg.constraints,
+        secretValues: secrets, redactSecrets: merged.redactSecrets !== false, sendResponseBodies: merged.sendResponseBodies,
+      });
+      return res.json({ sections, estimatedTokens: sections.reduce((n, sec) => n + Math.ceil(sec.text.length / 4), 0), redactions: 0 });
+    }
+    if (req.body && req.body.importDocs !== undefined) {
+      const id = req.body.importDocs;
+      if (!isObj(id) || typeof id.text !== 'string') return res.status(400).json({ error: 'importDocs must be an object with text', code: 'BAD_REQUEST' });
+      const sections = describeImportDocs({
+        text: id.text, knownEndpoints: Array.isArray(id.knownEndpoints) ? id.knownEndpoints.slice(0, 300) : [],
+        secretValues: secrets, redactSecrets: merged.redactSecrets !== false,
+      });
+      return res.json({ sections, estimatedTokens: sections.reduce((n, sec) => n + Math.ceil(sec.text.length / 4), 0), redactions: 0 });
+    }
     if (req.body && req.body.runSummary !== undefined) {
       const rs = req.body.runSummary;
       if (!isObj(rs) || !Array.isArray(rs.groups)) return res.status(400).json({ error: 'runSummary must be an object with groups[]', code: 'BAD_REQUEST' });

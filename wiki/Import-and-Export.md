@@ -24,6 +24,7 @@ Apilix can exchange data with other tools through a variety of formats — both 
       - [Host rewrite before import](#host-rewrite-before-import)
     - [Upload a spec file](#upload-a-spec-file)
     - [How endpoints are mapped](#how-endpoints-are-mapped)
+  - [Import — From docs (text, Markdown, HTML)](#import--from-docs-text-markdown-html)
   - [Import — HAR](#import--har)
     - [Steps](#steps-2)
   - [Export Formats](#export-formats)
@@ -332,6 +333,16 @@ Switch to the **Upload File** tab and drop a `.yaml`, `.yml`, or `.json` OpenAPI
 `operationId` is used as the request name when available; otherwise `METHOD /path` is used.
 
 ---
+
+## Import — From docs (text, Markdown, HTML)
+
+The **From docs** tab of the Import dialog rebuilds requests from API documentation you paste or load as a text, Markdown or HTML file (PDF is not supported). It works in this order:
+
+1. Credentials found in the text are replaced by `{{variables}}`, and the import can create a new environment that holds them (as secret values).
+2. OpenAPI blocks (a whole spec, fenced code blocks or a bare `paths:` fragment) and curl commands are converted locally, with no AI.
+3. If **Smart import** is enabled in Settings → AI, **Extract the rest with AI** sends only the remaining text, in sections, after showing the sizes and caps. See [AI Features](AI-Features#import-from-documentation).
+
+Every request is validated against the Postman v2.1 schema; requests that fail are listed and not imported. You choose which requests to import and the collection name.
 
 ## Import — HAR
 

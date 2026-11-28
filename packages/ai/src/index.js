@@ -16,6 +16,8 @@ const { convertPmToApx } = require('./script-convert');
 const { summarizeRun, describeRunSummary } = require('./summarize-run');
 const { dryRunScript } = require('./dry-run');
 const { screenScript } = require('./script-screen');
+const { generateData, describeDataGen } = require('./data-gen');
+const { importDocs, describeImportDocs, endpointKey } = require('./import-docs');
 
 module.exports = {
   createProvider,
@@ -43,4 +45,9 @@ module.exports = {
   describeRunSummary,
   dryRunScript,
   screenScript,
+  generateData,
+  describeDataGen,
+  importDocs,
+  describeImportDocs,
+  endpointKey,
 };

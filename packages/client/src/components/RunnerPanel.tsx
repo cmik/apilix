@@ -4,10 +4,11 @@ import { saveSchemaRunMode } from '../utils/responseSchemas';
 import type { SchemaRunMode } from '../types';
 import { runCollectionStream, pauseRun, resumeRun, stopRun } from '../api';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
-import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection } from '../utils/treeHelpers';
+import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
 import { IconFile } from './Icons';
 import RunSummaryPanel from './RunSummaryPanel';
+import DataGenDialog from './DataGenDialog';
 import RunResultExplain from './RunResultExplain';
 import { runResultFailures } from '../utils/ai/runResultExplain';
 
@@ -734,6 +735,7 @@ export default function RunnerPanel() {
   const [csvPreviewRows, setCsvPreviewRows] = useState<string[][]>([]);
   const [csvRowCount, setCsvRowCount] = useState(0);
   const [dataFileType, setDataFileType] = useState<'csv' | 'json' | null>(null);
+  const [dataGenOpen, setDataGenOpen] = useState(false);
   const [maxRetries, setMaxRetries] = useState(0);
   const [retryDelay, setRetryDelay] = useState(1000);
   const [retryBackoff, setRetryBackoff] = useState<'fixed' | 'exponential'>('fixed');
@@ -1359,7 +1361,29 @@ export default function RunnerPanel() {
         <div className="flex flex-col gap-3">
           {/* Data file upload (CSV or JSON) */}
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-slate-400 font-medium">Data File (CSV or JSON)</label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400 font-medium">Data File (CSV or JSON)</label>
+              <button
+                type="button"
+                onClick={() => setDataGenOpen(true)}
+                disabled={!selectedCollection}
+                className="text-xs text-orange-400 hover:text-orange-300 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Generate a test data set (valid, boundary, invalid, unicode, injection-lite) for the variables used by the selected requests"
+              >
+                Generate dataset…
+              </button>
+            </div>
+            {dataGenOpen && selectedCollection && (
+              <DataGenDialog
+                items={(() => {
+                  const picked = executionOrder.filter(id => selectedRequestIds.has(id));
+                  const ids = picked.length > 0 ? picked : getAllRequestIds(selectedCollection.item);
+                  return ids.map(id => findItemInTree(selectedCollection.item, id)).filter((x): x is CollectionItem => !!x);
+                })()}
+                onUse={file => { void handleCsvChange(file); }}
+                onClose={() => setDataGenOpen(false)}
+              />
+            )}
             <div className="flex gap-2">
               <input
                 ref={csvRef}

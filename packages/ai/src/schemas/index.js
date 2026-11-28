@@ -133,6 +133,88 @@ const SCHEMAS = {
     required: ['explanation'],
     additionalProperties: false,
   },
+  dataGen: {
+    type: 'object',
+    properties: {
+      rows: {
+        type: 'array',
+        maxItems: 200,
+        items: {
+          type: 'object',
+          properties: {
+            case: { type: 'string', minLength: 1, maxLength: 120 },
+            category: { type: 'string', enum: ['valid', 'boundary', 'invalid', 'unicode', 'injection-lite'] },
+            expected_status: { type: 'integer', minimum: 100, maximum: 599 },
+            values: {
+              type: 'array',
+              maxItems: 40,
+              items: {
+                type: 'object',
+                properties: { name: { type: 'string', maxLength: 60 }, value: { type: 'string', maxLength: 1000 } },
+                required: ['name', 'value'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['case', 'category', 'values'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['rows'],
+    additionalProperties: false,
+  },
+  importDocs: {
+    type: 'object',
+    properties: {
+      endpoints: {
+        type: 'array',
+        maxItems: 40,
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: 200 },
+            folder: { type: 'string', maxLength: 80 },
+            method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] },
+            url: { type: 'string', maxLength: 2000 },
+            description: { type: 'string', maxLength: 1000 },
+            headers: { type: 'array', maxItems: 30, items: PAIR },
+            query: { type: 'array', maxItems: 30, items: PAIR },
+            body: {
+              type: 'object',
+              properties: {
+                mode: { type: 'string', enum: ['none', 'raw', 'formdata', 'urlencoded'] },
+                raw: { type: 'string', maxLength: 20000 },
+                language: { type: 'string', enum: ['json', 'text', 'xml', 'html', 'javascript'] },
+                formdata: { type: 'array', maxItems: 40, items: PAIR },
+                urlencoded: { type: 'array', maxItems: 40, items: PAIR },
+              },
+              required: ['mode'],
+              additionalProperties: false,
+            },
+            auth: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['noauth', 'inherit', 'bearer', 'basic', 'apikey'] },
+                token: { type: 'string', maxLength: 500 },
+                username: { type: 'string', maxLength: 500 },
+                password: { type: 'string', maxLength: 500 },
+                key: { type: 'string', maxLength: 200 },
+                value: { type: 'string', maxLength: 500 },
+                in: { type: 'string', enum: ['header', 'query'] },
+              },
+              required: ['type'],
+              additionalProperties: false,
+            },
+          },
+          required: ['name', 'method', 'url'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['endpoints'],
+    additionalProperties: false,
+  },
   requestDraft: {
     type: 'object',
     properties: {
