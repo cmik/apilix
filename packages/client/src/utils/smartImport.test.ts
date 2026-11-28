@@ -239,6 +239,21 @@ describe('html', () => {
     expect(t).toContain('curl https://x.test/a');
     expect(t).not.toMatch(/alert|<|body\{/);
   });
+  it('script and style blocks are dropped even after characters whose lower-case form is longer (U+0130)', () => {
+    const t = htmlToText('<p>İİİİİ</p><script>alert("x")</script><p>GET /v1/users</p>');
+    expect(t).toContain('GET /v1/users');
+    expect(t).not.toContain('alert');
+    expect(t).not.toContain('script');
+    const u = htmlToText('<style>p{}</style><p>İİİİİİİİİİ</p><SCRIPT>steal()</SCRIPT><p>POST /v1/orders</p>');
+    expect(u).toContain('POST /v1/orders');
+    expect(u).not.toContain('steal');
+  });
+
+  it('decodes named and numeric entities, once, and leaves invalid ones alone', () => {
+    expect(htmlToText('<p>a&#39;b &#x27;c&#X27; &#65;&#x42; &lt;x&gt; &amp;amp; &quot;q&quot;</p>')).toBe(`a'b 'c' AB <x> &amp; "q"`);
+    expect(htmlToText('<p>&#0; &#xD800; &#1114112; &#12345678; &#x;</p>')).toBe('&#0; &#xD800; &#1114112; &#12345678; &#x;');
+  });
+
   it('is linear on hostile HTML', () => {
     const t0 = Date.now();
     htmlToText('<'.repeat(100000));

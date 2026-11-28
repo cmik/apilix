@@ -29,10 +29,20 @@ export function looksLikeHtml(text: string): boolean {
   return /<\s{0,5}(?:!doctype|html|body|div|p|h[1-6]|pre|table|ul|ol|section|article)\b/i.test(text.slice(0, 5000));
 }
 
-const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&apos;': "'", '&nbsp;': ' ' };
+const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&apos;': "'", '&nbsp;': ' ' };
+
+/** One entity: the common named ones, and any numeric form (`&#39;`, `&#x27;`). Anything invalid is left as written. */
+function decodeEntity(m: string): string {
+  const named = ENTITIES[m.toLowerCase()];
+  if (named !== undefined) return named;
+  const code = m[2] === 'x' || m[2] === 'X' ? parseInt(m.slice(3, -1), 16) : parseInt(m.slice(2, -1), 10);
+  if (!Number.isInteger(code) || code < 9 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) || (code < 32 && code !== 9 && code !== 10 && code !== 13)) return m;
+  return String.fromCodePoint(code);
+}
 
 function dropBlocks(html: string, tag: string): string {
-  const lower = html.toLowerCase();
+  // ASCII-only lower-casing keeps every offset: toLowerCase() turns U+0130 into two characters and shifts the scan.
+  const lower = html.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));
   const open = `<${tag}`;
   const close = `</${tag}`;
   let out = '';
@@ -97,7 +107,7 @@ export function htmlToText(html: string): string {
     i = gt + 1;
   }
   return out
-    .replace(/&(?:lt|gt|amp|quot|apos|nbsp|#39);/g, m => ENTITIES[m] ?? m)
+    .replace(/&(?:lt|gt|amp|quot|apos|nbsp|#x[0-9a-f]{1,6}|#\d{1,7});/gi, decodeEntity)
     .split('\n').map(rtrim).join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
