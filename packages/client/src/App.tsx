@@ -223,6 +223,7 @@ function EnvQuickPanel({ env, onClose }: { env: AppEnvironment; onClose: () => v
                     } ${!row.enabled ? 'opacity-40' : ''}`}
                   />
                   <VarInput
+                    key={`${i}:${row.key}`}
                     type={row.secret ? 'password' : 'text'}
                     value={row.value}
                     onChange={v => update(i, 'value', v)}

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   findVariableToken,
@@ -36,6 +36,8 @@ export default function VarInput({
 }: VarInputProps) {
   const isPassword = type === 'password';
   const [revealed, setRevealed] = useState(false);
+  // Never carry a revealed state over when the field switches between secret and plain.
+  useEffect(() => { setRevealed(false); }, [type]);
   const inputRef = useRef<HTMLInputElement>(null);
   const [acSuggestions, setAcSuggestions] = useState<VariableSuggestion[]>([]);
   const [acIndex, setAcIndex] = useState(0);
@@ -124,15 +126,15 @@ export default function VarInput({
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
         type={isPassword && revealed ? 'text' : type}
-        className={isPassword ? `${className ?? ''} pr-8` : className}
+        className={isPassword ? `${className ?? ''} w-full pr-8` : className}
         {...rest}
       />
       {isPassword && (
         <button
           type="button"
-          tabIndex={-1}
           onMouseDown={e => e.preventDefault()}
           onClick={() => setRevealed(r => !r)}
+          aria-pressed={revealed}
           aria-label={revealed ? 'Hide value' : 'Reveal value'}
           title={revealed ? 'Hide value' : 'Reveal value'}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-500 hover:text-slate-300 transition-colors"

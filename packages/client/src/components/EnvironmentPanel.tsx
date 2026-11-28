@@ -120,6 +120,7 @@ function EnvEditor({ env, onSave, onCancel }: EnvEditorProps) {
                 </td>
                 <td className="py-1 pr-2">
                   <VarInput
+                    key={`${i}:${row.key}`}
                     type={row.secret ? 'password' : 'text'}
                     value={row.value}
                     onChange={v => updateRow(i, 'value', v)}
