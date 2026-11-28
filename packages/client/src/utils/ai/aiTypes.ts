@@ -115,3 +115,18 @@ export interface AiScriptAssistResult {
   /** Shape-only mode: the model only saw a copy of the script with its literal values replaced by placeholders. */
   maskedInput?: boolean;
 }
+
+/** Answer of POST /api/ai/generate-data. Structured rows only: the CSV is built locally from them. */
+export interface AiGenerateDataResult {
+  rows: Array<{ case: string; category: 'valid' | 'boundary' | 'invalid' | 'unicode' | 'injection-lite'; expected_status: number; values: Record<string, string> }>;
+  columns: string[];
+  requested: number;
+  returned: number;
+  /** Rows the model wrote that were not usable (unknown category, no known column, duplicate, over the cap). */
+  dropped: number;
+  /** Rows discarded because their payload was outside input validation. */
+  blocked: number;
+  warnings: string[];
+  /** Only names, types and numeric/length limits were sent. */
+  shapeOnly: boolean;
+}

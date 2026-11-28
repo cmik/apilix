@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../store';
-import { aiPreview, toAiApiError, type AiPreviewResult, type AiScriptAssistPayload, type AiRunSummaryPayload } from '../api';
+import { aiPreview, toAiApiError, type AiPreviewResult, type AiScriptAssistPayload, type AiRunSummaryPayload, type AiGenerateDataPayload } from '../api';
 import { IconSparkle } from './Icons';
 import { buildAllSecretValues } from '../utils/secretMask';
 
@@ -20,13 +20,15 @@ interface Props {
   scriptAssist?: AiScriptAssistPayload;
   /** "Summarize this run": preview the aggregated failure groups that would be sent. */
   runSummary?: Omit<AiRunSummaryPayload, 'secretValues' | 'language'>;
+  /** "Generate dataset": preview the field names, types and constraints that would be sent. */
+  dataGen?: Omit<AiGenerateDataPayload, 'secretValues' | 'language'>;
 }
 
 /**
  * Shows exactly what an AI feature would send for the active request/response, after
  * redaction. Makes no call to the AI provider (only to the local Apilix server).
  */
-export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSummary }: Props) {
+export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSummary, dataGen }: Props) {
   const { state, dispatch } = useApp();
   const [result, setResult] = useState<AiPreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSum
     ];
 
     aiPreview({
-      ...(runSummary ? { runSummary } : scriptAssist ? { scriptAssist } : {
+      ...(dataGen ? { dataGen } : runSummary ? { runSummary } : scriptAssist ? { scriptAssist } : {
         item: activeRequest?.item,
         response: response ? { status: response.status, statusText: response.statusText, headers: response.headers, body: response.body } : undefined,
         variables,
@@ -102,7 +104,9 @@ export default function AiPreviewDialog({ onClose, explain, scriptAssist, runSum
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           <p className="text-xs text-slate-500 leading-relaxed">
-            {runSummary
+            {dataGen
+              ? 'Preview of the field names, types and constraints that would be sent, after redaction. Nothing is sent to the AI provider by this preview.'
+              : runSummary
               ? 'Preview of the failure groups that would be sent, after redaction. Nothing is sent to the AI provider by this preview.'
               : scriptAssist
               ? 'Preview of what the scripting assistant would send, after redaction. Nothing is sent to the AI provider by this preview.'

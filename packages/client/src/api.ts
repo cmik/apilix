@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
+import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiGenerateDataResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
 import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
@@ -510,6 +510,8 @@ export interface AiPreviewPayload {
   scriptAssist?: AiScriptAssistPayload;
   /** "Summarize this run": preview exactly the aggregated groups that would be sent. */
   runSummary?: AiRunSummaryPayload;
+  /** "Generate dataset": preview the field names, types and constraints that would be sent. */
+  dataGen?: Omit<AiGenerateDataPayload, 'secretValues' | 'language'>;
 }
 
 export interface AiPreviewResult {
@@ -703,6 +705,29 @@ export interface AiGenerateRequestPayload {
 export async function aiGenerateRequest(payload: AiGenerateRequestPayload, signal?: AbortSignal): Promise<AiGenerateRequestResult> {
   try {
     const res = await api.post<AiGenerateRequestResult>('/ai/generate-request', payload, { timeout: 180000, signal });
+    return res.data;
+  } catch (err) {
+    throw toAiApiError(err);
+  }
+}
+
+export interface AiGenerateDataPayload {
+  /** Variable NAMES with a type and constraints. Never values. */
+  fields: Array<{ name: string; type?: string; required?: boolean; minLength?: number; maxLength?: number; min?: number; max?: number; enum?: string[] }>;
+  categories: string[];
+  count?: number;
+  okStatus?: number;
+  invalidStatus?: number;
+  /** Optional sentence typed by the user for this call (not sent in shape-only mode). */
+  constraints?: string;
+  secretValues?: string[];
+  language?: string;
+}
+
+/** Ask the model for test data rows. Structured rows only; nothing is applied or run by this call. */
+export async function aiGenerateData(payload: AiGenerateDataPayload, signal?: AbortSignal): Promise<AiGenerateDataResult> {
+  try {
+    const res = await api.post<AiGenerateDataResult>('/ai/generate-data', payload, { timeout: 180000, signal });
     return res.data;
   } catch (err) {
     throw toAiApiError(err);

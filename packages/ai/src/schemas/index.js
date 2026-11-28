@@ -133,6 +133,37 @@ const SCHEMAS = {
     required: ['explanation'],
     additionalProperties: false,
   },
+  dataGen: {
+    type: 'object',
+    properties: {
+      rows: {
+        type: 'array',
+        maxItems: 200,
+        items: {
+          type: 'object',
+          properties: {
+            case: { type: 'string', minLength: 1, maxLength: 120 },
+            category: { type: 'string', enum: ['valid', 'boundary', 'invalid', 'unicode', 'injection-lite'] },
+            expected_status: { type: 'integer', minimum: 100, maximum: 599 },
+            values: {
+              type: 'array',
+              maxItems: 40,
+              items: {
+                type: 'object',
+                properties: { name: { type: 'string', maxLength: 60 }, value: { type: 'string', maxLength: 1000 } },
+                required: ['name', 'value'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['case', 'category', 'values'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['rows'],
+    additionalProperties: false,
+  },
   requestDraft: {
     type: 'object',
     properties: {
