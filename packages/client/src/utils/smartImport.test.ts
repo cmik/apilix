@@ -446,9 +446,19 @@ describe('splitSections', () => {
     expect(parts).toHaveLength(5);
     expect(splitSections('', 1000)).toEqual([]);
   });
+  it('a context limit too small for any section sends nothing and says why', () => {
+    const prose = 'The orders service lets a client create and list orders. '.repeat(40);
+    const small = analyzeDocs(prose, 500);
+    expect(small.sections).toEqual([]);
+    expect(small.notes.join(' ')).toMatch(/context limit.*too small/i);
+    const ok = analyzeDocs(prose, 8000);
+    expect(ok.sections.length).toBeGreaterThan(0);
+    expect(ok.notes.join(' ')).not.toMatch(/too small/i);
+  });
   it('the section size follows the context limit', () => {
     expect(sectionChars(8000)).toBe(7200);
-    expect(sectionChars(1000)).toBe(1500);
+    expect(sectionChars(1000)).toBe(0);
+    expect(sectionChars(2500)).toBe(600);
     expect(sectionChars(200000)).toBe(60000);
   });
 });

@@ -527,10 +527,14 @@ export function dedupeItems(lists: CollectionItem[][]): { items: CollectionItem[
 
 // ─── Sections ────────────────────────────────────────────────────────────────
 
+const MIN_SECTION_TOKENS = 100;
+
 /** Section size, in characters, that fits the context limit next to the prompt, the known-endpoint list and the answer. */
 export function sectionChars(maxContextTokens: number): number {
   const tokens = Math.floor(maxContextTokens * 0.3) - 600;
-  return Math.max(1500, Math.min(60000, tokens * 4));
+  // Below ~100 usable tokens the prompt alone fills the budget the server enforces: no section can be sent.
+  if (tokens < MIN_SECTION_TOKENS) return 0;
+  return Math.min(60000, tokens * 4);
 }
 
 /** Cut text into sections of at most `maxChars`: at headings first, then blank lines, then hard. */
@@ -594,7 +598,11 @@ export function analyzeDocs(raw: string, maxContextTokens = 8000): DocsAnalysis 
   const curl = extractCurl(prot.text);
   const remainder = curl.remainder.replace(/^```[\w-]{0,20}\n[ \t\n]{0,40}```$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   const meaningful = remainder.replace(/[\s`#*_>|-]+/g, '').length >= MIN_REMAINDER_CHARS;
-  const all = meaningful ? splitSections(remainder, sectionChars(maxContextTokens)) : [];
+  const sectionSize = sectionChars(maxContextTokens);
+  const all = meaningful && sectionSize > 0 ? splitSections(remainder, sectionSize) : [];
+  const contextNotes = meaningful && sectionSize === 0
+    ? [`The context limit (${maxContextTokens} tokens) is too small to send documentation to the AI. Raise it to about 2,500 tokens or more in Settings > AI.`]
+    : [];
   let sections = all;
   let sent = 0;
   const capped: string[] = [];
@@ -606,7 +614,7 @@ export function analyzeDocs(raw: string, maxContextTokens = 8000): DocsAnalysis 
   const truncated = capped.length < all.length;
   sections = capped;
   return {
-    protectedText: prot.text, variables: prot.variables, openApiItems: oa.items, curlItems: curl.items, notes: [...oa.notes, ...curl.notes],
+    protectedText: prot.text, variables: prot.variables, openApiItems: oa.items, curlItems: curl.items, notes: [...oa.notes, ...curl.notes, ...contextNotes],
     remainder: meaningful ? remainder : '', sections, remainderChars: meaningful ? remainder.length : 0, truncated, sentChars: sent, inputChars: raw.length,
   };
 }
