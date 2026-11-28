@@ -114,7 +114,7 @@ test('rows outside input validation are discarded: destructive SQL, commands, ti
 test('payload screen is linear on hostile input', () => {
   const hostile = [
     'drop' + ' '.repeat(5000), 'update ' + 'a'.repeat(5000), 'union' + ' all'.repeat(2000), '<script' + ' '.repeat(5000), 'wait' + 'for '.repeat(1500),
-    'http://' + 'a.'.repeat(2500), 'sleep ' + '('.repeat(3000), ('x ').repeat(2500) + 'rm', 'insert' + ' '.repeat(2000) + 'x',
+    'http://' + 'a.'.repeat(2500), 'sleep ' + '('.repeat(3000), ('x ').repeat(2500) + 'rm', 'insert' + ' '.repeat(2000) + 'x', '/*'.repeat(500), '/*' + '*'.repeat(900), ('/*a' + '*'.repeat(40)).repeat(20), 'exec' + ' '.repeat(900),
   ];
   const t0 = Date.now();
   for (const h of hostile) isBlockedPayload(h);
@@ -167,4 +167,26 @@ test('a row missing a value for any column is dropped, never padded with an empt
   ] }, prepared);
   assert.deepEqual(out.rows.map(r => r.case), ['full']);
   assert.equal(out.dropped, 2);
+});
+
+test('comment-obfuscated and EXEC variants of out-of-scope payloads are blocked', () => {
+  for (const v of ['DROP/**/TABLE users', 'drop/*x*/table t', 'UNION/**/SELECT 1', 'union/**/all/**/select 1', "1;EXEC xp_cmdshell 'dir'", 'xp_cmdshell', 'exec master..xp_x', 'EXEC(@q)', 'execute sp_who', 'DE/**/LETE/**/FROM t'.replace('DE/**/LETE', 'DELETE')]) {
+    assert.equal(isBlockedPayload(v), true, v);
+  }
+});
+
+test('benign text near the deny-list words is still accepted (no over-blocking)', () => {
+  for (const v of ['execute the plan', 'We execute tasks', 'union of sets', 'select one option', 'drop the ball', 'table of contents', 'a /* comment */ b', 'update your profile', 'exec', '/**/', 'x /* y */ z']) {
+    assert.equal(isBlockedPayload(v), false, v);
+  }
+});
+
+test('a model value with {{variable}} syntax drops the row (the runner would resolve it)', () => {
+  const prepared = prepareDataGenInput(base());
+  const out = sanitizeRows({ rows: [
+    row({ values: [{ name: 'email', value: '{{adminToken}}' }, { name: 'age', value: '1' }] }),
+    row({ case: 'ok', values: [{ name: 'email', value: 'a@example.com' }, { name: 'age', value: '1' }] }),
+  ] }, prepared);
+  assert.deepEqual(out.rows.map(r => r.case), ['ok']);
+  assert.equal(out.dropped, 1);
 });

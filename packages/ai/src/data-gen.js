@@ -46,6 +46,8 @@ const BLOCKED_PAYLOADS = [
   /\bunion\s{1,10}(?:all\s{1,10})?select\b/i,
   /\b(?:sleep|pg_sleep|benchmark|load_file|xp_cmdshell|dbms_pipe|dbms_lock)\s{0,5}\(/i,
   /\bwaitfor\s{1,10}delay\b/i,
+  /\bxp_cmdshell\b/i,
+  /\bexec(?:ute)?\s{0,10}(?:\(|@)|\bexec(?:ute)?\s{1,10}(?:master\b|sp_|xp_)/i,
   /\binto\s{1,10}(?:out|dump)file\b/i,
   /\$\(|`/,
   /(?:^|[;&|\s])(?:rm|curl|wget|nc|ncat|bash|sh|zsh|powershell|cmd)\s{1,10}-{0,2}[\w/.]/i,
@@ -58,8 +60,14 @@ const BLOCKED_PAYLOADS = [
 /** True when a value is outside the input-validation scope (see BLOCKED_PAYLOADS). Linear on bounded input. */
 function isBlockedPayload(value) {
   const s = typeof value === 'string' ? value.slice(0, MAX_VALUE_CHARS) : '';
-  return BLOCKED_PAYLOADS.some(re => re.test(s));
+  if (BLOCKED_PAYLOADS.some(re => re.test(s))) return true;
+  // `DROP/**/TABLE`, `UNION/*x*/SELECT`: inline comments between the keywords do not change what they mean.
+  const plain = s.replace(/\/\*[^*]{0,50}\*+\//g, ' ');
+  return plain !== s && BLOCKED_PAYLOADS.some(re => re.test(plain));
 }
+
+/** `{{name}}` in a value would be read as a variable by the runner (and a model could use it to pull a real value in). */
+function hasVariableSyntax(value) { return typeof value === 'string' && value.includes('{{'); }
 
 function clip(v, max) {
   const s = v === undefined || v === null ? '' : String(v);
@@ -174,6 +182,7 @@ function sanitizeRows(data, prepared, { redactSecrets = true, secretValues, max 
     }
     // A row that does not give a value for every column would shift the CSV: it is dropped, not padded.
     if (given.size < names.length) { dropped++; continue; }
+    if (Object.values(values).some(hasVariableSyntax)) { dropped++; continue; }
     if (Object.values(values).some(isBlockedPayload)) { blocked++; continue; }
     const key = names.map(n => values[n]).join('\u0001');
     if (seenRows.has(key)) { dropped++; continue; }
