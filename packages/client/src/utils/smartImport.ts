@@ -444,17 +444,26 @@ export function countRequests(items: CollectionItem[]): number {
 
 // ─── Endpoint identity ───────────────────────────────────────────────────────
 
-function isParamSegment(seg: string): boolean {
+/** Same rules as the server's `isParamSegment` (documented there): ids, years, versions, e-mails, long opaque tokens. */
+function isParamSegment(seg: string, prev = ''): boolean {
   if (!seg) return false;
-  if (seg.charCodeAt(0) === 58) return true;
+  if (seg.charCodeAt(0) === 58 /* : */) return true;
   const first = seg[0];
   const last = seg[seg.length - 1];
   if ((first === '{' && last === '}') || (first === '<' && last === '>') || (first === '[' && last === ']')) return true;
-  if (/^\d{1,30}$/.test(seg)) return true;
+  if (/^\d+$/.test(seg)) {
+    if (/^(?:19|20)\d{2}$/.test(seg)) return false;
+    if (seg.length >= 3) return true;
+    return !/^(?:api|rest|v\d+|ver|version|versions)$/i.test(prev);
+  }
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
   if (/^[0-9a-f]{24,64}$/i.test(seg)) return true;
-  if (seg.includes('@')) return true;
-  return seg.length >= 20 && /\d/.test(seg) && /^[A-Za-z0-9_.~%=-]+$/.test(seg);
+  const at = seg.indexOf('@');
+  if (at > 0 && at === seg.lastIndexOf('@')) {
+    const domain = seg.slice(at + 1);
+    if (domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.')) return true;
+  }
+  return seg.length >= 20 && !seg.includes('-') && /\d/.test(seg) && /^[A-Za-z0-9_.~%=]+$/.test(seg);
 }
 
 /** Same identity as the server's `endpointKey`: "GET /users/:id", host, query and parameter names ignored. */
@@ -472,7 +481,8 @@ export function endpointKey(method: string, url: string): string {
       u = slash === -1 ? '/' : u.slice(slash);
     }
   }
-  const segs = u.split('/').filter(Boolean).map(s => (isParamSegment(s.slice(0, 200)) ? ':id' : s.slice(0, 200).toLowerCase()));
+  const raw = u.split('/').filter(Boolean).map(x => x.slice(0, 200));
+  const segs = raw.map((x, i) => (isParamSegment(x, i > 0 ? raw[i - 1] : '') ? ':id' : x.toLowerCase()));
   return `${String(method || '').toUpperCase()} /${segs.join('/')}`;
 }
 

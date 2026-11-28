@@ -143,5 +143,7 @@ export interface AiImportDocsResult {
   dropped: number;
   /** Endpoints removed because they were already known or repeated. */
   duplicates: number;
+  /** The keys ("GET /v1/users/:id") of the first duplicates, to tell the user what was skipped. */
+  duplicateKeys?: string[];
   warnings: string[];
 }

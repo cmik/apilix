@@ -145,6 +145,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     const keys = new Set(known.map(k => endpointKey(k.method, k.url)));
     const notes: string[] = [];
     let duplicates = 0;
+    const skipped: string[] = [];
     try {
       for (let i = 0; i < analysis.sections.length; i++) {
         if (ac.signal.aborted || !current()) return;
@@ -158,18 +159,19 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
         if (!current()) return;
         for (const e of r.endpoints) {
           const k = endpointKey(e.method, e.url);
-          if (keys.has(k)) { duplicates++; continue; }
+          if (keys.has(k)) { duplicates++; if (!skipped.includes(k)) skipped.push(k); continue; }
           if (found.length >= MAX_ENDPOINTS) continue;
           keys.add(k);
           found.push(e);
         }
         duplicates += r.duplicates;
+        for (const k of r.duplicateKeys ?? []) if (!skipped.includes(k)) skipped.push(k);
         for (const w of r.warnings) if (!notes.includes(w)) notes.push(w);
         setAiEndpoints([...found]);
         setProgress({ done: i + 1, total: analysis.sections.length });
       }
       if (found.length >= MAX_ENDPOINTS) notes.push(`Stopped at ${MAX_ENDPOINTS} endpoints.`);
-      if (duplicates > 0) notes.push(`${duplicates} duplicate endpoint(s) were skipped (already found).`);
+      if (duplicates > 0) notes.push(`${duplicates} duplicate endpoint(s) were skipped (already found): ${skipped.slice(0, 10).join(', ')}${skipped.length > 10 ? `, and ${skipped.length - 10} more` : ''}.`);
     } catch (err) {
       if (ac.signal.aborted || !current()) return;
       const e = toAiApiError(err);

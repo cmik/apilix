@@ -450,7 +450,7 @@ function createAiRouter(deps = {}) {
       language: language ? language.trim() : settings.outputLanguage,
       signal,
     });
-    return { body: { endpoints: r.endpoints, dropped: r.dropped, duplicates: r.duplicates, warnings: r.warnings }, usage: r.usage, model: r.model, latencyMs: r.latencyMs };
+    return { body: { endpoints: r.endpoints, dropped: r.dropped, duplicates: r.duplicates, duplicateKeys: r.duplicateKeys, warnings: r.warnings }, usage: r.usage, model: r.model, latencyMs: r.latencyMs };
   }, { featureFlag: 'smartImport' }));
 
   router.post('/preview', (req, res) => {

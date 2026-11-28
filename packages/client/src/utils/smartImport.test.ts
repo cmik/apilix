@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { createRequire } from 'node:module';
 import type { CollectionItem } from '../types';
 import { validatePostmanCollection } from './postmanValidator';
 import {
@@ -385,6 +386,28 @@ describe('endpointKey / dedupe', () => {
     expect(endpointKey('GET', '/v1/users/john.doe@corp.test/profile')).toBe('GET /v1/users/:id/profile');
     expect(endpointKey('GET', '/v1/authentication-and-authorization')).toBe('GET /v1/authentication-and-authorization');
   });
+  const KEY_VECTORS: Array<[string, string, string]> = [["GET", "https://x.test/users/@me", "GET /users/@me"], ["GET", "/users/{id}", "GET /users/:id"], ["GET", "/users/john.doe@corp.test/profile", "GET /users/:id/profile"], ["GET", "/rest/api/2/issue", "GET /rest/api/2/issue"], ["GET", "/rest/api/3/issue", "GET /rest/api/3/issue"], ["GET", "/v2/items/7", "GET /v2/items/:id"], ["GET", "/reports/2023", "GET /reports/2023"], ["GET", "/reports/2024", "GET /reports/2024"], ["GET", "/orders/12345", "GET /orders/:id"], ["GET", "/orders/42", "GET /orders/:id"], ["GET", "/blog/how-to-build-an-api-in-2024-the-complete-guide", "GET /blog/how-to-build-an-api-in-2024-the-complete-guide"], ["GET", "/blog/authentication-and-authorization-2", "GET /blog/authentication-and-authorization-2"], ["GET", "/sessions/a1b2c3d4e5f6g7h8i9j0k1l2m3", "GET /sessions/:id"], ["GET", "/files/123e4567-e89b-12d3-a456-426614174000", "GET /files/:id"], ["GET", "/objects/507f1f77bcf86cd799439011", "GET /objects/:id"], ["POST", "{{baseUrl}}/Users/<id>/[x]/:y?q=1#z", "POST /users/:id/:id/:id"], ["GET", "/a/00000000000000000000000000000001", "GET /a/:id"]];
+  it('endpointKey: the documented masking rules, identical to the server vectors', () => {
+    for (const [method, url, expected] of KEY_VECTORS) expect(endpointKey(method, url), `${method} ${url}`).toBe(expected);
+    expect(endpointKey('GET', '/users/@me')).not.toBe(endpointKey('GET', '/users/{id}'));
+    expect(endpointKey('GET', '/rest/api/2/issue')).not.toBe(endpointKey('GET', '/rest/api/3/issue'));
+    expect(endpointKey('GET', '/reports/2023')).not.toBe(endpointKey('GET', '/reports/2024'));
+  });
+
+  it('client and server keys agree on a large generated corpus', () => {
+    const server = createRequire(import.meta.url)('../../../ai/src/import-docs.js') as { endpointKey: (m: string, u: string) => string };
+    const parts = ['users', 'api', 'rest', 'v1', 'v2', '2', '42', '123', '2023', '1999', '@me', 'a@b.co', 'x@y', '{id}', ':id', '<id>', '{{id}}', 'a1b2c3d4e5f6g7h8i9j0', 'some-long-slug-name-here', 'REPORTS', '123e4567-e89b-12d3-a456-426614174000', '507f1f77bcf86cd799439011', 'token_ABC123xyz789QWE456r', '12345678901234567890123456789012', ''];
+    let seed = 7;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let i = 0; i < 3000; i++) {
+      const segs = Array.from({ length: 1 + rnd(5) }, () => parts[rnd(parts.length)]);
+      const prefix = ['', 'https://h.test', '{{baseUrl}}', 'http://localhost:3000'][rnd(4)];
+      const url = `${prefix}/${segs.join('/')}${rnd(3) === 0 ? '?q=1' : ''}`;
+      const m = ['GET', 'post', 'DELETE'][rnd(3)];
+      expect(endpointKey(m, url), url).toBe(server.endpointKey(m, url));
+    }
+  });
+
   it('keeps the first of each endpoint, inside folders too', () => {
     const mk = (name: string, url: string, method = 'GET'): CollectionItem => ({ id: name, name, request: { method, url: { raw: url } } } as CollectionItem);
     const a = [mk('curl list', 'https://a.test/v1/users')];

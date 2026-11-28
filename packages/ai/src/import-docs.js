@@ -33,19 +33,34 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIO
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function bad(message) { return Object.assign(new Error(message), { code: 'BAD_REQUEST' }); }
 
-/** A path segment that stands for a value: :id, {id}, {{id}}, <id>, digits, UUID or long hex. */
-function isParamSegment(seg) {
+/**
+ * A path segment that stands for a value, not for an endpoint name. Documented and mirrored in the client:
+ *  - `:id`, `{id}`, `{{id}}`, `<id>`, `[id]`;
+ *  - a number of 3+ digits that is not a year (19xx, 20xx); 1-2 digit numbers stay literal after an api/version-like
+ *    segment (`/rest/api/2/issue` and `/rest/api/3/issue` differ) and are ids elsewhere (`/users/42`);
+ *  - a UUID, or 24-64 hex characters;
+ *  - an e-mail address (`x@y.z`; `@me` is a name);
+ *  - a long opaque token: 20+ characters of letters, digits and `_.~%=` with at least one digit and no hyphen (a hyphenated slug is words).
+ */
+function isParamSegment(seg, prev = '') {
   if (!seg) return false;
   if (seg.charCodeAt(0) === 58 /* : */) return true;
   const first = seg[0];
   const last = seg[seg.length - 1];
   if ((first === '{' && last === '}') || (first === '<' && last === '>') || (first === '[' && last === ']')) return true;
-  if (/^\d{1,30}$/.test(seg)) return true;
+  if (/^\d+$/.test(seg)) {
+    if (/^(?:19|20)\d{2}$/.test(seg)) return false;
+    if (seg.length >= 3) return true;
+    return !/^(?:api|rest|v\d+|ver|version|versions)$/i.test(prev);
+  }
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
   if (/^[0-9a-f]{24,64}$/i.test(seg)) return true;
-  // Long opaque segments (session ids, tokens, slugs with digits) and e-mail addresses are values, not endpoint names.
-  if (seg.includes('@')) return true;
-  return seg.length >= 20 && /\d/.test(seg) && /^[A-Za-z0-9_.~%=-]+$/.test(seg);
+  const at = seg.indexOf('@');
+  if (at > 0 && at === seg.lastIndexOf('@')) {
+    const domain = seg.slice(at + 1);
+    if (domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.')) return true;
+  }
+  return seg.length >= 20 && !seg.includes('-') && /\d/.test(seg) && /^[A-Za-z0-9_.~%=]+$/.test(seg);
 }
 
 /**
@@ -67,7 +82,8 @@ function endpointKey(method, url) {
       u = slash === -1 ? '/' : u.slice(slash);
     }
   }
-  const segs = u.split('/').filter(Boolean).map(s => (isParamSegment(s.slice(0, MAX_SEGMENT_CHARS)) ? ':id' : s.slice(0, MAX_SEGMENT_CHARS).toLowerCase()));
+  const raw = u.split('/').filter(Boolean).map(x => x.slice(0, MAX_SEGMENT_CHARS));
+  const segs = raw.map((x, i) => (isParamSegment(x, i > 0 ? raw[i - 1] : '') ? ':id' : x.toLowerCase()));
   return `${String(method || '').toUpperCase()} /${segs.join('/')}`;
 }
 
@@ -107,6 +123,7 @@ function sanitizeEndpoints(data, { known, warnings }) {
   const out = [];
   let dropped = 0;
   let duplicates = 0;
+  const duplicateKeys = [];
   const seen = new Set(known);
   for (const e of Array.isArray(isObj(data) ? data.endpoints : undefined) ? data.endpoints : []) {
     if (!isObj(e) || out.length >= MAX_ENDPOINTS) { dropped++; continue; }
@@ -117,14 +134,14 @@ function sanitizeEndpoints(data, { known, warnings }) {
     for (const w of local) if (!warnings.includes(w)) warnings.push(w);
     if (!METHODS.has(d.method) || !d.url) { dropped++; continue; }
     const key = endpointKey(d.method, d.url);
-    if (seen.has(key)) { duplicates++; continue; }
+    if (seen.has(key)) { duplicates++; if (duplicateKeys.length < 20 && !duplicateKeys.includes(key)) duplicateKeys.push(key); continue; }
     seen.add(key);
     const folder = typeof e.folder === 'string' ? neutralizeAiText(e.folder).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_FOLDER_CHARS) : '';
     const description = typeof e.description === 'string' ? neutralizeAiText(e.description).slice(0, MAX_DESCRIPTION_CHARS) : '';
     const { tests: _t, preRequest: _p, variablesToCapture: _v, ...rest } = d;
     out.push({ ...rest, ...(folder ? { folder } : {}), ...(description ? { description } : {}) });
   }
-  return { endpoints: out, dropped, duplicates };
+  return { endpoints: out, dropped, duplicates, duplicateKeys };
 }
 
 /**

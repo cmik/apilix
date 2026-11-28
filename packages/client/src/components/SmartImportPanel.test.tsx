@@ -164,12 +164,13 @@ describe('SmartImportPanel', () => {
     mockApp(true);
     aiImportDocs.mockResolvedValue({
       endpoints: [{ name: 'Dup of orders', method: 'GET', url: '/v1/orders' }, { name: 'New', method: 'GET', url: '/v1/new' }],
-      dropped: 0, duplicates: 2, warnings: [],
+      dropped: 0, duplicates: 2, duplicateKeys: ['GET /v1/customers', 'POST /v1/customers'], warnings: [],
     });
     render(<SmartImportPanel onClose={vi.fn()} />);
     await paste(DOC);
     await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
     await waitFor(() => expect(screen.getByText(/3 duplicate endpoint\(s\) were skipped/)).toBeInTheDocument());
+    expect(screen.getByText(/GET \/v1\/orders, GET \/v1\/customers, POST \/v1\/customers/)).toBeInTheDocument();
   });
 
   it('refuses a PDF and non-text files without reading them', async () => {

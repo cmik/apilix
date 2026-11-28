@@ -117,3 +117,19 @@ test('an endpoint with an unknown or missing method is dropped, not turned into 
   assert.deepEqual(out.endpoints.map(e => e.url), ['/d']);
   assert.equal(out.dropped, 3);
 });
+
+const KEY_VECTORS = [["GET", "https://x.test/users/@me", "GET /users/@me"], ["GET", "/users/{id}", "GET /users/:id"], ["GET", "/users/john.doe@corp.test/profile", "GET /users/:id/profile"], ["GET", "/rest/api/2/issue", "GET /rest/api/2/issue"], ["GET", "/rest/api/3/issue", "GET /rest/api/3/issue"], ["GET", "/v2/items/7", "GET /v2/items/:id"], ["GET", "/reports/2023", "GET /reports/2023"], ["GET", "/reports/2024", "GET /reports/2024"], ["GET", "/orders/12345", "GET /orders/:id"], ["GET", "/orders/42", "GET /orders/:id"], ["GET", "/blog/how-to-build-an-api-in-2024-the-complete-guide", "GET /blog/how-to-build-an-api-in-2024-the-complete-guide"], ["GET", "/blog/authentication-and-authorization-2", "GET /blog/authentication-and-authorization-2"], ["GET", "/sessions/a1b2c3d4e5f6g7h8i9j0k1l2m3", "GET /sessions/:id"], ["GET", "/files/123e4567-e89b-12d3-a456-426614174000", "GET /files/:id"], ["GET", "/objects/507f1f77bcf86cd799439011", "GET /objects/:id"], ["POST", "{{baseUrl}}/Users/<id>/[x]/:y?q=1#z", "POST /users/:id/:id/:id"], ["GET", "/a/00000000000000000000000000000001", "GET /a/:id"]];
+
+test('endpointKey: the documented masking rules (names stay, ids and tokens go)', () => {
+  for (const [method, url, expected] of KEY_VECTORS) assert.equal(endpointKey(method, url), expected, `${method} ${url}`);
+  assert.notEqual(endpointKey('GET', '/users/@me'), endpointKey('GET', '/users/{id}'));
+  assert.notEqual(endpointKey('GET', '/rest/api/2/issue'), endpointKey('GET', '/rest/api/3/issue'));
+  assert.notEqual(endpointKey('GET', '/reports/2023'), endpointKey('GET', '/reports/2024'));
+});
+
+test('duplicates are reported with their keys', () => {
+  const warnings = [];
+  const out = sanitizeEndpoints({ endpoints: [ep({ url: '/v1/users' }), ep({ name: 'again', url: 'https://h.test/v1/users' }), ep({ name: 'known', url: '/v1/orders/42' })] }, { known: new Set(['GET /v1/orders/:id']), warnings });
+  assert.equal(out.duplicates, 2);
+  assert.deepEqual([...out.duplicateKeys].sort(), ['GET /v1/orders/:id', 'GET /v1/users']);
+});
