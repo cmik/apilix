@@ -26,6 +26,8 @@ export const DATA_GEN_CATEGORIES: ReadonlyArray<{ key: DataGenCategory; label: s
 export const DATA_GEN_FIELD_TYPES: DataGenFieldType[] = ['unknown', 'string', 'integer', 'number', 'boolean', 'email', 'date', 'datetime', 'uuid', 'url'];
 
 export const MAX_ROWS = 200;
+/** Columns per dataset (the AI route accepts no more). */
+export const MAX_FIELDS = 30;
 export const DEFAULT_OK_STATUS = 200;
 export const DEFAULT_INVALID_STATUS = 400;
 

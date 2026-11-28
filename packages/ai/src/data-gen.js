@@ -172,9 +172,9 @@ function sanitizeRows(data, prepared, { redactSecrets = true, secretValues, max 
       value = cleanText(value, { redactSecrets, secretValues });
       Object.defineProperty(values, v.name, { value, enumerable: true, writable: true, configurable: true });
     }
-    if (given.size === 0) { dropped++; continue; }
+    // A row that does not give a value for every column would shift the CSV: it is dropped, not padded.
+    if (given.size < names.length) { dropped++; continue; }
     if (Object.values(values).some(isBlockedPayload)) { blocked++; continue; }
-    for (const n of names) if (!given.has(n)) Object.defineProperty(values, n, { value: '', enumerable: true, writable: true, configurable: true });
     const key = names.map(n => values[n]).join('\u0001');
     if (seenRows.has(key)) { dropped++; continue; }
     seenRows.add(key);

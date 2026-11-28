@@ -101,4 +101,35 @@ describe('DataGenDialog', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/does not match/));
     expect(screen.getByRole('button', { name: 'Generate (no AI)' })).toBeEnabled();
   });
+
+  it('freezes the columns with the rows: changing the checkboxes after generating cannot misalign the CSV', async () => {
+    mockApp(false);
+    const onUse = vi.fn();
+    render(<DataGenDialog items={items} onUse={onUse} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Generate (no AI)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use age' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use baseUrl' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use for this run' }));
+    const text = await (onUse.mock.calls[0][0] as File).text();
+    expect(text.split('\n')[0]).toBe('case,expected_status,email,age');
+    const first = text.split('\n')[1].split(',');
+    expect(first.length).toBe(4);
+  });
+
+  it('refuses more than 30 columns with an explanation', async () => {
+    mockApp(false);
+    const many = [{
+      id: 'm', name: 'Many',
+      request: { method: 'POST', url: { raw: '{{baseUrl}}/x' }, body: { mode: 'raw', raw: JSON.stringify(Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`f${i}`, `{{field${i}}}`]))) } },
+    }] as unknown as CollectionItem[];
+    render(<DataGenDialog items={many} onUse={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/at most 30/);
+    expect(screen.getByRole('button', { name: 'Generate (no AI)' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use field0' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use field1' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use field2' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use field3' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use field4' }));
+    expect(screen.getByRole('button', { name: 'Generate (no AI)' })).toBeEnabled();
+  });
 });

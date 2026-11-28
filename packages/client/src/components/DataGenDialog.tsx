@@ -6,7 +6,7 @@ import { aiFeatureReady } from '../utils/ai/nlContext';
 import { buildAllSecretValues } from '../utils/secretMask';
 import { AI_PROVIDER_DEFAULT_BASE } from '../utils/aiDefaults';
 import {
-  buildCsv, DATA_GEN_CATEGORIES, DATA_GEN_FIELD_TYPES, DEFAULT_INVALID_STATUS, DEFAULT_OK_STATUS, generateLocalRows, inferFieldsFromItems, MAX_ROWS,
+  buildCsv, DATA_GEN_CATEGORIES, DATA_GEN_FIELD_TYPES, DEFAULT_INVALID_STATUS, DEFAULT_OK_STATUS, generateLocalRows, inferFieldsFromItems, MAX_FIELDS, MAX_ROWS,
   type DataGenCategory, type DataGenField, type DataGenFieldType, type DataGenRow, type InferredField,
 } from '../utils/dataGenLocal';
 import { IconSparkle } from './Icons';
@@ -57,6 +57,8 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
   const [invalidStatus, setInvalidStatus] = useState(DEFAULT_INVALID_STATUS);
   const [constraints, setConstraints] = useState('');
   const [rows, setRows] = useState<DataGenRow[] | null>(null);
+  // The columns the rows were generated for: frozen with them, so changing the checkboxes afterwards cannot misalign the CSV.
+  const [rowColumns, setRowColumns] = useState<string[]>([]);
   const [source, setSource] = useState<'local' | 'ai'>('local');
   const [notes, setNotes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -74,7 +76,8 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
   const selected = fields.filter(f => f.selected);
   const cats = DATA_GEN_CATEGORIES.map(c => c.key).filter(k => categories.has(k));
   const rowCount = Math.max(1, Math.min(MAX_ROWS, Math.floor(count) || 1));
-  const canGenerate = selected.length > 0 && cats.length > 0;
+  const tooManyFields = selected.length > MAX_FIELDS;
+  const canGenerate = selected.length > 0 && cats.length > 0 && !tooManyFields;
   const destination = settings?.baseUrl || (settings?.provider === 'anthropic' ? 'Anthropic' : settings ? AI_PROVIDER_DEFAULT_BASE[settings.provider] : '');
   const payload = {
     fields: selected.map(toField),
@@ -97,6 +100,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
     setBusy(false);
     setError(null);
     setRows(generateLocalRows(selected.map(toField), cats, rowCount, { okStatus, invalidStatus }));
+    setRowColumns(selected.map(f => f.name));
     setSource('local');
     setNotes(['expected_status is a guess from the limits you set: edit it in the CSV or in your test if your API answers differently.']);
   }
@@ -114,6 +118,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
       if (ac.signal.aborted) return;
       dispatch({ type: 'AI_REQUEST_DONE', payload: 'dataGen' });
       setRows(r.rows.slice(0, MAX_ROWS).map(x => ({ ...x, source: 'ai' as const })));
+      setRowColumns(r.columns);
       setSource('ai');
       const extra: string[] = [...r.warnings];
       if (r.dropped) extra.push(`${r.dropped} row${r.dropped === 1 ? '' : 's'} from the model could not be used.`);
@@ -129,7 +134,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
     }
   }
 
-  const columns = selected.map(f => f.name);
+  const columns = rowColumns;
 
   function useForRun() {
     if (!rows || rows.length === 0) return;
@@ -252,6 +257,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
               <button type="button" className="underline hover:text-slate-300" onClick={() => setShowPreview(true)} disabled={!canGenerate}>Preview what is sent</button>
             </p>
           )}
+          {tooManyFields && <p role="alert" className="text-xs text-amber-300">{selected.length} columns are selected: a dataset has at most {MAX_FIELDS}. Uncheck some variables to generate.</p>}
           {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
 
           {rows && (

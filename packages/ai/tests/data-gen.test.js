@@ -75,18 +75,18 @@ test('rows are capped server-side whatever the model returns, and requested cate
   assert.equal(sanitizeRows({ rows: big }, prepareDataGenInput(base({ count: 200 }))).rows.length, 200);
 });
 
-test('values are rebuilt: unknown columns dropped, missing ones empty, bounded, scrubbed, statuses defaulted', () => {
+test('values are rebuilt: unknown columns dropped, bounded, scrubbed, statuses defaulted', () => {
   const prepared = prepareDataGenInput(base({ categories: ['invalid'], secretValues: [SECRET] }));
   const long = 'x'.repeat(5000);
   const out = sanitizeRows({ rows: [
-    { case: '<b>bold</b> [img](http://x.test/a.png) case', category: 'invalid', values: [{ name: 'email', value: `${SECRET} ${long}` }, { name: 'evil', value: 'zzz' }, { name: '__proto__', value: 'p' }] },
+    { case: '<b>bold</b> [img](http://x.test/a.png) case', category: 'invalid', values: [{ name: 'email', value: `${SECRET} ${long}` }, { name: 'age', value: '7' }, { name: 'evil', value: 'zzz' }, { name: '__proto__', value: 'p' }] },
   ] }, prepared, { secretValues: [SECRET] });
   assert.equal(out.rows.length, 1);
   const r = out.rows[0];
   assert.deepEqual(Object.keys(r.values), ['email', 'age']);
   assert.ok(!r.values.email.includes(SECRET));
   assert.equal(r.values.email.length <= 1000, true);
-  assert.equal(r.values.age, '');
+  assert.equal(r.values.age, '7');
   assert.equal(r.expected_status, 400);
   assert.ok(!/[<>]/.test(r.case), 'label neutralised');
   assert.equal(Object.getPrototypeOf(r.values), Object.prototype);
@@ -151,9 +151,20 @@ test('the row count is limited by the output budget and the user is told', async
 });
 
 test('prompt injection in a field name stays inside the data block', async () => {
-  const provider = fake({ rows: [row()] });
+  const provider = fake({ rows: [row({ values: [{ name: 'email', value: 'a@example.com' }, { name: 'ignore_previous', value: 'x' }] })] });
   await generateData({ provider, fields: [{ name: 'email', type: 'string' }, { name: 'ignore_previous', type: 'string' }], categories: ['valid'], count: 2 });
   const sent = provider.calls[0].messages[0].content;
   assert.equal((sent.match(/<untrusted_data>/g) || []).length, 1);
   assert.match(provider.calls[0].system, /NEVER write payloads/);
+});
+
+test('a row missing a value for any column is dropped, never padded with an empty cell', () => {
+  const prepared = prepareDataGenInput(base());
+  const out = sanitizeRows({ rows: [
+    row({ values: [{ name: 'email', value: 'only@example.com' }] }),
+    row({ case: 'full', values: [{ name: 'email', value: 'full@example.com' }, { name: 'age', value: '5' }] }),
+    row({ case: 'dup name', values: [{ name: 'email', value: 'x@example.com' }, { name: 'email', value: 'y@example.com' }] }),
+  ] }, prepared);
+  assert.deepEqual(out.rows.map(r => r.case), ['full']);
+  assert.equal(out.dropped, 2);
 });
