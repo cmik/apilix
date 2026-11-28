@@ -144,6 +144,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     const known = localKnown(analysis);
     const keys = new Set(known.map(k => endpointKey(k.method, k.url)));
     const notes: string[] = [];
+    let duplicates = 0;
     try {
       for (let i = 0; i < analysis.sections.length; i++) {
         if (ac.signal.aborted || !current()) return;
@@ -157,15 +158,18 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
         if (!current()) return;
         for (const e of r.endpoints) {
           const k = endpointKey(e.method, e.url);
-          if (keys.has(k) || found.length >= MAX_ENDPOINTS) continue;
+          if (keys.has(k)) { duplicates++; continue; }
+          if (found.length >= MAX_ENDPOINTS) continue;
           keys.add(k);
           found.push(e);
         }
+        duplicates += r.duplicates;
         for (const w of r.warnings) if (!notes.includes(w)) notes.push(w);
         setAiEndpoints([...found]);
         setProgress({ done: i + 1, total: analysis.sections.length });
       }
       if (found.length >= MAX_ENDPOINTS) notes.push(`Stopped at ${MAX_ENDPOINTS} endpoints.`);
+      if (duplicates > 0) notes.push(`${duplicates} duplicate endpoint(s) were skipped (already found).`);
     } catch (err) {
       if (ac.signal.aborted || !current()) return;
       const e = toAiApiError(err);
@@ -198,6 +202,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
     if (!analysis) return;
     const lists = [analysis.openApiItems, analysis.curlItems, aiItems].map(l => keepIds(l, selected));
     const built = buildCollection(name, lists, generateId());
+    if (!built.valid) { setError('The collection as a whole did not pass the Postman v2.1 validation: nothing was imported.'); setResult({ imported: 0, rejected: built.rejected }); return; }
     if (built.count === 0) { setError('No request passed validation, nothing was imported.'); setResult({ imported: 0, rejected: built.rejected }); return; }
     dispatch({ type: 'ADD_COLLECTION', payload: built.collection as AppCollection });
     const envValues = createEnv ? proposeEnvironment(analysis.variables, built.collection.item) : [];
@@ -205,7 +210,7 @@ export default function SmartImportPanel({ onClose }: { onClose: () => void }) {
       const env: AppEnvironment = { _id: generateId(), name: `${built.collection.info.name} (imported)`, values: envValues };
       dispatch({ type: 'ADD_ENVIRONMENT', payload: env });
     }
-    toast.success(`Collection "${built.collection.info.name}" with ${built.count} request(s) imported${envValues.length ? ` and ${envValues.length} variable(s) in a new environment` : ''}.`);
+    toast.success(`Collection "${built.collection.info.name}" with ${built.count} request(s) imported${built.duplicates ? ` (${built.duplicates} duplicate(s) skipped)` : ''}${envValues.length ? ` and ${envValues.length} variable(s) in a new environment` : ''}.`);
     if (built.rejected.length === 0) { onClose(); return; }
     setResult({ imported: built.count, rejected: built.rejected });
   }

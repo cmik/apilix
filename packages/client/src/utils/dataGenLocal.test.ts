@@ -233,3 +233,18 @@ describe('inferFieldsFromItems', () => {
     expect(inferFieldType('whatever', 'quantity', true)).toBe('integer');
   });
 });
+
+describe('reserved column names', () => {
+  it('a variable named like a dataset column is flagged, unchecked by default, and never generated', () => {
+    const it1 = { id: 'i', name: 'x', request: { method: 'POST', url: { raw: '/x/{{case}}/{{expected_status}}/{{email}}' } } } as unknown as CollectionItem;
+    const got = inferFieldsFromItems([it1]);
+    const byName = Object.fromEntries(got.map(f => [f.name, f]));
+    expect(byName.case).toMatchObject({ reserved: true, suggested: false });
+    expect(byName.expected_status).toMatchObject({ reserved: true, suggested: false });
+    expect(byName.email).toMatchObject({ reserved: false, suggested: true });
+    const rows = generateLocalRows([{ name: 'case', type: 'string' }, { name: 'email', type: 'email' }], ['valid', 'boundary'], 20);
+    for (const r of rows) expect(Object.keys(r.values)).toEqual(['email']);
+    const csv = buildCsv(rows, ['case', 'expected_status', 'email']);
+    expect(csv.split('\n')[0]).toBe('case,expected_status,email');
+  });
+});

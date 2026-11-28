@@ -403,6 +403,17 @@ describe('from model output to a valid collection', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('a collection that fails the whole-collection validation is flagged invalid, and duplicates are counted', () => {
+    const det = extractCurl('curl https://api.shop.test/v1/customers').items;
+    const ai = endpointsToItems(eps.slice(0, 2) as never);
+    const real = buildCollection('Docs', [det, ai], 'col4');
+    expect(real.valid).toBe(true);
+    expect(real.duplicates).toBe(1);
+    const failing = buildCollection('Docs', [det, ai], 'col5', (json) => (((json as { info: { name: string } }).info.name === 'check') ? validatePostmanCollection(json) : { version: '2.1', valid: false, errors: ['boom'] }));
+    expect(failing.valid).toBe(false);
+    expect(failing.rejected.some(r => r.name === 'collection' && r.errors[0] === 'boom')).toBe(true);
+  });
+
   it('proposes an environment with detected credentials as secrets and any other referenced variable empty', () => {
     const items = endpointsToItems(eps as never);
     const { variables } = protectSecrets('Authorization: Bearer abcdef1234567890abcdef');

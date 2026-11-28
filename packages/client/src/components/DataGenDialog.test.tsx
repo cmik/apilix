@@ -132,4 +132,13 @@ describe('DataGenDialog', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Use field4' }));
     expect(screen.getByRole('button', { name: 'Generate (no AI)' })).toBeEnabled();
   });
+
+  it('shows a variable named like a dataset column as reserved and does not let it be selected', async () => {
+    mockApp(false);
+    const res = [{ id: 'r', name: 'R', request: { method: 'GET', url: { raw: '/x/{{case}}/{{email}}' } } }] as unknown as CollectionItem[];
+    render(<DataGenDialog items={res} onUse={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByRole('checkbox', { name: 'Use case' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Use case' })).not.toBeChecked();
+    expect(screen.getByText(/reserved: case is a column of the dataset itself/)).toBeInTheDocument();
+  });
 });

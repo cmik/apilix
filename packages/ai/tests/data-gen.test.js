@@ -190,3 +190,9 @@ test('a model value with {{variable}} syntax drops the row (the runner would res
   assert.deepEqual(out.rows.map(r => r.case), ['ok']);
   assert.equal(out.dropped, 1);
 });
+
+test('the reserved column names are the same list as the client (case, expected_status, category, unsafe keys)', () => {
+  const p = prepareDataGenInput({ fields: ['case', 'expected_status', 'category', '__proto__', 'constructor', 'prototype', 'ok'].map(name => ({ name, type: 'string' })), categories: ['valid'] });
+  assert.deepEqual(p.fields.map(f => f.name), ['ok']);
+  assert.equal(p.droppedFields, 6);
+});

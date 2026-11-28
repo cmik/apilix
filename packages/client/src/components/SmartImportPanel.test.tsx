@@ -160,6 +160,18 @@ describe('SmartImportPanel', () => {
     expect(screen.getByText('/c').closest('label')!.querySelector('input')!).toBeChecked();
   });
 
+  it('says how many duplicate endpoints were skipped', async () => {
+    mockApp(true);
+    aiImportDocs.mockResolvedValue({
+      endpoints: [{ name: 'Dup of orders', method: 'GET', url: '/v1/orders' }, { name: 'New', method: 'GET', url: '/v1/new' }],
+      dropped: 0, duplicates: 2, warnings: [],
+    });
+    render(<SmartImportPanel onClose={vi.fn()} />);
+    await paste(DOC);
+    await userEvent.click(screen.getByRole('button', { name: /Extract the rest with AI/ }));
+    await waitFor(() => expect(screen.getByText(/3 duplicate endpoint\(s\) were skipped/)).toBeInTheDocument());
+  });
+
   it('refuses a PDF and non-text files without reading them', async () => {
     mockApp(false);
     const { container } = render(<SmartImportPanel onClose={vi.fn()} />);

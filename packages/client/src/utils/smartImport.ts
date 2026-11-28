@@ -607,13 +607,13 @@ export function endpointsToItems(endpoints: AiImportEndpoint[]): CollectionItem[
 export interface Rejected { name: string; errors: string[] }
 
 /** Keep only the requests that pass the Postman v2.1 schema on their own; list the others with the reasons. */
-export function validateEach(items: CollectionItem[]): { items: CollectionItem[]; rejected: Rejected[] } {
+export function validateEach(items: CollectionItem[], validate: typeof validatePostmanCollection = validatePostmanCollection): { items: CollectionItem[]; rejected: Rejected[] } {
   const rejected: Rejected[] = [];
   const walk = (list: CollectionItem[]): CollectionItem[] => {
     const out: CollectionItem[] = [];
     for (const it of list) {
       if (it.item) { const kids = walk(it.item); if (kids.length) out.push({ ...it, item: kids }); continue; }
-      const r = validatePostmanCollection({ info: { name: 'check', schema: SCHEMA_URL }, item: [it] });
+      const r = validate({ info: { name: 'check', schema: SCHEMA_URL }, item: [it] });
       if (r.valid) out.push(it);
       else rejected.push({ name: it.name || itemUrl(it), errors: r.errors.slice(0, 3) });
     }
@@ -626,16 +626,20 @@ export interface BuiltCollection {
   collection: { _id: string; info: { name: string; schema: string }; item: CollectionItem[] };
   rejected: Rejected[];
   count: number;
+  /** The collection as a whole passed the Postman v2.1 schema. When false it must not be imported. */
+  valid: boolean;
+  /** Requests removed because the same endpoint was already in the list. */
+  duplicates: number;
 }
 
 /** Final collection: ids refreshed, every request validated, the whole checked once more. */
-export function buildCollection(name: string, lists: CollectionItem[][], id: string): BuiltCollection {
-  const { items: merged } = dedupeItems(lists);
-  const { items, rejected } = validateEach(assignFreshIds(merged));
+export function buildCollection(name: string, lists: CollectionItem[][], id: string, validate: typeof validatePostmanCollection = validatePostmanCollection): BuiltCollection {
+  const { items: merged, removed } = dedupeItems(lists);
+  const { items, rejected } = validateEach(assignFreshIds(merged), validate);
   const collection = { _id: id, info: { name: name.trim() || 'Imported documentation', schema: SCHEMA_URL }, item: items };
-  const whole = validatePostmanCollection(collection);
+  const whole = validate(collection);
   if (!whole.valid) rejected.push({ name: 'collection', errors: whole.errors.slice(0, 3) });
-  return { collection, rejected, count: countRequests(items) };
+  return { collection, rejected, count: countRequests(items), valid: whole.valid, duplicates: removed };
 }
 
 /** Variables of the proposed environment: detected credentials and placeholders, plus any other {{name}} the items use. */

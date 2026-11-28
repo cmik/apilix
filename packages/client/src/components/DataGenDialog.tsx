@@ -25,7 +25,7 @@ const numOrUndef = (v: string): number | undefined => (v.trim() === '' || !Numbe
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 function toField(f: FieldRow): DataGenField {
-  const { selected: _s, suggested: _g, ...field } = f;
+  const { selected: _s, suggested: _g, reserved: _r, ...field } = f;
   return field;
 }
 
@@ -73,7 +73,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
   }, [onClose, showPreview]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const selected = fields.filter(f => f.selected);
+  const selected = fields.filter(f => f.selected && !f.reserved);
   const cats = DATA_GEN_CATEGORIES.map(c => c.key).filter(k => categories.has(k));
   const rowCount = Math.max(1, Math.min(MAX_ROWS, Math.floor(count) || 1));
   const tooManyFields = selected.length > MAX_FIELDS;
@@ -182,7 +182,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
                   const texty = f.type === 'string' || f.type === 'unknown' || f.type === 'email' || f.type === 'url';
                   return (
                     <div key={f.name} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
-                      <input type="checkbox" className="accent-orange-500" checked={f.selected} onChange={e => patchField(f.name, { selected: e.target.checked })} aria-label={`Use ${f.name}`} />
+                      <input type="checkbox" className="accent-orange-500" checked={f.selected && !f.reserved} disabled={f.reserved} onChange={e => patchField(f.name, { selected: e.target.checked })} aria-label={`Use ${f.name}`} />
                       <span className="font-mono text-xs text-slate-200 w-40 truncate" title={f.name}>{f.name}</span>
                       <select className={input} value={f.type} onChange={e => patchField(f.name, { type: e.target.value as DataGenFieldType })} aria-label={`Type of ${f.name}`}>
                         {DATA_GEN_FIELD_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
@@ -203,7 +203,7 @@ export default function DataGenDialog({ items, onUse, onClose }: Props) {
                           <input className={`${input} w-24`} placeholder="max length" value={f.maxLength ?? ''} onChange={e => patchField(f.name, { maxLength: numOrUndef(e.target.value) })} aria-label={`Maximum length of ${f.name}`} />
                         </>
                       )}
-                      {!f.suggested && <span className="text-[10px] text-slate-500">credential or host variable: off by default</span>}
+                      {f.reserved ? <span className="text-[10px] text-amber-300">reserved: {f.name} is a column of the dataset itself, rename the variable to generate it</span> : !f.suggested && <span className="text-[10px] text-slate-500">credential or host variable: off by default</span>}
                     </div>
                   );
                 })}

@@ -28,6 +28,9 @@ export const DATA_GEN_FIELD_TYPES: DataGenFieldType[] = ['unknown', 'string', 'i
 export const MAX_ROWS = 200;
 /** Columns per dataset (the AI route accepts no more). */
 export const MAX_FIELDS = 30;
+/** Names a variable cannot have as a dataset column: they are the dataset's own columns (or unsafe object keys). Same list as the server. */
+export const RESERVED_COLUMNS: ReadonlySet<string> = new Set(['case', 'expected_status', 'category', '__proto__', 'constructor', 'prototype']);
+export const isReservedColumn = (name: string) => RESERVED_COLUMNS.has(name);
 export const DEFAULT_OK_STATUS = 200;
 export const DEFAULT_INVALID_STATUS = 400;
 
@@ -254,7 +257,7 @@ function statusFor(mut: Pick<Mutation, 'valid' | 'category'>, o: Required<DataGe
 export function generateLocalRows(fields: DataGenField[], categories: DataGenCategory[], count: number, options: DataGenOptions = {}): DataGenRow[] {
   const o: Required<DataGenOptions> = { okStatus: options.okStatus ?? DEFAULT_OK_STATUS, invalidStatus: options.invalidStatus ?? DEFAULT_INVALID_STATUS };
   const limit = Math.max(0, Math.min(MAX_ROWS, Math.floor(Number.isFinite(count) ? count : 0)));
-  const fs = fields.filter(f => f && typeof f.name === 'string' && f.name);
+  const fs = fields.filter(f => f && typeof f.name === 'string' && f.name && !isReservedColumn(f.name));
   if (!fs.length || !limit || !categories.length) return [];
   const baseline = (i: number): Record<string, string> => {
     const v: Record<string, string> = {};
@@ -393,6 +396,8 @@ function jsonContext(name: string, bodies: string[]): { key: string; quoted: boo
 }
 
 export interface InferredField extends DataGenField {
+  /** The name is one of the dataset's own columns (`case`, `expected_status`...): it cannot be generated. */
+  reserved: boolean;
   /** Suggested default for the column checkbox: credentials and infrastructure variables start unchecked. */
   suggested: boolean;
 }
@@ -410,7 +415,8 @@ export function inferFieldsFromItems(items: CollectionItem[], secretNames: Reado
     return {
       name,
       type: inferFieldType(name, ctx?.key, ctx?.quoted),
-      suggested: !secretNames.has(name) && !SENSITIVE_NAME_RE.test(name) && !INFRA_NAME_RE.test(name),
+      reserved: isReservedColumn(name),
+      suggested: !isReservedColumn(name) && !secretNames.has(name) && !SENSITIVE_NAME_RE.test(name) && !INFRA_NAME_RE.test(name),
     };
   });
 }
