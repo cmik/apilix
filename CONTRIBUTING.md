@@ -158,6 +158,15 @@ AI features live on top of `packages/ai` (`@apilix/ai`). Everything that leaves 
 5. Add a route under `/api/ai/` in `packages/server/ai-routes.js` (loopback-only, 2 MB limit, one request at a time) and cover it in `ai-routes.test.js` with a fake provider. Tests must never call a real model.
 6. Do not log prompts, replies or keys.
 
+Rules learned the hard way (each one comes from a bug caught in review):
+
+- **The model never writes what the app executes or stores.** Validate the output against the schema, then rebuild it field by field on the server (known keys only, bounded sizes, capped counts) and clean text with `neutralizeAiText` (from `@apilix/core/docs`). Build CSV and Postman items locally from that structured data. A proposed script is shown as a diff after a static screen and an isolated dry-run; nothing is applied or run without a user action.
+- **Respect shape-only mode** (`sendResponseBodies: false`): send names, types and limits, never response, header or variable values, and drop free text such as enum values or hints. Say in the wiki what your feature sends in each mode.
+- **Preview must equal the payload.** `/api/ai/preview` has to show exactly what the real call sends, built by the same function (a test should compare the two).
+- **Regexes on user or model text must be linear.** Avoid nested quantifiers, ambiguous alternations such as `(?:\\.|(?!Q).)*`, and a lazy or whitespace run followed by an anchor. Prefer a small scanner, and add a time-bound test on hostile input (about 1M characters). CodeQL flags polynomial regexes.
+- **Never compile or evaluate model- or user-derived code in the server process.** Parse-only checks and dry-runs go through the isolated child worker in `packages/ai/src/dry-run.js`.
+- **Every fix ships a regression test that fails on the old code.** Check it by reverting the fix on a scratch copy.
+
 ## Adding a new export to @apilix/core
 
 1. Create `packages/core/src/<module>.js` with your implementation.
