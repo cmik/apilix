@@ -13,6 +13,14 @@ describe('VarInput password reveal', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('always makes the input fill its wrapper so it never overflows sibling buttons', () => {
+    render(<VarInput value="abc" onChange={() => {}} className="flex-1" />);
+    const cls = screen.getByDisplayValue('abc').className;
+    expect(cls).toContain('w-full');
+    expect(cls).toContain('min-w-0');
+    expect(cls).not.toContain('pr-8');
+  });
+
   it('toggles a password field between masked and visible', () => {
     render(<VarInput type="password" value="{{secret}}" onChange={() => {}} className="x" />);
     const input = screen.getByDisplayValue('{{secret}}');
