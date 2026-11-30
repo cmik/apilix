@@ -126,7 +126,9 @@ export default function VarInput({
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
         type={isPassword && revealed ? 'text' : type}
-        className={isPassword ? `${className ?? ''} w-full pr-8` : className}
+        // The input must always fill its wrapper: otherwise it keeps its intrinsic width, overflows the
+        // (positioned) wrapper in narrow rows and paints over the sibling buttons (lock, delete…).
+        className={`${className ?? ''} w-full min-w-0${isPassword ? ' pr-8' : ''}`}
         {...rest}
       />
       {isPassword && (
