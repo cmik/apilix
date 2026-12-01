@@ -1,3 +1,4 @@
+import { formatValueForCopy, formatFieldForCopy, getFieldName } from '../utils/jsonCopy';
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, createContext, useContext } from 'react';
 import { JSONPath } from 'jsonpath-plus';
 import { useApp, generateId } from '../store';
@@ -1768,6 +1769,28 @@ export default function ResponseViewer() {
             >
               Update existing variable…
             </button>
+            <div className="my-1 border-t border-slate-700" role="separator" />
+            <button
+              className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
+              onClick={() => {
+                void navigator.clipboard.writeText(formatValueForCopy(ctxMenu.value));
+                setCtxMenu(null);
+              }}
+            >
+              Copy value
+            </button>
+            {getFieldName(ctxMenu.path) !== null && (
+              <button
+                className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  const text = formatFieldForCopy(ctxMenu.path, ctxMenu.value);
+                  if (text !== null) void navigator.clipboard.writeText(text);
+                  setCtxMenu(null);
+                }}
+              >
+                Copy field and value
+              </button>
+            )}
           </div>
         </>
       )}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { filterSnippetCategories } from '../utils/snippetFilter';
 import { CUSTOM_SNIPPETS_CHANGED, loadCustomSnippets, removeCustomSnippet } from '../utils/customSnippets';
 
 export interface Snippet {
@@ -1366,6 +1367,8 @@ export default function ScriptSnippetsLibrary({ target, onInsert }: ScriptSnippe
   const [open, setOpen] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [previewSnippet, setPreviewSnippet] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const filterRef = useRef<HTMLInputElement>(null);
   // "My snippets": saved by the user (for example from the AI scripting assistant). Not available for mock scripts.
   const [mine, setMine] = useState<Snippet[]>(() => (target === 'mock' ? [] : loadCustomSnippets(target)));
   useEffect(() => {
@@ -1385,6 +1388,13 @@ export default function ScriptSnippetsLibrary({ target, onInsert }: ScriptSnippe
   )]
     .sort((a, b) => a.label.localeCompare(b.label));
   if (mine.length > 0) categories.unshift({ label: 'My snippets', snippets: mine });
+  const isFiltering = filter.trim() !== '';
+  const visibleCategories = filterSnippetCategories(categories, filter);
+
+  useEffect(() => {
+    if (open) filterRef.current?.focus();
+    else setFilter('');
+  }, [open]);
 
   function toggleCategory(label: string) {
     setExpandedCategories(prev => {
@@ -1443,9 +1453,32 @@ export default function ScriptSnippetsLibrary({ target, onInsert }: ScriptSnippe
             </button>
           </div>
 
+          {/* Filter */}
+          <div className="px-3 py-2 border-b border-slate-700">
+            <input
+              ref={filterRef}
+              type="search"
+              value={filter}
+              onChange={e => setFilter(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  if (filter) setFilter('');
+                  else setOpen(false);
+                }
+              }}
+              placeholder="Filter snippets…"
+              aria-label="Filter snippets"
+              className="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500"
+            />
+          </div>
+
           {/* Category list */}
           <div className="overflow-y-auto flex-1 divide-y divide-slate-700">
-            {categories.map(cat => (
+            {isFiltering && visibleCategories.length === 0 && (
+              <p className="px-3 py-4 text-xs text-slate-500 text-center">No snippet matches “{filter.trim()}”</p>
+            )}
+            {visibleCategories.map(cat => (
               <div key={cat.label}>
                 <button
                   type="button"
@@ -1454,7 +1487,7 @@ export default function ScriptSnippetsLibrary({ target, onInsert }: ScriptSnippe
                 >
                   <span>{cat.label}</span>
                   <svg
-                    className={`w-3.5 h-3.5 text-slate-500 transition-transform ${expandedCategories.has(cat.label) ? 'rotate-180' : ''}`}
+                    className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isFiltering || expandedCategories.has(cat.label) ? 'rotate-180' : ''}`}
                     viewBox="0 0 20 20"
                     fill="currentColor"
                   >
@@ -1462,7 +1495,7 @@ export default function ScriptSnippetsLibrary({ target, onInsert }: ScriptSnippe
                   </svg>
                 </button>
 
-                {expandedCategories.has(cat.label) && (
+                {(isFiltering || expandedCategories.has(cat.label)) && (
                   <div className="bg-slate-850">
                     {cat.snippets.map(snippet => (
                       <div key={snippet.id}>

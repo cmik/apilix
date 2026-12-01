@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 
@@ -445,5 +445,44 @@ describe('ResponseViewer save as example', () => {
   it('disables the button when the response is itself an example', () => {
     setup({ isExample: true });
     expect(screen.getByTitle('This is already a saved example')).toBeDisabled();
+  });
+});
+
+describe('ResponseViewer JSON context menu: copy', () => {
+  beforeEach(() => {
+    mockedUseApp.mockReset();
+  });
+  afterEach(() => cleanup());
+
+  it('copies a leaf value (without quotes)', async () => {
+    const user = userEvent.setup();
+    mockedUseApp.mockReturnValue(makeState('{"user":{"name":"Ann"}}'));
+    render(<ResponseViewer />);
+
+    fireEvent.contextMenu(screen.getByText(/Ann/));
+    await user.click(screen.getByRole('button', { name: 'Copy value' }));
+
+    expect(await navigator.clipboard.readText()).toBe('Ann');
+    expect(screen.queryByRole('button', { name: 'Copy value' })).not.toBeInTheDocument();
+  });
+
+  it('copies the field and its value as a JSON pair', async () => {
+    const user = userEvent.setup();
+    mockedUseApp.mockReturnValue(makeState('{"user":{"age":42}}'));
+    render(<ResponseViewer />);
+
+    fireEvent.contextMenu(screen.getByText('42'));
+    await user.click(screen.getByRole('button', { name: 'Copy field and value' }));
+
+    expect(await navigator.clipboard.readText()).toBe('"age": 42');
+  });
+
+  it('does not offer "Copy field and value" for an array item', async () => {
+    mockedUseApp.mockReturnValue(makeState('{"tags":["a","b"]}'));
+    render(<ResponseViewer />);
+
+    fireEvent.contextMenu(screen.getByText(/"?a"?/, { selector: 'span.text-emerald-400' }));
+    expect(screen.getByRole('button', { name: 'Copy value' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy field and value' })).not.toBeInTheDocument();
   });
 });
