@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "apilix-write": {
+      "command": "apilix",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/absolute/path/to/api",
+        "--no-run",
+        "--allow-write"
+      ]
+    }
+  }
+}
