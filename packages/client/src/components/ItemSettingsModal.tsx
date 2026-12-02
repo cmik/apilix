@@ -1,7 +1,7 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, lazy, Suspense } from 'react';
 import { marked } from 'marked';
 import type { CollectionAuth, CollectionEvent, CollectionVariable, OAuth2Config } from '../types';
-import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
+const ScriptSnippetsLibrary = lazy(() => import('./ScriptSnippetsLibrary'));
 import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
 import { useToast } from './Toast';
@@ -473,7 +473,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-slate-400">Runs before every request in this {kind}.</p>
-                <ScriptSnippetsLibrary target="prerequest" onInsert={handlePreInsert} />
+                <Suspense fallback={null}><ScriptSnippetsLibrary target="prerequest" onInsert={handlePreInsert} /></Suspense>
               </div>
               <ScriptEditor
                 textareaRef={preScriptRef}
@@ -493,7 +493,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-slate-400">Runs after every request in this {kind}.</p>
-                <ScriptSnippetsLibrary target="test" onInsert={handleTestInsert} />
+                <Suspense fallback={null}><ScriptSnippetsLibrary target="test" onInsert={handleTestInsert} /></Suspense>
               </div>
               <ScriptEditor
                 textareaRef={testScriptRef}

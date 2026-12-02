@@ -10,14 +10,13 @@ import { addItemToFolder, updateItemById, renameItemById, resolveInheritedAuth, 
 import { parseCurlCommand } from '../utils/curlUtils';
 import { parseHurlFile } from '../utils/hurlUtils';
 import { openAuthorizationWindow, openAuthorizationWindowPlain } from '../utils/oauth';
-import GraphQLPanel from './GraphQLPanel';
+const GraphQLPanel = lazy(() => import('./GraphQLPanel'));
 import SoapPanel from './SoapPanel';
-import MongoRequestPanel from './MongoRequestPanel';
+const MongoRequestPanel = lazy(() => import('./MongoRequestPanel'));
 import { RequestUsedVariables } from './UsedVariablesSection';
 import SqlRequestPanel from './SqlRequestPanel';
 import CodeEditor from './CodeEditor';
 import type { CodeLanguage } from './CodeEditor';
-import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
 import ScriptTab from './ScriptTab';
 import ResponseSchemaTab from './ResponseSchemaTab';
 import ScriptEditor from './ScriptEditor';
@@ -2331,7 +2330,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
       {/* MongoDB dedicated panel */}
       {edit.method === 'MONGO' && (
-        <MongoRequestPanel
+        <Suspense fallback={null}><MongoRequestPanel
           key={activeTabId ?? 'mongo'}
           bodyRaw={edit.bodyRaw}
           preRequestScript={edit.preRequestScript}
@@ -2350,7 +2349,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           onDescriptionChange={v => setEdit(x => x ? { ...x, description: v } : x)}
           onPreRequestSyntaxCheck={setPreRequestHasError}
           onTestSyntaxCheck={setTestHasError}
-        />
+        /></Suspense>
       )}
 
       {isDatabaseMethod(edit.method) && (
@@ -2577,7 +2576,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               />
             )}
             {bodyPreviewMode === 'edit' && edit.bodyMode === 'graphql' && (
-              <GraphQLPanel
+              <Suspense fallback={null}><GraphQLPanel
                 query={edit.bodyGraphqlQuery}
                 variables={edit.bodyGraphqlVariables}
                 url={resolveVariables(edit.url, allVars)}
@@ -2585,7 +2584,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
                 variableSuggestions={variableSuggestions}
                 onQueryChange={q => setEdit(x => x ? { ...x, bodyGraphqlQuery: q } : x)}
                 onVariablesChange={v => setEdit(x => x ? { ...x, bodyGraphqlVariables: v } : x)}
-              />
+              /></Suspense>
             )}
             {bodyPreviewMode === 'edit' && edit.bodyMode === 'soap' && (
               <SoapPanel
