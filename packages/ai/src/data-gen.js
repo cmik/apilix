@@ -138,7 +138,12 @@ function describeDataGen(input) {
   ];
 }
 
-function rowTokens(fieldCount) { return 24 + 14 * fieldCount; }
+/**
+ * Output tokens one row costs. A row is JSON ({case, category, expected_status, values:[{name, value}...]}),
+ * whose punctuation is token-heavy, and unicode or long payload values cost more than ASCII: this is a generous
+ * estimate, because an answer cut at the cap is unusable (the JSON is not closed).
+ */
+function rowTokens(fieldCount) { return 40 + 24 * fieldCount; }
 
 /**
  * Rows that fit the output budget: the model has to write them all within one answer.
@@ -227,14 +232,31 @@ async function generateData(input) {
   }
   const budget = rowBudget(prepared.count, prepared.fields.length, maxContextTokens, promptTokens);
   if (budget.rows < 1) throw new AiError('TOO_LARGE', 'The configured context limit leaves no room for the answer');
-  const asked = { ...prepared, count: budget.rows };
-  const finalPrompt = buildPrompt(asked, language);
-  const maxTokens = Math.min(OUTPUT_CAP_TOKENS, BASE_OUTPUT_TOKENS + budget.rows * rowTokens(prepared.fields.length));
-  const r = await provider.complete({ system: finalPrompt.system, messages: [{ role: 'user', content: finalPrompt.user }], schema: 'dataGen', signal, maxTokens });
+  // An answer cut at the output cap cannot be parsed. Retry with half the rows (twice at most) instead of failing:
+  // the estimate is only an estimate, and a model that writes longer rows than expected still gets a usable run.
+  let rows = budget.rows;
+  let r;
+  for (let attempt = 0; ; attempt++) {
+    const asked = { ...prepared, count: rows };
+    const finalPrompt = buildPrompt(asked, language);
+    const maxTokens = Math.min(OUTPUT_CAP_TOKENS, BASE_OUTPUT_TOKENS + rows * rowTokens(prepared.fields.length));
+    try {
+      r = await provider.complete({ system: finalPrompt.system, messages: [{ role: 'user', content: finalPrompt.user }], schema: 'dataGen', signal, maxTokens });
+      break;
+    } catch (err) {
+      if (!(err && err.truncated)) throw err;
+      if (attempt >= 2 || rows <= 1) {
+        throw new AiError('INVALID_OUTPUT', `The model's answer was cut off, even with ${rows} row${rows === 1 ? '' : 's'}. Ask for fewer rows or fewer columns, or use the local generator (no limit).`, { truncated: true });
+      }
+      rows = Math.max(1, Math.floor(rows / 2));
+    }
+  }
+  budget.rows = Math.min(budget.rows, rows);
+  budget.limited = budget.limited || rows < prepared.count;
   const out = sanitizeRows(r.data, prepared, { redactSecrets: input.redactSecrets !== false, secretValues, max: budget.rows });
   if (!out.rows.length) throw new AiError('INVALID_OUTPUT', 'The model returned no usable row');
   const warnings = [];
-  if (budget.limited) warnings.push(`Limited to ${budget.rows} row${budget.rows === 1 ? '' : 's'} by the context limit (${prepared.count} requested). The local generator has no such limit.`);
+  if (budget.limited) warnings.push(`Limited to ${budget.rows} row${budget.rows === 1 ? '' : 's'} by the context limit or the size of the model's answer (${prepared.count} requested). The local generator has no such limit.`);
   if (out.blocked) warnings.push(`${out.blocked} row${out.blocked === 1 ? ' was' : 's were'} discarded: the payload was outside input validation.`);
   if (prepared.droppedFields) warnings.push(`${prepared.droppedFields} variable${prepared.droppedFields === 1 ? ' was' : 's were'} ignored (invalid name, duplicate or over ${MAX_FIELDS}).`);
   return {

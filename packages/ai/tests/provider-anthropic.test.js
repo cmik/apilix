@@ -148,7 +148,7 @@ test('output cut at the token cap fails fast without a retry', async () => {
   try {
     await assert.rejects(
       createProvider(cfg(fake)).complete({ ...req, maxTokens: 100 }),
-      e => e.code === 'INVALID_OUTPUT' && /too long/.test(e.message),
+      e => e.code === 'INVALID_OUTPUT' && /too long/.test(e.message) && e.truncated === true,
     );
     assert.equal(fake.calls.length, 1);
   } finally { await fake.close(); }

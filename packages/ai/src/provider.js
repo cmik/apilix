@@ -57,7 +57,7 @@ function createProvider(config, transport = {}) {
       if (v.ok) return done(r.data);
       // Output cut at the token cap: a retry would be as long and as truncated, so fail fast with a clear message.
       if (maxTokens && r.usage.outputTokens >= maxTokens - 8) {
-        throw new AiError('INVALID_OUTPUT', 'The model response was too long and was cut off. Ask for a shorter request, without large inline content.');
+        throw new AiError('INVALID_OUTPUT', 'The model response was too long and was cut off. Ask for a shorter request, without large inline content.', { truncated: true });
       }
       if (attempt === 1) {
         throw new AiError('INVALID_OUTPUT', `The model returned output that does not match the expected structure (${v.formatted})`);
