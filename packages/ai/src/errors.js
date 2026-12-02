@@ -16,7 +16,7 @@ class AiError extends Error {
   /**
    * @param {keyof typeof HTTP_STATUS} code
    * @param {string} message
-   * @param {{ retryable?: boolean }} [opts]
+   * @param {{ retryable?: boolean, truncated?: boolean }} [opts]
    */
   constructor(code, message, opts = {}) {
     super(message);
@@ -24,6 +24,8 @@ class AiError extends Error {
     this.code = code;
     this.status = HTTP_STATUS[code] || 500;
     this.retryable = opts.retryable === true;
+    /** The model's answer was cut at the output-token cap (a caller may retry with a smaller request). */
+    this.truncated = opts.truncated === true;
   }
 }
 

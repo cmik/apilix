@@ -150,6 +150,41 @@ test('the row count is limited by the output budget and the user is told', async
   await assert.rejects(() => generateData({ provider, ...base({ maxContextTokens: 500 }) }), (e) => e instanceof AiError && e.code === 'TOO_LARGE');
 });
 
+const cutOff = () => new AiError('INVALID_OUTPUT', 'The model response was too long and was cut off.', { truncated: true });
+const askedRows = (req) => { const c = req.messages[0].content; return JSON.parse(c.slice(c.indexOf('{'), c.lastIndexOf('}') + 1)).rows; };
+
+test('an answer cut at the output cap is retried with fewer rows instead of failing', async () => {
+  const calls = [];
+  const provider = { calls, complete: async (req) => {
+    calls.push(req);
+    if (askedRows(req) > 10) throw cutOff();
+    return { data: { rows: [row()] }, usage: { inputTokens: 5, outputTokens: 2 }, model: 'm', latencyMs: 1 };
+  } };
+  const r = await generateData({ provider, ...base({ count: 30 }) });
+  assert.deepEqual(calls.map(askedRows), [30, 15, 7]);
+  assert.ok(calls[1].maxTokens < calls[0].maxTokens);
+  assert.ok(r.warnings.some(w => /Limited to 7 row/.test(w)), r.warnings.join('|'));
+  assert.equal(r.returned, 1);
+});
+
+test('a persistent cut-off gives up after two retries with advice that fits data generation; other errors are not retried', async () => {
+  const calls = [];
+  const always = { calls, complete: async (req) => { calls.push(req); throw cutOff(); } };
+  await assert.rejects(() => generateData({ provider: always, ...base({ count: 40 }) }), (e) => e.code === 'INVALID_OUTPUT' && /fewer rows or fewer columns/.test(e.message) && !/inline content/.test(e.message));
+  assert.deepEqual(calls.map(askedRows), [40, 20, 10]);
+  const other = [];
+  const failing = { calls: other, complete: async (req) => { other.push(req); throw new AiError('AUTH', 'bad key'); } };
+  await assert.rejects(() => generateData({ provider: failing, ...base() }), (e) => e.code === 'AUTH');
+  assert.equal(other.length, 1);
+});
+
+test('the output budget per row is generous enough for JSON rows with unicode and long payloads', async () => {
+  const provider = fake({ rows: [row()] });
+  await generateData({ provider, ...base({ count: 200, maxContextTokens: 200000 }) });
+  // 2 fields: at least ~88 tokens per row, so the cap holds fewer than the old estimate allowed (~150 rows).
+  assert.ok(askedRows(provider.calls[0]) <= 90, String(askedRows(provider.calls[0])));
+});
+
 test('prompt injection in a field name stays inside the data block', async () => {
   const provider = fake({ rows: [row({ values: [{ name: 'email', value: 'a@example.com' }, { name: 'ignore_previous', value: 'x' }] })] });
   await generateData({ provider, fields: [{ name: 'email', type: 'string' }, { name: 'ignore_previous', type: 'string' }], categories: ['valid'], count: 2 });

@@ -155,3 +155,14 @@ test('unrelated 400 is not retried with another token parameter', async () => {
     assert.equal(fake.calls.length, 1);
   } finally { await fake.close(); }
 });
+
+test('a cut-off answer is detected from finish_reason even when the server sends no usage', async () => {
+  const fake = await startFake((_c, res) => json(res, 200, { choices: [{ message: { content: '{"rows":[{"case":"tru' }, finish_reason: 'length' }] }));
+  try {
+    await assert.rejects(
+      createProvider(cfg(fake)).complete({ ...req, maxTokens: 100 }),
+      e => e.code === 'INVALID_OUTPUT' && e.truncated === true && /too long/.test(e.message),
+    );
+    assert.equal(fake.calls.length, 1);
+  } finally { await fake.close(); }
+});

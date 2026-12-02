@@ -78,10 +78,12 @@ async function call({ config, transport = {}, system, messages, schema, schemaNa
     inputTokens: (res.data && res.data.usage && res.data.usage.input_tokens) || 0,
     outputTokens: (res.data && res.data.usage && res.data.usage.output_tokens) || 0,
   };
+  // The provider says itself when the answer hit the output cap; usage counts can be missing or wrong.
+  const truncated = res.data && res.data.stop_reason === 'max_tokens';
   if (schema) {
-    return toolUse ? { data: toolUse.input, text: JSON.stringify(toolUse.input), usage } : { data: undefined, text, usage };
+    return toolUse ? { data: toolUse.input, text: JSON.stringify(toolUse.input), usage, truncated } : { data: undefined, text, usage, truncated };
   }
-  return { text, usage };
+  return { text, usage, truncated };
 }
 
 module.exports = { call, messagesUrl };
