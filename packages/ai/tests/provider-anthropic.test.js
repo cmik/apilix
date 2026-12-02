@@ -153,3 +153,14 @@ test('output cut at the token cap fails fast without a retry', async () => {
     assert.equal(fake.calls.length, 1);
   } finally { await fake.close(); }
 });
+
+test('a cut-off answer is detected from stop_reason even when usage is missing', async () => {
+  const fake = await startFake((_c, res) => json(res, 200, { content: [{ type: 'text', text: '{"a":"trunc' }], stop_reason: 'max_tokens' }));
+  try {
+    await assert.rejects(
+      createProvider(cfg(fake)).complete({ ...req, maxTokens: 100 }),
+      e => e.code === 'INVALID_OUTPUT' && e.truncated === true,
+    );
+    assert.equal(fake.calls.length, 1);
+  } finally { await fake.close(); }
+});

@@ -107,7 +107,9 @@ async function call({ config, transport = {}, system, messages, schema, schemaNa
     inputTokens: (res.data.usage && res.data.usage.prompt_tokens) || 0,
     outputTokens: (res.data.usage && res.data.usage.completion_tokens) || 0,
   };
-  return schema ? { data: parseJsonLoose(text), text, usage } : { text, usage };
+  // finish_reason 'length' = the answer hit the output cap. Some local servers send no usage at all.
+  const truncated = choice.finish_reason === 'length';
+  return schema ? { data: parseJsonLoose(text), text, usage, truncated } : { text, usage, truncated };
 }
 
 module.exports = { call, chatUrl, parseJsonLoose, usesCompletionTokens };
