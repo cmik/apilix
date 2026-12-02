@@ -461,9 +461,8 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
               ...style,
               background: 'transparent',
               color: 'transparent',
-              caretColor: '#e2e8f0',   // slate-200 caret
             }}
-            className={`z-10 w-full focus:outline-none bg-transparent selection:bg-sky-500/30 ${fill ? 'absolute inset-0 h-full resize-none' : 'relative resize-y'}`}
+            className={`code-editor-textarea z-10 w-full focus:outline-none bg-transparent selection:bg-sky-500/30 ${fill ? 'absolute inset-0 h-full resize-none' : 'relative resize-y'}`}
           />
 
           {variableAc && (

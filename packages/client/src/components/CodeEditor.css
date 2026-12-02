@@ -124,3 +124,12 @@ html.light .code-highlight .token.important,
 html.light .code-highlight .token.variable { color: #b45309; }
 
 html.light .code-highlight .placeholder-highlight { color: #0369a1; }
+
+/* The textarea text is transparent (the highlighted overlay is drawn underneath), so the caret
+   needs its own color: light on the dark theme, dark on the light theme. */
+.code-editor-textarea {
+  caret-color: #e2e8f0; /* slate-200 */
+}
+html.light .code-editor-textarea {
+  caret-color: #0f172a; /* slate-900 */
+}
