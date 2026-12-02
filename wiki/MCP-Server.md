@@ -149,6 +149,30 @@ Assumption: **the agent, and everything it reads (collection contents, response 
 - "Refusing to use the home directory as the default workspace": pass `--workspace <folder>`.
 - "MCP support is not available in this build of the CLI": the build was made without `packages/mcp`.
 
+## Recipe: let an agent discover an API and build the collection
+
+Apilix does not explore an API by itself. An agent can, with its own tools (HTTP client, web access, reading the docs), and Apilix gives it a safe place to put the result. Because **write + run is refused** by default, do it in two separate sessions:
+
+1. **Write session**: the agent reads the API (spec, docs, or by calling it with *its own* tools) and saves the collection. Apilix sends nothing and runs no script.
+   ```bash
+   claude mcp add apilix-write -- apilix mcp --workspace /absolute/path/to/api --no-run --allow-write
+   ```
+   (or use [`packages/mcp/examples/mcp.write-only.json`](../packages/mcp/examples/mcp.write-only.json)). Ask, for example: *"Read https://api.example.com/openapi.json, build a Postman collection grouped by tag with {{baseUrl}} and {{token}} variables, and save it with import_collection as api/example.postman_collection.json."*
+2. **Review**: open the file (or the folder in the desktop app) and read it, **including the scripts**. A collection written by an agent is untrusted code until you have read it.
+3. **Verify session**: restart with the run tools, limited to the API host, and without write ([`mcp.verify.json`](../packages/mcp/examples/mcp.verify.json)).
+   ```bash
+   claude mcp remove apilix-write
+   claude mcp add apilix-verify -- apilix mcp --workspace /absolute/path/to/api --allow-host api.example.com
+   ```
+   Ask it to run the collection (read-only requests first) and report what fails.
+
+Good practices:
+
+- Tell the agent to use `{{variables}}` for base URL and credentials and **never to write a secret in the collection**; put the values in an environment you create yourself (mark them `secret`).
+- Keep the first run on `GET` requests, on a non-production environment, with `--allow-host` set to the exact host.
+- Apilix cannot see what the agent does with its own tools: the agent's access to the API is governed by the agent's own permissions, not by `--allow-host`.
+- Do not combine `--allow-write` and `--allow-host` in one server (`--unsafe-allow-write-and-run` exists, but it means an agent controls code run with your rights; see the [threat model](#threat-model)).
+
 ## Try it
 
 ```text

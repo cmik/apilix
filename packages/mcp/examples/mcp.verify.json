@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "apilix-verify": {
+      "command": "apilix",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/absolute/path/to/api",
+        "--allow-host",
+        "api.example.com"
+      ]
+    }
+  }
+}
