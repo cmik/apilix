@@ -424,3 +424,44 @@ html.light .border-green-800\/40          { border-color: rgb(22 163 74 / 0.45);
 html.light .bg-red-950\/30               { background-color: rgb(254 226 226 / 0.7); }
 html.light .border-red-800\/40            { border-color: rgb(248 113 113 / 0.6); }
 html.light .bg-orange-950\/20             { background-color: rgb(254 215 170 / 0.4); }
+
+/* ─── Solid / high-alpha dark badge backgrounds → light tints ──────────────
+   These stay dark otherwise, while their text colors (…-300/400) are remapped to
+   dark shades above, which made the badges unreadable on the light theme. */
+html.light .bg-sky-900        { background-color: #e0f2fe; }
+html.light .bg-purple-900     { background-color: #f3e8ff; }
+html.light .bg-emerald-900    { background-color: #d1fae5; }
+html.light .bg-red-900        { background-color: #fee2e2; }
+html.light .bg-yellow-900     { background-color: #fef9c3; }
+html.light .bg-green-900\/70  { background-color: #dcfce7; }
+html.light .bg-yellow-900\/70 { background-color: #fef9c3; }
+html.light .bg-amber-800\/60  { background-color: #fef3c7; }
+html.light .bg-violet-800\/60 { background-color: #ede9fe; }
+html.light .bg-blue-900\/50   { background-color: #dbeafe; }
+html.light .bg-purple-900\/50 { background-color: #f3e8ff; }
+html.light .bg-orange-900\/50 { background-color: #ffedd5; }
+html.light .bg-emerald-900\/40 { background-color: #d1fae5; }
+html.light .bg-sky-900\/40     { background-color: #e0f2fe; }
+html.light .bg-violet-900\/40  { background-color: #ede9fe; }
+html.light .bg-amber-900\/40   { background-color: #fef3c7; }
+/* Text colors of those badges (and of the translucent …-900/40 ones) */
+html.light .text-purple-300   { color: #7e22ce; } /* purple-700 */
+html.light .text-emerald-300  { color: #047857; } /* emerald-700 */
+html.light .text-violet-300   { color: #6d28d9; } /* violet-700 */
+html.light .text-blue-400     { color: #1d4ed8; } /* blue-700 */
+/* Schema-check badge: amber sibling of the existing green/red solid badges */
+html.light .bg-amber-800      { background-color: #d97706; }
+html.light .bg-amber-800.text-amber-200,
+html.light .bg-amber-800 .text-amber-200 { color: #ffffff; }
+
+/* ─── Saturated action buttons: keep white text (text-white is remapped dark) ─
+   Not applied while disabled, where the background becomes light grey. */
+html.light .bg-orange-700.text-white:not(:disabled),
+html.light .bg-blue-600.text-white:not(:disabled),
+html.light .bg-blue-700.text-white:not(:disabled),
+html.light .bg-emerald-600.text-white:not(:disabled),
+html.light .bg-green-600.text-white:not(:disabled),
+html.light .bg-green-700.text-white:not(:disabled),
+html.light .bg-indigo-600.text-white:not(:disabled),
+html.light .bg-violet-700.text-white:not(:disabled) { color: #ffffff; }
+
