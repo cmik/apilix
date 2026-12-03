@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import VarInput from './VarInput';
+import VarInput from './VarInput';import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
+
 import { useApp } from '../store';
 import { normalizeVariableName, storageKeyError } from '../utils/variableUtils';
 import { IconEnvironments, IconGlobals, IconScopeInspector, IconSearch, IconClose, IconPlus, IconDelete, IconSuccess } from './Icons';
@@ -246,6 +247,7 @@ export default function GlobalVariablesPanel() {
           </div>
         ) : (
           <>
+            <UndecryptableSecretsNotice secretValues={rows.filter(r => r.secret).map(r => r.value)} />
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-slate-500 uppercase border-b border-slate-700">

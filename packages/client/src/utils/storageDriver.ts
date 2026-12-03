@@ -387,9 +387,41 @@ export async function appendSyncActivity(workspaceId: string, entry: SyncActivit
 
 // ─── Encryption helpers ───────────────────────────────────────────────────────
 
+/**
+ * True when a value has the shape of an OS-encrypted blob (Electron safeStorage:
+ * base64 of a "v10"/"v11" prefix plus ciphertext). A secret that still has this
+ * shape after loading could not be decrypted on this computer.
+ */
+export function looksLikeEncryptedBlob(value: unknown): boolean {
+  return typeof value === 'string' && /^dj(Ew|Ex)[A-Za-z0-9+/]{20,}={0,2}$/.test(value);
+}
+
+/**
+ * Number of secret values (environment variables and secret globals) that are
+ * still encrypted blobs, i.e. could not be decrypted here — typically because the
+ * data directory was copied from another computer or user account.
+ */
+export function countUndecryptableSecrets(data: WorkspaceData): number {
+  let count = 0;
+  for (const env of data.environments ?? []) {
+    for (const v of env.values ?? []) {
+      if (v.secret && looksLikeEncryptedBlob(v.value)) count++;
+    }
+  }
+  const meta = data.globalVariableMeta ?? {};
+  for (const [key, value] of Object.entries(data.globalVariables ?? {})) {
+    if (meta[key]?.secret && looksLikeEncryptedBlob(value)) count++;
+  }
+  return count;
+}
+
 export async function encryptValue(value: string): Promise<string> {
   const api = eAPI();
   if (api) {
+    // An encrypted blob this computer cannot decrypt is somebody else's ciphertext:
+    // keep it untouched instead of encrypting it a second time, which would make
+    // the original value unrecoverable even with the right key.
+    if (looksLikeEncryptedBlob(value) && (await api.decryptString(value)) === null) return value;
     const encrypted = await api.encryptString(value);
     if (encrypted) return encrypted;
   }

@@ -2,7 +2,8 @@ import { startTransition, useEffect, useRef, useState } from 'react';
 import VarInput from './VarInput';
 import { useApp, generateId } from '../store';
 import type { AppEnvironment } from '../types';
-import ConfirmModal from './ConfirmModal';
+import ConfirmModal from './ConfirmModal';import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
+
 import { normalizeVariableName, storageKeyError } from '../utils/variableUtils';
 import { IconEnvironments, IconGlobals, IconScopeInspector, IconSearch, IconClose, IconPlus, IconDownload, IconDelete } from './Icons';
 
@@ -77,6 +78,8 @@ function EnvEditor({ env, onSave, onCancel }: EnvEditorProps) {
       {hasErrors && (
         <p className="text-xs text-red-400">Fix variable name errors before saving.</p>
       )}
+
+      <UndecryptableSecretsNotice secretValues={rows.filter(r => r.secret).map(r => r.value)} />
 
       <div className="overflow-y-auto flex-1">
         <table className="w-full text-sm">

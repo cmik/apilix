@@ -14,6 +14,7 @@ import type {
   ConflictPackage,
 } from '../types';
 import { loadSnapshot, listHistory } from './snapshotEngine';
+import { countUndecryptableSecrets } from './storageDriver';
 import { mergeWorkspaces } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
 import { StaleVersionError } from './sync/errors';
@@ -27,6 +28,21 @@ export type ConflictResolution = 'keep-local' | 'keep-remote';
 
 /** Payload that may be pushed to a remote provider: plain or encrypted. */
 export type SyncPushPayload = WorkspaceData | EncryptedDataEnvelope;
+
+/**
+ * Refuse to push secrets that are still encrypted blobs: they could not be decrypted
+ * on this computer, so pushing them would spread unusable values to the remote and
+ * to every other computer.
+ */
+function assertNoUndecryptableSecrets(data: WorkspaceData): void {
+  const count = countUndecryptableSecrets(data);
+  if (count > 0) {
+    throw new Error(
+      `${count} secret value${count === 1 ? '' : 's'} cannot be decrypted on this computer ` +
+      '(encrypted on another computer or account). Re-enter them before syncing.',
+    );
+  }
+}
 
 function isEnvSyncEnabled(syncConfig: SyncConfig): boolean {
   return syncConfig.syncEnvironments !== false;
@@ -134,6 +150,7 @@ export interface SyncAdapter {
  * Throws on provider error; caller should dispatch SET_SYNC_STATUS accordingly.
  */
 export async function push(syncConfig: SyncConfig, data: WorkspaceData): Promise<void> {
+  assertNoUndecryptableSecrets(data);
   const adapter = getAdapter(syncConfig.provider as string);
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
     ? (await fetchRemoteResult(adapter, syncConfig)).data ?? null
@@ -150,6 +167,7 @@ export async function applyMerged(
   mergedData: WorkspaceData,
   expectedVersion: string,
 ): Promise<void> {
+  assertNoUndecryptableSecrets(mergedData);
   const adapter = getAdapter(syncConfig.provider as string);
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
     ? (await fetchRemoteResult(adapter, syncConfig)).data ?? null
