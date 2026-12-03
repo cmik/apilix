@@ -7,7 +7,8 @@
  *   userData/workspaces/{workspaceId}/history.json  ← index
  *
  * A ring-buffer of MAX_SNAPSHOTS is maintained per workspace.
- * Oldest entries are pruned automatically.
+ * Oldest entries are pruned automatically, files included (except the snapshot
+ * the sync merge uses as its base).
  */
 
 import type { WorkspaceData, HistoryEntry, WorkspaceSnapshot } from '../types';
@@ -17,14 +18,74 @@ import { generateId } from '../store';
 const MAX_SNAPSHOTS = 50;
 
 function hasSecrets(data: WorkspaceData): boolean {
-  return data.environments.some(env => env.values.some(v => v.secret));
+  return (
+    data.environments.some(env => env.values.some(v => v.secret)) ||
+    Object.values(data.globalVariableMeta ?? {}).some(meta => meta?.secret === true)
+  );
+}
+
+// ─── Per-workspace serialisation ─────────────────────────────────────────────
+// createSnapshot reads, modifies and rewrites history.json. The store's autosave
+// and the sync flows can call it at the same time for one workspace, and an
+// unserialised pair loses an index entry. Operations on one workspace therefore
+// run one after the other.
+
+const queues = new Map<string, Promise<unknown>>();
+
+function enqueue<T>(workspaceId: string, task: () => Promise<T>): Promise<T> {
+  const previous = queues.get(workspaceId) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  const tail = run.catch(() => undefined);
+  queues.set(workspaceId, tail);
+  void tail.then(() => {
+    if (queues.get(workspaceId) === tail) queues.delete(workspaceId);
+  });
+  return run;
+}
+
+/**
+ * Snapshot the three-way sync merge reads back (lastMergeBaseSnapshotId). Deleting
+ * it would silently make the next merge treat every local change as unchanged.
+ * Returns null when the sync config cannot be read, in which case nothing may be
+ * deleted.
+ */
+async function mergeBaseSnapshotId(workspaceId: string): Promise<string | null | undefined> {
+  try {
+    const store = await StorageDriver.readSyncConfigStore();
+    return store[workspaceId]?.metadata?.lastMergeBaseSnapshotId;
+  } catch {
+    return null;
+  }
+}
+
+/** Delete the files of entries that fell out of the index. Never throws. */
+async function deletePrunedFiles(workspaceId: string, pruned: HistoryEntry[]): Promise<void> {
+  if (pruned.length === 0) return;
+  const base = await mergeBaseSnapshotId(workspaceId);
+  if (base === null) return;
+  for (const entry of pruned) {
+    if (entry.snapshotId === base) continue;
+    try {
+      await StorageDriver.deleteSnapshot(workspaceId, entry.snapshotId);
+    } catch {
+      // A locked or already-removed file must not fail the save; it stays on disk.
+    }
+  }
 }
 
 /**
  * Create a new snapshot for the given workspace.
  * Called automatically by store.tsx after every debounced save.
  */
-export async function createSnapshot(
+export function createSnapshot(
+  workspaceId: string,
+  data: WorkspaceData,
+  summary?: string,
+): Promise<string> {
+  return enqueue(workspaceId, () => writeSnapshot(workspaceId, data, summary));
+}
+
+async function writeSnapshot(
   workspaceId: string,
   data: WorkspaceData,
   summary?: string,
@@ -40,15 +101,18 @@ export async function createSnapshot(
   await StorageDriver.writeSnapshot(workspaceId, snapshotId, snapshot);
 
   // Update history index
-  const idx = await StorageDriver.readHistoryIndex(workspaceId) ?? [];
+  const idx = (await StorageDriver.readHistoryIndex(workspaceId) ?? []) as HistoryEntry[];
   const entry: HistoryEntry = {
     snapshotId,
     timestamp,
     summary: autoSummary,
     collectionsCount: data.collections.length,
   };
-  const updated = [entry, ...idx].slice(0, MAX_SNAPSHOTS);
+  const all = [entry, ...idx];
+  const updated = all.slice(0, MAX_SNAPSHOTS);
+  // Index first: a crash after this line leaves an orphan file, never a dangling entry.
   await StorageDriver.writeHistoryIndex(workspaceId, updated);
+  await deletePrunedFiles(workspaceId, all.slice(MAX_SNAPSHOTS));
   return snapshotId;
 }
 
