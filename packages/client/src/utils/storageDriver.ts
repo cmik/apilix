@@ -540,6 +540,18 @@ export async function deleteSnapshot(workspaceId: string, snapshotId: string): P
   return true;
 }
 
+/**
+ * Ids of the snapshot files present on disk for a workspace (file names without the
+ * ".json" extension). Empty outside Electron or when the folder does not exist.
+ */
+export async function listSnapshotIds(workspaceId: string): Promise<string[]> {
+  const api = eAPI();
+  if (!api || !SAFE_FILE_ID.test(workspaceId)) return [];
+  const dir = await api.getDataDir();
+  const names = await api.listDir(`${dir}/workspaces/${workspaceId}/snapshots`);
+  return names.filter(n => n.endsWith('.json')).map(n => n.slice(0, -'.json'.length));
+}
+
 export async function writeSnapshot(workspaceId: string, snapshotId: string, data: unknown): Promise<void> {
   const api = eAPI();
   if (!api) return;

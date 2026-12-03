@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { Workspace, WorkspaceData, SyncConfig, SyncProvider, HistoryEntry, SyncMetadata, ConflictPackage, SyncActivityEntry, SyncActivityLevel, SyncExportPackage, SyncSharePolicy, WorkspaceExportPackage } from '../types';
+import type { Workspace, WorkspaceData, SyncConfig, SyncProvider, SyncMetadata, ConflictPackage, SyncActivityEntry, SyncActivityLevel, SyncExportPackage, SyncSharePolicy, WorkspaceExportPackage } from '../types';
 import {
   buildSyncExportPackage,
   parseSyncExportPackage,
@@ -36,6 +36,7 @@ import {
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import ConflictMergeModal from './ConflictMergeModal';
 import ConfirmModal from './ConfirmModal';
+import SnapshotHistory from './SnapshotHistory';
 
 type Tab = 'workspaces' | 'sync' | 'history';
 
@@ -140,7 +141,7 @@ export default function WorkspaceManagerModal({ onClose }: Props) {
         <div className="flex-1 overflow-y-auto p-4" data-workspaces-scroll>
           {activeTab === 'workspaces' && <WorkspacesTab onClose={onClose} />}
           {activeTab === 'sync' && <SyncTab />}
-          {activeTab === 'history' && <HistoryTab />}
+          {activeTab === 'history' && <SnapshotHistory />}
         </div>
         {activeTab === 'workspaces' && (
           <ImportPanel
@@ -1969,107 +1970,6 @@ function SyncTab() {
         />
       )}
     </>
-  );
-}
-
-// ─── History Tab ──────────────────────────────────────────────────────────────
-
-function HistoryTab() {
-  const { state, dispatch } = useApp();
-  const workspaceId = state.activeWorkspaceId;
-
-  const [entries, setEntries] = useState<HistoryEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState<string | null>(null);
-  const [restoreMessage, setRestoreMessage] = useState<{ kind: 'error' | 'warning' | 'ok'; text: string } | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    const idx = await SnapshotEngine.listHistory(workspaceId);
-    setEntries(idx);
-    setLoading(false);
-  }, [workspaceId]);
-
-  useEffect(() => { load(); }, [load]);
-
-  async function handleRestore(snapshotId: string) {
-    setRestoring(snapshotId);
-    setRestoreMessage(null);
-    try {
-      const snap = await SnapshotEngine.loadSnapshot(workspaceId, snapshotId);
-      if (!snap) {
-        setRestoreMessage({ kind: 'error', text: 'This snapshot file is not available on this computer, so it cannot be restored.' });
-        return;
-      }
-      dispatch({ type: 'RESTORE_SNAPSHOT', payload: snap.data });
-      await StorageDriver.writeWorkspace(workspaceId, snap.data);
-      const undecryptable = StorageDriver.countUndecryptableSecrets(snap.data);
-      setRestoreMessage(undecryptable > 0
-        ? { kind: 'warning', text: `Snapshot restored, but ${undecryptable} secret value${undecryptable === 1 ? '' : 's'} could not be decrypted on this computer (encrypted on another computer or account). Re-enter them in the environments.` }
-        : { kind: 'ok', text: 'Snapshot restored.' });
-    } catch (err) {
-      setRestoreMessage({ kind: 'error', text: `Could not restore this snapshot: ${err instanceof Error ? err.message : String(err)}` });
-    } finally {
-      setRestoring(null);
-    }
-  }
-
-  if (loading) return <div className="py-8 text-center text-xs text-slate-500">Loading history…</div>;
-
-  if (entries.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center text-slate-500 gap-2">
-        <span className="text-3xl">🕑</span>
-        <p className="text-sm font-medium text-slate-400">No history yet</p>
-        <p className="text-xs max-w-xs">Snapshots are created automatically every time you save. Make a change to the active workspace to start tracking.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex justify-between items-center mb-2">
-        <p className="text-xs text-slate-400">{entries.length} snapshot{entries.length !== 1 ? 's' : ''}</p>
-        <button onClick={load} className="text-xs text-slate-500 hover:text-slate-300 transition-colors">Refresh</button>
-      </div>
-      {restoreMessage && (
-        <p
-          role={restoreMessage.kind === 'ok' ? 'status' : 'alert'}
-          className={`text-xs mb-2 ${restoreMessage.kind === 'error' ? 'text-red-400' : restoreMessage.kind === 'warning' ? 'text-amber-300' : 'text-emerald-300'}`}
-        >
-          {restoreMessage.text}
-        </p>
-      )}
-      {entries.map(entry => (
-        <div key={entry.snapshotId} className="border border-slate-800 rounded-lg overflow-hidden">
-          <button
-            onClick={() => setExpanded(expanded === entry.snapshotId ? null : entry.snapshotId)}
-            className="w-full flex items-center justify-between px-3 py-2 hover:bg-slate-800/40 transition-colors text-left"
-          >
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-medium text-slate-200 truncate">{entry.summary}</p>
-              <p className="text-[10px] text-slate-500 mt-0.5">{new Date(entry.timestamp).toLocaleString()} · {entry.collectionsCount} collection{entry.collectionsCount !== 1 ? 's' : ''}</p>
-            </div>
-            <span className="text-slate-600 text-xs ml-2">{expanded === entry.snapshotId ? '▲' : '▼'}</span>
-          </button>
-
-          {expanded === entry.snapshotId && (
-            <div className="px-3 pb-3 pt-0 border-t border-slate-800 bg-slate-900/40">
-              <div className="flex gap-2 pt-2">
-                <button
-                  onClick={() => handleRestore(entry.snapshotId)}
-                  disabled={restoring === entry.snapshotId}
-                  className="px-3 py-1 text-xs bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white rounded transition-colors"
-                >
-                  {restoring === entry.snapshotId ? 'Restoring…' : 'Restore this snapshot'}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
   );
 }
 
