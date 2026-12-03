@@ -524,6 +524,22 @@ export async function readSnapshot(workspaceId: string, snapshotId: string): Pro
   return api.readJsonFile(`${dir}/workspaces/${workspaceId}/snapshots/${snapshotId}.json`);
 }
 
+const SAFE_FILE_ID = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Delete one snapshot file. Returns false (and touches nothing) when an id is not
+ * a plain identifier, so a crafted id can never point outside the snapshots folder.
+ * A missing file is not an error. No-op outside Electron.
+ */
+export async function deleteSnapshot(workspaceId: string, snapshotId: string): Promise<boolean> {
+  const api = eAPI();
+  if (!api) return false;
+  if (!SAFE_FILE_ID.test(workspaceId) || !SAFE_FILE_ID.test(snapshotId)) return false;
+  const dir = await api.getDataDir();
+  await api.deleteFile(`${dir}/workspaces/${workspaceId}/snapshots/${snapshotId}.json`);
+  return true;
+}
+
 export async function writeSnapshot(workspaceId: string, snapshotId: string, data: unknown): Promise<void> {
   const api = eAPI();
   if (!api) return;

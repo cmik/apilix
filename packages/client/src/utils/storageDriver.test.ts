@@ -16,6 +16,7 @@ import {
   encryptValue,
   decryptValue,
   countUndecryptableSecrets,
+  deleteSnapshot,
   readTabSession,
   writeTabSession,
   deleteTabSession,
@@ -655,5 +656,42 @@ describe('countUndecryptableSecrets', () => {
 
   it('is zero for a healthy workspace', () => {
     expect(countUndecryptableSecrets(makeData())).toBe(0);
+  });
+});
+
+describe('deleteSnapshot', () => {
+  afterEach(() => {
+    (window as unknown as Record<string, unknown>).electronAPI = undefined;
+  });
+
+  function useApi() {
+    const deleteFile = vi.fn().mockResolvedValue(undefined);
+    (window as unknown as Record<string, unknown>).electronAPI = {
+      getDataDir: vi.fn().mockResolvedValue('/data'),
+      deleteFile,
+    };
+    return deleteFile;
+  }
+
+  it('deletes the snapshot file of the workspace', async () => {
+    const deleteFile = useApi();
+    await expect(deleteSnapshot('ws1', 'snap1')).resolves.toBe(true);
+    expect(deleteFile).toHaveBeenCalledWith('/data/workspaces/ws1/snapshots/snap1.json');
+  });
+
+  it.each([['../settings'], ['a/b'], ['a\\b'], [''], ['x.json']])('refuses the snapshot id %j without touching the disk', async id => {
+    const deleteFile = useApi();
+    await expect(deleteSnapshot('ws1', id)).resolves.toBe(false);
+    expect(deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unsafe workspace id', async () => {
+    const deleteFile = useApi();
+    await expect(deleteSnapshot('../..', 'snap1')).resolves.toBe(false);
+    expect(deleteFile).not.toHaveBeenCalled();
+  });
+
+  it('does nothing outside Electron', async () => {
+    await expect(deleteSnapshot('ws1', 'snap1')).resolves.toBe(false);
   });
 });
