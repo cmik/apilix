@@ -15,6 +15,7 @@ import {
   decryptWorkspaceSecrets,
   encryptValue,
   decryptValue,
+  countUndecryptableSecrets,
   readTabSession,
   writeTabSession,
   deleteTabSession,
@@ -582,5 +583,77 @@ describe('deleteTabSession — Electron mode', () => {
     };
     await deleteTabSession('ws1');
     expect(localStorage.getItem('apilix_tab_session_ws1')).toBeNull();
+  });
+});
+
+// ─── Secrets encrypted on another computer ───────────────────────────────────
+
+// Shape of a safeStorage blob: base64 of "v10" + ciphertext.
+const FOREIGN_BLOB = 'djEw' + 'A'.repeat(40);
+
+describe('encryptValue — secrets this computer cannot decrypt', () => {
+  afterEach(() => {
+    (window as unknown as Record<string, unknown>).electronAPI = undefined;
+  });
+
+  it('keeps an undecryptable blob as-is instead of encrypting it a second time', async () => {
+    const encryptString = vi.fn().mockResolvedValue('NEW-CIPHERTEXT');
+    (window as unknown as Record<string, unknown>).electronAPI = {
+      encryptString,
+      decryptString: vi.fn().mockResolvedValue(null),
+    };
+    await expect(encryptValue(FOREIGN_BLOB)).resolves.toBe(FOREIGN_BLOB);
+    expect(encryptString).not.toHaveBeenCalled();
+  });
+
+  it('still encrypts a blob-shaped value this computer can decrypt', async () => {
+    (window as unknown as Record<string, unknown>).electronAPI = {
+      encryptString: vi.fn().mockResolvedValue('NEW-CIPHERTEXT'),
+      decryptString: vi.fn().mockResolvedValue('something'),
+    };
+    await expect(encryptValue(FOREIGN_BLOB)).resolves.toBe('NEW-CIPHERTEXT');
+  });
+
+  it('encrypts ordinary values without probing decryption', async () => {
+    const decryptString = vi.fn().mockResolvedValue(null);
+    (window as unknown as Record<string, unknown>).electronAPI = {
+      encryptString: vi.fn().mockResolvedValue('NEW-CIPHERTEXT'),
+      decryptString,
+    };
+    await expect(encryptValue('hunter2')).resolves.toBe('NEW-CIPHERTEXT');
+    expect(decryptString).not.toHaveBeenCalled();
+  });
+
+  it('round-trips a workspace without altering an undecryptable secret', async () => {
+    (window as unknown as Record<string, unknown>).electronAPI = {
+      encryptString: vi.fn().mockImplementation(async (v: string) => `ENC(${v})`),
+      decryptString: vi.fn().mockResolvedValue(null),
+    };
+    const data = makeData({
+      environments: [{ _id: 'e', name: 'E', values: [{ key: 'token', value: FOREIGN_BLOB, enabled: true, secret: true }] }],
+    });
+    const stored = await encryptWorkspaceSecrets(data);
+    expect(stored.environments[0].values[0].value).toBe(FOREIGN_BLOB);
+  });
+});
+
+describe('countUndecryptableSecrets', () => {
+  it('counts secret environment values and secret globals that are still encrypted blobs', () => {
+    const data = makeData({
+      environments: [{
+        _id: 'e', name: 'E', values: [
+          { key: 'a', value: FOREIGN_BLOB, enabled: true, secret: true },
+          { key: 'b', value: 'plain', enabled: true, secret: true },
+          { key: 'c', value: FOREIGN_BLOB, enabled: true, secret: false },
+        ],
+      }],
+      globalVariables: { G1: FOREIGN_BLOB, G2: FOREIGN_BLOB },
+      globalVariableMeta: { G1: { secret: true } },
+    });
+    expect(countUndecryptableSecrets(data)).toBe(2);
+  });
+
+  it('is zero for a healthy workspace', () => {
+    expect(countUndecryptableSecrets(makeData())).toBe(0);
   });
 });

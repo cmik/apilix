@@ -13,7 +13,8 @@ const ConsolePanel = lazy(() => import('./components/ConsolePanel'));
 import StatusBar from './components/StatusBar';
 import TabBar from './components/TabBar';
 const GlobalVariablesPanel = lazy(() => import('./components/GlobalVariablesPanel'));
-import ConfirmModal from './components/ConfirmModal';
+import ConfirmModal from './components/ConfirmModal';import UndecryptableSecretsNotice from './components/UndecryptableSecretsNotice';
+
 import { IconEye } from './components/Icons';
 
 const RunnerPanel = lazy(() => import('./components/RunnerPanel'));
@@ -193,6 +194,7 @@ function EnvQuickPanel({ env, onClose }: { env: AppEnvironment; onClose: () => v
 
         {/* variables list */}
         <div className="flex-1 overflow-y-auto px-3 py-2">
+          <UndecryptableSecretsNotice secretValues={rows.filter(r => r.secret).map(r => r.value)} />
           {rows.length === 0 && (
             <p className="text-slate-600 text-xs text-center py-6 italic">No variables yet</p>
           )}

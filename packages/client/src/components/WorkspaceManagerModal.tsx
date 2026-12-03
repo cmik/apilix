@@ -1982,6 +1982,7 @@ function HistoryTab() {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [restoreMessage, setRestoreMessage] = useState<{ kind: 'error' | 'warning' | 'ok'; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1994,12 +1995,24 @@ function HistoryTab() {
 
   async function handleRestore(snapshotId: string) {
     setRestoring(snapshotId);
-    const snap = await SnapshotEngine.loadSnapshot(workspaceId, snapshotId);
-    if (snap) {
+    setRestoreMessage(null);
+    try {
+      const snap = await SnapshotEngine.loadSnapshot(workspaceId, snapshotId);
+      if (!snap) {
+        setRestoreMessage({ kind: 'error', text: 'This snapshot file is not available on this computer, so it cannot be restored.' });
+        return;
+      }
       dispatch({ type: 'RESTORE_SNAPSHOT', payload: snap.data });
       await StorageDriver.writeWorkspace(workspaceId, snap.data);
+      const undecryptable = StorageDriver.countUndecryptableSecrets(snap.data);
+      setRestoreMessage(undecryptable > 0
+        ? { kind: 'warning', text: `Snapshot restored, but ${undecryptable} secret value${undecryptable === 1 ? '' : 's'} could not be decrypted on this computer (encrypted on another computer or account). Re-enter them in the environments.` }
+        : { kind: 'ok', text: 'Snapshot restored.' });
+    } catch (err) {
+      setRestoreMessage({ kind: 'error', text: `Could not restore this snapshot: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      setRestoring(null);
     }
-    setRestoring(null);
   }
 
   if (loading) return <div className="py-8 text-center text-xs text-slate-500">Loading history…</div>;
@@ -2020,6 +2033,14 @@ function HistoryTab() {
         <p className="text-xs text-slate-400">{entries.length} snapshot{entries.length !== 1 ? 's' : ''}</p>
         <button onClick={load} className="text-xs text-slate-500 hover:text-slate-300 transition-colors">Refresh</button>
       </div>
+      {restoreMessage && (
+        <p
+          role={restoreMessage.kind === 'ok' ? 'status' : 'alert'}
+          className={`text-xs mb-2 ${restoreMessage.kind === 'error' ? 'text-red-400' : restoreMessage.kind === 'warning' ? 'text-amber-300' : 'text-emerald-300'}`}
+        >
+          {restoreMessage.text}
+        </p>
+      )}
       {entries.map(entry => (
         <div key={entry.snapshotId} className="border border-slate-800 rounded-lg overflow-hidden">
           <button

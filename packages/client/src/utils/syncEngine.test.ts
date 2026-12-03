@@ -94,6 +94,16 @@ describe('sync option scoping', () => {
     expect(pushed.globalVariables).toEqual(local.globalVariables);
   });
 
+  it('refuses to push secrets that this computer could not decrypt', async () => {
+    const blob = 'djEw' + 'A'.repeat(40);
+    vi.mocked(s3Adapter.push).mockClear();
+    const local = makeData({
+      environments: [{ _id: 'env-1', name: 'Environment', values: [{ key: 'token', value: blob, enabled: true, secret: true }] }],
+    });
+    await expect(push(makeConfig({ syncEnvironments: true, syncGlobalVariables: true }), local)).rejects.toThrow(/cannot be decrypted/);
+    expect(s3Adapter.push).not.toHaveBeenCalled();
+  });
+
   it('keeps disabled fields local when applying a merged write', async () => {
     const local = makeData({
       environments: [{ _id: 'env-local', name: 'Local', values: [] }],
