@@ -26,6 +26,7 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom'],
           'vendor-libs': ['axios', 'js-yaml', 'marked'],
+          'vendor-syntax': ['prismjs', 'jsonpath-plus'],
         },
       },
     },
