@@ -116,6 +116,78 @@ async function writeSnapshot(
   return snapshotId;
 }
 
+export interface SnapshotDeleteResult {
+  deleted: number;
+  failed: number;
+  /** Files kept on purpose because the sync merge uses them as its base. */
+  kept: number;
+}
+
+async function deleteFiles(workspaceId: string, ids: string[], keep: Set<string>): Promise<SnapshotDeleteResult> {
+  const result: SnapshotDeleteResult = { deleted: 0, failed: 0, kept: 0 };
+  for (const id of ids) {
+    if (keep.has(id)) { result.kept++; continue; }
+    try {
+      if (await StorageDriver.deleteSnapshot(workspaceId, id)) result.deleted++;
+      else result.failed++;
+    } catch {
+      result.failed++;
+    }
+  }
+  return result;
+}
+
+/**
+ * Delete the given snapshots (index entry first, then file). Deleting the snapshot
+ * the sync merge uses as its base is allowed here because the user asked for it.
+ */
+export function deleteSnapshots(workspaceId: string, ids: string[]): Promise<SnapshotDeleteResult> {
+  return enqueue(workspaceId, async () => {
+    const idx = (await StorageDriver.readHistoryIndex(workspaceId) ?? []) as HistoryEntry[];
+    const drop = new Set(ids);
+    await StorageDriver.writeHistoryIndex(workspaceId, idx.filter(e => !drop.has(e.snapshotId)));
+    return deleteFiles(workspaceId, ids, new Set());
+  });
+}
+
+/**
+ * Delete every snapshot of a workspace, except the sync merge base (kept so the next
+ * sync does not lose its reference; it can be deleted on its own).
+ */
+export function deleteAllSnapshots(workspaceId: string): Promise<SnapshotDeleteResult> {
+  return enqueue(workspaceId, async () => {
+    const base = await mergeBaseSnapshotId(workspaceId);
+    if (base === null) throw new Error('The sync configuration could not be read, so no snapshot was deleted.');
+    const files = await StorageDriver.listSnapshotIds(workspaceId);
+    const idx = (await StorageDriver.readHistoryIndex(workspaceId) ?? []) as HistoryEntry[];
+    const ids = [...new Set([...files, ...idx.map(e => e.snapshotId)])];
+    await StorageDriver.writeHistoryIndex(workspaceId, idx.filter(e => e.snapshotId === base));
+    return deleteFiles(workspaceId, ids, new Set(base ? [base] : []));
+  });
+}
+
+async function orphanIds(workspaceId: string): Promise<string[]> {
+  const base = await mergeBaseSnapshotId(workspaceId);
+  if (base === null) throw new Error('The sync configuration could not be read.');
+  const files = await StorageDriver.listSnapshotIds(workspaceId);
+  if (files.length === 0) return [];
+  const raw = await StorageDriver.readHistoryIndex(workspaceId);
+  // Without a readable index every file would look orphaned: refuse rather than guess.
+  if (!Array.isArray(raw)) throw new Error('The history index is missing or unreadable, so orphaned files cannot be told apart.');
+  const indexed = new Set((raw as HistoryEntry[]).map(e => e.snapshotId));
+  return files.filter(id => !indexed.has(id) && id !== base);
+}
+
+/** Snapshot files on disk that the history index no longer lists. */
+export function findOrphanSnapshots(workspaceId: string): Promise<string[]> {
+  return enqueue(workspaceId, () => orphanIds(workspaceId));
+}
+
+/** Delete the files the history index no longer lists. */
+export function cleanupOrphanSnapshots(workspaceId: string): Promise<SnapshotDeleteResult> {
+  return enqueue(workspaceId, async () => deleteFiles(workspaceId, await orphanIds(workspaceId), new Set()));
+}
+
 /**
  * Retrieve the ordered history index (newest first).
  */
