@@ -109,7 +109,7 @@ export default function WorkspaceManagerModal({ onClose }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div
-        className="relative bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-[640px] max-h-[80vh] flex flex-col overflow-hidden"
+        className="relative bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-[640px] h-[80vh] flex flex-col overflow-hidden"
         onDragOver={handleModalDragOver}
         onDragLeave={handleModalDragLeave}
         onDrop={handleModalDrop}
