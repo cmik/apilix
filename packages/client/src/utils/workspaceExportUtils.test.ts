@@ -443,3 +443,29 @@ describe('parseWorkspaceExportPackage — prototype-pollution guard', () => {
     expect(Object.keys(parsed.data.collectionVariables)).toEqual(['col-1']);
   });
 });
+
+describe('parseWorkspaceExportPackage — workspace id and active database', () => {
+  it.each(['../evil', 'a/b', 'a\\b', '', '..', 'x y', 'a'.repeat(129)])(
+    'rejects the unsafe workspace id %j',
+    (id) => {
+      const pkg = { ...buildWorkspaceExportPackage('WS', 'ok', makeData()), workspaceId: id };
+      expect(() => parseWorkspaceExportPackage(pkg)).toThrow(/invalid workspace ID|Not a valid/);
+    },
+  );
+
+  it('accepts generated-style ids', () => {
+    const pkg = buildWorkspaceExportPackage('WS', 'ph9x4e_AB-1', makeData());
+    expect(parseWorkspaceExportPackage(pkg).workspaceId).toBe('ph9x4e_AB-1');
+  });
+
+  it('keeps activeDatabaseId and the global secret flags', () => {
+    const data = makeData({
+      activeDatabaseId: 'db1',
+      globalVariables: { token: 'x' },
+      globalVariableMeta: { token: { secret: true } },
+    });
+    const parsed = parseWorkspaceExportPackage(buildWorkspaceExportPackage('WS', 'ws-1', data));
+    expect(parsed.data.activeDatabaseId).toBe('db1');
+    expect(parsed.data.globalVariableMeta?.token?.secret).toBe(true);
+  });
+});

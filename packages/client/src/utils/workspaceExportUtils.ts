@@ -3,6 +3,9 @@ import { sanitizeGlobalMeta } from './globalVariables';
 
 const CURRENT_VERSION: WorkspaceExportVersion = '1';
 
+// The workspace id becomes a folder name on disk: refuse anything that could escape it.
+const SAFE_WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 // ─── Build ────────────────────────────────────────────────────────────────────
 
 /**
@@ -60,6 +63,10 @@ export function parseWorkspaceExportPackage(raw: unknown): WorkspaceExportPackag
     throw new Error('Not a valid Apilix workspace export file. Make sure you selected a file exported from "Export workspace data".');
   }
 
+  if (!SAFE_WORKSPACE_ID.test(raw.workspaceId)) {
+    throw new Error('This workspace export has an invalid workspace ID (only letters, digits, "-" and "_" are allowed).');
+  }
+
   // Backfill any fields added in future WorkspaceData versions.
   // Sanitize Record-typed fields to block prototype-poisoning keys (same
   // pattern used in parseSyncExportPackage).
@@ -92,6 +99,7 @@ export function parseWorkspaceExportPackage(raw: unknown): WorkspaceExportPackag
     environments: Array.isArray(d.environments) ? d.environments as WorkspaceData['environments'] : [],
     activeEnvironmentId: typeof d.activeEnvironmentId === 'string' ? d.activeEnvironmentId : null,
     databases: Array.isArray(d.databases) ? d.databases as WorkspaceData['databases'] : [],
+    activeDatabaseId: typeof d.activeDatabaseId === 'string' ? d.activeDatabaseId : null,
     collectionVariables: sanitizeNestedStringRecord(d.collectionVariables),
     globalVariables: sanitizeStringRecord(d.globalVariables),
     globalVariableMeta: sanitizeGlobalMeta(d.globalVariableMeta),
