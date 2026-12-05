@@ -231,7 +231,10 @@ function WorkspacesTab({ onClose }: { onClose: () => void }) {
         environments: state.environments,
         activeEnvironmentId: state.activeEnvironmentId,
         collectionVariables: state.collectionVariables,
+        databases: state.databases,
+        activeDatabaseId: state.activeDatabaseId,
         globalVariables: state.globalVariables,
+        globalVariableMeta: state.globalVariableMeta,
         cookieJar: state.cookieJar,
         mockCollections: state.mockCollections,
         mockRoutes: state.mockRoutes,
@@ -335,8 +338,10 @@ function WorkspacesTab({ onClose }: { onClose: () => void }) {
         environments: state.environments,
         activeEnvironmentId: state.activeEnvironmentId,
         databases: state.databases,
+        activeDatabaseId: state.activeDatabaseId,
         collectionVariables: state.collectionVariables,
         globalVariables: state.globalVariables,
+        globalVariableMeta: state.globalVariableMeta,
         cookieJar: state.cookieJar,
         mockCollections: state.mockCollections,
         mockRoutes: state.mockRoutes,
@@ -368,17 +373,21 @@ function WorkspacesTab({ onClose }: { onClose: () => void }) {
     // Check whether this workspace contains any secret-flagged env variables.
     // If so, ask the user to confirm — the exported file will contain plaintext values.
     let envs: WorkspaceData['environments'];
+    let globalMeta: WorkspaceData['globalVariableMeta'];
     if (w.id === state.activeWorkspaceId) {
       envs = state.environments;
+      globalMeta = state.globalVariableMeta;
     } else {
       try {
         const data = await StorageDriver.readWorkspace(w.id);
         envs = data?.environments ?? [];
+        globalMeta = data?.globalVariableMeta;
       } catch {
         envs = [];
       }
     }
-    const hasSecrets = envs.some(env => env.values.some(v => v.secret));
+    const hasSecrets = envs.some(env => env.values.some(v => v.secret))
+      || Object.values(globalMeta ?? {}).some(m => m?.secret === true);
     if (hasSecrets) {
       setConfirmExportSecrets(w);
       return;
