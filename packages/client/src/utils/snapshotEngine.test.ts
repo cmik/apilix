@@ -20,10 +20,11 @@ vi.mock('./storageDriver', () => ({
   readSnapshot: vi.fn(),
   readSyncConfigStore: vi.fn(async () => disk.syncStore),
   deleteSnapshot: vi.fn(async (_ws: string, id: string) => { disk.files.delete(id); return true; }),
+  listSnapshotIds: vi.fn(async () => [...disk.files]),
 }));
 
 import * as StorageDriver from './storageDriver';
-import { createSnapshot } from './snapshotEngine';
+import { createSnapshot, deleteSnapshots, deleteAllSnapshots, findOrphanSnapshots, cleanupOrphanSnapshots } from './snapshotEngine';
 
 function makeData(overrides: Partial<WorkspaceData> = {}): WorkspaceData {
   return {
@@ -147,5 +148,99 @@ describe('createSnapshot secrets', () => {
   it('does not encrypt a workspace without secrets', async () => {
     await createSnapshot('ws', makeData({ globalVariables: { A: '1' }, globalVariableMeta: { A: {} } }));
     expect(StorageDriver.encryptWorkspaceSecrets).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteSnapshots', () => {
+  it('removes the entries from the index before deleting their files', async () => {
+    seedFullIndex(5);
+    const order: string[] = [];
+    vi.mocked(StorageDriver.writeHistoryIndex).mockImplementationOnce(async (_ws, idx) => { order.push('index'); disk.index = idx as HistoryEntry[]; });
+    vi.mocked(StorageDriver.deleteSnapshot).mockImplementationOnce(async (_ws, id) => { order.push('delete'); disk.files.delete(id); return true; });
+    const result = await deleteSnapshots('ws', ['old2']);
+    expect(order).toEqual(['index', 'delete']);
+    expect(result).toEqual({ deleted: 1, failed: 0, kept: 0 });
+    expect(disk.index!.map(e => e.snapshotId)).not.toContain('old2');
+    expect(disk.files.has('old2')).toBe(false);
+  });
+
+  it('deletes the sync base when the user asks for it explicitly', async () => {
+    seedFullIndex(3);
+    disk.syncStore = { ws: { metadata: { lastMergeBaseSnapshotId: 'old1' } } };
+    await deleteSnapshots('ws', ['old1']);
+    expect(disk.files.has('old1')).toBe(false);
+  });
+
+  it('counts a file that cannot be deleted as failed and goes on', async () => {
+    seedFullIndex(3);
+    vi.mocked(StorageDriver.deleteSnapshot).mockRejectedValueOnce(new Error('EPERM'));
+    const result = await deleteSnapshots('ws', ['old1', 'old2']);
+    expect(result).toEqual({ deleted: 1, failed: 1, kept: 0 });
+  });
+});
+
+describe('deleteAllSnapshots', () => {
+  it('deletes every file, indexed or not, and empties the index', async () => {
+    seedFullIndex(3);
+    disk.files.add('stray');
+    const result = await deleteAllSnapshots('ws');
+    expect(result).toEqual({ deleted: 4, failed: 0, kept: 0 });
+    expect(disk.files.size).toBe(0);
+    expect(disk.index).toEqual([]);
+  });
+
+  it('keeps the sync base file and its index entry', async () => {
+    seedFullIndex(3);
+    disk.syncStore = { ws: { metadata: { lastMergeBaseSnapshotId: 'old2' } } };
+    const result = await deleteAllSnapshots('ws');
+    expect(result).toEqual({ deleted: 2, failed: 0, kept: 1 });
+    expect([...disk.files]).toEqual(['old2']);
+    expect(disk.index!.map(e => e.snapshotId)).toEqual(['old2']);
+  });
+
+  it('deletes nothing when the sync config cannot be read', async () => {
+    seedFullIndex(3);
+    vi.mocked(StorageDriver.readSyncConfigStore).mockRejectedValueOnce(new Error('unreadable'));
+    await expect(deleteAllSnapshots('ws')).rejects.toThrow(/sync configuration/);
+    expect(disk.files.size).toBe(3);
+    expect(disk.index).toHaveLength(3);
+  });
+});
+
+describe('orphaned snapshot files', () => {
+  it('lists files the index does not know, minus the sync base', async () => {
+    seedFullIndex(2);
+    disk.files.add('stray1');
+    disk.files.add('stray2');
+    disk.syncStore = { ws: { metadata: { lastMergeBaseSnapshotId: 'stray2' } } };
+    await expect(findOrphanSnapshots('ws')).resolves.toEqual(['stray1']);
+  });
+
+  it('refuses to guess when files exist but the index is missing', async () => {
+    disk.index = null;
+    disk.files.add('a');
+    await expect(findOrphanSnapshots('ws')).rejects.toThrow(/index/);
+    await expect(cleanupOrphanSnapshots('ws')).rejects.toThrow(/index/);
+    expect(disk.files.has('a')).toBe(true);
+  });
+
+  it('finds nothing in an empty folder even without an index', async () => {
+    disk.index = null;
+    await expect(findOrphanSnapshots('ws')).resolves.toEqual([]);
+  });
+
+  it('cleanup deletes only the orphans', async () => {
+    seedFullIndex(2);
+    disk.files.add('stray1');
+    const result = await cleanupOrphanSnapshots('ws');
+    expect(result).toEqual({ deleted: 1, failed: 0, kept: 0 });
+    expect([...disk.files].sort()).toEqual(['old1', 'old2']);
+  });
+
+  it('does not delete a snapshot being written while the cleanup is queued', async () => {
+    seedFullIndex(1);
+    const [id] = await Promise.all([createSnapshot('ws', makeData()), cleanupOrphanSnapshots('ws')]);
+    expect(disk.files.has(id)).toBe(true);
+    expect(disk.index!.map(e => e.snapshotId)).toContain(id);
   });
 });

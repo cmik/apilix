@@ -17,6 +17,7 @@ import {
   decryptValue,
   countUndecryptableSecrets,
   deleteSnapshot,
+  listSnapshotIds,
   readTabSession,
   writeTabSession,
   deleteTabSession,
@@ -693,5 +694,26 @@ describe('deleteSnapshot', () => {
 
   it('does nothing outside Electron', async () => {
     await expect(deleteSnapshot('ws1', 'snap1')).resolves.toBe(false);
+  });
+});
+
+describe('listSnapshotIds', () => {
+  afterEach(() => {
+    (window as unknown as Record<string, unknown>).electronAPI = undefined;
+  });
+
+  it('returns the snapshot file names without their extension', async () => {
+    const listDir = vi.fn().mockResolvedValue(['a1.json', 'b2.json', 'notes.txt', '.DS_Store']);
+    (window as unknown as Record<string, unknown>).electronAPI = { getDataDir: vi.fn().mockResolvedValue('/data'), listDir };
+    await expect(listSnapshotIds('ws1')).resolves.toEqual(['a1', 'b2']);
+    expect(listDir).toHaveBeenCalledWith('/data/workspaces/ws1/snapshots');
+  });
+
+  it('returns nothing for an unsafe workspace id or outside Electron', async () => {
+    await expect(listSnapshotIds('ws1')).resolves.toEqual([]);
+    const listDir = vi.fn();
+    (window as unknown as Record<string, unknown>).electronAPI = { getDataDir: vi.fn().mockResolvedValue('/data'), listDir };
+    await expect(listSnapshotIds('../x')).resolves.toEqual([]);
+    expect(listDir).not.toHaveBeenCalled();
   });
 });
