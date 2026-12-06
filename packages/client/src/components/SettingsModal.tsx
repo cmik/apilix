@@ -85,7 +85,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
     <div className="space-y-4">
       <Section title="Agent access (MCP)">
         <label className="flex items-center gap-2 text-xs text-slate-200">
-          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); }} />
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false }); }} />
           Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
         </label>
         <p className="text-xs text-slate-500">
@@ -94,13 +94,22 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
             : 'Only available in the desktop app.'}
         </p>
       </Section>
+      <Section title="Approval">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={s.agentSkipApproval === true} disabled={!available || !enabled} onChange={e => u({ agentSkipApproval: e.target.checked })} />
+          Apply agent changes to scripts, URLs, authentication and variables without asking me
+        </label>
+        <p className="text-xs text-slate-500">
+          Off by default: such changes open a window showing the text before and after. This choice is made here only; the server's <code className="font-mono">--no-approval</code> flag does not change it. Snapshots and Undo stay available.
+        </p>
+      </Section>
       <Section title="Running requests">
         <label className="flex items-center gap-2 text-xs text-slate-200">
           <input type="checkbox" checked={s.agentShareSecrets === true} disabled={!available || !enabled} onChange={e => u({ agentShareSecrets: e.target.checked })} />
           Let the MCP server use my secret values to run requests
         </label>
         <p className="text-xs text-slate-500">
-          Off by default: a secret is then left undefined when the agent runs a request. When on, the server receives the values of the open workspace's secret variables, keeps them in memory only, and masks them in everything it returns to the agent. Requests are still limited to the hosts you allow with <code className="font-mono">--allow-host</code>.
+          Off by default: a secret is then left undefined when the agent runs a request. When on, the server receives the values of the open workspace's secret variables, keeps them in memory only, and masks them in everything it returns to the agent. Requests are limited to the hosts the server allows with <code className="font-mono">--allow-host</code>; with <code className="font-mono">--allow-any-host</code> there is no limit, so only turn this on with a restricted host list.
         </p>
       </Section>
     </div>

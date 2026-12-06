@@ -60,6 +60,63 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
   return doc as unknown as WorkspaceData;
 }
 
+export interface SensitiveChange { label: string; before: string | null; after: string | null }
+
+const text = (v: unknown): string | null => (v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 1));
+const scriptsOf = (event: unknown): string | null => {
+  if (!Array.isArray(event) || event.length === 0) return null;
+  return event.map((e: any) => `[${e?.listen ?? '?'}]\n${Array.isArray(e?.script?.exec) ? e.script.exec.join('\n') : String(e?.script?.exec ?? '')}`).join('\n\n');
+};
+const urlOf = (req: any): string | null => (req ? text(typeof req.url === 'string' ? req.url : req.url?.raw) : null);
+const rowsText = (rows: unknown): string | null => {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  return rows.map((r: any) => `${r.disabled || r.enabled === false ? '# ' : ''}${r.key}${isSecretRow(r) ? ' (secret)' : `: ${r.value ?? ''}`}`).join('\n');
+};
+
+/**
+ * What the agent's change touches that the user must approve: scripts, URLs, authentication, headers and variables,
+ * with the text before and after. Decided HERE, from the two documents: the caller's own opinion is never used.
+ * Secret values are placeholders on both sides, so nothing secret is shown.
+ */
+export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): SensitiveChange[] {
+  const out: SensitiveChange[] = [];
+  const cmp = (label: string, before: string | null, after: string | null) => { if (before !== after) out.push({ label, before, after }); };
+  const cur = current as unknown as Record<string, any>;
+  const nxt = next as unknown as Record<string, any>;
+
+  const walk = (where: string, before: any[] = [], after: any[] = []) => {
+    for (const item of after) {
+      const was = item.id ? before.find((b) => b.id === item.id) : undefined;
+      const here = `${where} › ${item.name ?? '(unnamed)'}`;
+      if (item.request || item.event) {
+        cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
+        if (item.request) {
+          cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
+          cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
+          cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
+        }
+      }
+      if (Array.isArray(item.item)) walk(here, was?.item, item.item);
+    }
+  };
+  for (const col of nxt.collections ?? []) {
+    const was = (cur.collections ?? []).find((c: any) => c._id === col._id);
+    const name = col.info?.name ?? col._id;
+    cmp(`${name}: scripts`, scriptsOf(was?.event), scriptsOf(col.event));
+    cmp(`${name}: authentication`, text(was?.auth), text(col.auth));
+    cmp(`${name}: variables`, rowsText(was?.variable), rowsText(col.variable));
+    cmp(`${name}: collection variables`, text(cur.collectionVariables?.[col._id]), text(nxt.collectionVariables?.[col._id]));
+    walk(name, was?.item, col.item);
+  }
+  for (const env of nxt.environments ?? []) {
+    const was = (cur.environments ?? []).find((e: any) => e.id === env.id);
+    cmp(`Environment "${env.name}": variables`, rowsText(was?.values), rowsText(env.values));
+  }
+  cmp('Global variables', text(cur.globalVariables), text(nxt.globalVariables));
+  cmp('Global variable flags', text(cur.globalVariableMeta), text(nxt.globalVariableMeta));
+  return out;
+}
+
 /**
  * The secret values of a workspace, by owner, for the MCP server to run requests with. Only what is flagged secret
  * and not empty; the server keeps them in memory and masks them in everything it returns.

@@ -607,6 +607,8 @@ export interface AppSettings {
   terminalShellPath?: string;
   /** Agent access: let `apilix mcp --app` receive secret values (in memory) to run requests. Off by default. */
   agentShareSecrets?: boolean;
+  /** Agent access: apply changes to scripts, URLs, authentication and variables without the approval window. Off by default. */
+  agentSkipApproval?: boolean;
   /** Font size in the terminal pane (px). Default 13. */
   terminalFontSize?: number;
   /** Maximum number of terminal output lines to keep in memory. Default 2000. */

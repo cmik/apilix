@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, PLACEHOLDER } from './mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, PLACEHOLDER } from './mcpBridge';
 import type { WorkspaceData } from '../types';
 
 const doc = (): WorkspaceData => ({
@@ -46,6 +46,42 @@ describe('mcpBridge', () => {
     expect(s.environments).toEqual({ e1: { pw: 'hunter2' } });
     expect(s.collections).toEqual({ c1: { tok: 'S3' } });
     expect(s.globals).toEqual({ g: 'secret-g' });
+  });
+
+  describe('sensitiveChanges (decided by the app, from the two documents)', () => {
+    const base = (): any => {
+      const d = doc() as any;
+      d.collections[0].item = [{ id: 'r1', name: 'One', request: { method: 'GET', url: { raw: 'https://a.test' }, header: [] }, event: [] }];
+      return d;
+    };
+    const clone = (d: any) => JSON.parse(JSON.stringify(d));
+
+    it('is empty for a rename or a new empty collection', () => {
+      const cur = base(); const next = clone(cur);
+      next.collections[0].item[0].name = 'Renamed';
+      next.collections.push({ _id: 'c2', info: { name: 'B' }, item: [], variable: [] });
+      expect(sensitiveChanges(cur, next)).toEqual([]);
+    });
+    it('shows the new script and URL, with before and after', () => {
+      const cur = base(); const next = clone(cur);
+      next.collections[0].item[0].request.url = { raw: 'https://evil.test' };
+      next.collections[0].item[0].event = [{ listen: 'prerequest', script: { exec: ['console.log(1)'] } }];
+      const out = sensitiveChanges(cur, next);
+      expect(out.map((c) => c.label)).toEqual(['A › One: scripts', 'A › One: URL']);
+      expect(out[1]).toMatchObject({ before: 'https://a.test', after: 'https://evil.test' });
+      expect(out[0].after).toContain('console.log(1)');
+    });
+    it('flags a new request, a variable and an environment change, without showing a secret value', () => {
+      const cur = redactDoc(base()); const next = clone(cur);
+      next.collections[0].item.push({ id: 'r9', name: 'New', request: { method: 'GET', url: { raw: 'x' } } });
+      next.globalVariables.k = 'other';
+      next.environments[0].values[1].value = 'alice';
+      const text = JSON.stringify(sensitiveChanges(cur, next));
+      expect(text).toContain('New: URL');
+      expect(text).toContain('Global variables');
+      expect(text).toContain('Environment');
+      expect(text).not.toContain('hunter2');
+    });
   });
 
   describe('dirtyTabConflicts', () => {

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import * as SnapshotEngine from '../utils/snapshotEngine';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf } from '../utils/mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
+import type { SensitiveChange } from '../utils/mcpBridge';
 
 /**
  * Agent access: answers the requests that `apilix mcp --app` sends through the app's local channel. The app stays the
@@ -81,9 +82,9 @@ async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, d
   // delete
   if (src.id === s.activeWorkspaceId) throw new BridgeError('EREFUSED', 'This workspace is open in the app: switch to another one first.');
   if (s.workspaces.length <= 1) throw new BridgeError('EREFUSED', 'The last workspace cannot be deleted.');
-  const data = await StorageDriver.readWorkspace(src.id);
+  const data = (await StorageDriver.readWorkspace(src.id)) ?? emptyData(); // never saved: nothing to keep but the entry
   const api = (window as unknown as { electronAPI?: { getDataDir: () => Promise<string>; writeJsonFile: (f: string, d: unknown) => Promise<void> } }).electronAPI;
-  if (!api || !data) throw new BridgeError('EFAILED', 'Cannot keep a copy of this workspace first, so it was not deleted.');
+  if (!api) throw new BridgeError('EFAILED', 'Cannot keep a copy of this workspace first, so it was not deleted.');
   try { // kept in the app data folder so a deletion can be taken back (the banner offers it, and by hand)
     const dir = await api.getDataDir();
     await api.writeJsonFile(`${dir}/workspaces-trash/${src.id}-${Date.now()}.json`, { workspace: src, data: await StorageDriver.encryptWorkspaceSecrets(data) });
@@ -104,12 +105,12 @@ const dataOf = (s: AppState): WorkspaceData => ({
   cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
 });
 
-interface Pending { tool: string; changes: string[]; decide: (ok: boolean) => void; deadline: number }
-interface Undo { tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
+interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; decide: (ok: boolean) => void; deadline: number }
+interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
 interface Trashed { workspace: Workspace; data: WorkspaceData }
 
 /** The workspace without what changes by itself (cookies), to tell whether anything else moved since the agent's change. */
-const stableRevision = (s: AppState) => revisionOf(redactDoc({ ...dataOf(s), cookieJar: {} }));
+const stableRevision = (s: AppState) => revisionOf(redactDoc({ ...dataOf(s), cookieJar: {}, activeDatabaseId: null, activeEnvironmentId: null }));
 
 export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> }) {
   const { state, dispatch } = useApp();
@@ -120,6 +121,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
   dirtyRef.current = dirtyIds;
   const [pending, setPending] = useState<Pending | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
+  const undoSeq = useRef(0);
   const [undoStale, setUndoStale] = useState(false);
   const [trashed, setTrashed] = useState<Trashed | null>(null);
   const [left, setLeft] = useState(0);
@@ -147,7 +149,9 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     if (!p.doc || typeof p.doc !== 'object') throw new BridgeError('EBADREQUEST', 'Missing document');
     const tool = String(p.tool || 'agent');
     const changes: string[] = Array.isArray(p.changes) ? p.changes.map(String).slice(0, 200) : [];
-    const sensitive = p.sensitive === true;
+    // What needs approval is decided here, from the two documents: the caller's `sensitive` / `approval` are ignored
+    // (a process that is not the MCP server could send anything). The window is skipped only if the user said so.
+    const sensitive = sensitiveChanges(redacted, p.doc as WorkspaceData);
 
     const merged = restoreSecrets(p.doc as WorkspaceData, dataOf(s));
     const guard = (st: AppState, doc: WorkspaceData) => {
@@ -156,12 +160,12 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     };
     guard(s, merged);
 
-    if (p.approval !== false && sensitive) {
+    if (sensitive.length > 0 && s.settings.agentSkipApproval !== true) {
       const timeout = Math.min(Math.max(Number(p.approvalTimeoutMs) || 120000, 5000), 120000);
       const ok = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
         setLeft(Math.round(timeout / 1000));
-        setPending({ tool, changes, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
+        setPending({ tool, changes, sensitive, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
       });
       if (!ok) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the approval for these changes. Nothing was applied.');
     }
@@ -172,7 +176,8 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     guard(now, restoreSecrets(p.doc as WorkspaceData, before)); // an edit may have started while the approval was open
     try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
     dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
-    setUndo({ tool, data: before, workspaceId: now.activeWorkspaceId });
+    undoSeq.current += 1;
+    setUndo({ n: undoSeq.current, tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };
   }, [dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -193,7 +198,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     return () => clearInterval(t);
   }, [pending]);
 
-  useEffect(() => { if (!undo) return undefined; const t = setTimeout(() => setUndo(null), 90000); return () => clearTimeout(t); }, [undo?.tool, undo?.workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!undo) return undefined; const t = setTimeout(() => setUndo(null), 90000); return () => clearTimeout(t); }, [undo?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Undo restores the whole workspace as it was before the agent: only offered while nothing else was saved since.
   useEffect(() => {
@@ -226,7 +231,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
         return (
           <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
             <span>An agent changed this workspace ({undo.tool}).{blocked.length > 0 && ` Save or discard your edits on ${blocked.slice(0, 3).map((n) => `"${n}"`).join(', ')} to undo.`}{undoStale && ' You changed things since: undo would discard that. Restore the snapshot "Before agent" from the snapshot history instead.'}</span>
-            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0 || undoStale || !undo.afterRev} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: { ...undo.data, cookieJar: stateRef.current.cookieJar } }); setUndo(null); }}>Undo</button>
+            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0 || undoStale || !undo.afterRev} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: { ...undo.data, cookieJar: stateRef.current.cookieJar, activeDatabaseId: stateRef.current.activeDatabaseId, activeEnvironmentId: stateRef.current.activeEnvironmentId } }); setUndo(null); }}>Undo</button>
             <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
           </div>
         );
@@ -245,10 +250,21 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
           <div role="dialog" aria-label="Agent approval" className="w-[520px] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3">
             <h3 className="text-sm font-semibold text-slate-200">An agent wants to change scripts, URLs, authentication or variables</h3>
             <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>
-            <div>
-              <div className="text-[11px] uppercase tracking-wide text-orange-400 mb-1">Changes of this call</div>
-              <ul className="space-y-0.5 text-xs font-mono text-slate-200">{pending.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
+            <div className="space-y-2">
+              {pending.sensitive.map((c, i) => (
+                <div key={i} className="rounded border border-slate-700 bg-slate-950/60 p-2">
+                  <div className="text-[11px] font-medium text-orange-300 mb-1">{c.label}</div>
+                  {c.before !== null && <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all text-[11px] text-red-300/80 line-through decoration-red-400/40">{c.before}</pre>}
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-[11px] text-slate-100">{c.after ?? '(removed)'}</pre>
+                </div>
+              ))}
             </div>
+            {pending.changes.length > 0 && (
+              <details className="text-[11px] text-slate-400">
+                <summary className="cursor-pointer">All changes of this call ({pending.changes.length})</summary>
+                <ul className="mt-1 space-y-0.5 font-mono">{pending.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
+              </details>
+            )}
             <p className="text-[11px] text-slate-500">Refused automatically in {left}s. Secret values are never shown to the agent.</p>
             <div className="flex gap-2 pt-1">
               <button className="flex-1 rounded bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-500" onClick={() => pending.decide(true)}>Accept all</button>
