@@ -102,8 +102,16 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
     return l ? { id: l, name: l } : null;
   }
 
-  async function entryRights(loader, id) {
+  /** Does an index/loaded entry belong to the workspace the agent named (app id, name, workspace file id, folder label)? */
+  function matchesWorkspace(entry, wanted) {
+    const w = fromApp(entry) || wsOfEntry(entry);
+    const fileId = String(entry.id).replace(/#\d+$/, '');
+    return [w.id, w.name, fileId, entry.workspaceName, entry.root && entry.root.label].filter(Boolean).includes(wanted);
+  }
+
+  async function entryRights(loader, id, wanted) {
     const entry = await loader(id);
+    if (wanted !== undefined && !matchesWorkspace(entry, wanted)) throw new WorkspaceError(`"${String(id).slice(0, 80)}" is not in the workspace "${String(wanted).slice(0, 80)}"`, 'EBADARG');
     const ws = await wsInfo(entry);
     return { ws, rights: rightsOf(ws) };
   }
@@ -121,32 +129,32 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
       case 'list_collections':
         return {};
       case 'list_requests': {
-        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection, args.workspace);
         if (has(rights, 'requests', 'read')) return {};
         if (has(rights, 'runner', 'execute')) return { namesOnly: true };
         throw visible(rights) ? deny(ws, 'requests:read') : await missing();
       }
       case 'get_request': {
-        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection, args.workspace);
         await need(ws, rights, 'requests', 'read');
         return {};
       }
       case 'export_docs': {
-        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection, args.workspace);
         await need(ws, rights, 'requests', 'read');
         await need(ws, rights, 'docs', 'read');
         if (args.environment) {
-          const env = await entryRights(workspaces.loadEnvironment, args.environment);
+          const env = await entryRights(workspaces.loadEnvironment, args.environment, args.workspace);
           await need(env.ws, env.rights, 'environments', 'read');
         }
         return {};
       }
       case 'run_request':
       case 'run_collection': {
-        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection, args.workspace);
         await need(ws, rights, 'runner', 'execute');
         if (args.environment) {
-          const env = await entryRights(workspaces.loadEnvironment, args.environment);
+          const env = await entryRights(workspaces.loadEnvironment, args.environment, args.workspace);
           await need(env.ws, env.rights, 'runner', 'execute');
         }
         return {};
@@ -269,6 +277,7 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
     policy,
     toolVisible: (name) => policyLib.toolVisible(policy, name),
     approvalOf: async (fileId) => policyLib.approvalFor(policy, (await fileRights(fileId)).ws),
+    matchesWorkspace,
     filterIndex, filterResources, filterWorkspaces, filterAppWorkspaces, authorize, authorizeResource,
   };
 }

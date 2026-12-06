@@ -10,6 +10,7 @@ const execTools = require('./exec-tools');
 const writeTools = require('./write-tools');
 const workspaceTools = require('./workspace-tools');
 const { createSession } = require('./exec');
+const { createJournal } = require('./journal');
 const { createAccess } = require('./access');
 const policyLib = require('./policy');
 
@@ -53,6 +54,9 @@ function createMcpServer(cfg) {
     redactor.addEnvironment(Object.entries(scope.collectionVariables).map(([key, value]) => ({ key, value })));
   };
 
+  // files mode: what the agent changed goes to a journal next to the backups (the app keeps its own in --app mode)
+  const journal = !cfg.app && rawWorkspaces.rootPaths && rawWorkspaces.rootPaths[0] ? createJournal({ dir: rawWorkspaces.rootPaths[0], redactor, log }) : null;
+
   const ctx = {
     opts, workspaces, policy, access, redactor, app: cfg.app || null, created, limits, session: cfg.session || createSession(), log,
     async loadCollection(id, o) {
@@ -68,7 +72,11 @@ function createMcpServer(cfg) {
     },
   };
 
-  const all = [...readTools.tools, ...execTools.tools, ...writeTools.tools, ...workspaceTools.tools, ...(cfg.extraTools || [])].map((t) => ({ ...t, validate: ajv.compile(t.inputSchema) }));
+  // Tools that read or run what lives in a workspace take an optional `workspace` that must agree with the id they are given.
+  const WORKSPACE_FILTER = { type: 'string', minLength: 1, maxLength: 560, description: 'Optional: only what belongs to this workspace (id, name or workspace file from list_workspaces / list_collections); an id from another workspace is refused.' };
+  const FILTERED = new Set(['list_collections', 'list_requests', 'get_request', 'export_docs', 'run_request', 'run_collection']);
+  const withFilter = (t) => (FILTERED.has(t.name) ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, workspace: WORKSPACE_FILTER } } } : t);
+  const all = [...readTools.tools, ...execTools.tools, ...writeTools.tools, ...workspaceTools.tools, ...(cfg.extraTools || [])].map(withFilter).map((t) => ({ ...t, validate: ajv.compile(t.inputSchema) }));
   // Tools gated by a flag are listed only when enabled; calling them anyway returns an explanatory error.
   const enabled = (t) => !t.enabled || t.enabled(opts);
   const visible = () => all.filter((t) => enabled(t) && access.toolVisible(t.name));
@@ -117,6 +125,9 @@ function createMcpServer(cfg) {
       await refreshSecrets();
       const decision = await access.authorize(tool.name, args);
       const data = await tool.handler(args, ctx, decision.namesOnly ? { ...extra, access: { namesOnly: true } } : extra);
+      if (journal && data && Array.isArray(data.changes) && data.dryRun !== true) {
+        journal.write({ tool: tool.name, target: args.workspace || args.collection || args.environment || data.workspace || '', changes: data.changes, basis: args.basis });
+      }
       return okResult(redactor.scrubDeep(data), limits.maxOutputChars);
     } catch (err) {
       if (!(err instanceof WorkspaceError) && !(err && err.code === 'EBADARG') && !(err && err.expected)) log(`tool ${tool.name} failed: ${redactor.scrub(err && err.message)}`);

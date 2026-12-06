@@ -92,7 +92,9 @@ const tools = [
     },
     annotations: READ_ONLY,
     async handler(args, ctx) {
-      const idx = await ctx.workspaces.index();
+      const full = await ctx.workspaces.index();
+      const only = (list) => (args.workspace === undefined ? list : list.filter((e) => ctx.access.matchesWorkspace(e, args.workspace)));
+      const idx = { ...full, collections: only(full.collections), environments: only(full.environments) };
       const { offset, limit } = paginate(args);
       const cols = idx.collections.slice().sort((a, b) => (a.id < b.id ? -1 : 1));
       const page = cols.slice(offset, offset + limit).map((c) => {

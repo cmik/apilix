@@ -120,3 +120,34 @@ test('approval can be turned off for one workspace only', async () => {
     }
   } finally { await s.close(); }
 });
+
+test('the optional `workspace` of the read tools filters, and refuses an id from another workspace', async () => {
+  const dir = makeTmp('apilix-wf-');
+  for (const n of ['One', 'Two']) fs.writeFileSync(path.join(dir, `${n}.workspace.json`), JSON.stringify({ collections: [{ _id: n, info: { name: `Col ${n}` }, item: [{ id: `r${n}`, name: 'Req', request: { method: 'GET', url: 'http://x' } }] }], environments: [] }));
+  const s = startServer(['--workspace', dir]);
+  try {
+    await s.initialize();
+    const all = ok(await s.call('list_collections', {}));
+    assert.equal(all.collections.length, 2);
+    const one = ok(await s.call('list_collections', { workspace: 'One' }));
+    assert.deepEqual(one.collections.map((c) => c.name), ['Col One']);
+    const colTwo = all.collections.find((c) => c.name === 'Col Two').id;
+    const wrong = await s.call('list_requests', { collection: colTwo, workspace: 'One' });
+    assert.equal(wrong.isError, true);
+    assert.match(wrong.text, /not in the workspace/);
+    assert.equal((await s.call('list_requests', { collection: colTwo, workspace: 'Two' })).isError, false);
+  } finally { await s.close(); }
+});
+
+test('files mode keeps a journal of the changes (tool, target, names, basis), without values', async () => {
+  const { s, dir, ws } = await boot([...ALL, '--no-approval']);
+  try {
+    const r = ok(await s.call('upsert_environment', { workspace: ws.workspace, revision: ws.revision, name: 'Prod', set: [{ key: 'region', value: 'eu' }, { key: 'token', value: 'supersecretvalue99' }] }));
+    ok(await s.call('delete_environment', { environment: r.environment, revision: r.revision, basis: 'user_requested' }));
+    const lines = fs.readFileSync(path.join(dir, '.apilix-backups', 'mcp-journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => l.tool), ['create_workspace', 'upsert_environment', 'delete_environment']);
+    assert.equal(lines[2].basis, 'user_requested');
+    assert.ok(lines.every((l) => l.at && Array.isArray(l.changes)));
+    assert.ok(!JSON.stringify(lines).includes('supersecretvalue99') && !JSON.stringify(lines).includes('"eu"'));
+  } finally { await s.close(); }
+});
