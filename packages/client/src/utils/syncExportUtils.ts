@@ -38,7 +38,11 @@ const SECRET_FIELDS: Partial<Record<SyncProvider, string[]>> = {
 // ─── Web Crypto helpers ────────────────────────────────────────────────────────
 
 /** Derive a 256-bit AES-GCM key from a passphrase + salt using PBKDF2. */
-export async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+export async function deriveKey(
+  passphrase: string,
+  salt: Uint8Array,
+  iterations: number = PBKDF2_ITERATIONS,
+): Promise<CryptoKey> {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -48,7 +52,7 @@ export async function deriveKey(passphrase: string, salt: Uint8Array): Promise<C
     ['deriveKey'],
   );
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' } as Pbkdf2Params,
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' } as Pbkdf2Params,
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
     false,
