@@ -133,7 +133,9 @@ apilix mcp --app --allow requests:read --allow-in Test requests:read,write,delet
 - Chaque écriture exige la révision lue (empreinte), échoue si le contenu a changé ; `dryRun` qui renvoie la différence.
 - Onglet ouvert avec modifications non enregistrées : refuser l'écriture sur cette requête.
 
-### Phase 1bis : backend fichiers (moyenne, indépendant de la phase 1)
+### Phase 1bis : backend fichiers (moyenne, indépendant de la phase 1) : **faite** (branche `feat/mcp-file-backend`)
+
+Écarts avec ce qui était prévu : pas d'interface `WorkspaceBackend` séparée (les opérations pures sont dans `packages/mcp/src/ops.js`, le backend fichiers dans `workspace.js` et `workspace-tools.js`) ; elles passeront dans `@apilix/core` au moment du canal application. Sans fenêtre de validation en mode fichiers, les changements sensibles sont **refusés** tant que `--no-approval` n'est pas donné (`dryRun` les montre). Pas de `rename_collection` pour l'instant.
 - Interface commune `WorkspaceBackend` (lister, lire, appliquer une opération) avec deux implémentations : application et fichiers.
 - Backend fichiers : mêmes outils de workspaces et de contenu, sur des fichiers `WorkspaceData` d'un dossier `--workspace`.
 - `create_workspace` crée un nouveau fichier, sans jamais en écraser un ; `delete_workspace` n'agit que sur ces fichiers et exige le droit `delete`.

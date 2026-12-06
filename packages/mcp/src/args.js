@@ -61,8 +61,9 @@ function helpText() {
     '  --allow-in <workspace> <feature>:<rights>',
     '                           Same, for one workspace (name or id; repeatable). Flags can only grant: use --policy to deny.',
     '  --read-only              Only read rights, everywhere. Cannot be combined with a write/delete/execute grant.',
+    '  --dry-run-only           Every change tool only describes what it would do; nothing is written.',
     '  --no-approval            Turn the approval window off (it asks you before a script, URL, auth or variable is changed;',
-    '                           it takes effect with the desktop app channel, which does not exist yet).',
+    '                           working on files there is no window, so sensitive changes are refused unless this flag is given).',
     '  --approval-timeout <sec> How long the approval window waits before refusing (default 120).',
     '',
     '  --ssl-verification       Verify TLS certificates for outgoing requests (default: off, like the CLI)',
@@ -131,6 +132,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     grantsIn: [],
     readOnly: false,
     noApproval: false,
+    dryRunOnly: false,
     approvalTimeoutSec: 120,
     unsafeAllowWriteAndRun: false,
     noRun: false,
@@ -185,6 +187,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
       }
       case '--read-only': o.readOnly = true; break;
       case '--no-approval': o.noApproval = true; break;
+      case '--dry-run-only': o.dryRunOnly = true; break;
       case '--approval-timeout': o.approvalTimeoutSec = intFlag(a, value(i), { min: 5, max: 3600 }); break;
       case '--allow-write': o.allowWrite = true; break;
       case '--unsafe-allow-write-and-run': o.unsafeAllowWriteAndRun = true; break;

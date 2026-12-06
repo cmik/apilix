@@ -101,6 +101,30 @@ All tools take strict JSON input (unknown properties are rejected, every string/
 | `export_docs` | `generateDocs` as `html`, `markdown`, `openapi` | read-only | redacted; returned inline, truncated with an explicit flag, never written to disk |
 | `import_collection` | write a Postman collection file | **write**, destructive | listed only with `--allow-write`; `overwrite: true` only replaces a file that holds exactly one collection |
 
+### Workspaces and content (files mode)
+
+With `--workspace <folder>` and the matching rights, an agent can create and manage **workspaces**: a workspace is a file `<name>.workspace.json` in the folder, in the same format as the app's `workspaces/<id>.json` (so it can be imported in the app). These tools do not exist with `--app-data` (read-only), except `list_workspaces`.
+
+| Tool | Right needed | Effect |
+|---|---|---|
+| `list_workspaces` | `workspaces:read` | workspaces with their `revision` |
+| `create_workspace` | `workspaces:create` (on the folder) | new empty workspace file; never replaces a file |
+| `rename_workspace` | `workspaces:write` | rename the file (never replaces one) |
+| `duplicate_workspace` | `workspaces:read` + `workspaces:create` | copy to a new file |
+| `delete_workspace` | `workspaces:delete` | delete the file (a backup is kept) |
+| `create_collection`, `upsert_folder`, `upsert_request`, `move_item` | `requests:write` | edit the collection tree |
+| `delete_collection`, `delete_item` | `requests:delete` | remove |
+| `set_collection_variables`, `upsert_environment`, `set_globals` | `environments:write` | variables, environments, globals |
+| `delete_environment` | `environments:delete` | remove (refused if it holds secret variables) |
+
+- **Rights are checked against the workspace file** being changed. In a policy file a `workspaces` block can be keyed by the folder name (applies to every workspace file in it), by the workspace name (the file name without `.workspace.json`) or by its id (the file path); the most specific wins.
+- **`revision`:** every change to an existing workspace passes the `revision` it read. If the file changed since (the app, another tool), nothing is written and the agent must list again. Ids of collections and environments are positions in the file (`Team.workspace.json#0`): they shift after a deletion, so list again.
+- **Backups:** before every change a copy of the file goes to `<folder>/.apilix-backups/` (the latest 20 per file are kept; never readable through MCP).
+- **Approval:** a change to a script, URL, authentication or variable (including every `upsert_environment`, `set_collection_variables` and `set_globals`) needs the approval window of the desktop app, which does not exist when working on files. So with `approval` on (the default) such a change is **refused**; the agent can use `dryRun: true` to show it. Start with `--no-approval` (or `"approval": "off"`) to allow them. Changes that touch none of those (names, structure, method, headers, body, description) are always allowed. `import_collection` is unchanged.
+- **`--dry-run-only`:** every change tool only describes what it would do.
+- **Deleting:** the `delete_*` tools require `basis` (`user_requested` or `user_confirmed`). The server cannot check what the user said: the barrier is the `delete` right; `basis` is a declaration that is logged, and the tool descriptions tell the agent to ask first.
+- **Secrets:** an agent can declare a secret variable (`secret: true`) with **no value**; it can never set, replace, read, clear the flag of or remove a secret value. The operator types it in the app, which encrypts it. Answers list what changed by name, never values.
+
 Resources (read-only): `apilix://collection/<id>` (redacted collection tree) and `apilix://environment/<id>` (secret values never returned).
 
 When the run tools are not enabled they are not listed, and calling them anyway returns an `isError` result that says how to enable them (`--allow-host` / `--allow-any-host`); with `--no-run` it says they were disabled.
@@ -142,11 +166,12 @@ What the agent may do is a set of **rights per feature**, chosen by you when the
 
 | Feature | Rights | Today |
 |---|---|---|
-| `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` |
-| `environments` | read, write, delete | `read` only |
+| `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` and the collection tools below |
+| `environments` | read, write, delete | `read`; `write`/`delete`: the variable and environment tools below |
 | `runner` | read, execute | `read`: `get_last_results`. `execute`: `run_request`, `run_collection` (needs hosts) |
 | `docs` | read | `export_docs` (also needs `requests:read`) |
-| `workspaces`, `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
+| `workspaces` | read, create, write, delete | the workspace tools below |
+| `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
 
 **Default** (no flag): read on `requests`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
 
@@ -182,7 +207,7 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 - A tool is listed when at least one scope grants it; each call is checked against the workspace it targets (an environment from another workspace needs the right there too). A refusal names the right and the workspace.
 - Refused at start (exit 2): `write` without `read`; `requests:write` together with `execute` in the same scope (unless `--unsafe-allow-write-and-run`); `execute` without hosts; any `write`, `delete` or `create` with `--app-data`; unknown features, rights or keys. Rights that no tool implements yet, and `environments:write` with `execute`, are warnings.
 - The effective rights are printed on stderr at start (`rights (flags) global: ...`).
-- `approval` and `created` are accepted and reserved: they take effect with the desktop app channel, which does not exist yet.
+- `approval` decides what happens to changes of scripts, URLs, authentication and variables (see [Workspaces and content](#workspaces-and-content-files-mode)); `created` is accepted and reserved for the desktop app channel.
 
 ## Flags
 
@@ -198,7 +223,8 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 | `--policy <file>` | [rights](#rights---allow---policy) from a JSON file (exclusive with the rights flags) |
 | `--allow <feature>:<rights>`, `--allow-in <workspace> <feature>:<rights>` | grant rights globally or for one workspace (repeatable) |
 | `--read-only` | read rights only, everywhere |
-| `--no-approval`, `--approval-timeout <sec>` | reserved for the app channel (approval window) |
+| `--no-approval`, `--approval-timeout <sec>` | turn the approval window off / its timeout. With files there is no window: sensitive changes are refused unless `--no-approval` |
+| `--dry-run-only` | change tools describe what they would do and write nothing |
 | `--allow-write` | enable `import_collection` (default: read-only). **Refused (exit 2) together with an enabled run mode** unless `--unsafe-allow-write-and-run` is also given |
 | `--unsafe-allow-write-and-run` | accept write + run (arbitrary code execution with your rights); a warning is printed at every start, and also when it has no effect (no `--allow-write`, or no run mode). Enables nothing by itself |
 | `--ssl-verification` | verify TLS certificates of outgoing requests (default off, like the CLI). A collection can never turn verification off; it may turn it on for one request |

@@ -34,9 +34,6 @@ const MUTATING = new Set(['write', 'delete', 'create']);
 
 /** Rights with no tool yet: accepted in a policy, but they open nothing until a later phase. */
 const NO_TOOL_YET = {
-  workspaces: ['create', 'write', 'delete'],
-  requests: ['delete'],
-  environments: ['write', 'delete'],
   databases: ['read', 'write', 'execute'],
   mocks: ['read', 'write', 'execute'],
   history: ['read'],
@@ -194,9 +191,11 @@ const sameWorkspace = (block, ws) => block.key === ws.id || (!ws.ambiguousName &
 function rightsFor(policy, ws) {
   const out = cloneBlock(policy.global);
   if (!ws) return out;
+  // broadest first: the folder the workspace file lives in, then its name, then its id
+  const byGroup = ws.group ? policy.overrides.filter((b) => b.key === ws.group && b.key !== ws.id && b.key !== ws.name) : [];
   const byName = policy.overrides.filter((b) => b.key !== ws.id && sameWorkspace(b, ws));
   const byId = policy.overrides.filter((b) => b.key === ws.id);
-  for (const b of [...byName, ...byId]) for (const [f, s] of Object.entries(b.rights)) out[f] = new Set(s);
+  for (const b of [...byGroup, ...byName, ...byId]) for (const [f, s] of Object.entries(b.rights)) out[f] = new Set(s);
   return out;
 }
 
@@ -277,6 +276,21 @@ const TOOL_VISIBILITY = {
   run_request: [[['runner', 'execute']]],
   run_collection: [[['runner', 'execute']]],
   import_collection: [[['requests', 'write']]],
+  list_workspaces: [[['workspaces', 'read']]],
+  create_workspace: [[['workspaces', 'create']]],
+  rename_workspace: [[['workspaces', 'write']]],
+  duplicate_workspace: [[['workspaces', 'read'], ['workspaces', 'create']]],
+  delete_workspace: [[['workspaces', 'delete']]],
+  create_collection: [[['requests', 'write']]],
+  upsert_folder: [[['requests', 'write']]],
+  upsert_request: [[['requests', 'write']]],
+  move_item: [[['requests', 'write']]],
+  delete_collection: [[['requests', 'delete']]],
+  delete_item: [[['requests', 'delete']]],
+  set_collection_variables: [[['environments', 'write']]],
+  upsert_environment: [[['environments', 'write']]],
+  set_globals: [[['environments', 'write']]],
+  delete_environment: [[['environments', 'delete']]],
 };
 
 /** Is the tool worth listing? (A call is still checked against the workspace it targets.) */

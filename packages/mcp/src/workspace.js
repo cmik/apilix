@@ -214,6 +214,7 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
 
   async function scanRoot(root) {
     const found = [];
+    const wsFiles = []; // workspace documents ({ collections, environments }), even when empty
     const seen = new Set();
     let visited = 0;
     let skipped = 0;
@@ -246,12 +247,13 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
           if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
             try {
               const { doc } = await readJsonSafe(root, rel);
-              cached = { mtimeMs: st.mtimeMs, size: st.size, classes: classify(doc) };
+              cached = { mtimeMs: st.mtimeMs, size: st.size, classes: classify(doc), ws: !!doc && typeof doc === 'object' && !Array.isArray(doc) && (Array.isArray(doc.collections) || Array.isArray(doc.environments)) };
             } catch {
-              cached = { mtimeMs: st.mtimeMs, size: st.size, classes: classify(null) };
+              cached = { mtimeMs: st.mtimeMs, size: st.size, classes: classify(null), ws: false };
             }
             scanCache.set(abs, cached);
           }
+          if (cached.ws) wsFiles.push({ id: formatId(root, rel, null), rel, group: root.label });
           for (const c of cached.classes.collections) {
             found.push({ kind: 'collection', root, rel, sub: c.sub, id: formatId(root, rel, c.sub), name: String(c.value.info.name || rel).slice(0, 200), value: c.value });
           }
@@ -265,17 +267,19 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
     // forget files that disappeared (or became unreadable/oversized) so the cache cannot grow without bound
     const prefix = root.real.endsWith(path.sep) ? root.real : root.real + path.sep;
     for (const key of [...scanCache.keys()]) if (key.startsWith(prefix) && !seen.has(key)) scanCache.delete(key);
-    return { found, skipped, truncated };
+    return { found, wsFiles, skipped, truncated };
   }
 
   /** Index of every collection/environment reachable from the allow-listed roots. */
   async function index() {
     const entries = [];
+    const wsFiles = [];
     let skippedLarge = 0;
     let scanTruncated = false;
     for (const root of resolved) {
       const r = await scanRoot(root);
       entries.push(...r.found);
+      wsFiles.push(...r.wsFiles);
       skippedLarge += r.skipped;
       if (r.truncated) scanTruncated = true;
     }
@@ -284,6 +288,7 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
       environments: entries.filter((e) => e.kind === 'environment'),
       skippedLarge,
       scanTruncated,
+      workspaceFiles: wsFiles,
     };
   }
 
@@ -304,7 +309,7 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
    * Atomic write of a JSON text inside a root. Never follows or replaces symlinks, never
    * overwrites without `overwrite`, and only overwrites a file that holds exactly one collection.
    */
-  async function writeJsonAtomic(rootRef, rel, text, { overwrite = false } = {}) {
+  async function writeJsonAtomic(rootRef, rel, text, { overwrite = false, workspaceFile = false } = {}) {
     const root = rootRef ? resolved.find((w) => w.label === rootRef) : (resolved.length === 1 ? resolved[0] : null);
     if (!root) throw new WorkspaceError('Specify which workspace to write to (one of: ' + resolved.map((w) => w.label).join(', ') + ')', 'EBADPATH');
     const segments = parseRelativePath(rel);
@@ -327,11 +332,16 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
       let recognised = false;
       try {
         const { doc } = await readJsonSafe(root, segments.join('/'));
-        const c = classify(doc);
-        // exactly ONE collection and nothing else: not a multi-entity file ({collections:[...]}), not an environment
-        recognised = c.collections.length === 1 && c.environments.length === 0 && c.collections[0].sub === null;
+        if (workspaceFile) {
+          // a workspace file: the app's { collections: [...], environments: [...] } document
+          recognised = !!doc && typeof doc === 'object' && !Array.isArray(doc) && (Array.isArray(doc.collections) || Array.isArray(doc.environments));
+        } else {
+          const c = classify(doc);
+          // exactly ONE collection and nothing else: not a multi-entity file ({collections:[...]}), not an environment
+          recognised = c.collections.length === 1 && c.environments.length === 0 && c.collections[0].sub === null;
+        }
       } catch { recognised = false; }
-      if (!recognised) throw new WorkspaceError('Refusing to overwrite: the target must be a file holding exactly one Postman collection (not an environment, nor a file with several collections/environments)', 'EBADPATH');
+      if (!recognised) throw new WorkspaceError(workspaceFile ? 'Refusing to overwrite: the target is not a workspace file' : 'Refusing to overwrite: the target must be a file holding exactly one Postman collection (not an environment, nor a file with several collections/environments)', 'EBADPATH');
     }
 
     const tmp = path.join(parentReal, `.apilix-mcp-${crypto.randomBytes(8).toString('hex')}.tmp`);
@@ -381,10 +391,97 @@ async function createWorkspaces({ roots, maxFileBytes, explicit = true }) {
     } finally {
       liveTmp.delete(tmp);
     }
+    scanCache.delete(path.join(root.real, ...segments));
+    scanCache.delete(target);
     return { file: formatId(root, segments.join('/'), null), bytes, replaced: !!existing };
   }
 
+  // ── workspace files: read, back up, rename, delete (one at a time) ──────────────────────────────────────────
+  const BACKUP_DIR = '.apilix-backups';
+  const BACKUPS_KEPT = 20;
+  let chain = Promise.resolve();
+  /** Mutations are serialised: a read-modify-write of one file never interleaves with another. */
+  const locked = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
+
+  function workspaceFileRef(id) {
+    const { root, rel, sub } = parseId(id);
+    if (sub !== null) throw new WorkspaceError('Expected a workspace file id (no "#n")', 'EBADPATH');
+    const segments = parseRelativePath(rel);
+    if (segments.some((seg) => seg.startsWith('.'))) throw new WorkspaceError('Hidden files and folders are not allowed', 'EBADPATH');
+    return { root, rel: segments.join('/'), segments };
+  }
+
+  /** The parsed workspace document of a workspace file, with its folder. */
+  async function readWorkspaceFile(id) {
+    const { root, rel, segments } = workspaceFileRef(id);
+    const { doc } = await readJsonSafe(root, rel);
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !(Array.isArray(doc.collections) || Array.isArray(doc.environments))) {
+      throw new WorkspaceError('Not a workspace file (expected { collections: [...], environments: [...] })', 'EBADARG');
+    }
+    return { doc, root, rel, segments, id: formatId(root, rel, null) };
+  }
+
+  /** Copy a file into <root>/.apilix-backups (never readable through MCP), keeping the latest few per file. */
+  async function backupWorkspaceFile(id) {
+    const { root, rel, segments } = workspaceFileRef(id);
+    const src = path.join(root.real, ...segments);
+    const dir = path.join(root.real, BACKUP_DIR);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const dst = await fs.lstat(dir);
+    if (dst.isSymbolicLink() || !dst.isDirectory()) throw new WorkspaceError('The backup folder is not a regular folder', 'EESCAPE');
+    const base = segments.join('__');
+    const name = `${base}.${new Date().toISOString().replace(/[:.]/g, '-')}.${crypto.randomBytes(3).toString('hex')}.bak`;
+    await fs.copyFile(src, path.join(dir, name), fsc.COPYFILE_EXCL);
+    await fs.chmod(path.join(dir, name), 0o600).catch(() => {});
+    const mine = (await fs.readdir(dir)).filter((f) => f.startsWith(`${base}.`) && f.endsWith('.bak')).sort();
+    for (const old of mine.slice(0, Math.max(0, mine.length - BACKUPS_KEPT))) await fs.unlink(path.join(dir, old)).catch(() => {});
+    return { backup: `${BACKUP_DIR}/${name}`, rel };
+  }
+
+  /** Rename without ever replacing an existing file (hard link + unlink fails with EEXIST instead of clobbering). */
+  async function renameWorkspaceFile(id, newRel) {
+    const { root, segments } = workspaceFileRef(id);
+    const toSegments = parseRelativePath(newRel);
+    if (toSegments.some((seg) => seg.startsWith('.'))) throw new WorkspaceError('Hidden files and folders are not allowed', 'EBADPATH');
+    const from = path.join(root.real, ...segments);
+    const parentReal = await fs.realpath(path.dirname(from));
+    if (!isInside(root.real, parentReal)) throw new WorkspaceError('Path escapes the workspace', 'EESCAPE');
+    const lst = await fs.lstat(from);
+    if (lst.isSymbolicLink() || !lst.isFile()) throw new WorkspaceError('Refusing to rename: not a regular file', 'EESCAPE');
+    const to = path.join(parentReal, toSegments[toSegments.length - 1]);
+    try { await fs.link(from, to); } catch (e) {
+      if (e && e.code === 'EEXIST') throw new WorkspaceError('A file with that name already exists', 'EEXIST');
+      throw new WorkspaceError('Unable to rename the file', 'EWRITE');
+    }
+    await fs.unlink(from);
+    scanCache.delete(from); scanCache.delete(to);
+    return { file: formatId(root, toSegments.join('/'), null) };
+  }
+
+  async function deleteWorkspaceFile(id) {
+    const { root, segments } = workspaceFileRef(id);
+    const target = path.join(root.real, ...segments);
+    const parentReal = await fs.realpath(path.dirname(target));
+    if (!isInside(root.real, parentReal)) throw new WorkspaceError('Path escapes the workspace', 'EESCAPE');
+    const lst = await fs.lstat(target).catch(() => null);
+    if (!lst || lst.isSymbolicLink() || !lst.isFile()) throw new WorkspaceError('Refusing to delete: not a regular file', 'EESCAPE');
+    await fs.unlink(target);
+    scanCache.delete(target);
+  }
+
   return {
+    locked, readWorkspaceFile, backupWorkspaceFile, renameWorkspaceFile, deleteWorkspaceFile,
+    /** Workspace files of the folders: every { collections, environments } document, with its id and folder label. */
+    async workspaceFiles() {
+      const idx = await index();
+      const files = new Map(idx.workspaceFiles.map((w) => [w.id, { ...w, collections: 0, environments: 0 }]));
+      for (const e of [...idx.collections, ...idx.environments]) {
+        if (e.sub === null || e.sub === undefined) continue;
+        const w = files.get(formatId(e.root, e.rel, null));
+        if (w) w[e.kind === 'collection' ? 'collections' : 'environments'] += 1;
+      }
+      return [...files.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+    },
     roots: resolved.map((w) => ({ label: w.label })),
     labels: resolved.map((w) => w.label),
     rootPaths: resolved.map((w) => w.real),

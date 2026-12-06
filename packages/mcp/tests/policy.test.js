@@ -124,8 +124,11 @@ test('approval is on by default and can be turned off or given a timeout', () =>
 });
 
 test('rights with no tool yet are reported, not silently accepted', () => {
-  const { warnings } = P.validate(P.parsePolicyFile({ global: { workspaces: ['read', 'create'] } }));
-  assert.ok(warnings.some((w) => /workspaces:create is accepted but no tool uses it yet/.test(w)));
+  const { warnings } = P.validate(P.parsePolicyFile({ global: { databases: ['read', 'execute'], mocks: ['read'] } }));
+  assert.ok(warnings.some((w) => /databases:execute is accepted but no tool uses it yet/.test(w)));
+  assert.ok(warnings.some((w) => /mocks:read is accepted but no tool uses it yet/.test(w)));
+  // workspaces, requests and environments now have tools
+  assert.deepEqual(P.validate(P.parsePolicyFile({ global: { workspaces: ['read', 'create', 'write', 'delete'], requests: ['read', 'write', 'delete'], environments: ['read', 'write', 'delete'] } })).warnings, []);
 });
 
 test('tool visibility follows the rights granted somewhere', () => {

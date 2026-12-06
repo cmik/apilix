@@ -114,7 +114,10 @@ async function runMcp(argv, io = {}, hooks = {}) {
   }[mode];
   log(`execution mode: ${execution}`);
   for (const line of policyLib.describe(policy)) log(`rights (${policy.source}) ${line}`);
-  if (policy.approval.mode === 'off') log('warning: approval window turned off; it has no effect yet (no tool needs it) and will matter once the app channel exists.');
+  const writes = ['requests', 'environments', 'workspaces'].some((f) => ['write', 'create', 'delete'].some((r) => policyLib.grantsAnywhere(policy, f, r)));
+  if (writes && policy.approval.mode === 'on' && !opts.dryRunOnly) log('note: approval is on and this mode has no approval window: changes to scripts, URLs, authentication and variables are refused (dryRun shows them). Start with --no-approval to allow them.');
+  if (opts.dryRunOnly) log('--dry-run-only: change tools only describe what they would do; nothing is written.');
+  if (policy.approval.mode === 'off') log('warning: approval window turned off: the agent may change scripts, URLs, authentication and variables without anyone looking. Snapshots (backups) and the stderr log stay on.');
   if (mode === 'any') log('WARNING: --allow-any-host: requests, and the secrets they carry (headers, tokens), can be sent to ANY host this machine can reach, and collection scripts run with your rights. Prefer --allow-host <pattern>.');
   if (opts.unsafeAllowWriteAndRun && !(opts.allowWrite && runEnabled(opts))) log('warning: --unsafe-allow-write-and-run has no effect here: it only matters together with --allow-write AND a run flag (--allow-host / --allow-any-host); nothing was enabled by it.');
   if (opts.allowWrite && runEnabled(opts)) log('WARNING: --unsafe-allow-write-and-run: the agent can WRITE a collection (import_collection) and then RUN it (run_*): that is arbitrary code execution with your rights. The script sandbox is not a security boundary.');

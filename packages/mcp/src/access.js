@@ -9,8 +9,17 @@
 const policyLib = require('./policy');
 const { WorkspaceError } = require('./workspace');
 
-/** Workspace of an index/loaded entry: the app workspace, or the --workspace folder. */
+const stemOf = (rel) => String(rel).split('/').pop().replace(/\.workspace\.json$/i, '').replace(/\.json$/i, '');
+
+/**
+ * Workspace of an index/loaded entry: an app workspace; a workspace FILE of a --workspace folder (its id is the
+ * file id, its name the file name without extension, its group the folder); or, for a loose collection or
+ * environment file, the folder itself.
+ */
 function wsOfEntry(entry) {
+  if (!entry.workspaceId && entry.root && entry.rel && entry.sub !== null && entry.sub !== undefined) {
+    return { id: String(entry.id).replace(/#\d+$/, ''), name: stemOf(entry.rel), group: entry.root.label };
+  }
   const id = entry.workspaceId || (entry.root && entry.root.label) || '';
   const name = entry.workspaceName || (entry.root && entry.root.label) || id;
   return { id, name };
@@ -19,9 +28,10 @@ function wsOfEntry(entry) {
 function createAccess({ policy, workspaces }) {
   /** Names carried by several workspaces never match a policy block by name (the id must be used). */
   async function ambiguousNames() {
-    if (typeof workspaces.exposed !== 'function') return new Set();
+    const list = typeof workspaces.exposed === 'function' ? await workspaces.exposed()
+      : (typeof workspaces.workspaceFiles === 'function' ? (await workspaces.workspaceFiles()).map((w) => ({ name: stemOf(w.rel) })) : []);
     const counts = new Map();
-    for (const w of await workspaces.exposed()) counts.set(w.name, (counts.get(w.name) || 0) + 1);
+    for (const w of list) counts.set(w.name, (counts.get(w.name) || 0) + 1);
     return new Set([...counts].filter(([, n]) => n > 1).map(([name]) => name));
   }
 
@@ -61,6 +71,19 @@ function createAccess({ policy, workspaces }) {
       else if (has(r, 'runner', 'execute')) environments.push({ ...e, namesOnly: true });
     }
     return { ...idx, collections, environments };
+  }
+
+  /** Workspace and rights of a workspace FILE id (what the workspace tools take as `workspace`). */
+  async function fileRights(id) {
+    const f = await workspaces.readWorkspaceFile(id);
+    const ws = { id: f.id, name: stemOf(f.rel), group: f.root.label, ambiguousName: (await ambiguousNames()).has(stemOf(f.rel)) };
+    return { ws, rights: rightsOf(ws) };
+  }
+
+  /** The folder a new workspace file would go in (a --workspace label), as a pseudo workspace for the rights. */
+  function folderWs(label) {
+    const l = label || (workspaces.labels.length === 1 ? workspaces.labels[0] : null);
+    return l ? { id: l, name: l } : null;
   }
 
   async function entryRights(loader, id) {
@@ -112,6 +135,57 @@ function createAccess({ policy, workspaces }) {
         }
         return {};
       }
+      case 'list_workspaces':
+        return {};
+      case 'create_workspace': {
+        const ws = folderWs(args.folder);
+        if (ws) await need(ws, rightsOf(ws), 'workspaces', 'create');
+        return {};
+      }
+      case 'rename_workspace': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'workspaces', 'write');
+        return {};
+      }
+      case 'duplicate_workspace': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'workspaces', 'read');
+        const target = { id: ws.group, name: ws.group };
+        await need(target, rightsOf(target), 'workspaces', 'create');
+        return {};
+      }
+      case 'delete_workspace': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'workspaces', 'delete');
+        return {};
+      }
+      case 'create_collection':
+      case 'set_globals': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, tool === 'create_collection' ? 'requests' : 'environments', 'write');
+        return {};
+      }
+      case 'upsert_environment': {
+        const { ws, rights } = args.environment ? await entryRights(workspaces.loadEnvironment, args.environment) : await fileRights(args.workspace || '');
+        await need(ws, rights, 'environments', 'write');
+        return {};
+      }
+      case 'delete_environment': {
+        const { ws, rights } = await entryRights(workspaces.loadEnvironment, args.environment);
+        await need(ws, rights, 'environments', 'delete');
+        return {};
+      }
+      case 'upsert_folder':
+      case 'upsert_request':
+      case 'move_item':
+      case 'delete_collection':
+      case 'delete_item':
+      case 'set_collection_variables': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        const needs = tool === 'delete_collection' || tool === 'delete_item' ? ['requests', 'delete'] : (tool === 'set_collection_variables' ? ['environments', 'write'] : ['requests', 'write']);
+        await need(ws, rights, ...needs);
+        return {};
+      }
       case 'get_last_results':
         if (!has(rightsOf(null), 'runner', 'read')) throw new WorkspaceError('Not allowed by the server policy: runner:read', 'EDENIED');
         return {};
@@ -126,6 +200,16 @@ function createAccess({ policy, workspaces }) {
       default:
         return {};
     }
+  }
+
+  /** Workspace files the agent may list: where the workspaces:read right is granted. */
+  async function filterWorkspaces(list) {
+    const ambiguous = await ambiguousNames();
+    return list.filter((w) => {
+      const name = w.rel ? stemOf(w.rel) : w.name;
+      const ws = { id: w.id, name, group: w.group, ambiguousName: ambiguous.has(name) };
+      return has(rightsOf(ws), 'workspaces', 'read');
+    });
   }
 
   /** Resources expose full definitions: they need the read right itself, names-only is not enough. */
@@ -144,7 +228,7 @@ function createAccess({ policy, workspaces }) {
   return {
     policy,
     toolVisible: (name) => policyLib.toolVisible(policy, name),
-    filterIndex, filterResources, authorize, authorizeResource,
+    filterIndex, filterResources, filterWorkspaces, authorize, authorizeResource,
   };
 }
 
