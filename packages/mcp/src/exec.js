@@ -62,7 +62,8 @@ function stringMap(obj) {
  * Dynamic tokens ({{$guid}}) are left out. Not seen: encoded values (Basic auth) and multipart bodies.
  */
 function unresolvedNames(r) {
-  const parts = [r.resolvedUrl, r.requestBody];
+  // after a redirect resolvedUrl is the server's target: what we sent is the initial URL
+  const parts = [r.initialUrl || r.resolvedUrl, r.requestBody];
   for (const [k, v] of Object.entries(r.requestHeaders || {})) parts.push(k, String(v));
   const names = new Set();
   for (const part of parts) {

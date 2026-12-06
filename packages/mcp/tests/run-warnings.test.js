@@ -21,6 +21,8 @@ async function setup() {
         body: { mode: 'raw', raw: '{"a":{"b":"{{ inBody }}"}}' },
       }),
       item('Form', { method: 'POST', url: '{{base}}/echo', body: { mode: 'urlencoded', urlencoded: [{ key: 'f', value: '{{inForm}}' }] } }),
+      item('Redirected', { method: 'GET', url: '{{base}}/redirect-clean?q={{beforeRedirect}}' }),
+      item('ServerBraces', { method: 'GET', url: '{{base}}/redirect-braces' }),
       item('Clean', { method: 'GET', url: '{{base}}/ping', header: [{ key: 'X-Id', value: '{{$guid}}' }] }),
     ],
   });
@@ -56,6 +58,25 @@ test('unresolvedVariables: also found in a urlencoded body and when bodies are n
   try {
     const r = await s.call('run_request', { ...args, request: 'Form', includeResponseBody: false });
     assert.deepEqual(r.data.result.unresolvedVariables, ['inForm']);
+  } finally { await done(); }
+});
+
+test('unresolvedVariables: a placeholder sent before a redirect is still reported', async () => {
+  const { api, s, done, args } = await setup();
+  try {
+    const r = await s.call('run_request', { ...args, request: 'Redirected' });
+    assert.equal(r.data.result.status, 200, r.text);
+    assert.equal(api.hits['/landed'], 1);
+    assert.deepEqual(r.data.result.unresolvedVariables, ['beforeRedirect']);
+  } finally { await done(); }
+});
+
+test('unresolvedVariables: braces that only appear in a server redirect target are not reported', async () => {
+  const { s, done, args } = await setup();
+  try {
+    const r = await s.call('run_request', { ...args, request: 'ServerBraces' });
+    assert.equal(r.data.result.status, 200, r.text);
+    assert.equal(r.data.result.unresolvedVariables, undefined);
   } finally { await done(); }
 });
 
@@ -98,7 +119,7 @@ test('run_collection: aggregates names once, also for results that are not liste
   try {
     const r = await s.call('run_collection', { ...args, iterations: 2, maxResults: 1, variables: { base: 'unused' } });
     assert.equal(r.isError, false, r.text);
-    const expected = ['inBody', 'inForm', 'inHeader', 'inPath', 'inQuery'];
+    const expected = ['beforeRedirect', 'inBody', 'inForm', 'inHeader', 'inPath', 'inQuery'];
     assert.deepEqual(sorted(r.data.unresolvedVariables), expected);
     assert.deepEqual(r.data.ignoredVariables, [{ name: 'base', shadowedBy: 'environment' }]);
     const last = await s.call('get_last_results', {});
