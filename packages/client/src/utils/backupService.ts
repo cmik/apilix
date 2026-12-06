@@ -5,7 +5,7 @@
 import type { Workspace } from '../types';
 import * as StorageDriver from './storageDriver';
 import {
-  buildBackup, decryptBackup, parseBackup,
+  buildBackup, decryptBackup, parseBackup, repairUnreadableSecrets,
   type BackupPackage, type BackupWorkspaceEntry,
 } from './backupUtils';
 
@@ -96,6 +96,40 @@ export async function restoreBackup(
       workspaces: next,
       activeWorkspaceId: existing?.activeWorkspaceId || decrypted.activeWorkspaceId,
     });
+  }
+  return result;
+}
+
+export interface RepairBackupResult {
+  /** Workspaces where at least one secret was restored. */
+  repaired: { name: string; count: number }[];
+  /** Secret values that are still unreadable after the repair. */
+  remaining: number;
+  /** Workspaces of the backup that do not exist on this computer (not touched). */
+  notFound: string[];
+}
+
+/**
+ * Restore ONLY the secret values that are unreadable on this computer, taking them from a
+ * backup. Nothing else is changed, and workspaces that are not here are not created.
+ * A workspace is written only if something was actually repaired.
+ */
+export async function repairSecretsFromBackup(raw: unknown, passphrase: string): Promise<RepairBackupResult> {
+  const decrypted = await decryptBackup(parseBackup(raw), passphrase);
+  const manifest = await StorageDriver.readManifest();
+  const local = new Set((manifest?.workspaces ?? []).map(w => w.id));
+  const result: RepairBackupResult = { repaired: [], remaining: 0, notFound: [] };
+
+  for (const { workspace, data } of decrypted.workspaces) {
+    if (!local.has(workspace.id)) { result.notFound.push(workspace.name); continue; }
+    const current = await StorageDriver.readWorkspace(workspace.id);
+    if (!current) { result.notFound.push(workspace.name); continue; }
+    const fixed = repairUnreadableSecrets(current, data);
+    result.remaining += fixed.remaining;
+    if (fixed.repaired > 0) {
+      await StorageDriver.writeWorkspace(workspace.id, fixed.data);
+      result.repaired.push({ name: workspace.name, count: fixed.repaired });
+    }
   }
   return result;
 }

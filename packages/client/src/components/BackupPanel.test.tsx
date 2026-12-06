@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-const svc = vi.hoisted(() => ({ createBackup: vi.fn(), restoreBackup: vi.fn() }));
+const svc = vi.hoisted(() => ({ createBackup: vi.fn(), restoreBackup: vi.fn(), repairSecretsFromBackup: vi.fn() }));
 const dl = vi.hoisted(() => ({ downloadJsonFile: vi.fn() }));
 vi.mock('../utils/backupService', () => svc);
 vi.mock('../utils/syncExportUtils', () => dl);
@@ -11,7 +11,7 @@ vi.mock('../store', () => ({ generateId: () => 'gen' }));
 
 import BackupPanel from './BackupPanel';
 
-beforeEach(() => { svc.createBackup.mockReset(); svc.restoreBackup.mockReset(); dl.downloadJsonFile.mockReset(); });
+beforeEach(() => { svc.createBackup.mockReset(); svc.restoreBackup.mockReset(); svc.repairSecretsFromBackup.mockReset(); dl.downloadJsonFile.mockReset(); });
 afterEach(cleanup);
 
 function fill(label: string, value: string) {
@@ -95,6 +95,34 @@ describe('BackupPanel restore', () => {
     fill('Passphrase of the backup', 'bad');
     fireEvent.click(await screen.findByRole('button', { name: /Restore/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong passphrase');
+    expect(screen.queryByRole('button', { name: 'Reload now' })).toBeNull();
+  });
+
+  it('repair mode only repairs secrets, does not restore, and reports what is left', async () => {
+    svc.repairSecretsFromBackup.mockResolvedValue({ repaired: [{ name: 'A', count: 2 }], remaining: 1, notFound: ['Z'] });
+    render(<BackupPanel />);
+    pick('{"apilixBackup":"1"}');
+    await screen.findByLabelText('Passphrase of the backup');
+    fill('Passphrase of the backup', 'pw');
+    fireEvent.change(screen.getByLabelText('When a workspace already exists'), { target: { value: 'repair' } });
+    fireEvent.click(screen.getByRole('button', { name: /Repair secrets from b.json/ }));
+    await waitFor(() => expect(svc.repairSecretsFromBackup).toHaveBeenCalledWith({ apilixBackup: '1' }, 'pw'));
+    expect(svc.restoreBackup).not.toHaveBeenCalled();
+    expect(await screen.findByText(/2 secret value\(s\) repaired in 1 workspace/)).toBeInTheDocument();
+    expect(screen.getByText(/1 secret value\(s\) are still unreadable/)).toBeInTheDocument();
+    expect(screen.getByText(/Not on this computer, left alone: Z/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload now' })).toBeInTheDocument();
+  });
+
+  it('repair mode does not ask for a reload when nothing was repaired', async () => {
+    svc.repairSecretsFromBackup.mockResolvedValue({ repaired: [], remaining: 0, notFound: [] });
+    render(<BackupPanel />);
+    pick('{"apilixBackup":"1"}');
+    await screen.findByLabelText('Passphrase of the backup');
+    fill('Passphrase of the backup', 'pw');
+    fireEvent.change(screen.getByLabelText('When a workspace already exists'), { target: { value: 'repair' } });
+    fireEvent.click(screen.getByRole('button', { name: /Repair secrets/ }));
+    expect(await screen.findByText(/No secret value was repaired/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reload now' })).toBeNull();
   });
 });
