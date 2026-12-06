@@ -81,7 +81,7 @@ test('m5: a trailing dot in a pattern is normalized like the compared host ("loc
   assert.deepEqual(parsePattern('*.corp.io.'), { host: 'corp.io', wildcard: true, port: null });
 });
 
-test('allowIpc lets exactly the named local socket through while the guard is active', async () => {
+test('the app channel client gets through the guard; any other connect to any local socket, even that one, does not', async () => {
   const net = require('node:net');
   const fs = require('node:fs');
   const os = require('node:os');
@@ -90,11 +90,13 @@ test('allowIpc lets exactly the named local socket through while the guard is ac
   const mk = (name) => new Promise((resolve) => { const p = path.join(dir, name); const s = net.createServer((c) => c.end('ok')); s.listen(p, () => resolve({ p, s })); });
   const a = await mk('a.sock');
   const b = await mk('b.sock');
-  const { installHostGuard } = require('../src/host-guard');
-  const guard = installHostGuard(['example.com'], { allowIpc: [a.p] });
+  const { installHostGuard, withIpcAllowed } = require('../src/host-guard');
+  const guard = installHostGuard(['example.com']);
   const tryConnect = (p) => new Promise((resolve) => { const c = net.connect(p); c.on('connect', () => { c.destroy(); resolve('ok'); }); c.on('error', (e) => resolve(e.code)); });
   try {
-    assert.equal(await tryConnect(a.p), 'ok');
+    const viaClient = await new Promise((resolve) => { const c = withIpcAllowed(a.p, () => net.connect(a.p)); c.on('connect', () => { c.destroy(); resolve('ok'); }); c.on('error', (e) => resolve(e.code)); });
+    assert.equal(viaClient, 'ok');
+    assert.equal(await tryConnect(a.p), 'EAPILIXHOSTDENIED'); // same socket, but not through the client: a script's attempt
     assert.equal(await tryConnect(b.p), 'EAPILIXHOSTDENIED');
   } finally { guard.uninstall(); a.s.close(); b.s.close(); }
 });

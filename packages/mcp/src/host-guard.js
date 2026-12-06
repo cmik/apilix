@@ -45,6 +45,18 @@ function isAllowed(patterns, host, port) {
   });
 }
 
+/**
+ * The one local socket the guard lets through: the app channel of --app, and only during the synchronous call of its
+ * client (withIpcAllowed). A script running in this process cannot connect inside that window (one thread), so the
+ * guard still refuses it, even with the path in hand.
+ */
+let ipcWindow = null;
+function withIpcAllowed(socketPath, fn) {
+  const before = ipcWindow;
+  ipcWindow = socketPath;
+  try { return fn(); } finally { ipcWindow = before; }
+}
+
 function extractTarget(args) {
   let a0 = args[0];
   if (Array.isArray(a0)) a0 = a0[0]; // node's internal normalized form: [options, cb]
@@ -98,15 +110,15 @@ const MAX_DENIED_KEPT = 100;
 
 /**
  * @param {string[]} hostPatterns "host", "*.domain" or "host:port"
- * @param {{onDeny?:Function, allowIpc?:string[]}} [opts] allowIpc: exact socket paths that stay reachable (the app channel)
+ * @param {{onDeny?:Function}} [opts]
  * @returns {{ uninstall: () => void, denied: string[] }} `denied` keeps the first 100 labels only
  */
-function installHostGuard(hostPatterns, { onDeny, allowIpc = [] } = {}) {
+function installHostGuard(hostPatterns, { onDeny } = {}) {
   const patterns = hostPatterns.map(parsePattern);
   const denied = [];
   const remove = addHook((socket, args) => {
     const t = extractTarget(args);
-    if (t.ipc && t.path && allowIpc.includes(t.path)) return undefined; // the app channel of --app, nothing else
+    if (t.ipc && t.path && ipcWindow === t.path) return undefined; // the app channel of --app, only while its client connects
     if (!t.ipc && isAllowed(patterns, t.host, t.port)) return undefined;
     const label = t.ipc ? 'local socket' : normalizeHost(t.host).slice(0, 120);
     if (denied.length < MAX_DENIED_KEPT) denied.push(label);
@@ -138,4 +150,4 @@ function trackSockets() {
   };
 }
 
-module.exports = { installHostGuard, trackSockets, isAllowed, parsePattern, normalizeHost };
+module.exports = { withIpcAllowed, installHostGuard, trackSockets, isAllowed, parsePattern, normalizeHost };

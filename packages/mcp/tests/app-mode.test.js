@@ -26,7 +26,7 @@ async function fakeApp(onApply) {
         return { id: 'w3' };
       }
       if (method === 'workspace.read') return { doc: state.doc, name: (state.names && state.names.w1) || 'Main', revision: ops.revisionOf(state.doc) };
-      if (method === 'workspace.secrets') return state.shared || { shared: false };
+      if (method === 'workspace.secrets') { if (state.failSecrets) { const e = new Error('The app did not answer in time.'); e.code = 'ETIMEOUT'; throw e; } return state.shared || { shared: false }; }
       if (method === 'workspace.apply') {
         state.applied.push(p);
         if (p.baseRevision !== ops.revisionOf(state.doc)) { const e = new Error('The workspace changed'); e.code = 'ECONFLICT'; throw e; }
@@ -134,6 +134,32 @@ test('--app: import_collection is not offered; a run uses the secrets the app sh
     assert.equal(r.data.result.status, 200);
     assert.ok(!r.text.includes(REAL), 'the secret value reached the agent');
     assert.equal(api.lastHeaders && api.lastHeaders['x-env-secret'], REAL);
+  } finally { await s.close(); await app.close(); await api.close(); }
+});
+
+test('--app: a secret that lives only in the collection variables, a short one, and an app error are handled', async () => {
+  const api = await startFakeApi();
+  const app = await fakeApp();
+  const doc = runDoc(api);
+  doc.collections[0].variable = [{ key: 'session', value: '<redacted>', type: 'secret' }, { key: 'pin', value: '<redacted>', type: 'secret' }];
+  doc.collections[0].item[0].request.header = [{ key: 'x-env-secret', value: '{{session}}-{{pin}}' }];
+  doc.collectionVariables = { c1: { session: '<redacted>', pin: '<redacted>' } };
+  app.state.doc = doc;
+  app.state.shared = { shared: true, environments: {}, collections: { c1: { session: 'sess_ionValue_abcdef', pin: '12' } }, globals: {} };
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'environments:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
+  try {
+    await s.initialize();
+    const r = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#0' });
+    assert.equal(r.isError, false, r.text);
+    assert.ok(!r.text.includes('sess_ionValue_abcdef'), 'a collection-variable secret reached the agent');
+    assert.equal(api.lastHeaders['x-env-secret'], 'sess_ionValue_abcdef-', 'the long secret is used, the unmaskable short one is not');
+    assert.match(s.stderr, /"pin".*too short/);
+    app.state.shared = null;
+    app.state.failSecrets = true;
+    const failed = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#0' });
+    assert.equal(failed.isError, true);
+    assert.match(failed.text, /secrets|answer|app/i);
+    assert.ok(!/undecryptable/i.test(failed.text));
   } finally { await s.close(); await app.close(); await api.close(); }
 });
 

@@ -17,7 +17,6 @@ const RUN_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true, idempotent
 /** Run tools are the only ones that may see the real secret values of --app (see app-mirror.js). */
 const RUN_LOAD = { withSecrets: true };
 /** Why the run tools are unavailable, and how the operator can enable them. */
-const runAllowed = runEnabled;
 const disabledMessage = (o) => (o.noRun
   ? 'Running requests is disabled on this server (started with --no-run).'
   : 'Running requests is not enabled on this server. The operator must restart it with --allow-host <pattern> (recommended: only those hosts are reachable) or --allow-any-host (no host restriction).');
@@ -77,7 +76,7 @@ const tools = [
     name: 'run_request',
     title: 'Run one request',
     description: 'Run a single request of a collection (with its collection/folder scripts) and return the redacted response: status, timing, headers, body (truncated), test results and errors.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
-    enabled: runAllowed,
+    enabled: runEnabled,
     disabledMessage,
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['collection', 'request'],
@@ -147,7 +146,7 @@ const tools = [
     name: 'run_collection',
     title: 'Run a collection or folder',
     description: 'Run a whole collection (or one folder) like `apilix run`: returns a summary, the failing requests/tests, and per-request results (bounded). Optional environment, variable overrides, iterations or data rows, delay between requests, and bail-on-first-failure. Response bodies are omitted unless requested.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
-    enabled: runAllowed,
+    enabled: runEnabled,
     disabledMessage,
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['collection'],

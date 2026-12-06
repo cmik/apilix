@@ -15,6 +15,8 @@ const channel = require('./app-channel');
 const ops = require('./ops');
 
 const { PLACEHOLDER } = ops;
+const { createRedactor } = require('./redact');
+const canMask = createRedactor().canMask;
 const isSecretRow = (r) => !!r && (r.secret === true || r.type === 'secret');
 
 const safeName = (name) => String(name || 'workspace').replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '').slice(0, 60) || 'workspace';
@@ -69,10 +71,25 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
   let supplied = null; // fetched once per refresh, on first use
   const secretsNow = async () => {
     if (!supplied) {
-      const r = current ? await call(dataDir, 'workspace.secrets', { workspaceId: current.id }).catch(() => null) : null;
-      supplied = r && r.shared === true ? r : { shared: false, environments: {}, collections: {}, globals: {} };
+      // An error (no answer, another workspace open) is NOT "not shared": the run fails and says why.
+      const r = current ? await call(dataDir, 'workspace.secrets', { workspaceId: current.id }) : null;
+      supplied = r && r.shared === true ? limit(r) : { shared: false, environments: {}, collections: {}, globals: {} };
     }
     return supplied;
+  };
+  // A secret that cannot be recognised when it comes back (too short, a common word) is not used: it would reach
+  // the request but could never be masked in the answer. Names are logged, never values.
+  const limit = (r) => {
+    const keep = (table, owner) => {
+      const out = {};
+      for (const [k, v] of Object.entries(table || {})) {
+        if (typeof v === 'string' && canMask(v)) out[k] = v;
+        else log(`warning: secret "${String(k).slice(0, 60)}"${owner ? ` of ${owner}` : ''} is too short or too common to be masked: not used for runs`);
+      }
+      return out;
+    };
+    const group = (t, label) => Object.fromEntries(Object.entries(t || {}).map(([id, vals]) => [id, keep(vals, label)]));
+    return { shared: true, environments: group(r.environments, 'an environment'), collections: group(r.collections, 'a collection'), globals: keep(r.globals, 'the globals') };
   };
   const real = (table, key) => (table && typeof table[key] === 'string' ? table[key] : null);
   /** Rows of a secret-carrying list with their real values, or flagged undecryptable (value left empty). */
@@ -111,19 +128,18 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
         const row = { key, value, ...(meta[key] && meta[key].secret ? { secret: true } : {}) };
         return fill([row], sup.globals)[0];
       });
-      return { ...entry, value: { ...col, variable: fill(col && col.variable, own) }, scope: { collectionVariables, globalRows } };
+      // the secret ones are also listed as flagged rows so the redactor treats them as hard secrets
+      const collectionVariableRows = Object.entries(collectionVariables).filter(([k]) => secretKeys.has(k)).map(([key, value]) => ({ key, value, secret: true }));
+      return { ...entry, value: { ...col, variable: fill(col && col.variable, own) }, scope: { collectionVariables, globalRows, collectionVariableRows } };
     },
   };
-
-  /** The exact path of the app's socket: the only local socket the host guard lets through. */
-  const socketPath = () => { try { return channel.readInfo(dataDir).socketPath; } catch { return null; } };
 
   function cleanupTmpSync() {
     try { provider.cleanupTmpSync(); } catch { /* nothing to clean */ }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  return { get provider() { return { ...provider, ...withRealSecrets }; }, get raw() { return provider; }, refresh, apply, act, entries, resolveId, socketPath, get current() { return current; }, cleanupTmpSync, dir };
+  return { get provider() { return { ...provider, ...withRealSecrets }; }, get raw() { return provider; }, refresh, apply, act, entries, resolveId, get current() { return current; }, cleanupTmpSync, dir };
 }
 
 module.exports = { createAppMirror, safeName };

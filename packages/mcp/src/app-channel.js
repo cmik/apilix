@@ -6,6 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { WorkspaceError } = require('./workspace');
+const { withIpcAllowed } = require('./host-guard');
 
 const INFO_FILE = 'mcp-channel.json';
 const MAX_LINE = 8 * 1024 * 1024;
@@ -24,7 +25,7 @@ function call(dataDir, method, params, { timeoutMs = 130000 } = {}) {
   return new Promise((resolve, reject) => {
     let info;
     try { info = readInfo(dataDir); } catch (e) { reject(e); return; }
-    const sock = net.connect(info.socketPath);
+    const sock = withIpcAllowed(info.socketPath, () => net.connect(info.socketPath)); // the host guard lets only this connect through
     let buf = Buffer.alloc(0); let done = false;
     const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); sock.destroy(); fn(v); };
     const timer = setTimeout(() => finish(reject, new WorkspaceError('The Apilix app did not answer in time.', 'ETIMEOUT')), timeoutMs);

@@ -106,9 +106,9 @@ function ignoredVariables({ variables, environment, dataRows }, redactor) {
 
 function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
   const tests = (r.testResults || []).slice(0, 100).map((t) => ({
-    name: redactor.text(String(t.name), 300),
+    name: redactor.scriptText(String(t.name), 300),
     passed: t.skipped ? null : t.passed,
-    ...(t.error ? { error: redactor.text(String(t.error), 500) } : {}),
+    ...(t.error ? { error: redactor.scriptText(String(t.error), 500) } : {}),
   }));
   const out = {
     iteration: r.iteration,
@@ -121,7 +121,7 @@ function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
     responseTimeMs: r.responseTime,
     size: r.size,
     skipped: r.skipped === true || undefined,
-    error: r.error ? redactor.text(String(r.error), 500) : undefined,
+    error: r.error ? redactor.scriptText(String(r.error), 500) : undefined,
     tests,
     warnings: (r.warnings || []).slice(0, 10).map((w) => redactor.text(String(w), 300)),
     retryAttempts: r.retryAttempts || undefined,
@@ -140,7 +140,7 @@ function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
     out.bodyTruncated = raw.length > maxBodyBytes || redacted.length > maxBodyBytes;
     out.bodyChars = raw.length;
   }
-  const logs = (r.scriptLogs || []).slice(0, 20).map((l) => ({ level: l.level, message: redactor.text((l.args || []).join(' '), 500) }));
+  const logs = (r.scriptLogs || []).slice(0, 20).map((l) => ({ level: l.level, message: redactor.scriptText((l.args || []).join(' '), 500) }));
   if (logs.length) out.scriptLogs = logs;
   const children = [...(r.preChildRequests || []), ...(r.testChildRequests || [])];
   if (children.length) {

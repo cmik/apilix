@@ -26,7 +26,6 @@ function wsOfEntry(entry) {
 }
 
 function createAccess({ policy, workspaces, app }) {
-  /** Names carried by several workspaces never match a policy block by name (the id must be used). */
   /** App mode: the rights are matched on the app's own name and id, never on the sanitised file name of the mirror. */
   const appWs = (e) => ({ id: e.id, name: e.name, group: 'app', ambiguousName: app.entries().filter((w) => w.name === e.name).length > 1 });
   const fromApp = (entry) => {
@@ -35,6 +34,7 @@ function createAccess({ policy, workspaces, app }) {
     return e && (!entry.workspaceId) ? appWs(e) : null;
   };
 
+  /** Names carried by several workspaces never match a policy block by name (the id must be used). */
   async function ambiguousNames() {
     const list = typeof workspaces.exposed === 'function' ? await workspaces.exposed()
       : (typeof workspaces.workspaceFiles === 'function' ? (await workspaces.workspaceFiles()).map((w) => ({ name: stemOf(w.rel) })) : []);

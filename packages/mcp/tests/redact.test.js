@@ -134,3 +134,17 @@ test('header scheme parsing is linear on long whitespace runs', () => {
   assert.ok(Date.now() - t < 1000);
   assert.ok(!r.scrub('x tok-123456789 y').includes('tok-123456789'));
 });
+
+test('a secret inside a base64 token (Basic auth) is masked, and a spaced-out secret in script text is withheld', () => {
+  const { createRedactor } = require('../src/redact');
+  const r = createRedactor();
+  r.addSecret('S3cr3tPassw0rd!');
+  const basic = Buffer.from('alice:S3cr3tPassw0rd!').toString('base64');
+  assert.ok(!r.scrub(`Authorization: Basic ${basic}`).includes(basic));
+  assert.ok(r.scrub('{"data":"aGVsbG8gd29ybGQgdGhpcw=="}').includes('aGVsbG8gd29ybGQgdGhpcw=='), 'unrelated base64 is left alone');
+  assert.match(r.scriptText('S 3 c r 3 t - P a s s w 0 r d !'), /withheld/);
+  assert.equal(r.scriptText('everything is fine'), 'everything is fine');
+  assert.equal(r.canMask('1234'), true);
+  assert.equal(r.canMask('abc'), false);
+  assert.equal(r.canMask('true'), false);
+});

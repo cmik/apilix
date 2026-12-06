@@ -48,6 +48,7 @@ function createMcpServer(cfg) {
   const addScope = (scope) => {
     if (!scope) return;
     redactor.addEnvironment(scope.globalRows);
+    if (scope.collectionVariableRows) redactor.addEnvironment(scope.collectionVariableRows); // secret ones are flagged: hard secrets
     redactor.addEnvironment(Object.entries(scope.collectionVariables).map(([key, value]) => ({ key, value })));
   };
 
