@@ -74,6 +74,7 @@ How it works:
 - A change to a script, URL, authentication or variable opens an **approval window** in the app (accept all / refuse all, refused automatically after `--approval-timeout`, 120 s by default). `--no-approval` turns it off.
 - Before each applied change the app takes a **snapshot**, and an "Undo" button appears afterwards.
 - If the workspace changed between the read and the change, nothing is applied (`revision`).
+- **Unsaved edits are protected**: a change that would touch a request you have modified but not saved in an open tab is refused (`EDIRTY`, the agent is told to ask you to save or discard). Other open tabs are refreshed from the change, so a later save cannot write the old content back; "Undo" is blocked the same way.
 - Only the open workspace's content is reachable; switch in the app to work on another. Workspaces can be created, renamed, duplicated and deleted through the app: the list shows the open one by its id and the others as `app:<id>`; a creation or duplicate does **not** switch the app to it (the agent cannot fill it until you open it); secrets are copied inside the app, never shown; the open workspace and the last one cannot be deleted, and a deleted workspace is first copied to `workspaces-trash/` in the app data folder. `--app-dir <dir>` points to a non-default app data folder. `--app` cannot be combined with `--workspace` or `--app-data`.
 
 ## Secret values (`--secrets-file`)

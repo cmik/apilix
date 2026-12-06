@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import * as SnapshotEngine from '../utils/snapshotEngine';
-import { redactDoc, restoreSecrets, revisionOf } from '../utils/mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 
 /**
@@ -102,11 +102,13 @@ const dataOf = (s: AppState): WorkspaceData => ({
 interface Pending { tool: string; changes: string[]; decide: (ok: boolean) => void; deadline: number }
 interface Undo { tool: string; data: WorkspaceData; workspaceId: string }
 
-export default function McpBridge() {
+export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> }) {
   const { state, dispatch } = useApp();
   const agent = useAgentAccess();
   const stateRef = useRef(state);
   stateRef.current = state;
+  const dirtyRef = useRef(dirtyIds);
+  dirtyRef.current = dirtyIds;
   const [pending, setPending] = useState<Pending | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [left, setLeft] = useState(0);
@@ -131,6 +133,13 @@ export default function McpBridge() {
     const changes: string[] = Array.isArray(p.changes) ? p.changes.map(String).slice(0, 200) : [];
     const sensitive = p.sensitive === true;
 
+    const merged = restoreSecrets(p.doc as WorkspaceData, dataOf(s));
+    const guard = (st: AppState, doc: WorkspaceData) => {
+      const open = dirtyTabConflicts(st.tabs, dirtyRef.current, dataOf(st), doc);
+      if (open.length) throw new BridgeError('EDIRTY', `Unsaved edits in the app on ${open.slice(0, 5).map((n) => `"${n}"`).join(', ')}${open.length > 5 ? ' and more' : ''}: ask the user to save or discard them, then retry. Nothing was applied.`);
+    };
+    guard(s, merged);
+
     if (p.approval !== false && sensitive) {
       const timeout = Math.min(Math.max(Number(p.approvalTimeoutMs) || 120000, 5000), 120000);
       const ok = await new Promise<boolean>((resolve) => {
@@ -144,6 +153,7 @@ export default function McpBridge() {
     const now = stateRef.current;
     if (await revisionOf(redactDoc(dataOf(now))) !== revision) throw new BridgeError('ECONFLICT', 'The workspace changed while waiting: read it again.');
     const before = dataOf(now);
+    guard(now, restoreSecrets(p.doc as WorkspaceData, before)); // an edit may have started while the approval was open
     try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
     dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
     setUndo({ tool, data: before, workspaceId: now.activeWorkspaceId });
@@ -176,13 +186,16 @@ export default function McpBridge() {
         <span className="h-2 w-2 rounded-full bg-orange-400" /> Agent access on
       </div>
 
-      {undo && !pending && (
-        <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
-          <span>An agent changed this workspace ({undo.tool}).</span>
-          <button className="text-orange-400 hover:underline" onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: undo.data }); setUndo(null); }}>Undo</button>
-          <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
-        </div>
-      )}
+      {undo && !pending && (() => {
+        const blocked = dirtyTabConflicts(state.tabs, dirtyIds, dataOf(state), undo.data);
+        return (
+          <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
+            <span>An agent changed this workspace ({undo.tool}).{blocked.length > 0 && ` Save or discard your edits on ${blocked.slice(0, 3).map((n) => `"${n}"`).join(', ')} to undo.`}</span>
+            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: undo.data }); setUndo(null); }}>Undo</button>
+            <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
+          </div>
+        );
+      })()}
 
       {pending && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">

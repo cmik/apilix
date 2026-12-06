@@ -1506,7 +1506,7 @@ export default function App() {
         />
       )}
 
-      <McpBridge />
+      <McpBridge dirtyIds={dirtyIds} />
 
       {settingsOpen && (
         <Suspense fallback={null}>

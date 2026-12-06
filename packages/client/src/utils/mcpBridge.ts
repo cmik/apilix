@@ -3,7 +3,8 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
-import type { WorkspaceData } from '../types';
+import type { RequestTab, WorkspaceData } from '../types';
+import { findItemInTree } from './treeHelpers';
 
 export const PLACEHOLDER = '<redacted>';
 
@@ -64,4 +65,23 @@ export async function revisionOf(redacted: WorkspaceData): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(redacted));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+/**
+ * Names of the open tabs with unsaved edits whose request the agent's change would touch (changed, moved away or
+ * deleted). Writing over them would silently throw the user's edits away; tabs on other requests are not concerned.
+ * `next` must already carry the real secret values (see restoreSecrets) so that only real differences count.
+ */
+export function dirtyTabConflicts(tabs: RequestTab[], dirtyIds: ReadonlySet<string>, current: WorkspaceData, next: WorkspaceData): string[] {
+  const names: string[] = [];
+  for (const tab of tabs) {
+    if (!dirtyIds.has(tab.id) || !tab.item.id) continue;
+    const before = current.collections.find((c) => c._id === tab.collectionId);
+    const was = before ? findItemInTree(before.item, tab.item.id) : null;
+    if (!was) continue; // a draft that is not in the workspace yet: nothing to overwrite
+    const after = next.collections.find((c) => c._id === tab.collectionId);
+    const now = after ? findItemInTree(after.item, tab.item.id) : null;
+    if (!now || JSON.stringify(now) !== JSON.stringify(was)) names.push(tab.item.name || '(unnamed request)');
+  }
+  return names;
 }

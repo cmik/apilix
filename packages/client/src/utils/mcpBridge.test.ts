@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactDoc, restoreSecrets, revisionOf, PLACEHOLDER } from './mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, PLACEHOLDER } from './mcpBridge';
 import type { WorkspaceData } from '../types';
 
 const doc = (): WorkspaceData => ({
@@ -39,5 +39,34 @@ describe('mcpBridge', () => {
     const a = await revisionOf(redactDoc(doc()));
     expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(await revisionOf(redactDoc(doc()))).toBe(a);
+  });
+
+  describe('dirtyTabConflicts', () => {
+    const withItems = (): WorkspaceData => {
+      const d = doc() as any;
+      d.collections[0].item = [{ id: 'r1', name: 'One', request: { method: 'GET', url: 'a' } }, { id: 'r2', name: 'Two', request: { method: 'GET', url: 'b' } }];
+      return d as WorkspaceData;
+    };
+    const tab = (id: string, itemId: string, name: string) => ({ id, collectionId: 'c1', item: { id: itemId, name }, response: null, isLoading: false }) as any;
+    const tabs = [tab('t1', 'r1', 'One'), tab('t2', 'r2', 'Two'), { ...tab('t3', 'draft', 'Draft') }];
+    const dirty = new Set(['t1', 't2', 't3']);
+
+    it('flags only the dirty tabs whose request changes', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.collections[0].item[0].request.url = 'changed';
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual(['One']);
+    });
+    it('flags a deleted request, ignores clean tabs and drafts', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.collections[0].item.splice(1, 1);
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual(['Two']);
+      expect(dirtyTabConflicts(tabs, new Set(['t3']), cur, next)).toEqual([]);
+      expect(dirtyTabConflicts(tabs, new Set(), cur, next)).toEqual([]);
+    });
+    it('does not flag unrelated changes', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.globalVariables.k = 'x';
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual([]);
+    });
   });
 });
