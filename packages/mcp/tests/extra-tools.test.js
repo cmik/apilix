@@ -144,7 +144,7 @@ test('files mode keeps a journal of the changes (tool, target, names, basis), wi
   try {
     const r = ok(await s.call('upsert_environment', { workspace: ws.workspace, revision: ws.revision, name: 'Prod', set: [{ key: 'region', value: 'eu' }, { key: 'token', value: 'supersecretvalue99' }] }));
     ok(await s.call('delete_environment', { environment: r.environment, revision: r.revision, basis: 'user_requested' }));
-    const lines = fs.readFileSync(path.join(dir, '.apilix-backups', 'mcp-journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const lines = fs.readFileSync(path.join(dir, '.apilix-journal', 'mcp-journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(lines.map((l) => l.tool), ['create_workspace', 'upsert_environment', 'delete_environment']);
     assert.equal(lines[2].basis, 'user_requested');
     assert.ok(lines.every((l) => l.at && Array.isArray(l.changes)));

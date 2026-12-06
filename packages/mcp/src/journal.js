@@ -2,7 +2,7 @@
 
 /**
  * Journal of what the agent changed (files mode): one JSON line per applied change in
- * <folder>/.apilix-backups/mcp-journal.jsonl: when, tool, target, what (names only, never values) and, for a
+ * <folder>/.apilix-journal/mcp-journal.jsonl: when, tool, target, what (names only, never values) and, for a
  * deletion, the `basis` the agent declared. In --app mode the app keeps its own journal (it is the one that writes).
  */
 
@@ -12,7 +12,7 @@ const path = require('node:path');
 const MAX_BYTES = 5 * 1024 * 1024;
 
 function createJournal({ dir, redactor, log = () => {} }) {
-  const file = path.join(dir, '.apilix-backups', 'mcp-journal.jsonl');
+  const file = path.join(dir, '.apilix-journal', 'mcp-journal.jsonl');
   let failed = false;
   return {
     file,

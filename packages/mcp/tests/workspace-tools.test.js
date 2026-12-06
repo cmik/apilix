@@ -62,7 +62,7 @@ test('create_workspace writes an empty app-format workspace file, list_workspace
       const r = await s.call('create_workspace', { name: bad });
       assert.equal(r.isError, true, bad);
     }
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['My Team.workspace.json']);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== '.apilix-journal').sort(), ['My Team.workspace.json']); // the journal lives in its own hidden folder
   } finally { await done(); }
 });
 
@@ -223,7 +223,7 @@ test('rename and duplicate: never replace an existing file', async () => {
     assert.match(clash.text, /already exists/);
     const r = ok(await s.call('rename_workspace', { workspace: a.workspace, revision: a.revision, newName: 'C' }));
     assert.equal(r.workspace, 'C.workspace.json');
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['B.workspace.json', 'C.workspace.json']);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f !== '.apilix-journal').sort(), ['B.workspace.json', 'C.workspace.json']);
     const dup = ok(await s.call('duplicate_workspace', { workspace: 'C.workspace.json', newName: 'D' }));
     assert.equal(dup.workspace, 'D.workspace.json');
     assert.equal((await s.call('duplicate_workspace', { workspace: 'C.workspace.json', newName: 'D' })).isError, true);

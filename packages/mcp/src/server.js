@@ -54,7 +54,7 @@ function createMcpServer(cfg) {
     redactor.addEnvironment(Object.entries(scope.collectionVariables).map(([key, value]) => ({ key, value })));
   };
 
-  // files mode: what the agent changed goes to a journal next to the backups (the app keeps its own in --app mode)
+  // files mode: what the agent changed goes to a journal (.apilix-journal) (the app keeps its own in --app mode)
   const journal = !cfg.app && rawWorkspaces.rootPaths && rawWorkspaces.rootPaths[0] ? createJournal({ dir: rawWorkspaces.rootPaths[0], redactor, log }) : null;
 
   const ctx = {
