@@ -9,6 +9,8 @@ const readTools = require('./tools');
 const execTools = require('./exec-tools');
 const writeTools = require('./write-tools');
 const { createSession } = require('./exec');
+const { createAccess } = require('./access');
+const policyLib = require('./policy');
 
 const INSTRUCTIONS = [
   'Apilix exposes API collections stored in a workspace folder.',
@@ -27,7 +29,11 @@ const INSTRUCTIONS = [
  * @param {(m:string)=>void} cfg.log stderr logger
  */
 function createMcpServer(cfg) {
-  const { opts, workspaces, version } = cfg;
+  const { opts, workspaces: rawWorkspaces, version } = cfg;
+  const policy = cfg.policy || policyLib.policyFromFlags(opts);
+  const access = createAccess({ policy, workspaces: rawWorkspaces });
+  // what tool handlers list is already limited by the policy; loading by id is checked before the handler runs
+  const workspaces = { ...rawWorkspaces, index: async () => access.filterIndex(await rawWorkspaces.index()) };
   const log = cfg.log || (() => {});
   const redactor = createRedactor({ includeCredentials: opts.includeCredentials });
   // values from --secrets-file: registered first, never returned (even with --include-credentials)
@@ -43,15 +49,15 @@ function createMcpServer(cfg) {
   };
 
   const ctx = {
-    opts, workspaces, redactor, limits, session: cfg.session || createSession(), log,
+    opts, workspaces, policy, redactor, limits, session: cfg.session || createSession(), log,
     async loadCollection(id) {
-      const c = await workspaces.loadCollection(id);
+      const c = await rawWorkspaces.loadCollection(id);
       redactor.addCollection(c.value);
       addScope(c.scope);
       return c;
     },
     async loadEnvironment(id) {
-      const e = await workspaces.loadEnvironment(id);
+      const e = await rawWorkspaces.loadEnvironment(id);
       redactor.addEnvironment(e.value.values);
       return e;
     },
@@ -60,7 +66,7 @@ function createMcpServer(cfg) {
   const all = [...readTools.tools, ...execTools.tools, ...writeTools.tools, ...(cfg.extraTools || [])].map((t) => ({ ...t, validate: ajv.compile(t.inputSchema) }));
   // Tools gated by a flag are listed only when enabled; calling them anyway returns an explanatory error.
   const enabled = (t) => !t.enabled || t.enabled(opts);
-  const visible = () => all.filter(enabled);
+  const visible = () => all.filter((t) => enabled(t) && access.toolVisible(t.name));
 
   /**
    * Register the secret values reachable from the workspace before anything is returned. Incremental: the scan
@@ -69,7 +75,7 @@ function createMcpServer(cfg) {
   const registered = new WeakSet();
   let overflowWarned = false;
   async function refreshSecrets() {
-    const idx = await workspaces.index();
+    const idx = await rawWorkspaces.index(); // secrets are registered for everything, whatever the agent may see
     for (const e of idx.environments) if (!registered.has(e.value)) { registered.add(e.value); redactor.addEnvironment(e.value.values); }
     for (const c of idx.collections) if (!registered.has(c.value)) { registered.add(c.value); redactor.addCollection(c.value); }
     for (const c of idx.collections) if (c.scope && !registered.has(c.scope)) { registered.add(c.scope); addScope(c.scope); }
@@ -82,7 +88,7 @@ function createMcpServer(cfg) {
   function describeError(err) {
     if (err instanceof WorkspaceError) return err.message;
     if (err && err.code === 'EBADARG') return err.message;
-    return safeMessage(err && err.message, workspaces.rootPaths);
+    return safeMessage(err && err.message, rawWorkspaces.rootPaths);
   }
 
   async function callTool(params, extra) {
@@ -100,9 +106,11 @@ function createMcpServer(cfg) {
       const extraProp = e.keyword === 'additionalProperties' ? `: unexpected property "${String(e.params.additionalProperty).slice(0, 60)}"` : '';
       return failResult(`Invalid arguments: ${where} ${e.message}${extraProp}`);
     }
+    if (!access.toolVisible(tool.name)) return failResult(`Tool ${tool.name} is not allowed by the server policy`);
     try {
       await refreshSecrets();
-      const data = await tool.handler(args, ctx, extra);
+      const decision = await access.authorize(tool.name, args);
+      const data = await tool.handler(args, ctx, decision.namesOnly ? { ...extra, access: { namesOnly: true } } : extra);
       return okResult(redactor.scrubDeep(data), limits.maxOutputChars);
     } catch (err) {
       if (!(err instanceof WorkspaceError) && !(err && err.code === 'EBADARG') && !(err && err.expected)) log(`tool ${tool.name} failed: ${redactor.scrub(err && err.message)}`);
@@ -129,7 +137,7 @@ function createMcpServer(cfg) {
         start = Number(params.cursor);
       }
       await refreshSecrets();
-      const idx = await workspaces.index();
+      const idx = await access.filterResources(await rawWorkspaces.index());
       const byId = (a, b) => (a.id < b.id ? -1 : 1);
       const all = [
         ...idx.collections.slice().sort(byId).map((c) => ({ uri: `apilix://collection/${encodeURIComponent(c.id)}`, name: redactor.text(c.name, 200), mimeType: 'application/json', description: 'Redacted collection definition (read-only).' })),
@@ -149,6 +157,7 @@ function createMcpServer(cfg) {
       try { id = decodeURIComponent(m[2]); } catch { throw new RpcError(CODES.INVALID_PARAMS, 'Malformed resource URI'); }
       await refreshSecrets();
       try {
+        await access.authorizeResource(m[1], id);
         let data;
         if (m[1] === 'collection') {
           const c = await ctx.loadCollection(id);

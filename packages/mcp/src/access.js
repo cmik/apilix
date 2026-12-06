@@ -1,0 +1,151 @@
+'use strict';
+
+/**
+ * Applies the policy to what an agent asks: filters what it can list and checks each call against the workspace it
+ * targets. The agent's own words are never used to decide anything: the target workspace comes from the entry the
+ * server loads itself.
+ */
+
+const policyLib = require('./policy');
+const { WorkspaceError } = require('./workspace');
+
+/** Workspace of an index/loaded entry: the app workspace, or the --workspace folder. */
+function wsOfEntry(entry) {
+  const id = entry.workspaceId || (entry.root && entry.root.label) || '';
+  const name = entry.workspaceName || (entry.root && entry.root.label) || id;
+  return { id, name };
+}
+
+function createAccess({ policy, workspaces }) {
+  /** Names carried by several workspaces never match a policy block by name (the id must be used). */
+  async function ambiguousNames() {
+    if (typeof workspaces.exposed !== 'function') return new Set();
+    const counts = new Map();
+    for (const w of await workspaces.exposed()) counts.set(w.name, (counts.get(w.name) || 0) + 1);
+    return new Set([...counts].filter(([, n]) => n > 1).map(([name]) => name));
+  }
+
+  async function wsInfo(entry) {
+    const ws = wsOfEntry(entry);
+    return { ...ws, ambiguousName: (await ambiguousNames()).has(ws.name) };
+  }
+
+  const rightsOf = (ws) => policyLib.rightsFor(policy, ws);
+  const has = (r, feature, right) => !!(r[feature] && r[feature].has(right));
+
+  const deny = (ws, what) => new WorkspaceError(`Not allowed by the server policy: ${what} on workspace "${ws.name}"`, 'EDENIED');
+  /** What the provider itself says for an id that belongs to no workspace, so a hidden workspace cannot be told apart. */
+  async function missing() {
+    const probe = typeof workspaces.exposed === 'function' ? 'zz-none.json#0' : (workspaces.labels.length > 1 ? 'zz-none:x.json' : 'zz-none.json');
+    try { await workspaces.loadCollection(probe); } catch (e) { if (e instanceof WorkspaceError) return e; }
+    return new WorkspaceError('Not found', 'ENOTFOUND');
+  }
+
+  /** A workspace where nothing is allowed is as good as absent: it must not be told apart from a missing one. */
+  const visible = (r) => has(r, 'requests', 'read') || has(r, 'environments', 'read') || has(r, 'runner', 'execute');
+
+  /** What a listing may show of the index. `namesOnly` entries carry no content (execute without read). */
+  async function filterIndex(idx) {
+    const ambiguous = await ambiguousNames();
+    const info = (e) => { const ws = wsOfEntry(e); return { ...ws, ambiguousName: ambiguous.has(ws.name) }; };
+    const collections = [];
+    for (const c of idx.collections) {
+      const r = rightsOf(info(c));
+      if (has(r, 'requests', 'read')) collections.push(c);
+      else if (has(r, 'runner', 'execute')) collections.push({ ...c, namesOnly: true });
+    }
+    const environments = [];
+    for (const e of idx.environments) {
+      const r = rightsOf(info(e));
+      if (has(r, 'environments', 'read')) environments.push(e);
+      else if (has(r, 'runner', 'execute')) environments.push({ ...e, namesOnly: true });
+    }
+    return { ...idx, collections, environments };
+  }
+
+  async function entryRights(loader, id) {
+    const entry = await loader(id);
+    const ws = await wsInfo(entry);
+    return { ws, rights: rightsOf(ws) };
+  }
+
+  const need = async (ws, r, feature, right) => {
+    if (!has(r, feature, right)) throw visible(r) ? deny(ws, `${feature}:${right}`) : await missing();
+  };
+
+  /**
+   * Check one tool call. Throws WorkspaceError when refused; returns { namesOnly } for the calls that may answer
+   * with names only.
+   */
+  async function authorize(tool, args) {
+    switch (tool) {
+      case 'list_collections':
+        return {};
+      case 'list_requests': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        if (has(rights, 'requests', 'read')) return {};
+        if (has(rights, 'runner', 'execute')) return { namesOnly: true };
+        throw visible(rights) ? deny(ws, 'requests:read') : await missing();
+      }
+      case 'get_request': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        await need(ws, rights, 'requests', 'read');
+        return {};
+      }
+      case 'export_docs': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        await need(ws, rights, 'requests', 'read');
+        await need(ws, rights, 'docs', 'read');
+        if (args.environment) {
+          const env = await entryRights(workspaces.loadEnvironment, args.environment);
+          await need(env.ws, env.rights, 'environments', 'read');
+        }
+        return {};
+      }
+      case 'run_request':
+      case 'run_collection': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        await need(ws, rights, 'runner', 'execute');
+        if (args.environment) {
+          const env = await entryRights(workspaces.loadEnvironment, args.environment);
+          await need(env.ws, env.rights, 'runner', 'execute');
+        }
+        return {};
+      }
+      case 'get_last_results':
+        if (!has(rightsOf(null), 'runner', 'read')) throw new WorkspaceError('Not allowed by the server policy: runner:read', 'EDENIED');
+        return {};
+      case 'import_collection': {
+        const label = args.workspace || (workspaces.labels.length === 1 ? workspaces.labels[0] : null);
+        const ws = { id: label || '', name: label || '(unspecified)' };
+        const r = rightsOf(ws);
+        if (!label) return {}; // the write itself will ask which workspace is meant
+        await need(ws, r, 'requests', 'write');
+        return {};
+      }
+      default:
+        return {};
+    }
+  }
+
+  /** Resources expose full definitions: they need the read right itself, names-only is not enough. */
+  async function authorizeResource(kind, id) {
+    const loader = kind === 'collection' ? workspaces.loadCollection : workspaces.loadEnvironment;
+    const { ws, rights } = await entryRights(loader, id);
+    await need(ws, rights, kind === 'collection' ? 'requests' : 'environments', 'read');
+  }
+
+  /** Keep only what resources/list may show (read right, not names-only). */
+  async function filterResources(idx) {
+    const f = await filterIndex(idx);
+    return { ...idx, collections: f.collections.filter((c) => !c.namesOnly), environments: f.environments.filter((e) => !e.namesOnly) };
+  }
+
+  return {
+    policy,
+    toolVisible: (name) => policyLib.toolVisible(policy, name),
+    filterIndex, filterResources, authorize, authorizeResource,
+  };
+}
+
+module.exports = { createAccess, wsOfEntry };

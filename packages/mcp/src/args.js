@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { parseGrant, PolicyError } = require('./policy');
 
 const DEFAULTS = {
   maxFileBytes: 8 * 1024 * 1024,
@@ -50,6 +51,20 @@ function helpText() {
     '                           Accept --allow-write together with the run tools. Collection scripts run in a Node "vm"',
     '                           sandbox that is NOT a security boundary: an agent that can write a collection and run it',
     '                           can execute arbitrary code as you. A warning is printed at every start.',
+    'Rights (default: read requests, environments and docs; nothing else):',
+    '  --policy <file>          JSON policy: rights per feature, globally and per workspace (see the wiki). Exclusive with',
+    '                           --allow, --allow-in, --read-only, --allow-write, --allow-host, --allow-any-host and --no-run.',
+    '  --allow <feature>:<rights>',
+    '                           Grant rights globally, e.g. requests:read,write (repeatable). Features: workspaces, requests,',
+    '                           environments, runner, databases, mocks, history, docs. Rights: read, write, delete, execute',
+    '                           (and create for workspaces); they are independent of each other.',
+    '  --allow-in <workspace> <feature>:<rights>',
+    '                           Same, for one workspace (name or id; repeatable). Flags can only grant: use --policy to deny.',
+    '  --read-only              Only read rights, everywhere. Cannot be combined with a write/delete/execute grant.',
+    '  --no-approval            Turn the approval window off (it asks you before a script, URL, auth or variable is changed;',
+    '                           it takes effect with the desktop app channel, which does not exist yet).',
+    '  --approval-timeout <sec> How long the approval window waits before refusing (default 120).',
+    '',
     '  --ssl-verification       Verify TLS certificates for outgoing requests (default: off, like the CLI)',
     '  --include-credentials    Do NOT redact credentials in what is returned to the agent (secret-flagged env values stay hidden)',
     '',
@@ -77,6 +92,17 @@ function runMode(o) {
   return o.allowAnyHost ? 'any' : 'restricted';
 }
 
+function parseGrantArg(flag, text) {
+  try { return parseGrant(text, flag); } catch (e) { if (e instanceof PolicyError) throw new Error(e.message); throw e; }
+}
+
+/** --secrets-file needs run hosts and no write; checked again once a policy file has filled in the rights. */
+function checkSecretsFlags(o) {
+  if (o.secretsFile && o.allowAnyHost) throw new Error('--secrets-file is refused with --allow-any-host: list the hosts that may receive the secrets with --allow-host');
+  if (o.secretsFile && o.allowWrite) throw new Error('--secrets-file is refused with --allow-write');
+  if (o.secretsFile && !runEnabled(o)) throw new Error('--secrets-file requires --allow-host: secret values are only used to run requests');
+}
+
 function intFlag(name, value, { min, max }) {
   if (value === undefined || !/^\d+$/.test(String(value))) throw new Error(`${name} expects a non-negative integer`);
   const n = parseInt(value, 10);
@@ -100,6 +126,12 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     appDataActiveOnly: false,
     secretsFile: null,
     allowWrite: false,
+    policyFile: null,
+    grants: [],
+    grantsIn: [],
+    readOnly: false,
+    noApproval: false,
+    approvalTimeoutSec: 120,
     unsafeAllowWriteAndRun: false,
     noRun: false,
     allowAnyHost: false,
@@ -141,6 +173,19 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
       case '--app-data-workspace': o.appDataWorkspaces.push(value(i)); break;
       case '--app-data-active-only': o.appDataActiveOnly = true; break;
       case '--secrets-file': o.secretsFile = path.resolve(cwd, value(i)); break;
+      case '--policy': o.policyFile = path.resolve(cwd, value(i)); break;
+      case '--allow': o.grants.push(parseGrantArg(a, value(i))); break;
+      case '--allow-in': {
+        const ws = take(a, i);
+        const spec = args[i + 2];
+        if (spec === undefined || (spec.startsWith('--') && spec.length > 2)) throw new Error('--allow-in requires a workspace and <feature>:<rights>');
+        i += 2;
+        o.grantsIn.push({ workspace: ws, ...parseGrantArg(a, spec) });
+        break;
+      }
+      case '--read-only': o.readOnly = true; break;
+      case '--no-approval': o.noApproval = true; break;
+      case '--approval-timeout': o.approvalTimeoutSec = intFlag(a, value(i), { min: 5, max: 3600 }); break;
       case '--allow-write': o.allowWrite = true; break;
       case '--unsafe-allow-write-and-run': o.unsafeAllowWriteAndRun = true; break;
       case '--no-run': o.noRun = true; break;
@@ -168,6 +213,10 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
         throw new Error(`Unknown option: ${args[i]}`);
     }
   }
+  if (o.policyFile) {
+    const clash = [['--allow', o.grants.length], ['--allow-in', o.grantsIn.length], ['--read-only', o.readOnly], ['--allow-write', o.allowWrite], ['--allow-host', o.allowHosts.length], ['--allow-any-host', o.allowAnyHost], ['--no-run', o.noRun], ['--no-approval', o.noApproval]].find(([, v]) => v);
+    if (clash) throw new Error(`--policy cannot be combined with ${clash[0]}: put it in the policy file`);
+  }
   if (o.noRun && o.allowHosts.length > 0) throw new Error('--allow-host has no effect with --no-run');
   if (o.noRun && o.allowAnyHost) throw new Error('--allow-any-host has no effect with --no-run');
   if (o.allowAnyHost && o.allowHosts.length > 0) throw new Error('--allow-any-host and --allow-host are mutually exclusive: either restrict the run tools to some hosts or explicitly allow every host');
@@ -178,11 +227,9 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
   if (o.appDataWorkspaces.length && o.appDataActiveOnly) throw new Error('--app-data-workspace and --app-data-active-only are mutually exclusive');
   if (o.appData && o.workspaces.length) throw new Error('--app-data cannot be combined with --workspace');
   if (o.appData && o.allowWrite) throw new Error('--allow-write is refused with --app-data: the app owns and rewrites those files');
-  if (o.secretsFile && o.allowAnyHost) throw new Error('--secrets-file is refused with --allow-any-host: list the hosts that may receive the secrets with --allow-host');
-  if (o.secretsFile && o.allowWrite) throw new Error('--secrets-file is refused with --allow-write');
-  if (o.secretsFile && !runEnabled(o)) throw new Error('--secrets-file requires --allow-host: secret values are only used to run requests');
+  if (!o.policyFile) checkSecretsFlags(o); // with a policy file the hosts and rights are known only once it is read
   if (!o.appData && o.workspaces.length === 0) o.workspaces.push(path.resolve(cwd));
   return o;
 }
 
-module.exports = { parseMcpArgs, helpText, runEnabled, runMode, DEFAULTS };
+module.exports = { checkSecretsFlags, parseMcpArgs, helpText, runEnabled, runMode, DEFAULTS };

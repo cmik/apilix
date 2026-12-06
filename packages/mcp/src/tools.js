@@ -97,6 +97,7 @@ const tools = [
       const cols = idx.collections.slice().sort((a, b) => (a.id < b.id ? -1 : 1));
       const page = cols.slice(offset, offset + limit).map((c) => {
         const nodes = listNodes(c.value);
+        if (c.namesOnly) return { id: c.id, name: ctx.redactor.text(c.name, 200), workspaceName: c.workspaceName ? ctx.redactor.text(c.workspaceName, 200) : undefined };
         return {
           id: c.id,
           name: ctx.redactor.text(c.name, 200),
@@ -109,7 +110,7 @@ const tools = [
       const envOffset = Number.isInteger(args.envOffset) && args.envOffset >= 0 ? args.envOffset : 0;
       const envLimit = Number.isInteger(args.envLimit) && args.envLimit >= 1 ? Math.min(args.envLimit, 200) : 200;
       const allEnvs = idx.environments.slice().sort((a, b) => (a.id < b.id ? -1 : 1));
-      const envs = allEnvs.slice(envOffset, envOffset + envLimit).map(envSummary);
+      const envs = allEnvs.slice(envOffset, envOffset + envLimit).map((e) => (e.namesOnly ? { id: e.id, name: ctx.redactor.text(e.name, 200), workspaceName: e.workspaceName ? ctx.redactor.text(e.workspaceName, 200) : undefined } : envSummary(e)));
       return {
         untrustedContent: true,
         workspaces: ctx.workspaces.labels,
@@ -139,7 +140,8 @@ const tools = [
       },
     },
     annotations: READ_ONLY,
-    async handler(args, ctx) {
+    async handler(args, ctx, extra) {
+      const namesOnly = !!(extra && extra.access && extra.access.namesOnly);
       const c = await ctx.loadCollection(args.collection);
       let nodes = listNodes(c.value);
       if (args.folder) {
@@ -149,7 +151,7 @@ const tools = [
       const { offset, limit } = paginate(args, { limit: 200 });
       const page = nodes.slice(offset, offset + limit).map((n) => {
         const base = { type: n.type, ref: n.ref, path: ctx.redactor.text(n.path, 600), depth: n.depth };
-        if (n.type === 'request') {
+        if (n.type === 'request' && !namesOnly) {
           const req = n.node.request || {};
           base.method = String(req.method || 'GET').toUpperCase();
           base.url = ctx.redactor.url(typeof req.url === 'string' ? req.url : (req.url && req.url.raw) || '');

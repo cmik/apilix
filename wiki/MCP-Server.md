@@ -128,6 +128,62 @@ Every result containing names, URLs, scripts or response bodies carries `"untrus
 | JSON file read/written | 8 MiB | `--max-file-size` |
 | one JSON-RPC line | 4 MiB (longer lines are dropped with `-32600`) | `--max-line-bytes` |
 
+## Rights (`--allow`, `--policy`)
+
+What the agent may do is a set of **rights per feature**, chosen by you when the server starts. The agent cannot change them, and the policy is read once at start.
+
+| Right | Meaning |
+|---|---|
+| `read` | be allowed to read (definitions, variables that are not secret). It is a right, not a scope |
+| `write` | create and modify (needs `read` on the same feature) |
+| `delete` | remove (does not imply `write`) |
+| `execute` | send requests and run collections. **Independent of `read`** |
+| `create` | create a workspace (feature `workspaces` only) |
+
+| Feature | Rights | Today |
+|---|---|---|
+| `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` |
+| `environments` | read, write, delete | `read` only |
+| `runner` | read, execute | `read`: `get_last_results`. `execute`: `run_request`, `run_collection` (needs hosts) |
+| `docs` | read | `export_docs` (also needs `requests:read`) |
+| `workspaces`, `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
+
+**Default** (no flag): read on `requests`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
+
+```bash
+# flags only grant
+apilix mcp --app-data --allow-host api.example.com                        # run requests
+apilix mcp --workspace ./api --allow-in api requests:read,write            # write in one workspace folder
+apilix mcp --app-data --read-only                                          # read rights only, everywhere
+```
+
+For anything that **denies** or that differs per workspace, use a policy file (`--policy`, exclusive with the rights flags above):
+
+```json
+{
+  "version": 1,
+  "global": {
+    "requests": ["read"],
+    "docs": [],
+    "runner": { "rights": ["read", "execute"], "allowHosts": ["api.example.com"] }
+  },
+  "workspaces": {
+    "Staging": { "environments": ["read"], "runner": ["read"] },
+    "wsb2k9x": { "requests": [] }
+  },
+  "approval": { "mode": "on", "timeoutSec": 120 }
+}
+```
+
+- A feature listed in `global` **replaces** its default (`"docs": []` denies it). A block in `workspaces` (key = workspace name or id) replaces the global rights of the features it names; the one by id wins over the one by name. A name shared by several workspaces never matches by name: use the id.
+- `allowHosts` / `allowAnyHost` are accepted in `global.runner` only: the host guard covers the whole process.
+- A workspace where nothing may be read or run answers like an id that does not exist. In `--app-data` mode `workspaces` blocks apply to the app's workspaces; with `--workspace` the key is the folder name.
+- **`execute` without `read`:** `list_collections` and `list_requests` show names, ids and paths only (no method, URL, counts, scripts); `get_request`, `export_docs` and resources are refused. Results of runs are still redacted as usual.
+- A tool is listed when at least one scope grants it; each call is checked against the workspace it targets (an environment from another workspace needs the right there too). A refusal names the right and the workspace.
+- Refused at start (exit 2): `write` without `read`; `requests:write` together with `execute` in the same scope (unless `--unsafe-allow-write-and-run`); `execute` without hosts; any `write`, `delete` or `create` with `--app-data`; unknown features, rights or keys. Rights that no tool implements yet, and `environments:write` with `execute`, are warnings.
+- The effective rights are printed on stderr at start (`rights (flags) global: ...`).
+- `approval` and `created` are accepted and reserved: they take effect with the desktop app channel, which does not exist yet.
+
 ## Flags
 
 | Flag | Meaning |
@@ -139,6 +195,10 @@ Every result containing names, URLs, scripts or response bodies carries `"untrus
 | `--allow-host <pattern>` | **enable** the run tools, limited to this host (repeatable): `api.example.com`, `*.example.com` (sub-domains only), optional `:port`. Use precise hosts. An empty or non-numeric port (`host:`) and an empty host (`:80`, `*.:80`) are refused (exit 2); a trailing dot is normalized (`localhost.` is `localhost`) |
 | `--allow-any-host` | **enable** the run tools with no host restriction (stderr warning at every start). Exclusive with `--allow-host` (exit 2) |
 | `--no-run` | hide and refuse the run tools (no network, no script execution). Takes priority; combining it with `--allow-host` / `--allow-any-host` is an error (exit 2) |
+| `--policy <file>` | [rights](#rights---allow---policy) from a JSON file (exclusive with the rights flags) |
+| `--allow <feature>:<rights>`, `--allow-in <workspace> <feature>:<rights>` | grant rights globally or for one workspace (repeatable) |
+| `--read-only` | read rights only, everywhere |
+| `--no-approval`, `--approval-timeout <sec>` | reserved for the app channel (approval window) |
 | `--allow-write` | enable `import_collection` (default: read-only). **Refused (exit 2) together with an enabled run mode** unless `--unsafe-allow-write-and-run` is also given |
 | `--unsafe-allow-write-and-run` | accept write + run (arbitrary code execution with your rights); a warning is printed at every start, and also when it has no effect (no `--allow-write`, or no run mode). Enables nothing by itself |
 | `--ssl-verification` | verify TLS certificates of outgoing requests (default off, like the CLI). A collection can never turn verification off; it may turn it on for one request |
