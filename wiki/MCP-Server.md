@@ -50,6 +50,42 @@ Files are recognised by their content, not their name (subfolders up to 4 levels
 
 Ids are the relative path (`api/users.postman_collection.json`, `ws.json#0`). With several workspaces they are prefixed by the workspace label (`api:users.json`). Collections that use database or MongoDB requests are supported only for their HTTP requests: other request types are skipped and reported.
 
+## Desktop app data (`--app-data`)
+
+Instead of `--workspace`, the server can read the desktop app's own data, read-only:
+
+```bash
+apilix mcp --app-data                                  # every workspace
+apilix mcp --app-data --app-data-workspace "My team"   # only these (repeatable, name or id)
+apilix mcp --app-data --app-data-active-only           # the workspace active when the server starts
+```
+
+The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%\Apilix` (Windows, computed from the home directory) or `~/.config/Apilix` (Linux, not verified); `--app-data-dir` overrides it. Only `workspaces.json` and the `workspaces/<id>.json` of the exposed workspaces are read: never snapshots, history, sync or AI settings. `--allow-write` is refused. Collection ids are `<workspaceId>.json#<index>` and `list_collections` adds `workspaceName`. Runs apply the app's collection variables and globals, as the app does.
+
+## Secret values (`--secrets-file`)
+
+The app encrypts secret variables with the OS keychain; the server cannot decrypt them. The ciphertext is never used: the variable stays undefined and is listed in `undecryptableSecrets`. To run requests that need it, give the values yourself:
+
+```json
+{
+  "version": 1,
+  "environments": [{ "workspace": "optional name or id", "environment": "Staging", "values": { "password": "..." } }],
+  "globals": [{ "workspace": "name or id", "values": { "apiKey": "..." } }]
+}
+```
+
+```bash
+chmod 600 ~/.apilix-secrets.json
+apilix mcp --app-data --secrets-file ~/.apilix-secrets.json --allow-host api.example.com
+```
+
+- Read once at startup. Only variables **already declared secret** are filled, in memory; nothing is written.
+- The values are masked in everything returned, even with `--include-credentials`.
+- Requires `--allow-host`; refused with `--allow-any-host` and `--allow-write`, and when the file is a symbolic link, readable by other users (not checked on Windows), inside an exposed folder, or holds a value shorter than 4 characters.
+- An entry that matches several environments stops the server; one that matches nothing is reported on stderr.
+
+**What this does not protect.** The guarantee holds only through MCP. An agent that also has a shell or file access under your account can read the file (`chmod 600` does not help). A collection script receives the value in clear and can transform it so that it is no longer recognised. The value can be sent to any host in `--allow-host`. The file is plain text on disk. Prefer test accounts and keys.
+
 ## Tools
 
 All tools take strict JSON input (unknown properties are rejected, every string/number is bounded). Argument validation failures come back as tool results with `isError: true` so the model can correct itself; an unknown tool is a JSON-RPC `-32602`.
@@ -97,6 +133,9 @@ Every result containing names, URLs, scripts or response bodies carries `"untrus
 | Flag | Meaning |
 |---|---|
 | `--workspace <dir>` | allow-listed folder (repeatable) |
+| `--app-data`, `--app-data-dir <dir>` | read the [desktop app data](#desktop-app-data---app-data) instead (read-only) |
+| `--app-data-workspace <name\|id>`, `--app-data-active-only` | limit the exposed workspaces |
+| `--secrets-file <file>` | [values of secret variables](#secret-values---secrets-file); requires `--allow-host` |
 | `--allow-host <pattern>` | **enable** the run tools, limited to this host (repeatable): `api.example.com`, `*.example.com` (sub-domains only), optional `:port`. Use precise hosts. An empty or non-numeric port (`host:`) and an empty host (`:80`, `*.:80`) are refused (exit 2); a trailing dot is normalized (`localhost.` is `localhost`) |
 | `--allow-any-host` | **enable** the run tools with no host restriction (stderr warning at every start). Exclusive with `--allow-host` (exit 2) |
 | `--no-run` | hide and refuse the run tools (no network, no script execution). Takes priority; combining it with `--allow-host` / `--allow-any-host` is an error (exit 2) |

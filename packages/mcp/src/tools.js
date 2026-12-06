@@ -26,6 +26,7 @@ function envSummary(entry) {
   return {
     id: entry.id,
     name: entry.name,
+    workspaceName: entry.workspaceName,
     variables: values.length,
     secretVariables: values.filter((v) => v && (v.secret === true || v.type === 'secret')).length,
   };
@@ -45,6 +46,7 @@ function describeEnvironment(entry, redactor) {
         value: masked ? (v.value ? '<redacted>' : '') : redactor.clip(redactor.scrub(v.value == null ? '' : String(v.value)), 500),
         secret,
         enabled: v.enabled !== false,
+        undecryptable: v.undecryptable,
       };
     }),
   };
@@ -98,6 +100,7 @@ const tools = [
         return {
           id: c.id,
           name: ctx.redactor.text(c.name, 200),
+          workspaceName: c.workspaceName ? ctx.redactor.text(c.workspaceName, 200) : undefined,
           requests: nodes.filter((n) => n.type === 'request').length,
           folders: nodes.filter((n) => n.type === 'folder').length,
           description: c.value.info.description ? ctx.redactor.text(String(c.value.info.description), 300) : undefined,
@@ -118,6 +121,7 @@ const tools = [
         nextEnvOffset: envOffset + envLimit < allEnvs.length ? envOffset + envLimit : null,
         scanTruncated: idx.scanTruncated,
         skippedOversizeFiles: idx.skippedLarge,
+        unreadableWorkspaces: idx.unreadableWorkspaces && idx.unreadableWorkspaces.length ? idx.unreadableWorkspaces : undefined,
       };
     },
   },

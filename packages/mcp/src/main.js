@@ -4,6 +4,8 @@ const path = require('node:path');
 const { Writable } = require('node:stream');
 const { parseMcpArgs, helpText, runEnabled, runMode } = require('./args');
 const { createWorkspaces } = require('./workspace');
+const { createAppDataWorkspaces, defaultAppDataDir } = require('./app-data');
+const { loadSecretsFile, checkSecrets, withSecrets } = require('./secrets');
 const { createMcpServer } = require('./server');
 const { installHostGuard } = require('./host-guard');
 
@@ -33,18 +35,28 @@ async function runMcp(argv, io = {}, hooks = {}) {
   if (opts.version) { stdout.write(`${pkg.version}\n`); return 0; }
 
   let workspaces;
+  let secrets = null;
   try {
-    workspaces = await createWorkspaces({ roots: opts.workspaces, maxFileBytes: opts.maxFileBytes, explicit: opts.workspaceExplicit });
+    const provider = opts.appData
+      ? await createAppDataWorkspaces({ dir: opts.appDataDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, only: opts.appDataWorkspaces, activeOnly: opts.appDataActiveOnly })
+      : await createWorkspaces({ roots: opts.workspaces, maxFileBytes: opts.maxFileBytes, explicit: opts.workspaceExplicit });
+    if (opts.secretsFile) {
+      secrets = loadSecretsFile(opts.secretsFile, { forbiddenRoots: provider.rootPaths });
+      for (const w of checkSecrets(secrets, await provider.index())) log(`warning: --secrets-file: ${w}`);
+    }
+    workspaces = withSecrets(provider, secrets);
   } catch (e) {
     stderr.write(`Error: ${e.message}\n`);
     return 2;
   }
   for (const w of workspaces.warnings) log(`warning: ${w}`);
-  if (!opts.workspaceExplicit) log(`no --workspace given: using the current directory (${path.basename(workspaces.rootPaths[0])})`);
+  if (opts.appData) log(`app data (read-only): ${(await workspaces.exposed()).map((w) => w.name).join(', ')}`);
+  else if (!opts.workspaceExplicit) log(`no --workspace given: using the current directory (${path.basename(workspaces.rootPaths[0])})`);
 
   const server = createMcpServer({
     opts, workspaces, version: pkg.version, log,
     extraTools: hooks.extraTools, session: hooks.session,
+    secretValues: secrets ? secrets.allValues : [],
   });
 
   // stdout must carry protocol messages only: route every console method (also table/dir/warn/error/trace)

@@ -24,6 +24,13 @@ function helpText() {
     '  --workspace <dir>        Folder holding collection/environment JSON files (repeatable).',
     '                           Default: the current directory (refused if it is the home dir or "/").',
     '  --max-file-size <bytes>  Largest JSON file read or written (default 8388608)',
+    '  --app-data               Read the desktop app data (read-only) instead of --workspace folders: every workspace',
+    '  --app-data-dir <dir>     Same, with the app data in another folder',
+    '  --app-data-workspace <name|id>  With --app-data: expose only this workspace (repeatable)',
+    '  --app-data-active-only   With --app-data: expose only the workspace that is active when the server starts',
+    '  --secrets-file <file>    Values for secret variables (the app encrypts them and this server cannot decrypt).',
+    '                           Requires --allow-host. Must be chmod 600 and outside the exposed folders. Any process',
+    '                           running as you can still read that file.',
     '',
     'Permissions. Read-only browsing is the default; running requests and writing files are opt-in:',
     '  --allow-host <pattern>   ENABLE run_request / run_collection, restricted to this host (repeatable; "example.com",',
@@ -87,6 +94,11 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     version: false,
     workspaces: [],
     workspaceExplicit: false,
+    appData: false,
+    appDataDir: null,
+    appDataWorkspaces: [],
+    appDataActiveOnly: false,
+    secretsFile: null,
     allowWrite: false,
     unsafeAllowWriteAndRun: false,
     noRun: false,
@@ -124,6 +136,11 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
         o.workspaceExplicit = true;
         break;
       }
+      case '--app-data': o.appData = true; break;
+      case '--app-data-dir': o.appData = true; o.appDataDir = path.resolve(cwd, value(i)); break;
+      case '--app-data-workspace': o.appDataWorkspaces.push(value(i)); break;
+      case '--app-data-active-only': o.appDataActiveOnly = true; break;
+      case '--secrets-file': o.secretsFile = path.resolve(cwd, value(i)); break;
       case '--allow-write': o.allowWrite = true; break;
       case '--unsafe-allow-write-and-run': o.unsafeAllowWriteAndRun = true; break;
       case '--no-run': o.noRun = true; break;
@@ -157,7 +174,14 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
   if (o.allowWrite && runEnabled(o) && !o.unsafeAllowWriteAndRun) {
     throw new Error('--allow-write together with the run tools (--allow-host / --allow-any-host) is refused: write + run = arbitrary code execution with your rights: an agent that can write a collection and run it controls what runs (the script sandbox is not a security boundary). Drop --allow-write, or drop the run flags (--allow-host / --allow-any-host), or add --unsafe-allow-write-and-run if you accept that risk.');
   }
-  if (o.workspaces.length === 0) o.workspaces.push(path.resolve(cwd));
+  if (!o.appData && (o.appDataWorkspaces.length || o.appDataActiveOnly)) throw new Error('--app-data-workspace / --app-data-active-only require --app-data');
+  if (o.appDataWorkspaces.length && o.appDataActiveOnly) throw new Error('--app-data-workspace and --app-data-active-only are mutually exclusive');
+  if (o.appData && o.workspaces.length) throw new Error('--app-data cannot be combined with --workspace');
+  if (o.appData && o.allowWrite) throw new Error('--allow-write is refused with --app-data: the app owns and rewrites those files');
+  if (o.secretsFile && o.allowAnyHost) throw new Error('--secrets-file is refused with --allow-any-host: list the hosts that may receive the secrets with --allow-host');
+  if (o.secretsFile && o.allowWrite) throw new Error('--secrets-file is refused with --allow-write');
+  if (o.secretsFile && !runEnabled(o)) throw new Error('--secrets-file requires --allow-host: secret values are only used to run requests');
+  if (!o.appData && o.workspaces.length === 0) o.workspaces.push(path.resolve(cwd));
   return o;
 }
 

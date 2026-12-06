@@ -54,7 +54,7 @@ Petite, sans changement de `core`, utile aux deux suivantes.
 - Les enregistrer dans le rédacteur (secrets et noms sensibles), et les inclure dans la vérification d'hôte.
 
 **Secrets chiffrés** (vaut aussi en mode `--workspace`)
-- Détecter la forme chiffrée (même motif que `looksLikeEncryptedBlob`, à déplacer dans `core`).
+- Détecter la forme chiffrée (même motif que `looksLikeEncryptedBlob`, recopié dans `src/secrets.js` : le client reste inchangé).
 - Traiter la variable comme absente : jamais envoyée, jamais renvoyée. Elle apparaît dans `unresolvedVariables`, avec `undecryptableSecrets: [noms]`.
 
 **Tests** : dossier factice avec manifeste, snapshots et historique ; seuls les workspaces demandés sont lus ; id de manifeste malveillant (`../`) ; lien symbolique ; blob chiffré jamais envoyé ; options incompatibles (exit 2).

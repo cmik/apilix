@@ -19,7 +19,7 @@ const disabledMessage = (o) => (o.noRun
   ? 'Running requests is disabled on this server (started with --no-run).'
   : 'Running requests is not enabled on this server. The operator must restart it with --allow-host <pattern> (recommended: only those hosts are reachable) or --allow-any-host (no host restriction).');
 
-const WARNINGS_NOTE = ' "unresolvedVariables" names the {{placeholders}} sent as is because nothing defined them; "ignoredVariables" names the variables you supplied that the environment or the data rows override.';
+const WARNINGS_NOTE = ' "unresolvedVariables" names the {{placeholders}} sent as is because nothing defined them; "ignoredVariables" names the variables you supplied that the environment or the data rows override; "undecryptableSecrets" names secret variables this server cannot decrypt (they are left undefined).';
 const VARIABLES = {
   type: 'object',
   maxProperties: 100,
@@ -29,10 +29,17 @@ const VARIABLES = {
 };
 const TIMEOUT = { type: 'integer', minimum: 1000, maximum: 900000, description: 'Wall-clock limit for this call in ms (default: the server --run-timeout).' };
 
-async function loadEnv(ctx, id) {
-  if (!id) return {};
-  const e = await ctx.loadEnvironment(id);
-  return exec.valuesToMap(e.value.values);
+/** Variables of a run besides the agent's: the chosen environment and, with --app-data, what the app stores. */
+async function loadVariables(ctx, id, collectionEntry) {
+  const rows = id ? (await ctx.loadEnvironment(id)).value.values : [];
+  const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
+  const undecryptable = [...rows, ...scope.globalRows].filter((r) => r && r.undecryptable).map((r) => ctx.redactor.text(String(r.key), 200));
+  return {
+    environment: exec.valuesToMap(rows),
+    globals: exec.valuesToMap(scope.globalRows),
+    scopeVariables: scope.collectionVariables,
+    undecryptableSecrets: undecryptable.length ? [...new Set(undecryptable)].slice(0, 50) : undefined,
+  };
 }
 
 /** What a collection's own request settings may never exceed (see buildRunTree). */
@@ -88,7 +95,7 @@ const tools = [
       const entry = findNode(c.value, args.request, { type: 'request' });
       const { collection, skippedNonHttp } = buildRunTree(c.value, entry.pos, runLimits(ctx));
       if (skippedNonHttp.length) throw new exec.ExpectedError('Only HTTP requests can be run through MCP (database/MongoDB requests are not supported).');
-      const environment = await loadEnv(ctx, args.environment);
+      const { environment, globals, scopeVariables, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
       const variables = exec.stringMap(args.variables);
       const dataRows = args.data ? [exec.stringMap(args.data)] : null;
       const started = new Date().toISOString();
@@ -98,12 +105,15 @@ const tools = [
         requestCount: countRequests(collection.item),
         iterations: 1,
         environment,
+        globals,
+        scopeVariables,
         variables,
         dataRows,
       });
       const warnings = {
         unresolvedVariables: exec.allUnresolvedNames(run.results, ctx.redactor),
         ignoredVariables: exec.ignoredVariables({ variables, environment, dataRows }, ctx.redactor),
+        undecryptableSecrets,
       };
       const opts = { includeBody: args.includeResponseBody !== false, maxBodyBytes: args.maxBodyBytes === undefined ? 4096 : args.maxBodyBytes };
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
@@ -161,7 +171,7 @@ const tools = [
       let pos = null;
       if (args.folder) pos = findNode(c.value, args.folder, { type: 'folder' }).pos;
       const { collection, skippedNonHttp } = buildRunTree(c.value, pos, runLimits(ctx));
-      const environment = await loadEnv(ctx, args.environment);
+      const { environment, globals, scopeVariables, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
       const dataRows = args.data ? args.data.map((r) => exec.stringMap(r)) : null;
       const iterations = dataRows ? dataRows.length : (args.iterations || 1);
       if (dataRows && dataRows.length === 0) throw new exec.ExpectedError('data must contain at least one row');
@@ -173,12 +183,15 @@ const tools = [
         requestCount: countRequests(collection.item),
         iterations,
         environment,
+        globals,
+        scopeVariables,
         variables,
         dataRows,
       });
       const warnings = {
         unresolvedVariables: exec.allUnresolvedNames(run.results, ctx.redactor),
         ignoredVariables: exec.ignoredVariables({ variables, environment, dataRows }, ctx.redactor),
+        undecryptableSecrets,
       };
       const opts = { includeBody: args.includeResponseBody === true, maxBodyBytes: args.maxBodyBytes === undefined ? 1024 : args.maxBodyBytes };
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
