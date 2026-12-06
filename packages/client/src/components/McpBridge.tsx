@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import * as SnapshotEngine from '../utils/snapshotEngine';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts } from '../utils/mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 
 /**
@@ -130,9 +130,14 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     const s = stateRef.current;
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
     if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p, s);
-    if (method !== 'workspace.read' && method !== 'workspace.apply') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
+    if (method !== 'workspace.read' && method !== 'workspace.apply' && method !== 'workspace.secrets') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
     if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) {
       throw new BridgeError('ENOTACTIVE', 'Only the workspace open in the app can be read or changed through the app: switch to it first.');
+    }
+    if (method === 'workspace.secrets') {
+      // Only for running requests, only when the user allowed it (Settings > Agent). Never part of a read.
+      if (s.settings.agentShareSecrets !== true) return { shared: false };
+      return { shared: true, ...secretValuesOf(dataOf(s)) };
     }
     const redacted = redactDoc(dataOf(s));
     const revision = await revisionOf(redacted);

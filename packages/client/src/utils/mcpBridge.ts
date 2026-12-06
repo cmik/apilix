@@ -60,6 +60,33 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
   return doc as unknown as WorkspaceData;
 }
 
+/**
+ * The secret values of a workspace, by owner, for the MCP server to run requests with. Only what is flagged secret
+ * and not empty; the server keeps them in memory and masks them in everything it returns.
+ */
+export function secretValuesOf(data: WorkspaceData): { environments: Record<string, Record<string, string>>; collections: Record<string, Record<string, string>>; globals: Record<string, string> } {
+  const d = data as unknown as Record<string, any>;
+  const environments: Record<string, Record<string, string>> = {};
+  for (const env of d.environments ?? []) {
+    const m: Record<string, string> = {};
+    for (const v of env.values ?? []) if (isSecretRow(v) && typeof v.value === 'string' && v.value) m[v.key] = v.value;
+    if (Object.keys(m).length) environments[env.id] = m;
+  }
+  const collections: Record<string, Record<string, string>> = {};
+  for (const col of d.collections ?? []) {
+    const m: Record<string, string> = {};
+    const secretKeys = new Set<string>();
+    for (const v of col.variable ?? []) if (isSecretRow(v)) { secretKeys.add(v.key); if (typeof v.value === 'string' && v.value) m[v.key] = v.value; }
+    const vars = d.collectionVariables?.[col._id] ?? {};
+    for (const k of secretKeys) if (typeof vars[k] === 'string' && vars[k]) m[k] = vars[k];
+    if (Object.keys(m).length) collections[col._id] = m;
+  }
+  const globals: Record<string, string> = {};
+  const meta = d.globalVariableMeta ?? {};
+  for (const [k, v] of Object.entries(d.globalVariables ?? {})) if (meta[k]?.secret && typeof v === 'string' && v) globals[k] = v;
+  return { environments, collections, globals };
+}
+
 /** Same fingerprint as the MCP server computes (sha256 of the JSON text, first 16 hex digits). */
 export async function revisionOf(redacted: WorkspaceData): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(redacted));

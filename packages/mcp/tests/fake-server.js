@@ -7,10 +7,12 @@ const BODY_TOKEN = 'respSecret_QwErTy123456';
 /** Local fake API used by the run tests. Counts hits per path. */
 function startFakeApi() {
   const hits = {};
+  const seen = {};
   const sockets = new Set();
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     hits[url.pathname] = (hits[url.pathname] || 0) + 1;
+    seen.last = req.headers;
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -51,6 +53,7 @@ function startFakeApi() {
         port: server.address().port,
         base: `http://127.0.0.1:${server.address().port}`,
         hits,
+        get lastHeaders() { return seen.last; },
         close: () => new Promise((r) => { for (const s of sockets) s.destroy(); server.close(r); }),
       });
     });

@@ -14,6 +14,9 @@ const { createWorkspaces, WorkspaceError } = require('./workspace');
 const channel = require('./app-channel');
 const ops = require('./ops');
 
+const { PLACEHOLDER } = ops;
+const isSecretRow = (r) => !!r && (r.secret === true || r.type === 'secret');
+
 const safeName = (name) => String(name || 'workspace').replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '').slice(0, 60) || 'workspace';
 
 async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = channel.call }) {
@@ -26,6 +29,7 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
 
   async function refresh() {
     const list = await call(dataDir, 'workspace.list', {});
+    supplied = null; // the secrets are fetched again after any change
     known = Array.isArray(list) ? list : [];
     const active = known.find((w) => w.active);
     if (!active) throw new WorkspaceError('The Apilix app has no open workspace.', 'EAPPCLOSED');
@@ -57,12 +61,69 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
 
   const act = (method, params) => call(dataDir, method, params);
 
+  // ── secret values, for running requests only ────────────────────────────────────────────────────────────────
+  // The copy the app hands out holds a placeholder instead of every secret value. To run a request the server needs
+  // the real ones: the app gives them (only when the user allowed it in Settings > Agent), they live in this
+  // process's memory, are never written (not even to the mirror), and are registered with the redactor so that no
+  // answer to the agent can carry them. Without them a secret is left undefined and reported as undecryptable.
+  let supplied = null; // fetched once per refresh, on first use
+  const secretsNow = async () => {
+    if (!supplied) {
+      const r = current ? await call(dataDir, 'workspace.secrets', { workspaceId: current.id }).catch(() => null) : null;
+      supplied = r && r.shared === true ? r : { shared: false, environments: {}, collections: {}, globals: {} };
+    }
+    return supplied;
+  };
+  const real = (table, key) => (table && typeof table[key] === 'string' ? table[key] : null);
+  /** Rows of a secret-carrying list with their real values, or flagged undecryptable (value left empty). */
+  const fill = (rows, table) => (Array.isArray(rows) ? rows.map((row) => {
+    if (!row || !isSecretRow(row) || row.value !== PLACEHOLDER) return row;
+    const v = real(table, row.key);
+    return v !== null ? { ...row, value: v } : { ...row, value: '', undecryptable: true };
+  }) : rows);
+
+  const withRealSecrets = {
+    async loadEnvironment(id, o) {
+      const entry = await provider.loadEnvironment(id);
+      if (!(o && o.withSecrets === true)) return entry;
+      const sup = await secretsNow();
+      const v = entry.value;
+      if (!v || !Array.isArray(v.values)) return entry;
+      return { ...entry, value: { ...v, values: fill(v.values, sup.environments[v.id]) } };
+    },
+    async loadCollection(id, o) {
+      const entry = await provider.loadCollection(id);
+      if (!(o && o.withSecrets === true)) return entry;
+      const sup = await secretsNow();
+      const col = entry.value;
+      const f = current ? await provider.readWorkspaceFile(current.rel).catch(() => null) : null;
+      const doc = (f && f.doc) || {};
+      const own = sup.collections[col && col._id] || {};
+      const secretKeys = new Set((Array.isArray(col && col.variable) ? col.variable : []).filter(isSecretRow).map((r) => r.key));
+      const stored = (doc.collectionVariables && col && doc.collectionVariables[col._id]) || {};
+      const collectionVariables = {};
+      for (const [k, v] of Object.entries(stored)) {
+        if (typeof v !== 'string') continue;
+        collectionVariables[k] = v === PLACEHOLDER || secretKeys.has(k) ? (real(own, k) ?? '') : v;
+      }
+      const meta = doc.globalVariableMeta || {};
+      const globalRows = Object.entries(doc.globalVariables || {}).filter(([, v]) => typeof v === 'string').map(([key, value]) => {
+        const row = { key, value, ...(meta[key] && meta[key].secret ? { secret: true } : {}) };
+        return fill([row], sup.globals)[0];
+      });
+      return { ...entry, value: { ...col, variable: fill(col && col.variable, own) }, scope: { collectionVariables, globalRows } };
+    },
+  };
+
+  /** The exact path of the app's socket: the only local socket the host guard lets through. */
+  const socketPath = () => { try { return channel.readInfo(dataDir).socketPath; } catch { return null; } };
+
   function cleanupTmpSync() {
     try { provider.cleanupTmpSync(); } catch { /* nothing to clean */ }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  return { get provider() { return provider; }, refresh, apply, act, entries, resolveId, get current() { return current; }, cleanupTmpSync, dir };
+  return { get provider() { return { ...provider, ...withRealSecrets }; }, get raw() { return provider; }, refresh, apply, act, entries, resolveId, socketPath, get current() { return current; }, cleanupTmpSync, dir };
 }
 
 module.exports = { createAppMirror, safeName };

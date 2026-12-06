@@ -154,12 +154,12 @@ function withSecrets(provider, secrets = null) {
   return {
     ...provider,
     index,
-    async loadCollection(id) {
-      const entry = await provider.loadCollection(id);
+    async loadCollection(id, o) {
+      const entry = await provider.loadCollection(id, o);
       return collection(entry, secrets && secrets.globals.length ? await provider.index() : null);
     },
-    async loadEnvironment(id) {
-      const entry = await provider.loadEnvironment(id);
+    async loadEnvironment(id, o) {
+      const entry = await provider.loadEnvironment(id, o);
       if (!secrets) return environment(entry, null);
       // matching needs the names of the index entry (a loaded file entry carries none)
       const idx = await provider.index();

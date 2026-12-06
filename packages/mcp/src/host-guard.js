@@ -49,10 +49,10 @@ function extractTarget(args) {
   let a0 = args[0];
   if (Array.isArray(a0)) a0 = a0[0]; // node's internal normalized form: [options, cb]
   if (a0 && typeof a0 === 'object') {
-    if (a0.path) return { ipc: true };
+    if (a0.path) return { ipc: true, path: String(a0.path) };
     return { host: a0.host || 'localhost', port: a0.port };
   }
-  if (typeof a0 === 'string' && Number.isNaN(Number(a0))) return { ipc: true };
+  if (typeof a0 === 'string' && Number.isNaN(Number(a0))) return { ipc: true, path: a0 };
   return { host: typeof args[1] === 'string' ? args[1] : 'localhost', port: Number(a0) };
 }
 
@@ -98,13 +98,15 @@ const MAX_DENIED_KEPT = 100;
 
 /**
  * @param {string[]} hostPatterns "host", "*.domain" or "host:port"
+ * @param {{onDeny?:Function, allowIpc?:string[]}} [opts] allowIpc: exact socket paths that stay reachable (the app channel)
  * @returns {{ uninstall: () => void, denied: string[] }} `denied` keeps the first 100 labels only
  */
-function installHostGuard(hostPatterns, { onDeny } = {}) {
+function installHostGuard(hostPatterns, { onDeny, allowIpc = [] } = {}) {
   const patterns = hostPatterns.map(parsePattern);
   const denied = [];
   const remove = addHook((socket, args) => {
     const t = extractTarget(args);
+    if (t.ipc && t.path && allowIpc.includes(t.path)) return undefined; // the app channel of --app, nothing else
     if (!t.ipc && isAllowed(patterns, t.host, t.port)) return undefined;
     const label = t.ipc ? 'local socket' : normalizeHost(t.host).slice(0, 120);
     if (denied.length < MAX_DENIED_KEPT) denied.push(label);

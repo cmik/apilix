@@ -605,6 +605,8 @@ export interface AppSettings {
   // Terminal
   /** Override the default shell path used by the integrated terminal. */
   terminalShellPath?: string;
+  /** Agent access: let `apilix mcp --app` receive secret values (in memory) to run requests. Off by default. */
+  agentShareSecrets?: boolean;
   /** Font size in the terminal pane (px). Default 13. */
   terminalFontSize?: number;
   /** Maximum number of terminal output lines to keep in memory. Default 2000. */

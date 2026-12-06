@@ -132,7 +132,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
 
   let guard = null;
   if (runEnabled(opts) && opts.allowHosts.length > 0) {
-    guard = installHostGuard(opts.allowHosts, { onDeny: (h) => log(`blocked outgoing connection to "${h}" (not in --allow-host)`) });
+    guard = installHostGuard(opts.allowHosts, { allowIpc: app ? [app.socketPath()].filter(Boolean) : [], onDeny: (h) => log(`blocked outgoing connection to "${h}" (not in --allow-host)`) });
   }
   // SIGTERM / SIGINT: abort the runs, remove temp files, then end cleanly (only when we own the process streams).
   const onSignal = (sig) => {

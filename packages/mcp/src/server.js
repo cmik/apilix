@@ -53,14 +53,14 @@ function createMcpServer(cfg) {
 
   const ctx = {
     opts, workspaces, policy, access, redactor, app: cfg.app || null, limits, session: cfg.session || createSession(), log,
-    async loadCollection(id) {
-      const c = await rawWorkspaces.loadCollection(id);
+    async loadCollection(id, o) {
+      const c = await rawWorkspaces.loadCollection(id, o);
       redactor.addCollection(c.value);
       addScope(c.scope);
       return c;
     },
-    async loadEnvironment(id) {
-      const e = await rawWorkspaces.loadEnvironment(id);
+    async loadEnvironment(id, o) {
+      const e = await rawWorkspaces.loadEnvironment(id, o);
       redactor.addEnvironment(e.value.values);
       return e;
     },

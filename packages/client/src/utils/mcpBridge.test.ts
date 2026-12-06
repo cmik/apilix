@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, PLACEHOLDER } from './mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, PLACEHOLDER } from './mcpBridge';
 import type { WorkspaceData } from '../types';
 
 const doc = (): WorkspaceData => ({
@@ -39,6 +39,13 @@ describe('mcpBridge', () => {
     const a = await revisionOf(redactDoc(doc()));
     expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(await revisionOf(redactDoc(doc()))).toBe(a);
+  });
+
+  it('lists the secret values by owner, and only those', () => {
+    const s = secretValuesOf(doc());
+    expect(s.environments).toEqual({ e1: { pw: 'hunter2' } });
+    expect(s.collections).toEqual({ c1: { tok: 'S3' } });
+    expect(s.globals).toEqual({ g: 'secret-g' });
   });
 
   describe('dirtyTabConflicts', () => {

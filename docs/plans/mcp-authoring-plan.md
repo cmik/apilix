@@ -135,6 +135,15 @@ apilix mcp --app --allow requests:read --allow-in Test requests:read,write,delet
 - Chaque écriture exige la révision lue (empreinte), échoue si le contenu a changé ; `dryRun` qui renvoie la différence.
 - Onglet ouvert avec modifications non enregistrées : refuser l'écriture sur cette requête.
 
+### Phase 1ter : exécution en mode application : **faite** (branche `feat/mcp-file-backend`)
+
+Décision (2026-12-07) : le serveur MCP exécute lui-même, avec sa chaîne existante (garde des hôtes au niveau des sockets, budgets, masquage). L'exécuter dans l'application aurait obligé à réécrire un contrôle d'hôtes côté application (impossible au niveau des sockets sans gêner les envois de l'utilisateur) et à dupliquer budgets et masquage.
+- La copie remise à l'agent n'a pas de valeurs secrètes : sans autre, un secret reste indéfini et est signalé (`undecryptableSecrets`).
+- Réglage **Paramètres → Agent → « Laisser le serveur MCP utiliser mes secrets pour exécuter »** (désactivé par défaut) : l'application répond alors à `workspace.secrets` avec les valeurs secrètes du workspace ouvert ; le serveur les garde en mémoire (jamais écrites, pas même dans le miroir), seuls les outils `run_*` les chargent, le masqueur les connaît, elles sont redemandées après chaque changement.
+- Variables de collection et globales du workspace ouvert appliquées aux exécutions (comme dans l'application).
+- La garde des hôtes laisse passer uniquement le socket exact du canal de l'application.
+- Risque accepté : un script de collection s'exécute dans le processus du serveur et pourrait joindre le canal s'il lisait le jeton (le bac à sable n'est pas une frontière de sécurité, déjà documenté).
+
 ### Phase 1bis : backend fichiers (moyenne, indépendant de la phase 1) : **faite** (branche `feat/mcp-file-backend`)
 
 Écarts avec ce qui était prévu : pas d'interface `WorkspaceBackend` séparée (les opérations pures sont dans `packages/mcp/src/ops.js`, le backend fichiers dans `workspace.js` et `workspace-tools.js`) ; elles passeront dans `@apilix/core` au moment du canal application. Sans fenêtre de validation en mode fichiers, les changements sensibles sont **refusés** tant que `--no-approval` n'est pas donné (`dryRun` les montre). Pas de `rename_collection` pour l'instant.

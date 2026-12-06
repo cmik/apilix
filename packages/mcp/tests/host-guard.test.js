@@ -80,3 +80,21 @@ test('m5: a trailing dot in a pattern is normalized like the compared host ("loc
   assert.ok(!isAllowed(p, 'api.example.com', 80));
   assert.deepEqual(parsePattern('*.corp.io.'), { host: 'corp.io', wildcard: true, port: null });
 });
+
+test('allowIpc lets exactly the named local socket through while the guard is active', async () => {
+  const net = require('node:net');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apx-ipc-'));
+  const mk = (name) => new Promise((resolve) => { const p = path.join(dir, name); const s = net.createServer((c) => c.end('ok')); s.listen(p, () => resolve({ p, s })); });
+  const a = await mk('a.sock');
+  const b = await mk('b.sock');
+  const { installHostGuard } = require('../src/host-guard');
+  const guard = installHostGuard(['example.com'], { allowIpc: [a.p] });
+  const tryConnect = (p) => new Promise((resolve) => { const c = net.connect(p); c.on('connect', () => { c.destroy(); resolve('ok'); }); c.on('error', (e) => resolve(e.code)); });
+  try {
+    assert.equal(await tryConnect(a.p), 'ok');
+    assert.equal(await tryConnect(b.p), 'EAPILIXHOSTDENIED');
+  } finally { guard.uninstall(); a.s.close(); b.s.close(); }
+});

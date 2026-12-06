@@ -26,6 +26,7 @@ async function fakeApp(onApply) {
         return { id: 'w3' };
       }
       if (method === 'workspace.read') return { doc: state.doc, name: (state.names && state.names.w1) || 'Main', revision: ops.revisionOf(state.doc) };
+      if (method === 'workspace.secrets') return state.shared || { shared: false };
       if (method === 'workspace.apply') {
         state.applied.push(p);
         if (p.baseRevision !== ops.revisionOf(state.doc)) { const e = new Error('The workspace changed'); e.code = 'ECONFLICT'; throw e; }
@@ -106,17 +107,50 @@ test('--app cannot be combined with --workspace', async () => {
   assert.equal((await s.exited).code, 2);
 });
 
-test('--app: import_collection and the run tools are not offered, with a clear reason', async () => {
+const { startFakeApi } = require('./fake-server');
+const REAL = 'realSecretValue_9f8e7d6c';
+
+function runDoc(api) {
+  return {
+    ...ops.emptyWorkspace(),
+    collections: [{ _id: 'c1', info: { name: 'API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, variable: [], item: [{ id: 'r1', name: 'Echo', request: { method: 'GET', header: [{ key: 'x-env-secret', value: '{{tok}}' }], url: { raw: '{{base}}/echo' } } }] }],
+    environments: [{ id: 'e1', name: 'Env', values: [{ key: 'base', value: api.base, enabled: true }, { key: 'tok', value: '<redacted>', enabled: true, secret: true }] }],
+  };
+}
+
+test('--app: import_collection is not offered; a run uses the secrets the app shares, in memory, and never returns them', async () => {
+  const api = await startFakeApi();
   const app = await fakeApp();
-  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'runner:execute', '--allow-host', 'api.example.com']);
+  app.state.doc = runDoc(api);
+  app.state.shared = { shared: true, environments: { e1: { tok: REAL } }, collections: {}, globals: {} };
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'environments:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
   try {
     await s.initialize();
     const names = (await s.request('tools/list', {})).result.tools.map((t) => t.name);
-    for (const n of ['import_collection', 'run_request', 'run_collection']) assert.ok(!names.includes(n), n);
-    const r = await s.call('run_request', { collection: 'x.json#0', request: 'a' });
-    assert.equal(r.isError, true);
-    assert.match(r.text, /--app/);
-  } finally { await s.close(); await app.close(); }
+    assert.ok(!names.includes('import_collection'));
+    assert.ok(names.includes('run_request'));
+    const r = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#0' });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(r.data.result.status, 200);
+    assert.ok(!r.text.includes(REAL), 'the secret value reached the agent');
+    assert.equal(api.lastHeaders && api.lastHeaders['x-env-secret'], REAL);
+  } finally { await s.close(); await app.close(); await api.close(); }
+});
+
+test('--app: without the app sharing secrets, a secret stays undefined and is reported', async () => {
+  const api = await startFakeApi();
+  const app = await fakeApp();
+  app.state.doc = runDoc(api);
+  app.state.shared = { shared: false };
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'environments:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
+  try {
+    await s.initialize();
+    const r = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#0' });
+    assert.equal(r.isError, false, r.text);
+    assert.ok(!r.text.includes('<redacted>'));
+    assert.ok(JSON.stringify(r.data).includes('tok'), 'the undefined secret is named');
+    assert.ok(!api.lastHeaders || !api.lastHeaders['x-env-secret'] || !api.lastHeaders['x-env-secret'].includes('redacted'));
+  } finally { await s.close(); await app.close(); await api.close(); }
 });
 
 test('--app: the id of the open workspace follows a rename and is returned', async () => {
