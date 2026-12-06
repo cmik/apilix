@@ -51,7 +51,7 @@ const cleanName = (v: unknown): string => {
 };
 
 /** Workspace-level operations: the list of workspaces and their files, never the content of the open one (see apply). */
-async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, dispatch: (a: any) => void): Promise<unknown> {
+async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, dispatch: (a: any) => void, onDeleted: (d: Trashed) => void): Promise<unknown> {
   const find = (id: unknown) => s.workspaces.find((w) => w.id === id);
   if (op === 'create') {
     const ws: Workspace = { id: generateId(), name: cleanName(p.name), color: COLORS[s.workspaces.length % COLORS.length], createdAt: new Date().toISOString(), type: 'local' };
@@ -83,11 +83,15 @@ async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, d
   if (s.workspaces.length <= 1) throw new BridgeError('EREFUSED', 'The last workspace cannot be deleted.');
   const data = await StorageDriver.readWorkspace(src.id);
   const api = (window as unknown as { electronAPI?: { getDataDir: () => Promise<string>; writeJsonFile: (f: string, d: unknown) => Promise<void> } }).electronAPI;
-  if (api && data) { // kept in the app data folder so a deletion can be taken back by hand
+  if (!api || !data) throw new BridgeError('EFAILED', 'Cannot keep a copy of this workspace first, so it was not deleted.');
+  try { // kept in the app data folder so a deletion can be taken back (the banner offers it, and by hand)
     const dir = await api.getDataDir();
     await api.writeJsonFile(`${dir}/workspaces-trash/${src.id}-${Date.now()}.json`, { workspace: src, data: await StorageDriver.encryptWorkspaceSecrets(data) });
+  } catch {
+    throw new BridgeError('EFAILED', 'Cannot keep a copy of this workspace first, so it was not deleted.');
   }
   await StorageDriver.deleteWorkspace(src.id);
+  onDeleted({ workspace: src, data });
   dispatch({ type: 'DELETE_WORKSPACE', payload: { id: src.id, fallbackId: s.activeWorkspaceId } });
   await StorageDriver.writeManifest({ workspaces: s.workspaces.filter((w) => w.id !== src.id), activeWorkspaceId: s.activeWorkspaceId });
   return { deleted: true };
@@ -95,12 +99,17 @@ async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, d
 
 const dataOf = (s: AppState): WorkspaceData => ({
   collections: s.collections, environments: s.environments, activeEnvironmentId: s.activeEnvironmentId, databases: s.databases,
+  activeDatabaseId: s.activeDatabaseId,
   collectionVariables: s.collectionVariables, globalVariables: s.globalVariables, globalVariableMeta: s.globalVariableMeta,
   cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
 });
 
 interface Pending { tool: string; changes: string[]; decide: (ok: boolean) => void; deadline: number }
-interface Undo { tool: string; data: WorkspaceData; workspaceId: string }
+interface Undo { tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
+interface Trashed { workspace: Workspace; data: WorkspaceData }
+
+/** The workspace without what changes by itself (cookies), to tell whether anything else moved since the agent's change. */
+const stableRevision = (s: AppState) => revisionOf(redactDoc({ ...dataOf(s), cookieJar: {} }));
 
 export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> }) {
   const { state, dispatch } = useApp();
@@ -111,9 +120,11 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
   dirtyRef.current = dirtyIds;
   const [pending, setPending] = useState<Pending | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
+  const [undoStale, setUndoStale] = useState(false);
+  const [trashed, setTrashed] = useState<Trashed | null>(null);
   const [left, setLeft] = useState(0);
 
-  const handleWorkspaceOp = (op: string, p: Record<string, any>, s: AppState) => runWorkspaceOp(op, p, s, dispatch);
+  const handleWorkspaceOp = (op: string, p: Record<string, any>, s: AppState) => runWorkspaceOp(op, p, s, dispatch, setTrashed);
 
   const handle = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
     const s = stateRef.current;
@@ -177,7 +188,26 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     return () => clearInterval(t);
   }, [pending]);
 
-  useEffect(() => { if (!undo) return undefined; const t = setTimeout(() => setUndo(null), 90000); return () => clearTimeout(t); }, [undo]);
+  useEffect(() => { if (!undo) return undefined; const t = setTimeout(() => setUndo(null), 90000); return () => clearTimeout(t); }, [undo?.tool, undo?.workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Undo restores the whole workspace as it was before the agent: only offered while nothing else was saved since.
+  useEffect(() => {
+    if (!undo) { setUndoStale(false); return undefined; }
+    let live = true;
+    stableRevision(state).then((rev) => {
+      if (!live) return;
+      if (!undo.afterRev) setUndo({ ...undo, afterRev: rev }); // first render after the change: this is the state it produced
+      else setUndoStale(rev !== undo.afterRev || undo.workspaceId !== state.activeWorkspaceId);
+    });
+    return () => { live = false; };
+  }, [state, undo]);
+
+  async function restoreTrashed(t: Trashed) {
+    await StorageDriver.writeWorkspace(t.workspace.id, t.data);
+    dispatch({ type: 'ADD_WORKSPACE_ENTRY', payload: t.workspace });
+    await StorageDriver.writeManifest({ workspaces: [...stateRef.current.workspaces, t.workspace], activeWorkspaceId: stateRef.current.activeWorkspaceId });
+    setTrashed(null);
+  }
 
   if (!agent.available || !agent.enabled) return null;
   return (
@@ -190,12 +220,20 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
         const blocked = dirtyTabConflicts(state.tabs, dirtyIds, dataOf(state), undo.data);
         return (
           <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
-            <span>An agent changed this workspace ({undo.tool}).{blocked.length > 0 && ` Save or discard your edits on ${blocked.slice(0, 3).map((n) => `"${n}"`).join(', ')} to undo.`}</span>
-            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: undo.data }); setUndo(null); }}>Undo</button>
+            <span>An agent changed this workspace ({undo.tool}).{blocked.length > 0 && ` Save or discard your edits on ${blocked.slice(0, 3).map((n) => `"${n}"`).join(', ')} to undo.`}{undoStale && ' You changed things since: undo would discard that. Restore the snapshot "Before agent" from the snapshot history instead.'}</span>
+            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0 || undoStale || !undo.afterRev} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: { ...undo.data, cookieJar: stateRef.current.cookieJar } }); setUndo(null); }}>Undo</button>
             <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
           </div>
         );
       })()}
+
+      {trashed && (
+        <div className="fixed bottom-28 right-3 z-40 flex items-center gap-3 rounded-lg border border-red-500/40 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
+          <span>An agent deleted the workspace "{trashed.workspace.name}".</span>
+          <button className="text-orange-400 hover:underline" onClick={() => { void restoreTrashed(trashed); }}>Restore</button>
+          <button className="text-slate-500 hover:text-slate-300" onClick={() => setTrashed(null)}>Dismiss</button>
+        </div>
+      )}
 
       {pending && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">

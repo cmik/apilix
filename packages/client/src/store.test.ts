@@ -1451,5 +1451,23 @@ describe('APPLY_AGENT_CHANGES', () => {
     expect((next.tabs[0].item as any).request.url).toBe('new');
     expect(next.terminalSession.connected).toBe(true);
     expect(next.activeTabId).toBe('t1');
+    expect(next.tabs[0].agentRev).toBe(1); // the editor drops its cached copy of this request
+  });
+
+  it('does not bump agentRev on a tab whose request did not change', () => {
+    const item = { id: 'r1', name: 'One', request: { method: 'GET', url: 'same' } } as unknown as CollectionItem;
+    const col = { _id: 'c1', info: { name: 'A' }, item: [item] };
+    const state = { ...initialState, collections: [col], tabs: [{ id: 't1', collectionId: 'c1', item, response: null, isLoading: false }] } as unknown as AppState;
+    const next = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, collections: [JSON.parse(JSON.stringify(col))] } as unknown as WorkspaceData });
+    expect(next.tabs[0].agentRev).toBeUndefined();
+  });
+
+  it('keeps the selected database connection while it still exists', () => {
+    const dbs = [{ _id: 'd1' }, { _id: 'd2' }] as any;
+    const state = { ...initialState, databases: dbs, activeDatabaseId: 'd2' } as unknown as AppState;
+    const keep = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, databases: dbs } as unknown as WorkspaceData });
+    expect(keep.activeDatabaseId).toBe('d2');
+    const gone = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, databases: [dbs[0]], activeDatabaseId: 'd1' } as unknown as WorkspaceData });
+    expect(gone.activeDatabaseId).toBe('d1');
   });
 });

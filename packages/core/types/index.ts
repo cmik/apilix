@@ -1257,6 +1257,8 @@ export interface RequestTab {
   isPreview?: boolean;
   /** True when the tab was opened via OPEN_HISTORY_SNAPSHOT; cleared after a save. */
   fromHistory?: boolean;
+  /** Bumped when an agent change rewrote this request: the editor drops its clean cached copy. */
+  agentRev?: number;
 }
 
 export interface ConsoleEntry {

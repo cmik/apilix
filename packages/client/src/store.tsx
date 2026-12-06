@@ -1005,9 +1005,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const tabs = state.tabs.map((t) => {
         const col = next.collections.find((c) => c._id === t.collectionId);
         const found = col && t.item.id ? findItemInTree(col.item, t.item.id) : null;
-        return found ? { ...t, item: found } : t;
+        if (!found) return t;
+        return JSON.stringify(found) === JSON.stringify(t.item) ? t : { ...t, item: found, agentRev: (t.agentRev ?? 0) + 1 };
       });
-      return { ...next, tabs, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
+      // The selected database connection is not part of what the agent changes: keep it while it still exists.
+      const keepDb = state.activeDatabaseId && next.databases.some((d) => d._id === state.activeDatabaseId);
+      return { ...next, tabs, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
     }
 
     case 'RESTORE_SNAPSHOT': {
