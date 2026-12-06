@@ -25,17 +25,17 @@ function call(dataDir, method, params, { timeoutMs = 130000 } = {}) {
     let info;
     try { info = readInfo(dataDir); } catch (e) { reject(e); return; }
     const sock = net.connect(info.socketPath);
-    let buf = ''; let done = false;
+    let buf = Buffer.alloc(0); let done = false;
     const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); sock.destroy(); fn(v); };
     const timer = setTimeout(() => finish(reject, new WorkspaceError('The Apilix app did not answer in time.', 'ETIMEOUT')), timeoutMs);
     sock.on('connect', () => sock.write(`${JSON.stringify({ id: 1, token: info.token, method, params: params || {} })}\n`));
     sock.on('data', (c) => {
-      buf += c.toString('utf8');
+      buf = Buffer.concat([buf, c]); // bytes: a character may be split between two chunks
       if (buf.length > MAX_LINE) return finish(reject, new WorkspaceError('The app answer is too large.', 'EFAILED'));
-      const i = buf.indexOf('\n');
+      const i = buf.indexOf(0x0a);
       if (i < 0) return;
       let msg;
-      try { msg = JSON.parse(buf.slice(0, i)); } catch { return finish(reject, new WorkspaceError('The app sent an invalid answer.', 'EFAILED')); }
+      try { msg = JSON.parse(buf.subarray(0, i).toString('utf8')); } catch { return finish(reject, new WorkspaceError('The app sent an invalid answer.', 'EFAILED')); }
       if (msg.error) finish(reject, new WorkspaceError(msg.error.message, msg.error.code || 'EFAILED'));
       else finish(resolve, msg.result);
     });

@@ -15,7 +15,10 @@ const { runEnabled } = require('./args');
 const RUN_WARNING = ' This tool SENDS REAL HTTP REQUESTS from the machine running the server (only to the hosts the operator allowed with --allow-host, or to ANY host when started with --allow-any-host) and EXECUTES the collection\'s pre-request/test scripts; requests can have side effects. A best-effort check refuses variables/data that would change the host of a request or of an auth URL (OAuth token URL), but it does not cover scripts. Scripts are NOT sandboxed against the host: any collection present in the workspace (even one the operator never reviewed, e.g. from a git clone) executes its scripts with the operator\'s rights as soon as it is run, and a collection written with import_collection is just as trusted.';
 const RUN_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 /** Why the run tools are unavailable, and how the operator can enable them. */
-const disabledMessage = (o) => (o.noRun
+const runAllowed = (o) => runEnabled(o) && !o.app;
+const disabledMessage = (o) => (o.app
+  ? 'Running requests is not available with --app yet: secret values stay in the app, and a run here would send the placeholder instead. Run the requests in the app.'
+  : o.noRun
   ? 'Running requests is disabled on this server (started with --no-run).'
   : 'Running requests is not enabled on this server. The operator must restart it with --allow-host <pattern> (recommended: only those hosts are reachable) or --allow-any-host (no host restriction).');
 
@@ -74,7 +77,7 @@ const tools = [
     name: 'run_request',
     title: 'Run one request',
     description: 'Run a single request of a collection (with its collection/folder scripts) and return the redacted response: status, timing, headers, body (truncated), test results and errors.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
-    enabled: runEnabled,
+    enabled: runAllowed,
     disabledMessage,
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['collection', 'request'],
@@ -144,7 +147,7 @@ const tools = [
     name: 'run_collection',
     title: 'Run a collection or folder',
     description: 'Run a whole collection (or one folder) like `apilix run`: returns a summary, the failing requests/tests, and per-request results (bounded). Optional environment, variable overrides, iterations or data rows, delay between requests, and bail-on-first-failure. Response bodies are omitted unless requested.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
-    enabled: runEnabled,
+    enabled: runAllowed,
     disabledMessage,
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['collection'],

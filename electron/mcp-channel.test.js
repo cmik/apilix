@@ -39,3 +39,22 @@ test('a stale socket from a crashed run does not block the start', async () => {
   const b = await startChannel({ dataDir: dir, dispatch: async () => 2 });
   try { assert.strictEqual(await client.call(dir, 'x'), 2); } finally { await b.close(); }
 });
+
+test('multi-byte characters split between chunks arrive intact', async () => {
+  const dir = tmp();
+  const ch = await startChannel({ dataDir: dir, dispatch: async (m, p) => ({ echo: p.text }) });
+  try {
+    const text = 'é€😀'.repeat(20000);
+    const line = Buffer.from(`${JSON.stringify({ id: 1, token: ch.token, method: 'x', params: { text } })}\n`);
+    const out = await new Promise((resolve, reject) => {
+      const s = net.connect(ch.socketPath, async () => {
+        for (let i = 0; i < line.length; i += 7) { s.write(line.subarray(i, i + 7)); if (i % 700 === 0) await new Promise((r) => setImmediate(r)); }
+      });
+      let buf = Buffer.alloc(0);
+      s.on('data', (d) => { buf = Buffer.concat([buf, d]); if (buf.includes(0x0a)) { resolve(JSON.parse(buf.toString('utf8'))); s.destroy(); } });
+      s.on('error', reject);
+    });
+    assert.strictEqual(out.result.echo, text);
+    assert.strictEqual(await client.call(dir, 'x', { text }).then((r) => r.echo), text);
+  } finally { await ch.close(); }
+});

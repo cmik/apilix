@@ -93,7 +93,16 @@ async function appWorkspaceOp(ctx, args, op) {
   const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name });
   await ctx.app.refresh();
   ctx.log(`${op}_workspace: ${target.id} (app)${op === 'delete' ? ` (basis: ${args.basis})` : ''}`);
-  return { workspace: op === 'duplicate' && r && r.id ? `app:${r.id}` : args.workspace, changes, ...(op === 'delete' ? { deleted: true, note: 'A copy was kept in the app data folder (workspaces-trash).' } : {}) };
+  const fileIdOf = (id) => (ctx.app.entries().find((w) => w.id === id) || {}).fileId;
+  let workspace = args.workspace;
+  let revision;
+  if (op === 'duplicate' && r && r.id) workspace = fileIdOf(r.id) || `app:${r.id}`;
+  else if (op === 'rename') {
+    workspace = fileIdOf(target.id) || args.workspace; // the id of the open workspace follows its name
+    const f = target.active ? await ctx.workspaces.readWorkspaceFile(workspace).catch(() => null) : null;
+    if (f) revision = ops.revisionOf(f.doc);
+  }
+  return { workspace, ...(revision ? { revision } : {}), changes, ...(op === 'delete' ? { deleted: true, note: 'A copy was kept in the app data folder (workspaces-trash).' } : {}) };
 }
 
 const tools = [

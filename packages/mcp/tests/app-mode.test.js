@@ -17,14 +17,15 @@ async function fakeApp(onApply) {
   const ch = await startChannel({
     dataDir: dir,
     dispatch: async (method, p) => {
-      if (method === 'workspace.list') return [{ id: 'w1', name: 'Main', active: true }, ...state.others];
+      if (method === 'workspace.list') return [{ id: 'w1', name: (state.names && state.names.w1) || 'Main', active: true }, ...state.others];
       if (['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete'].includes(method)) {
         state.ops.push([method, p]);
         if (method === 'workspace.create') { state.others.push({ id: 'w2', name: p.name, active: false }); return { id: 'w2' }; }
         if (method === 'workspace.delete') { state.others = state.others.filter((w) => w.id !== p.id); return { deleted: true }; }
+        if (method === 'workspace.rename' && p.id === 'w1') state.names = { w1: p.name };
         return { id: 'w3' };
       }
-      if (method === 'workspace.read') return { doc: state.doc, name: 'Main', revision: ops.revisionOf(state.doc) };
+      if (method === 'workspace.read') return { doc: state.doc, name: (state.names && state.names.w1) || 'Main', revision: ops.revisionOf(state.doc) };
       if (method === 'workspace.apply') {
         state.applied.push(p);
         if (p.baseRevision !== ops.revisionOf(state.doc)) { const e = new Error('The workspace changed'); e.code = 'ECONFLICT'; throw e; }
@@ -103,4 +104,47 @@ test('--app: create, rename, duplicate and delete workspaces go through the app'
 test('--app cannot be combined with --workspace', async () => {
   const s = startServer(['--app', '--workspace', makeTmp('apilix-x-')]);
   assert.equal((await s.exited).code, 2);
+});
+
+test('--app: import_collection and the run tools are not offered, with a clear reason', async () => {
+  const app = await fakeApp();
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'runner:execute', '--allow-host', 'api.example.com']);
+  try {
+    await s.initialize();
+    const names = (await s.request('tools/list', {})).result.tools.map((t) => t.name);
+    for (const n of ['import_collection', 'run_request', 'run_collection']) assert.ok(!names.includes(n), n);
+    const r = await s.call('run_request', { collection: 'x.json#0', request: 'a' });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /--app/);
+  } finally { await s.close(); await app.close(); }
+});
+
+test('--app: the id of the open workspace follows a rename and is returned', async () => {
+  const app = await fakeApp();
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read,write', ...RIGHTS.slice(2)]);
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces[0];
+    const r = ok(await s.call('rename_workspace', { workspace: w.id, newName: 'Renamed', revision: w.revision }));
+    assert.equal(r.workspace, 'Renamed.workspace.json');
+    assert.ok(r.revision);
+    ok(await s.call('create_collection', { workspace: r.workspace, revision: r.revision, name: 'API' }));
+  } finally { await s.close(); await app.close(); }
+});
+
+test('--app: a policy block matches the app name, not the sanitised file name, and duplicate names never match by name', async () => {
+  const app = await fakeApp();
+  app.state.names = { w1: 'Prod/EU' };
+  const policy = makeTmp('apilix-pol-');
+  const file = require('node:path').join(policy, 'p.json');
+  require('node:fs').writeFileSync(file, JSON.stringify({ version: 1, global: { workspaces: ['read'], requests: ['read', 'write'], environments: ['read'] }, workspaces: { 'Prod/EU': { requests: ['read'] } } }));
+  const s = startServer(['--app', '--app-dir', app.dir, '--policy', file]);
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces[0];
+    const r = await s.call('create_collection', { workspace: w.id, revision: w.revision, name: 'API' });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Not allowed/);
+    assert.equal(app.state.applied.length, 0);
+  } finally { await s.close(); await app.close(); }
 });

@@ -50,14 +50,15 @@ async function startChannel({ dataDir, dispatch, onActivity }) {
     sockets.add(sock);
     sock.on('close', () => sockets.delete(sock));
     sock.on('error', () => {});
-    let buf = '';
+    let buf = Buffer.alloc(0);
     const reply = (obj) => { if (!sock.destroyed) sock.write(`${JSON.stringify(obj)}\n`); };
     sock.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
+      // Bytes, not text: a multi-byte character may be split between two chunks and is decoded once the line is whole.
+      buf = Buffer.concat([buf, chunk]);
       if (buf.length > MAX_LINE) { sock.destroy(); return; }
       let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      while ((i = buf.indexOf(0x0a)) >= 0) {
+        const line = buf.subarray(0, i).toString('utf8'); buf = buf.subarray(i + 1);
         if (line.trim()) handle(line, reply);
       }
     });

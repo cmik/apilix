@@ -27,6 +27,14 @@ function wsOfEntry(entry) {
 
 function createAccess({ policy, workspaces, app }) {
   /** Names carried by several workspaces never match a policy block by name (the id must be used). */
+  /** App mode: the rights are matched on the app's own name and id, never on the sanitised file name of the mirror. */
+  const appWs = (e) => ({ id: e.id, name: e.name, group: 'app', ambiguousName: app.entries().filter((w) => w.name === e.name).length > 1 });
+  const fromApp = (entry) => {
+    const cur = app && app.current;
+    const e = cur && app.entries().find((w) => w.id === cur.id);
+    return e && (!entry.workspaceId) ? appWs(e) : null;
+  };
+
   async function ambiguousNames() {
     const list = typeof workspaces.exposed === 'function' ? await workspaces.exposed()
       : (typeof workspaces.workspaceFiles === 'function' ? (await workspaces.workspaceFiles()).map((w) => ({ name: stemOf(w.rel) })) : []);
@@ -36,6 +44,8 @@ function createAccess({ policy, workspaces, app }) {
   }
 
   async function wsInfo(entry) {
+    const mapped = fromApp(entry);
+    if (mapped) return mapped;
     const ws = wsOfEntry(entry);
     return { ...ws, ambiguousName: (await ambiguousNames()).has(ws.name) };
   }
@@ -57,7 +67,7 @@ function createAccess({ policy, workspaces, app }) {
   /** What a listing may show of the index. `namesOnly` entries carry no content (execute without read). */
   async function filterIndex(idx) {
     const ambiguous = await ambiguousNames();
-    const info = (e) => { const ws = wsOfEntry(e); return { ...ws, ambiguousName: ambiguous.has(ws.name) }; };
+    const info = (e) => { const mapped = fromApp(e); if (mapped) return mapped; const ws = wsOfEntry(e); return { ...ws, ambiguousName: ambiguous.has(ws.name) }; };
     const collections = [];
     for (const c of idx.collections) {
       const r = rightsOf(info(c));
@@ -76,8 +86,7 @@ function createAccess({ policy, workspaces, app }) {
   /** Workspace and rights of a workspace FILE id (what the workspace tools take as `workspace`). */
   async function fileRights(id) {
     if (app) { // the app's workspaces: the open one is also a mirror file, the others are only known to the app
-      const e = app.resolveId(id);
-      const ws = { id: e.fileId, name: e.safeName, group: 'app' };
+      const ws = appWs(app.resolveId(id));
       return { ws, rights: rightsOf(ws) };
     }
     const f = await workspaces.readWorkspaceFile(id);
@@ -219,7 +228,7 @@ function createAccess({ policy, workspaces, app }) {
 
   /** App mode: the workspaces of the app the agent may list (workspaces:read). */
   async function filterAppWorkspaces(list) {
-    return list.filter((w) => has(rightsOf({ id: w.fileId, name: w.safeName, group: 'app' }), 'workspaces', 'read'));
+    return list.filter((w) => has(rightsOf(appWs(w)), 'workspaces', 'read'));
   }
 
   /** Resources expose full definitions: they need the read right itself, names-only is not enough. */
