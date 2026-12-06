@@ -16,7 +16,8 @@ export default function UndecryptableSecretsNotice({ secretValues }: { secretVal
         {count} secret value{count === 1 ? '' : 's'} cannot be decrypted on this computer.
       </strong>{' '}
       They were encrypted on another computer or account, whose key is not available here. Re-enter
-      the value{count === 1 ? '' : 's'} (shown as encoded text below). Until then they are kept as-is
+      the value{count === 1 ? '' : 's'} (shown as encoded text below), or restore a backup made on the other computer
+      (Manage Workspaces → Backup). Until then they are kept as-is
       and are not pushed to sync.
     </div>
   );
