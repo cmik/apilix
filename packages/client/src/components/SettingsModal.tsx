@@ -1,3 +1,4 @@
+import { useAgentAccess } from './McpBridge';
 import { useState, useEffect, useRef } from 'react';
 import VarInput from './VarInput';
 import { useApp } from '../store';
@@ -7,7 +8,7 @@ import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtil
 import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsFormParts';
 import AiSettingsTab from './AiSettingsTab';
 
-export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'about';
+export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'about';
 
 const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'appearance', label: 'Appearance' },
@@ -17,6 +18,7 @@ const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'shortcuts',  label: 'Shortcuts'  },
   { key: 'terminal',   label: 'Terminal'   },
   { key: 'ai',         label: 'AI'         },
+  { key: 'agent',      label: 'Agent'      },
   { key: 'about',      label: 'About'      },
 ];
 
@@ -76,6 +78,25 @@ function AppearanceTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) 
   );
 }
 // ─── Terminal Tab ──────────────────────────────────────────────────────────────
+
+function AgentTab() {
+  const { available, enabled, setEnabled } = useAgentAccess();
+  return (
+    <div className="space-y-4">
+      <Section title="Agent access (MCP)">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); }} />
+          Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
+        </label>
+        <p className="text-xs text-slate-500">
+          {available
+            ? 'Off by default. Local only (no network port). What an agent may do is set by the rights you give the MCP server; secret values are never sent to it. Changes to scripts, URLs, authentication and variables ask for your approval unless the server runs with --no-approval.'
+            : 'Only available in the desktop app.'}
+        </p>
+      </Section>
+    </div>
+  );
+}
 
 function TerminalTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
   return (
@@ -740,6 +761,7 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
           {activeTab === 'shortcuts'  && <ShortcutsTab />}
           {activeTab === 'terminal'   && <TerminalTab   s={settings} u={update} />}
           {activeTab === 'ai'         && <AiSettingsTab />}
+          {activeTab === 'agent'      && <AgentTab />}
           {activeTab === 'about'      && <AboutTab />}
         </div>
       </div>

@@ -52,7 +52,7 @@ function createMcpServer(cfg) {
   };
 
   const ctx = {
-    opts, workspaces, policy, access, redactor, limits, session: cfg.session || createSession(), log,
+    opts, workspaces, policy, access, redactor, app: cfg.app || null, limits, session: cfg.session || createSession(), log,
     async loadCollection(id) {
       const c = await rawWorkspaces.loadCollection(id);
       redactor.addCollection(c.value);
@@ -111,6 +111,7 @@ function createMcpServer(cfg) {
     }
     if (!access.toolVisible(tool.name)) return failResult(`Tool ${tool.name} is not allowed by the server policy`);
     try {
+      if (cfg.app) await cfg.app.refresh();
       await refreshSecrets();
       const decision = await access.authorize(tool.name, args);
       const data = await tool.handler(args, ctx, decision.namesOnly ? { ...extra, access: { namesOnly: true } } : extra);

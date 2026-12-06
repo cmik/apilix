@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useApp } from '../store';
+import * as SnapshotEngine from '../utils/snapshotEngine';
+import { redactDoc, restoreSecrets, revisionOf } from '../utils/mcpBridge';
+import type { AppState, WorkspaceData } from '../types';
+
+/**
+ * Agent access: answers the requests that `apilix mcp --app` sends through the app's local channel. The app stays the
+ * only writer of its data: the agent works on a copy without secret values and the result is applied here, after an
+ * approval when the change is sensitive, and after a snapshot.
+ */
+
+interface AgentAPI {
+  mcpGetAccess: () => Promise<{ enabled: boolean }>;
+  mcpSetAccess: (enabled: boolean) => Promise<boolean>;
+  mcpOnRequest: (cb: (req: { reqId: number; method: string; params: Record<string, any> }) => void) => () => void;
+  mcpRespond: (reqId: number, result?: unknown, error?: { code: string; message: string }) => void;
+  mcpOnState: (cb: (s: { enabled: boolean }) => void) => () => void;
+}
+const api = (): AgentAPI | null => (window as unknown as { electronAPI?: AgentAPI }).electronAPI?.mcpGetAccess ? (window as unknown as { electronAPI: AgentAPI }).electronAPI : null;
+
+class BridgeError extends Error {
+  constructor(public code: string, message: string) { super(message); }
+}
+
+/** Whether agent access is on, and a way to change it (null when the app has no channel: web mode). */
+export function useAgentAccess(): { available: boolean; enabled: boolean; setEnabled: (v: boolean) => Promise<void> } {
+  const [enabled, setOn] = useState(false);
+  const available = !!api();
+  useEffect(() => {
+    const a = api();
+    if (!a) return undefined;
+    a.mcpGetAccess().then((s) => setOn(s.enabled)).catch(() => {});
+    return a.mcpOnState((s) => setOn(s.enabled));
+  }, []);
+  const setEnabled = useCallback(async (v: boolean) => { const a = api(); if (a) setOn(await a.mcpSetAccess(v)); }, []);
+  return { available, enabled, setEnabled };
+}
+
+const dataOf = (s: AppState): WorkspaceData => ({
+  collections: s.collections, environments: s.environments, activeEnvironmentId: s.activeEnvironmentId, databases: s.databases,
+  collectionVariables: s.collectionVariables, globalVariables: s.globalVariables, globalVariableMeta: s.globalVariableMeta,
+  cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
+});
+
+interface Pending { tool: string; changes: string[]; decide: (ok: boolean) => void; deadline: number }
+interface Undo { tool: string; data: WorkspaceData; workspaceId: string }
+
+export default function McpBridge() {
+  const { state, dispatch } = useApp();
+  const agent = useAgentAccess();
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [undo, setUndo] = useState<Undo | null>(null);
+  const [left, setLeft] = useState(0);
+
+  const handle = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
+    const s = stateRef.current;
+    if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
+    if (method !== 'workspace.read' && method !== 'workspace.apply') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
+    if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) {
+      throw new BridgeError('ENOTACTIVE', 'Only the workspace open in the app can be read or changed through the app: switch to it first.');
+    }
+    const redacted = redactDoc(dataOf(s));
+    const revision = await revisionOf(redacted);
+    if (method === 'workspace.read') return { doc: redacted, revision, name: s.workspaces.find((w) => w.id === p.workspaceId)?.name };
+
+    if (p.baseRevision !== revision) throw new BridgeError('ECONFLICT', 'The workspace changed since it was read: read it again.');
+    if (!p.doc || typeof p.doc !== 'object') throw new BridgeError('EBADREQUEST', 'Missing document');
+    const tool = String(p.tool || 'agent');
+    const changes: string[] = Array.isArray(p.changes) ? p.changes.map(String).slice(0, 200) : [];
+    const sensitive = p.sensitive === true;
+
+    if (p.approval !== false && sensitive) {
+      const timeout = Math.min(Math.max(Number(p.approvalTimeoutMs) || 120000, 5000), 120000);
+      const ok = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
+        setLeft(Math.round(timeout / 1000));
+        setPending({ tool, changes, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
+      });
+      if (!ok) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the approval for these changes. Nothing was applied.');
+    }
+
+    const now = stateRef.current;
+    if (await revisionOf(redactDoc(dataOf(now))) !== revision) throw new BridgeError('ECONFLICT', 'The workspace changed while waiting: read it again.');
+    const before = dataOf(now);
+    try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
+    dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
+    setUndo({ tool, data: before, workspaceId: now.activeWorkspaceId });
+    return { applied: true };
+  }, [dispatch]);
+
+  useEffect(() => {
+    const a = api();
+    if (!a) return undefined;
+    return a.mcpOnRequest(async ({ reqId, method, params }) => {
+      try { a.mcpRespond(reqId, await handle(method, params || {})); } catch (e) {
+        const err = e as { code?: string; message?: string };
+        a.mcpRespond(reqId, undefined, { code: err.code || 'EFAILED', message: err.message || String(e) });
+      }
+    });
+  }, [handle]);
+
+  useEffect(() => {
+    if (!pending) return undefined;
+    const t = setInterval(() => setLeft(Math.max(0, Math.round((pending.deadline - Date.now()) / 1000))), 500);
+    return () => clearInterval(t);
+  }, [pending]);
+
+  useEffect(() => { if (!undo) return undefined; const t = setTimeout(() => setUndo(null), 90000); return () => clearTimeout(t); }, [undo]);
+
+  if (!agent.available || !agent.enabled) return null;
+  return (
+    <>
+      <div className="fixed bottom-8 right-3 z-40 flex items-center gap-2 rounded-full border border-orange-500/50 bg-slate-900/95 px-3 py-1 text-[11px] text-orange-300 shadow" title="An agent can read and change the open workspace (Settings → Agent)">
+        <span className="h-2 w-2 rounded-full bg-orange-400" /> Agent access on
+      </div>
+
+      {undo && !pending && (
+        <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
+          <span>An agent changed this workspace ({undo.tool}).</span>
+          <button className="text-orange-400 hover:underline" onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: undo.data }); setUndo(null); }}>Undo</button>
+          <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
+        </div>
+      )}
+
+      {pending && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">
+          <div role="dialog" aria-label="Agent approval" className="w-[520px] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3">
+            <h3 className="text-sm font-semibold text-slate-200">An agent wants to change scripts, URLs, authentication or variables</h3>
+            <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>
+            <div>
+              <div className="text-[11px] uppercase tracking-wide text-orange-400 mb-1">Changes of this call</div>
+              <ul className="space-y-0.5 text-xs font-mono text-slate-200">{pending.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
+            </div>
+            <p className="text-[11px] text-slate-500">Refused automatically in {left}s. Secret values are never shown to the agent.</p>
+            <div className="flex gap-2 pt-1">
+              <button className="flex-1 rounded bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-500" onClick={() => pending.decide(true)}>Accept all</button>
+              <button className="flex-1 rounded bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-600" onClick={() => pending.decide(false)}>Refuse all</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

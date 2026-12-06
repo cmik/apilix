@@ -993,6 +993,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'BUMP_SYNC_CONFIG_VERSION':
       return { ...state, syncConfigVersion: state.syncConfigVersion + 1 };
 
+    case 'APPLY_AGENT_CHANGES': {
+      // Same data as a snapshot restore, but the open Mongo tabs and the terminal are left alone.
+      const next = appReducer(state, { type: 'RESTORE_SNAPSHOT', payload: action.payload });
+      return { ...next, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
+    }
+
     case 'RESTORE_SNAPSHOT': {
       const data = normalizeWorkspaceDataShape(action.payload);
       const restoredCollections = (data.collections ?? []).map(col => ({

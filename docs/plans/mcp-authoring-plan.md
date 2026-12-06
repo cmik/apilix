@@ -117,7 +117,9 @@ apilix mcp --app --allow requests:read --allow-in Test requests:read,write,delet
 - Moteur de politique : analyse de `--policy` / `--allow`, contrôle central avant chaque outil, liste des outils filtrée, refus des combinaisons dangereuses, tests.
 - Electron : écriture atomique.
 
-### Phase 1 : canal application (grande, cœur du besoin)
+### Phase 1 : canal application (grande, cœur du besoin) : **faite pour le workspace ouvert** (branche `feat/mcp-file-backend`)
+
+Écarts : l'application ne chiffre ni ne déchiffre rien pour l'agent ; elle lui remet une copie sans valeurs secrètes (`client/src/utils/mcpBridge.ts`) et les opérations pures restent dans `packages/mcp/src/ops.js`, exécutées côté MCP puis renvoyées (`workspace.apply`, avec révision, fenêtre de validation, snapshot et « Annuler »). Réglage : Paramètres → Agent. Seul le workspace ouvert est accessible ; création/renommage/duplication/suppression de workspaces et onglets avec modifications non enregistrées restent à faire.
 - Electron ouvre un canal **local uniquement** : socket Unix (0600) ou named pipe Windows, avec jeton. Pas de port TCP, pas via le serveur Express.
 - Désactivé par défaut, activé dans les réglages, indicateur visible.
 - Processus principal → renderer par IPC (`preload.js`) → actions du store.

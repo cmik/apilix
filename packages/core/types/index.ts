@@ -1356,6 +1356,7 @@ export type AppAction =
   | { type: 'SET_SYNC_STATUS'; payload: { workspaceId: string; status: 'idle' | 'syncing' | 'error' } }
   | { type: 'BUMP_SYNC_CONFIG_VERSION' }
   | { type: 'RESTORE_SNAPSHOT'; payload: WorkspaceData }
+  | { type: 'APPLY_AGENT_CHANGES'; payload: WorkspaceData }
   // ── CDP Capture actions ──────────────────────────────────────────────────
   | { type: 'CAPTURE_ADD_ENTRY'; payload: { entry: CaptureEntry; generation: number } }
   | { type: 'CAPTURE_UPDATE_ENTRY'; payload: { entry: Partial<CaptureEntry> & { id: string }; generation?: number } }

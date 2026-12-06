@@ -56,6 +56,15 @@ function mutate(ctx, fileId, args, tool, run, extra = () => ({})) {
     if (args.revision !== current) throw new WorkspaceError(`The workspace changed since you read it (its revision is now ${current}). List it again and retry.`, 'ECONFLICT');
     const result = run(f.doc);
     const dry = dryRunOf(ctx, args);
+    if (ctx.app && !dry) {
+      // The app is the only writer: it asks the user when the change is sensitive, takes a snapshot, then applies it.
+      const applied = await ctx.app.apply({
+        baseRevision: current, doc: result.doc, changes: result.changes, sensitive: result.sensitive === true,
+        approval: ctx.policy.approval.mode === 'on', approvalTimeoutMs: (ctx.policy.approval.timeoutSec || 120) * 1000, tool, basis: args.basis,
+      });
+      ctx.log(`${tool}: ${f.id}: ${result.changes.length} change(s) applied by the app`);
+      return { revision: applied.revision, workspace: f.id, changes: result.changes, sensitive: result.sensitive, ...extra(result, f) };
+    }
     if (result.sensitive && ctx.policy.approval.mode === 'on' && !dry) throw new WorkspaceError(APPROVAL_REFUSED, 'EAPPROVAL');
     const base = { workspace: f.id, changes: result.changes, sensitive: result.sensitive };
     if (dry) return { dryRun: true, revision: current, ...base, ...extra(result, f) };
@@ -105,6 +114,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: WS_NAME, folder: FOLDER_LABEL, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
+      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
       const name = checkWsName(args.name);
       const rel = `${name}.workspace.json`;
       if (dryRunOf(ctx, args)) return { dryRun: true, changes: [`+ workspace "${name}"`], file: rel };
@@ -121,6 +131,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'newName', 'revision'], properties: { workspace: WORKSPACE_ID, newName: WS_NAME, revision: REVISION, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
+      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
       const name = checkWsName(args.newName);
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
@@ -143,6 +154,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'newName'], properties: { workspace: WORKSPACE_ID, newName: WS_NAME, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
+      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
       const name = checkWsName(args.newName);
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
@@ -163,6 +175,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'basis'], properties: { workspace: WORKSPACE_ID, revision: REVISION, basis: BASIS, dryRun: DRY_RUN } },
     annotations: DELETE,
     async handler(args, ctx) {
+      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
         const current = ops.revisionOf(f.doc);

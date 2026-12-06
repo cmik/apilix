@@ -62,6 +62,20 @@ apilix mcp --app-data --app-data-active-only           # the workspace active wh
 
 The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%\Apilix` (Windows, computed from the home directory) or `~/.config/Apilix` (Linux, not verified); `--app-data-dir` overrides it. Only `workspaces.json` and the `workspaces/<id>.json` of the exposed workspaces are read: never snapshots, history, sync or AI settings. `--allow-write` is refused. Collection ids are `<workspaceId>.json#<index>` and `list_collections` adds `workspaceName`. Runs apply the app's collection variables and globals, as the app does.
 
+## Working in the running app (`--app`)
+
+With the desktop app open, `apilix mcp --app` works on the workspace that is **open in the app**: the same tools as in files mode, but the app is the only writer.
+
+1. In the app: **Settings → Agent → Agent access (MCP)**. It is off by default, local only (a Unix socket or named pipe, never a network port) and a visible "Agent access on" badge shows while it is on.
+2. Start the server: `apilix mcp --app --allow workspaces:read --allow requests:read,write --allow environments:read,write`.
+
+How it works:
+- The agent works on a copy of the workspace **without any secret value** (they are replaced by a placeholder and put back by the app).
+- A change to a script, URL, authentication or variable opens an **approval window** in the app (accept all / refuse all, refused automatically after `--approval-timeout`, 120 s by default). `--no-approval` turns it off.
+- Before each applied change the app takes a **snapshot**, and an "Undo" button appears afterwards.
+- If the workspace changed between the read and the change, nothing is applied (`revision`).
+- Only the open workspace is reachable; switch in the app to work on another. Creating, renaming, duplicating and deleting workspaces are not available through the app yet. `--app-dir <dir>` points to a non-default app data folder. `--app` cannot be combined with `--workspace` or `--app-data`.
+
 ## Secret values (`--secrets-file`)
 
 The app encrypts secret variables with the OS keychain; the server cannot decrypt them. The ciphertext is never used: the variable stays undefined and is listed in `undecryptableSecrets`. To run requests that need it, give the values yourself:
@@ -214,6 +228,7 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 | Flag | Meaning |
 |---|---|
 | `--workspace <dir>` | allow-listed folder (repeatable) |
+| `--app`, `--app-dir <dir>` | work on the workspace open in the running app, [through its channel](#working-in-the-running-app---app) |
 | `--app-data`, `--app-data-dir <dir>` | read the [desktop app data](#desktop-app-data---app-data) instead (read-only) |
 | `--app-data-workspace <name\|id>`, `--app-data-active-only` | limit the exposed workspaces |
 | `--secrets-file <file>` | [values of secret variables](#secret-values---secrets-file); requires `--allow-host` |

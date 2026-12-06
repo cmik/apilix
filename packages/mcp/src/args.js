@@ -25,6 +25,9 @@ function helpText() {
     '  --workspace <dir>        Folder holding collection/environment JSON files (repeatable).',
     '                           Default: the current directory (refused if it is the home dir or "/").',
     '  --max-file-size <bytes>  Largest JSON file read or written (default 8388608)',
+    '  --app                    Work on the workspace open in the running Apilix app (Settings > Agent must be on):',
+    '                           the app applies the changes, asks you first for sensitive ones, and takes a snapshot',
+    '  --app-dir <dir>          Same, with the app data in another folder (where the app writes mcp-channel.json)',
     '  --app-data               Read the desktop app data (read-only) instead of --workspace folders: every workspace',
     '  --app-data-dir <dir>     Same, with the app data in another folder',
     '  --app-data-workspace <name|id>  With --app-data: expose only this workspace (repeatable)',
@@ -121,6 +124,8 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     version: false,
     workspaces: [],
     workspaceExplicit: false,
+    app: false,
+    appDir: null,
     appData: false,
     appDataDir: null,
     appDataWorkspaces: [],
@@ -170,6 +175,8 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
         o.workspaceExplicit = true;
         break;
       }
+      case '--app': o.app = true; break;
+      case '--app-dir': o.app = true; o.appDir = path.resolve(cwd, value(i)); break;
       case '--app-data': o.appData = true; break;
       case '--app-data-dir': o.appData = true; o.appDataDir = path.resolve(cwd, value(i)); break;
       case '--app-data-workspace': o.appDataWorkspaces.push(value(i)); break;
@@ -228,10 +235,11 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
   }
   if (!o.appData && (o.appDataWorkspaces.length || o.appDataActiveOnly)) throw new Error('--app-data-workspace / --app-data-active-only require --app-data');
   if (o.appDataWorkspaces.length && o.appDataActiveOnly) throw new Error('--app-data-workspace and --app-data-active-only are mutually exclusive');
+  if (o.app && (o.appData || o.workspaces.length)) throw new Error('--app cannot be combined with --app-data or --workspace');
   if (o.appData && o.workspaces.length) throw new Error('--app-data cannot be combined with --workspace');
   if (o.appData && o.allowWrite) throw new Error('--allow-write is refused with --app-data: the app owns and rewrites those files');
   if (!o.policyFile) checkSecretsFlags(o); // with a policy file the hosts and rights are known only once it is read
-  if (!o.appData && o.workspaces.length === 0) o.workspaces.push(path.resolve(cwd));
+  if (!o.appData && !o.app && o.workspaces.length === 0) o.workspaces.push(path.resolve(cwd));
   return o;
 }
 
