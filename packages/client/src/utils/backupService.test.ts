@@ -23,7 +23,7 @@ vi.mock('./storageDriver', async () => {
   };
 });
 
-import { createBackup, restoreBackup } from './backupService';
+import { createBackup, restoreBackup, repairSecretsFromBackup } from './backupService';
 
 function ws(id: string): Workspace {
   return { id, name: `WS ${id}`, createdAt: '2026-01-01T00:00:00Z', type: 'local' };
@@ -107,5 +107,38 @@ describe('restoreBackup', () => {
     await expect(restoreBackup(pkg, 'bad')).rejects.toThrow(/Wrong passphrase/);
     expect(store.files.size).toBe(0);
     expect(store.manifest!.workspaces).toHaveLength(0);
+  });
+});
+
+describe('repairSecretsFromBackup', () => {
+  const BLOB = 'djEw' + 'C'.repeat(40);
+
+  it('repairs only the unreadable secret, writes only that workspace, and creates nothing', async () => {
+    const pkg = JSON.parse(JSON.stringify((await createBackup('pw', { iterations: 1000 })).pkg));
+    store.files.set('a', { ...data('x'), globalVariables: { k: BLOB } });
+    store.files.set('b', data('LOCAL-B'));
+    store.manifest = { workspaces: [ws('a'), ws('b')], activeWorkspaceId: 'a' };
+    const r = await repairSecretsFromBackup(pkg, 'pw');
+    expect(r.repaired).toEqual([{ name: 'WS a', count: 1 }]);
+    expect(r.remaining).toBe(0);
+    expect((store.files.get('a') as WorkspaceData).globalVariables.k).toBe('SA');
+    expect((store.files.get('b') as WorkspaceData).globalVariables.k).toBe('LOCAL-B');
+  });
+
+  it('leaves workspaces that are not on this computer alone', async () => {
+    const pkg = JSON.parse(JSON.stringify((await createBackup('pw', { iterations: 1000 })).pkg));
+    store.manifest = { workspaces: [ws('a')], activeWorkspaceId: 'a' };
+    store.files = new Map([['a', data('LOCAL-A')]]);
+    const r = await repairSecretsFromBackup(pkg, 'pw');
+    expect(r.notFound).toEqual(['WS b']);
+    expect(store.files.has('b')).toBe(false);
+    expect(r.repaired).toEqual([]);
+  });
+
+  it('writes nothing on a wrong passphrase', async () => {
+    const pkg = (await createBackup('pw', { iterations: 1000 })).pkg;
+    store.files.set('a', { ...data('x'), globalVariables: { k: BLOB } });
+    await expect(repairSecretsFromBackup(pkg, 'bad')).rejects.toThrow(/Wrong passphrase/);
+    expect((store.files.get('a') as WorkspaceData).globalVariables.k).toBe(BLOB);
   });
 });

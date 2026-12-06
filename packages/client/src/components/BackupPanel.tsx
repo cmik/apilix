@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { generateId } from '../store';
 import { downloadJsonFile } from '../utils/syncExportUtils';
-import { createBackup, restoreBackup, type ConflictMode } from '../utils/backupService';
+import { createBackup, restoreBackup, repairSecretsFromBackup, type ConflictMode } from '../utils/backupService';
 import { isBackupPackage } from '../utils/backupUtils';
 
 type Notice = { kind: 'error' | 'warning' | 'ok'; text: string } | null;
@@ -25,7 +25,7 @@ export default function BackupPanel() {
   // import
   const [file, setFile] = useState<{ name: string; raw: unknown } | null>(null);
   const [importPass, setImportPass] = useState('');
-  const [onConflict, setOnConflict] = useState<ConflictMode>('skip');
+  const [onConflict, setOnConflict] = useState<ConflictMode | 'repair'>('skip');
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState<Notice>(null);
   const [restored, setRestored] = useState(false);
@@ -74,6 +74,23 @@ export default function BackupPanel() {
     setImporting(true);
     setImportNotice(null);
     try {
+      if (onConflict === 'repair') {
+        const r = await repairSecretsFromBackup(file.raw, importPass);
+        const total = r.repaired.reduce((n, w) => n + w.count, 0);
+        const extra = [
+          r.remaining > 0 && `${r.remaining} secret value(s) are still unreadable (not in this backup).`,
+          r.notFound.length > 0 && `Not on this computer, left alone: ${r.notFound.join(', ')}.`,
+        ].filter(Boolean).join(' ');
+        setImportNotice({
+          kind: total > 0 && r.remaining === 0 ? 'ok' : 'warning',
+          text: total > 0
+            ? `${total} secret value(s) repaired in ${r.repaired.length} workspace(s). Nothing else was changed. Reload Apilix to see them. ${extra}`.trim()
+            : `No secret value was repaired. ${extra}`.trim(),
+        });
+        setRestored(total > 0);
+        setImportPass('');
+        return;
+      }
       const r = await restoreBackup(file.raw, importPass, { onConflict, newId: generateId });
       const parts = [
         r.imported.length > 0 && `${r.imported.length} imported`,
@@ -125,7 +142,7 @@ export default function BackupPanel() {
 
       <section className="space-y-2 border-t border-slate-800 pt-4">
         <h3 className="text-xs font-semibold text-slate-200">Restore a backup</h3>
-        <p className="text-xs text-slate-400">Existing workspaces are not changed unless you choose to replace them.</p>
+        <p className="text-xs text-slate-400">Existing workspaces are not changed unless you choose to replace them or to repair their secrets.</p>
         <input type="file" accept=".json,application/json" aria-label="Backup file"
           onChange={e => handleFile(e.target.files?.[0])} className="text-xs text-slate-300" />
         {file && (
@@ -133,17 +150,21 @@ export default function BackupPanel() {
             <input type="password" aria-label="Passphrase of the backup" placeholder="Passphrase of this backup"
               value={importPass} onChange={e => setImportPass(e.target.value)} className={input} autoComplete="off" />
             <select aria-label="When a workspace already exists" value={onConflict}
-              onChange={e => setOnConflict(e.target.value as ConflictMode)} className={input}>
+              onChange={e => setOnConflict(e.target.value as ConflictMode | 'repair')} className={input}>
               <option value="skip">If a workspace already exists: skip it</option>
               <option value="copy">If a workspace already exists: import a copy</option>
               <option value="replace">If a workspace already exists: replace it</option>
+              <option value="repair">Only repair unreadable secrets (nothing else changes)</option>
             </select>
+            {onConflict === 'repair' && (
+              <p className="text-[11px] text-slate-400">Only secret values shown as encoded text are replaced, from the same variable in the backup. Other values, and workspaces missing here, are not touched.</p>
+            )}
             {onConflict === 'replace' && (
               <p className="text-[11px] text-amber-300">Replacing overwrites the local data of those workspaces with the backup.</p>
             )}
             <button onClick={handleImport} disabled={!importPass || importing || restored}
               className="rounded bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-500 disabled:opacity-50 transition-colors">
-              {importing ? 'Restoring…' : `Restore ${file.name}`}
+              {importing ? 'Restoring…' : onConflict === 'repair' ? `Repair secrets from ${file.name}` : `Restore ${file.name}`}
             </button>
           </>
         )}

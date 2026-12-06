@@ -200,3 +200,49 @@ export async function decryptBackup(
   }
   return { activeWorkspaceId: typeof activeWorkspaceId === 'string' ? activeWorkspaceId : '', workspaces };
 }
+
+export interface RepairResult {
+  data: WorkspaceData;
+  /** Secret values replaced by their readable value from the backup. */
+  repaired: number;
+  /** Secret values still unreadable (not in the backup, or unreadable there too). */
+  remaining: number;
+}
+
+/**
+ * Replace only the secret values that are unreadable here (encrypted on another computer)
+ * with the readable value of the same variable in the backup. Everything else in `local`
+ * (including values changed since the backup) is left exactly as is.
+ * Environments are matched by id and variables by key; globals by key.
+ */
+export function repairUnreadableSecrets(local: WorkspaceData, backup: WorkspaceData): RepairResult {
+  let repaired = 0;
+  let remaining = 0;
+  const readable = (v: string | undefined): v is string => typeof v === 'string' && !looksLikeEncryptedBlob(v);
+
+  const environments = local.environments.map(env => {
+    const source = backup.environments.find(b => b._id === env._id);
+    const byKey = new Map<string, string>();
+    for (const v of source?.values ?? []) if (v.secret && !byKey.has(v.key)) byKey.set(v.key, v.value);
+    return {
+      ...env,
+      values: env.values.map(v => {
+        if (!v.secret || !looksLikeEncryptedBlob(v.value)) return v;
+        const fixed = byKey.get(v.key);
+        if (readable(fixed)) { repaired++; return { ...v, value: fixed }; }
+        remaining++;
+        return v;
+      }),
+    };
+  });
+
+  const localMeta = local.globalVariableMeta ?? {};
+  const globalVariables: Record<string, string> = { ...local.globalVariables };
+  for (const key of Object.keys(globalVariables)) {
+    if (!localMeta[key]?.secret || !looksLikeEncryptedBlob(globalVariables[key])) continue;
+    const fixed = backup.globalVariableMeta?.[key]?.secret ? backup.globalVariables[key] : undefined;
+    if (readable(fixed)) { repaired++; globalVariables[key] = fixed; } else remaining++;
+  }
+
+  return { data: { ...local, environments, globalVariables }, repaired, remaining };
+}

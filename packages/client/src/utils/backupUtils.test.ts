@@ -3,7 +3,7 @@ import type { WorkspaceData, Workspace } from '../types';
 
 vi.stubGlobal('window', { electronAPI: undefined });
 
-import { buildBackup, parseBackup, decryptBackup, isBackupPackage } from './backupUtils';
+import { buildBackup, parseBackup, decryptBackup, isBackupPackage, repairUnreadableSecrets } from './backupUtils';
 
 const ITER = 1000; // fast in tests
 
@@ -109,5 +109,51 @@ describe('parseBackup / decryptBackup validation', () => {
     const v = pkg.workspaces![0].data.environments[0].values[1];
     v.value = v.value.slice(0, -4) + 'AAAA';
     await expect(decryptBackup(pkg, 'pw')).rejects.toThrow();
+  });
+});
+
+describe('repairUnreadableSecrets', () => {
+  const BLOB = 'djEw' + 'B'.repeat(40);
+
+  it('replaces only unreadable secrets and leaves every other value alone', () => {
+    const backup = data();
+    const local = data({
+      environments: [
+        { _id: 'e1', name: 'Env CHANGED', values: [
+          { key: 'host', value: 'https://new.example.com', enabled: true },
+          { key: 'token', value: BLOB, enabled: true, secret: true },
+          { key: 'readable', value: 'LOCAL-SECRET', enabled: true, secret: true },
+        ] },
+      ] as unknown as WorkspaceData['environments'],
+      globalVariables: { gk: BLOB, plain: 'edited' },
+      globalVariableMeta: { gk: { secret: true } },
+    });
+    const r = repairUnreadableSecrets(local, backup);
+    expect(r.repaired).toBe(2);
+    expect(r.remaining).toBe(0);
+    const values = r.data.environments[0].values;
+    expect(values[0].value).toBe('https://new.example.com');
+    expect(values[1].value).toBe('S3CRET');
+    expect(values[2].value).toBe('LOCAL-SECRET');
+    expect(r.data.environments[0].name).toBe('Env CHANGED');
+    expect(r.data.globalVariables).toEqual({ gk: 'GLOBALSECRET', plain: 'edited' });
+  });
+
+  it('counts secrets the backup cannot fix and does not invent values', () => {
+    const local = data({
+      environments: [{ _id: 'other', name: 'X', values: [{ key: 'token', value: BLOB, enabled: true, secret: true }] }] as unknown as WorkspaceData['environments'],
+      globalVariables: { gk: BLOB }, globalVariableMeta: { gk: { secret: true } },
+    });
+    const backup = data({ globalVariables: { gk: BLOB }, globalVariableMeta: { gk: { secret: true } } });
+    const r = repairUnreadableSecrets(local, backup);
+    expect(r.repaired).toBe(0);
+    expect(r.remaining).toBe(2);
+    expect(r.data.globalVariables.gk).toBe(BLOB);
+  });
+
+  it('does not take a value from a backup variable that is not a secret', () => {
+    const backup = data({ globalVariableMeta: {}, globalVariables: { gk: 'plain-in-backup' } });
+    const local = data({ globalVariables: { gk: BLOB }, globalVariableMeta: { gk: { secret: true } } });
+    expect(repairUnreadableSecrets(local, backup).repaired).toBe(0);
   });
 });
