@@ -30,14 +30,24 @@ function createMcpServer(cfg) {
   const { opts, workspaces, version } = cfg;
   const log = cfg.log || (() => {});
   const redactor = createRedactor({ includeCredentials: opts.includeCredentials });
+  // values from --secrets-file: registered first, never returned (even with --include-credentials)
+  for (const value of cfg.secretValues || []) redactor.addSecret(value);
   const limits = { maxOutputChars: opts.maxOutputChars, maxFileBytes: opts.maxFileBytes };
   const ajv = new Ajv({ allErrors: false, strict: true, allowUnionTypes: true, coerceTypes: false, useDefaults: false });
+
+  /** Workspace-level variables of the app data (globals, collection variables). */
+  const addScope = (scope) => {
+    if (!scope) return;
+    redactor.addEnvironment(scope.globalRows);
+    redactor.addEnvironment(Object.entries(scope.collectionVariables).map(([key, value]) => ({ key, value })));
+  };
 
   const ctx = {
     opts, workspaces, redactor, limits, session: cfg.session || createSession(), log,
     async loadCollection(id) {
       const c = await workspaces.loadCollection(id);
       redactor.addCollection(c.value);
+      addScope(c.scope);
       return c;
     },
     async loadEnvironment(id) {
@@ -62,6 +72,7 @@ function createMcpServer(cfg) {
     const idx = await workspaces.index();
     for (const e of idx.environments) if (!registered.has(e.value)) { registered.add(e.value); redactor.addEnvironment(e.value.values); }
     for (const c of idx.collections) if (!registered.has(c.value)) { registered.add(c.value); redactor.addCollection(c.value); }
+    for (const c of idx.collections) if (c.scope && !registered.has(c.scope)) { registered.add(c.scope); addScope(c.scope); }
     if (redactor.overflowed() && !overflowWarned) {
       overflowWarned = true;
       log('warning: too many secret values to track; some secrets in the workspace may not be masked. Keep fewer secrets in the workspace files.');

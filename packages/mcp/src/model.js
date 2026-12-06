@@ -327,13 +327,15 @@ const describeSide = (c) => (c.kind === 'host' ? c.host : (c.kind === 'unresolve
  *  - different host, or an ambiguous authority (control characters, parser disagreement): refused;
  *  - no baseline (the host is defined only by the agent's values): refused with `anyHost` (nothing but the
  *    agent vouches for it, the --allow-host list does not exist); with --allow-host the list stays the only authority.
- * Precedence mirrors the engine: collection vars < agent variables < environment < data row.
+ * Precedence mirrors the engine: collection vars < globals < app collection variables < agent variables
+ * < environment < data row.
  * @returns {{request:string, field:string, from:string, to:string, noBaseline?:boolean}|null} the first violation
  */
-function findHostOverride(collection, { environment = {}, variables = {}, dataRows = [null], anyHost = false } = {}) {
+function findHostOverride(collection, { environment = {}, globals = {}, scopeVariables = {}, variables = {}, dataRows = [null], anyHost = false } = {}) {
   const collVars = enabledVars(collection && collection.variable);
-  const base = { ...collVars, ...environment };
-  const fulls = (dataRows && dataRows.length ? dataRows : [null]).map((row) => ({ ...collVars, ...variables, ...environment, ...(row || {}) }));
+  const stored = { ...collVars, ...globals, ...scopeVariables };
+  const base = { ...stored, ...environment };
+  const fulls = (dataRows && dataRows.length ? dataRows : [null]).map((row) => ({ ...stored, ...variables, ...environment, ...(row || {}) }));
   const check = (label, field, resolve) => {
     const from = classifyUrl(resolve(base));
     for (const full of fulls) {

@@ -45,7 +45,7 @@ function valuesToMap(values) {
   const out = {};
   for (const e of Array.isArray(values) ? values : []) {
     if (!e || typeof e.key !== 'string' || !e.key) continue;
-    if (e.enabled === false || e.disabled === true) continue;
+    if (e.enabled === false || e.disabled === true || e.undecryptable) continue;
     out[e.key] = e.value == null ? '' : String(e.value);
   }
   return out;
@@ -172,7 +172,7 @@ async function runTree(ctx, job) {
   if (requestsInTree > MAX_REQUESTS_PER_CALL) {
     throw new ExpectedError(`This call would execute ${requestsInTree} requests; the per-call limit is ${MAX_REQUESTS_PER_CALL}. Select a folder or reduce iterations.`);
   }
-  const moved = findHostOverride(job.collection, { environment: job.environment, variables: job.variables, dataRows: job.dataRows || [null], anyHost: opts.allowAnyHost === true });
+  const moved = findHostOverride(job.collection, { environment: job.environment, globals: job.globals, scopeVariables: job.scopeVariables, variables: job.variables, dataRows: job.dataRows || [null], anyHost: opts.allowAnyHost === true });
   if (moved) {
     const what = moved.field === 'url' ? `the target host of "${moved.request}"` : `the ${moved.field} host of "${moved.request}"`;
     throw new ExpectedError(moved.noBaseline
@@ -215,8 +215,9 @@ async function runTree(ctx, job) {
       const payload = {
         collection: job.collection,
         environment: job.environment,
-        collectionVariables: job.variables,
-        globals: {},
+        // as in the app: its collection variables, overridden by the agent's; then its globals below them
+        collectionVariables: { ...(job.scopeVariables || {}), ...job.variables },
+        globals: { ...(job.globals || {}) },
         cookies: {},
         delay: job.delayMs,
         iterations: job.iterations,

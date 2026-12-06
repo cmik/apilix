@@ -36,7 +36,10 @@ Petite, sans changement de `core`, utile aux deux suivantes.
 **Options**
 - `--app-data` : dossier par défaut de l'OS, calculé depuis `os.homedir()` (le serveur ne lit aucune variable d'environnement).
 - `--app-data-dir <dir>` : autre emplacement.
-- `--app-data-workspace <nom|id>` (répétable) : workspaces exposés.
+- Par défaut, **tous les workspaces** sont exposés.
+- `--app-data-workspace <nom|id>` (répétable) : seulement ceux-là. Nom inconnu ou porté par plusieurs workspaces : exit 2.
+- `--app-data-active-only` : seulement le workspace actif, lu au démarrage (changer de workspace dans l'app demande un redémarrage). Incompatible avec `--app-data-workspace`.
+- Ces deux options exigent `--app-data` ou `--app-data-dir`.
 - Refusées avec `--workspace` et avec `--allow-write` (l'app réécrit ces fichiers).
 
 **Lecture**
@@ -51,10 +54,47 @@ Petite, sans changement de `core`, utile aux deux suivantes.
 - Les enregistrer dans le rédacteur (secrets et noms sensibles), et les inclure dans la vérification d'hôte.
 
 **Secrets chiffrés** (vaut aussi en mode `--workspace`)
-- Détecter la forme chiffrée (même motif que `looksLikeEncryptedBlob`, à déplacer dans `core`).
+- Détecter la forme chiffrée (même motif que `looksLikeEncryptedBlob`, recopié dans `src/secrets.js` : le client reste inchangé).
 - Traiter la variable comme absente : jamais envoyée, jamais renvoyée. Elle apparaît dans `unresolvedVariables`, avec `undecryptableSecrets: [noms]`.
 
 **Tests** : dossier factice avec manifeste, snapshots et historique ; seuls les workspaces demandés sont lus ; id de manifeste malveillant (`../`) ; lien symbolique ; blob chiffré jamais envoyé ; options incompatibles (exit 2).
+
+#### `--secrets-file <chemin>`
+
+Fournit au serveur les valeurs qu'il ne peut pas déchiffrer. Vaut avec `--app-data` et `--workspace`.
+
+```json
+{
+  "version": 1,
+  "environments": [
+    { "workspace": "Nom ou id (facultatif)", "environment": "iWantTFC", "values": { "password": "..." } }
+  ],
+  "globals": [
+    { "workspace": "Nom ou id", "values": { "apiKey": "..." } }
+  ]
+}
+```
+
+**Fonctionnement**
+1. Lu une fois au démarrage ; une modification demande un redémarrage.
+2. Quand un environnement est chargé, chaque entrée remplace en mémoire la variable de même nom **déjà déclarée comme secrète**. Une entrée ne crée pas de variable et ne remplace pas une variable ordinaire.
+3. La valeur compte comme celle de l'environnement (mêmes priorités) et sert de référence à la vérification d'hôte.
+4. Elle est enregistrée comme secret strict : masquée partout, même avec `--include-credentials`.
+5. Au démarrage, les entrées sans correspondance sont signalées sur stderr (noms seulement). Un secret chiffré sans entrée reste non résolu et apparaît dans `undecryptableSecrets`.
+
+**Garde-fous**
+- Exige `--allow-host` ; refusé avec `--allow-any-host` et avec `--allow-write`.
+- Fichier refusé s'il est dans un dossier exposé ou dans les données de l'app, s'il est un lien symbolique, ou lisible par le groupe ou les autres (`chmod 600`, hors Windows).
+- Valeur de moins de 4 caractères refusée (le rédacteur ne pourrait pas la masquer).
+- Aucun outil ni ressource MCP ne lit ce fichier ; son chemin n'est jamais renvoyé.
+
+**Ce que cela ne garantit pas**
+- La protection ne vaut qu'à travers le MCP. Un agent qui a aussi un shell ou un accès aux fichiers sous le même compte (Claude Code, par exemple) peut lire le fichier ; `chmod 600` n'y change rien.
+- Un script de collection reçoit la valeur en clair ; s'il la transforme puis la journalise, le masquage ne la reconnaît plus.
+- La valeur peut partir vers tout hôte de `--allow-host`.
+- Le fichier est en clair sur le disque.
+
+**Tests** : injection dans une variable secrète seulement ; valeur absente de toutes les sorties, y compris en écho ; chaque refus (exit 2) ; entrée sans correspondance.
 
 ### PR 3 : variables de session (point 2)
 
@@ -86,14 +126,14 @@ Petite, sans changement de `core`, utile aux deux suivantes.
 - `npm run test:mcp`, `npm run test:cli`, et `npm run test:core` pour la PR 3.
 - Vérifier que le binaire `pkg` inclut les nouveaux fichiers.
 
-## Décisions à prendre
+## Décisions
 
-| # | Question | Recommandation |
+| # | Sujet | État |
 |---|---|---|
-| 1 | `--app-data` sans filtre : quels workspaces exposer ? | Le workspace actif seulement ; les autres sur demande |
-| 2 | Comment fournir les secrets chiffrés ? | PR 2 : non résolus et signalés. Ensuite, si besoin : `--secrets-file`, fourni par l'opérateur, jamais lisible par l'agent. Sans cela, un login qui dépend d'un secret ne fonctionnera pas via MCP |
-| 3 | Variables de session actives par défaut ? | Oui, quand l'exécution est activée |
-| 4 | Seuil de masquage des valeurs de session au nom anodin | 20 caractères ; à ajuster si les identifiants utiles sont masqués |
+| 1 | Workspaces exposés avec `--app-data` | Décidé : tous, sauf `--app-data-workspace` ou `--app-data-active-only` |
+| 2 | Secrets chiffrés | Décidé : `--secrets-file` (fonctionnement ci-dessus, à valider) |
+| 3 | Variables de session actives par défaut | Ouvert ; recommandé : oui, quand l'exécution est activée |
+| 4 | Seuil de masquage des valeurs de session au nom anodin | Ouvert ; recommandé : 20 caractères |
 
 ## Hors périmètre
 
