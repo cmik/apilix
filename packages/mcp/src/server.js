@@ -34,7 +34,8 @@ const INSTRUCTIONS = [
 function createMcpServer(cfg) {
   const { opts, workspaces: rawWorkspaces, version } = cfg;
   const policy = cfg.policy || policyLib.policyFromFlags(opts);
-  const access = createAccess({ policy, workspaces: rawWorkspaces, app: cfg.app || null });
+  const created = new Set(); // workspaces this session created (they get the `created` rights)
+  const access = createAccess({ policy, workspaces: rawWorkspaces, app: cfg.app || null, created });
   // what tool handlers list is already limited by the policy; loading by id is checked before the handler runs
   const workspaces = { ...rawWorkspaces, index: async () => access.filterIndex(await rawWorkspaces.index()) };
   const log = cfg.log || (() => {});
@@ -53,7 +54,7 @@ function createMcpServer(cfg) {
   };
 
   const ctx = {
-    opts, workspaces, policy, access, redactor, app: cfg.app || null, limits, session: cfg.session || createSession(), log,
+    opts, workspaces, policy, access, redactor, app: cfg.app || null, created, limits, session: cfg.session || createSession(), log,
     async loadCollection(id, o) {
       const c = await rawWorkspaces.loadCollection(id, o);
       redactor.addCollection(c.value);

@@ -406,8 +406,200 @@ function setGlobals(workspace, { set, unset, secrets }) {
   return { doc, changes, sensitive: true };
 }
 
+function renameCollection(workspace, index, newName) {
+  const doc = begin(workspace);
+  const c = collectionAt(doc, index);
+  const n = cleanName(newName, 'newName');
+  const old = (c.info && c.info.name) || '';
+  if (n === old) return { doc, changes: [`~ collection "${old}" (no change)`], sensitive: false };
+  if (doc.collections.some((x) => x !== c && x.info && x.info.name === n)) fail(`A collection named "${n}" already exists here`);
+  c.info = { ...(c.info || {}), name: n };
+  return { doc, changes: [`~ collection "${old}" renamed to "${n}"`], sensitive: false };
+}
+
+// ── database connections ──────────────────────────────────────────────────────
+// Secrets are never read or written: a password is only a {{variable}} reference, the operator types real ones in the
+// app. Any change to a connection can redirect queries (and what they carry) elsewhere, so it is always sensitive.
+
+const DB_TYPES = ['mysql', 'postgres', 'mongodb'];
+const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
+
+/** What an agent may see of a connection: where it points, never credentials. */
+function publicDatabase(c) {
+  const out = { id: c._id, name: c.name, type: c.type, ssl: c.ssl === true };
+  for (const k of ['host', 'port', 'database', 'sslMode', 'connectionTimeout', 'queryTimeout', 'maxConnections']) if (c[k] !== undefined) out[k] = c[k];
+  if (typeof c.connectionUri === 'string') out.connectionUri = c.connectionUri.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1<credentials>@');
+  if (c.password) out.password = VAR_REF.test(String(c.password)) ? String(c.password) : '(set, hidden)';
+  return out;
+}
+
+function checkMongoUri(uri) {
+  if (typeof uri !== 'string' || uri.length > 2000 || !/^mongodb(\+srv)?:\/\//i.test(uri) || /\s/.test(uri)) fail('connectionUri must be a mongodb:// or mongodb+srv:// URI without spaces');
+  const m = /^mongodb(?:\+srv)?:\/\/([^/?#]*)@/i.exec(uri);
+  if (m && m[1].includes(':') && !VAR_REF.test(m[1].slice(m[1].indexOf(':') + 1))) fail('connectionUri must not hold a literal password: use user:{{variable}}@host and let the operator define the variable (or type the connection in the app)');
+  return uri;
+}
+
+function upsertDatabase(workspace, spec) {
+  const doc = begin(workspace);
+  if (!Array.isArray(doc.databases)) doc.databases = [];
+  const s = spec || {};
+  let conn = s.id ? doc.databases.find((d) => d._id === s.id) : null;
+  if (s.id && !conn) fail('No such database connection in this workspace');
+  const created = !conn;
+  const changes = [];
+  if (created) {
+    const name = cleanName(s.name, 'name');
+    if (!DB_TYPES.includes(s.type)) fail(`type must be one of ${DB_TYPES.join(', ')}`);
+    if (doc.databases.some((d) => d.name === name)) fail(`A database connection named "${name}" already exists here; pass its id to edit it`);
+    conn = s.type === 'mongodb'
+      ? { _id: newId(), name, type: 'mongodb', ssl: false, connectionUri: '', createdAt: new Date().toISOString() }
+      : { _id: newId(), name, type: s.type, ssl: false, host: '', port: s.type === 'mysql' ? 3306 : 5432, username: '', password: '', database: '', createdAt: new Date().toISOString() };
+    doc.databases.push(conn);
+    changes.push(`+ database "${name}" (${s.type})`);
+  } else if (s.type !== undefined && s.type !== conn.type) fail('The type of a connection cannot be changed; create another one');
+  if (!created && !DB_TYPES.includes(conn.type)) fail(`Connections of type "${conn.type}" are edited in the app`);
+  const touched = [];
+  const setIf = (key, value, check) => { if (value !== undefined) { conn[key] = check(value); touched.push(key); } };
+  if (!created && s.name !== undefined) setIf('name', s.name, (v) => { const n = cleanName(v, 'name'); if (doc.databases.some((d) => d !== conn && d.name === n)) fail(`A database connection named "${n}" already exists here`); return n; });
+  if (conn.type === 'mongodb') {
+    if (s.host !== undefined || s.port !== undefined || s.username !== undefined || s.password !== undefined) fail('A MongoDB connection is described by connectionUri and database');
+    setIf('connectionUri', s.connectionUri, checkMongoUri);
+    setIf('database', s.database, (v) => { if (typeof v !== 'string' || v.length > 200) fail('database must be a string'); return v; });
+  } else {
+    if (s.connectionUri !== undefined) fail('connectionUri is for MongoDB connections');
+    setIf('host', s.host, (v) => { if (typeof v !== 'string' || !v || v.length > 253 || /\s/.test(v)) fail('host must be a host name (or a {{variable}}) without spaces'); return v; });
+    setIf('port', s.port, (v) => { if (!Number.isInteger(v) || v < 1 || v > 65535) fail('port must be an integer from 1 to 65535'); return v; });
+    setIf('username', s.username, (v) => { if (typeof v !== 'string' || v.length > 200) fail('username must be a string'); return v; });
+    setIf('database', s.database, (v) => { if (typeof v !== 'string' || v.length > 200) fail('database must be a string'); return v; });
+    setIf('sslMode', s.sslMode, (v) => { if (!['require', 'prefer', 'disable'].includes(v)) fail('sslMode must be require, prefer or disable'); return v; });
+    if (s.password !== undefined) {
+      if (s.password !== '' && !VAR_REF.test(String(s.password))) fail('a database password is typed by the operator in the app: pass a {{variable}} reference (or nothing)');
+      conn.password = s.password; touched.push('password');
+    }
+  }
+  setIf('ssl', s.ssl, (v) => { if (typeof v !== 'boolean') fail('ssl must be true or false'); return v; });
+  for (const k of ['connectionTimeout', 'queryTimeout']) setIf(k, s[k], (v) => { if (!Number.isInteger(v) || v < 100 || v > 600000) fail(`${k} must be an integer in ms (100 to 600000)`); return v; });
+  setIf('maxConnections', s.maxConnections, (v) => { if (!Number.isInteger(v) || v < 1 || v > 50) fail('maxConnections must be an integer from 1 to 50'); return v; });
+  if (!created) changes.push(touched.length ? `~ database "${conn.name}": ${touched.join(', ')}` : `~ database "${conn.name}" (no change)`);
+  return { doc, id: conn._id, created, changes, sensitive: true };
+}
+
+function deleteDatabase(workspace, id) {
+  const doc = begin(workspace);
+  const i = (doc.databases || []).findIndex((d) => d._id === id);
+  if (i < 0) fail('No such database connection in this workspace');
+  const [c] = doc.databases.splice(i, 1);
+  if (doc.activeDatabaseId === c._id) doc.activeDatabaseId = null;
+  return { doc, changes: [`- database "${c.name}"`], sensitive: true };
+}
+
+// ── mocks ────────────────────────────────────────────────────────────────────
+
+const MOCK_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', '*'];
+
+function publicMocks(doc) {
+  return {
+    collections: (doc.mockCollections || []).map((c) => ({ id: c.id, name: c.name, enabled: c.enabled !== false, description: c.description || '' })),
+    routes: (doc.mockRoutes || []).map((r) => ({
+      id: r.id, collection: r.collectionId, enabled: r.enabled !== false, type: r.type || 'http', method: r.method, path: r.path,
+      status: r.statusCode, delayMs: r.delay || 0, description: r.description || '',
+      headers: (r.responseHeaders || []).map((h) => ({ key: h.key, value: h.value })), body: typeof r.responseBody === 'string' ? r.responseBody.slice(0, 20000) : '',
+      hasScript: typeof r.script === 'string' && r.script.trim() !== '', rules: (r.rules || []).length,
+    })),
+    port: doc.mockPort,
+  };
+}
+
+function upsertMockCollection(workspace, spec) {
+  const doc = begin(workspace);
+  if (!Array.isArray(doc.mockCollections)) doc.mockCollections = [];
+  const s = spec || {};
+  let c = s.id ? doc.mockCollections.find((x) => x.id === s.id) : null;
+  if (s.id && !c) fail('No such mock collection in this workspace');
+  const created = !c;
+  const changes = [];
+  if (created) {
+    const name = cleanName(s.name, 'name');
+    if (doc.mockCollections.some((x) => x.name === name)) fail(`A mock collection named "${name}" already exists here`);
+    c = { id: newId(), name, enabled: true, description: '' };
+    doc.mockCollections.push(c);
+    changes.push(`+ mock collection "${name}"`);
+  } else if (s.name !== undefined) {
+    const n = cleanName(s.name, 'name');
+    if (doc.mockCollections.some((x) => x !== c && x.name === n)) fail(`A mock collection named "${n}" already exists here`);
+    if (n !== c.name) { changes.push(`~ mock collection "${c.name}" renamed to "${n}"`); c.name = n; }
+  }
+  if (s.enabled !== undefined) { if (typeof s.enabled !== 'boolean') fail('enabled must be true or false'); c.enabled = s.enabled; if (!created) changes.push(`~ mock collection "${c.name}": ${s.enabled ? 'enabled' : 'disabled'}`); }
+  if (s.description !== undefined) { c.description = String(s.description).slice(0, 2000); if (!created) changes.push(`~ mock collection "${c.name}": description`); }
+  if (!changes.length) changes.push(`~ mock collection "${c.name}" (no change)`);
+  return { doc, id: c.id, created, changes, sensitive: false };
+}
+
+/** Create (no `id`) or update a mock HTTP route. Rules, chaos and websocket handlers of an existing route are kept as they are. */
+function upsertMockRoute(workspace, spec) {
+  const doc = begin(workspace);
+  if (!Array.isArray(doc.mockRoutes)) doc.mockRoutes = [];
+  const s = spec || {};
+  let r = s.id ? doc.mockRoutes.find((x) => x.id === s.id) : null;
+  if (s.id && !r) fail('No such mock route in this workspace');
+  const created = !r;
+  if (created) {
+    if (s.method === undefined || s.path === undefined) fail('method and path are required to create a route');
+    r = { id: newId(), enabled: true, type: 'http', method: 'GET', path: '/', statusCode: 200, responseHeaders: [], responseBody: '', delay: 0, description: '' };
+    doc.mockRoutes.push(r);
+  } else if ((r.type || 'http') !== 'http') fail('WebSocket routes are edited in the app');
+  const touched = [];
+  const set = (key, value, check) => { if (value !== undefined) { r[key] = check(value); touched.push(key === 'statusCode' ? 'status' : key === 'responseBody' ? 'body' : key === 'responseHeaders' ? 'headers' : key); } };
+  set('method', s.method, (v) => { const m = String(v).toUpperCase(); if (!MOCK_METHODS.includes(m)) fail(`method must be one of ${MOCK_METHODS.join(', ')}`); return m; });
+  set('path', s.path, (v) => { if (typeof v !== 'string' || !v.startsWith('/') || v.length > 500 || /\s/.test(v)) fail('path must start with "/" and have no spaces (up to 500 characters)'); return v; });
+  set('statusCode', s.statusCode, (v) => { if (!Number.isInteger(v) || v < 100 || v > 599) fail('statusCode must be an integer from 100 to 599'); return v; });
+  set('delay', s.delay, (v) => { if (!Number.isInteger(v) || v < 0 || v > 60000) fail('delay must be an integer in ms (0 to 60000)'); return v; });
+  set('responseBody', s.responseBody, (v) => { if (typeof v !== 'string' || v.length > 1048576) fail('responseBody must be a string of at most 1 MiB'); return v; });
+  set('description', s.description, (v) => String(v).slice(0, 2000));
+  set('enabled', s.enabled, (v) => { if (typeof v !== 'boolean') fail('enabled must be true or false'); return v; });
+  set('responseHeaders', s.responseHeaders, (v) => {
+    if (!Array.isArray(v) || v.length > 50) fail('responseHeaders must be a list of at most 50 { key, value }');
+    return v.map((h) => { if (!isPlain(h) || typeof h.key !== 'string' || !h.key || typeof h.value !== 'string') fail('each header needs a key and a value (strings)'); return { key: h.key.slice(0, 200), value: h.value.slice(0, 5000) }; });
+  });
+  let sensitive = false;
+  if (s.script !== undefined) {
+    if (typeof s.script !== 'string' || s.script.length > 100000) fail('script must be a string of at most 100000 characters');
+    if (s.script !== (r.script || '')) { r.script = s.script; touched.push('script'); sensitive = true; }
+  }
+  if (s.collection !== undefined) {
+    if (s.collection === '' || s.collection === null) { delete r.collectionId; touched.push('collection'); } else {
+      const col = (doc.mockCollections || []).find((c) => c.id === s.collection || c.name === s.collection);
+      if (!col) fail('No such mock collection in this workspace');
+      r.collectionId = col.id; touched.push('collection');
+    }
+  }
+  const label = `${r.method} ${r.path}`;
+  const changes = [created ? `+ mock route ${label}` : (touched.length ? `~ mock route ${label}: ${touched.join(', ')}` : `~ mock route ${label} (no change)`)];
+  if (created && touched.includes('script')) changes[0] += ' (with a script)';
+  return { doc, id: r.id, created, changes, sensitive };
+}
+
+function deleteMock(workspace, { routeId, collectionId }) {
+  if ((routeId ? 1 : 0) + (collectionId ? 1 : 0) !== 1) fail('Give exactly one of routeId or collectionId');
+  const doc = begin(workspace);
+  if (routeId) {
+    const i = (doc.mockRoutes || []).findIndex((x) => x.id === routeId);
+    if (i < 0) fail('No such mock route in this workspace');
+    const [r] = doc.mockRoutes.splice(i, 1);
+    return { doc, changes: [`- mock route ${r.method} ${r.path}`], sensitive: false };
+  }
+  const i = (doc.mockCollections || []).findIndex((x) => x.id === collectionId);
+  if (i < 0) fail('No such mock collection in this workspace');
+  const [c] = doc.mockCollections.splice(i, 1);
+  const before = (doc.mockRoutes || []).length;
+  doc.mockRoutes = (doc.mockRoutes || []).filter((x) => x.collectionId !== c.id);
+  return { doc, changes: [`- mock collection "${c.name}" (${before - doc.mockRoutes.length} route(s))`], sensitive: false };
+}
+
 module.exports = {
   OpError, emptyWorkspace, revisionOf, PLACEHOLDER,
   createCollection, deleteCollection, upsertFolder, upsertRequest, moveItem, deleteItem,
   setCollectionVariables, upsertEnvironment, deleteEnvironment, setGlobals,
+  renameCollection, publicDatabase, upsertDatabase, deleteDatabase, publicMocks, upsertMockCollection, upsertMockRoute, deleteMock,
 };

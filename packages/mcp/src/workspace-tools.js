@@ -65,7 +65,7 @@ function mutate(ctx, fileId, args, tool, run, extra = () => ({})) {
       ctx.log(`${tool}: ${f.id}: ${result.changes.length} change(s) applied by the app`);
       return { revision: applied.revision, workspace: f.id, changes: result.changes, sensitive: result.sensitive, ...extra(result, f) };
     }
-    if (result.sensitive && ctx.policy.approval.mode === 'on' && !dry) throw new WorkspaceError(APPROVAL_REFUSED, 'EAPPROVAL');
+    if (result.sensitive && !dry && (await ctx.access.approvalOf(fileId)) === 'on') throw new WorkspaceError(APPROVAL_REFUSED, 'EAPPROVAL');
     const base = { workspace: f.id, changes: result.changes, sensitive: result.sensitive };
     if (dry) return { dryRun: true, revision: current, ...base, ...extra(result, f) };
     await w.backupWorkspaceFile(f.id);
@@ -91,6 +91,7 @@ async function appWorkspaceOp(ctx, args, op) {
   }[op];
   if (dryRunOf(ctx, args)) return { dryRun: true, changes };
   const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name });
+  if (op === 'duplicate' && r && r.id) ctx.created.add(r.id);
   await ctx.app.refresh();
   ctx.log(`${op}_workspace: ${target.id} (app)${op === 'delete' ? ` (basis: ${args.basis})` : ''}`);
   const fileIdOf = (id) => (ctx.app.entries().find((w) => w.id === id) || {}).fileId;
@@ -158,6 +159,7 @@ const tools = [
         const changes = [`+ workspace "${name}"`];
         if (dryRunOf(ctx, args)) return { dryRun: true, changes };
         const r = await ctx.app.act('workspace.create', { name });
+        ctx.created.add(r.id);
         await ctx.app.refresh();
         ctx.log(`create_workspace: ${name} (app)`);
         return { workspace: `app:${r.id}`, name, changes, note: 'Created without switching: the user stays on their workspace. To fill it, the user opens it in the app.' };
@@ -165,6 +167,7 @@ const tools = [
       if (dryRunOf(ctx, args)) return { dryRun: true, changes: [`+ workspace "${name}"`], file: rel };
       const doc = ops.emptyWorkspace();
       const r = await ctx.workspaces.locked(() => ctx.workspaces.writeJsonAtomic(args.folder || null, rel, `${JSON.stringify(doc, null, 2)}\n`, {}));
+      ctx.created.add(r.file);
       ctx.log(`create_workspace: ${r.file}`);
       return { workspace: r.file, name, revision: ops.revisionOf(doc), changes: [`+ workspace "${name}"`] };
     },
@@ -187,6 +190,7 @@ const tools = [
         const changes = [`~ workspace "${stemOf(f.rel)}" renamed to "${name}"`];
         if (dryRunOf(ctx, args)) return { dryRun: true, workspace: f.id, revision: current, changes };
         const r = await ctx.workspaces.renameWorkspaceFile(f.id, newRel);
+        if (ctx.created.delete(f.id)) ctx.created.add(r.file);
         ctx.log(`rename_workspace: ${f.id} -> ${r.file}`);
         return { workspace: r.file, revision: current, changes };
       });
@@ -208,6 +212,7 @@ const tools = [
         const changes = [`+ workspace "${name}" (copy of "${stemOf(f.rel)}")`];
         if (dryRunOf(ctx, args)) return { dryRun: true, changes };
         const r = await ctx.workspaces.writeJsonAtomic(f.root.label, newRel, `${JSON.stringify(f.doc, null, 2)}\n`, {});
+        ctx.created.add(r.file);
         ctx.log(`duplicate_workspace: ${f.id} -> ${r.file}`);
         return { workspace: r.file, revision: ops.revisionOf(f.doc), changes };
       });
@@ -246,6 +251,131 @@ const tools = [
       return mutate(ctx, args.workspace, args, 'create_collection', (doc) => ops.createCollection(doc, args), (r, f) => ({ collection: `${f.id}#${r.index}` }));
     },
   },
+  {
+    name: 'rename_collection',
+    title: 'Rename a collection',
+    description: 'Rename a collection of a workspace. Fails if another collection already has that name.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision', 'newName'], properties: { collection: COLLECTION_ID, revision: REVISION, newName: NAME, dryRun: DRY_RUN } },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const t = entity(args.collection, 'collection');
+      return mutate(ctx, t.file, args, 'rename_collection', (doc) => ops.renameCollection(doc, t.index, args.newName));
+    },
+  },
+
+  // ── database connections (no credentials, ever) ──────────────────────────
+  {
+    name: 'list_databases',
+    title: 'List database connections',
+    description: 'List the database connections of a workspace: name, type, host, port, database. Credentials are never returned (a password shows only as a {{variable}} reference or "(set, hidden)"). Queries are not available through MCP.' + UNTRUSTED,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['workspace'], properties: { workspace: WORKSPACE_ID } },
+    annotations: READ_ONLY,
+    async handler(args, ctx) {
+      const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
+      return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), databases: (f.doc.databases || []).slice(0, 200).map((c) => JSON.parse(ctx.redactor.scrub(JSON.stringify(ops.publicDatabase(c))))) };
+    },
+  },
+  {
+    name: 'upsert_database',
+    title: 'Create or edit a database connection',
+    description: 'Create (no `id`) or edit (`id` from list_databases) a MySQL, PostgreSQL or MongoDB connection. A password is never written: pass a {{variable}} reference and let the operator define the variable (a MongoDB URI may carry user:{{variable}}@host). Always needs the approval window of the app: a connection points queries (and what they carry) somewhere.' + SECRETS_NOTE + APPROVAL_NOTE,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['workspace', 'revision'],
+      properties: {
+        workspace: WORKSPACE_ID, revision: REVISION, id: { type: 'string', maxLength: 100 }, name: NAME, type: { type: 'string', enum: ['mysql', 'postgres', 'mongodb'] },
+        host: { type: 'string', maxLength: 253 }, port: { type: 'integer', minimum: 1, maximum: 65535 }, username: { type: 'string', maxLength: 200 }, password: { type: 'string', maxLength: 210, description: 'Only a {{variable}} reference.' },
+        database: { type: 'string', maxLength: 200 }, connectionUri: { type: 'string', maxLength: 2000 }, ssl: { type: 'boolean' }, sslMode: { type: 'string', enum: ['require', 'prefer', 'disable'] },
+        connectionTimeout: { type: 'integer' }, queryTimeout: { type: 'integer' }, maxConnections: { type: 'integer' }, dryRun: DRY_RUN,
+      },
+    },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const { workspace, revision, dryRun, ...spec } = args;
+      return mutate(ctx, workspace, args, 'upsert_database', (doc) => ops.upsertDatabase(doc, spec), (r) => ({ database: r.id, created: r.created }));
+    },
+  },
+  {
+    name: 'delete_database',
+    title: 'Delete a database connection',
+    description: 'Delete a database connection. DESTRUCTIVE: ask the user to confirm explicitly first, unless they just asked for it, and say which in `basis`. Credentials stored in it cannot be recovered through MCP.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'id', 'basis'], properties: { workspace: WORKSPACE_ID, revision: REVISION, id: { type: 'string', maxLength: 100 }, basis: BASIS, dryRun: DRY_RUN } },
+    annotations: DELETE,
+    async handler(args, ctx) {
+      return mutate(ctx, args.workspace, args, 'delete_database', (doc) => ops.deleteDatabase(doc, args.id));
+    },
+  },
+
+  // ── mocks (definitions only: starting the mock server is done in the app) ─
+  {
+    name: 'list_mocks',
+    title: 'List mock collections and routes',
+    description: 'List the mock server definitions of a workspace (collections and routes). Starting or stopping the mock server is not available through MCP.' + UNTRUSTED,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['workspace'], properties: { workspace: WORKSPACE_ID } },
+    annotations: READ_ONLY,
+    async handler(args, ctx) {
+      const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
+      return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), ...JSON.parse(ctx.redactor.scrub(JSON.stringify(ops.publicMocks(f.doc)))) };
+    },
+  },
+  {
+    name: 'upsert_mock_collection',
+    title: 'Create or edit a mock collection',
+    description: 'Create (no `id`) or edit (`id` from list_mocks) a mock collection: name, enabled, description.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision'], properties: { workspace: WORKSPACE_ID, revision: REVISION, id: { type: 'string', maxLength: 100 }, name: NAME, enabled: { type: 'boolean' }, description: { type: 'string', maxLength: 2000 }, dryRun: DRY_RUN } },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const { workspace, revision, dryRun, ...spec } = args;
+      return mutate(ctx, workspace, args, 'upsert_mock_collection', (doc) => ops.upsertMockCollection(doc, spec), (r) => ({ mockCollection: r.id, created: r.created }));
+    },
+  },
+  {
+    name: 'upsert_mock_route',
+    title: 'Create or edit a mock route',
+    description: 'Create (method and path required) or edit (`id` from list_mocks) a mock HTTP route: status, headers, body, delay, enabled, collection. A route script is code the mock server runs when it is started in the app: it needs the approval window.' + APPROVAL_NOTE,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['workspace', 'revision'],
+      properties: {
+        workspace: WORKSPACE_ID, revision: REVISION, id: { type: 'string', maxLength: 100 }, method: { type: 'string', maxLength: 10 }, path: { type: 'string', maxLength: 500 },
+        statusCode: { type: 'integer', minimum: 100, maximum: 599 }, delay: { type: 'integer', minimum: 0, maximum: 60000 }, responseBody: { type: 'string', maxLength: 1048576 },
+        responseHeaders: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['key', 'value'], properties: { key: { type: 'string', maxLength: 200 }, value: { type: 'string', maxLength: 5000 } } } },
+        description: { type: 'string', maxLength: 2000 }, enabled: { type: 'boolean' }, script: { type: 'string', maxLength: 100000 }, collection: { type: 'string', maxLength: 200, description: 'Mock collection id or name ("" removes it from its collection).' }, dryRun: DRY_RUN,
+      },
+    },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const { workspace, revision, dryRun, ...spec } = args;
+      return mutate(ctx, workspace, args, 'upsert_mock_route', (doc) => ops.upsertMockRoute(doc, spec), (r) => ({ route: r.id, created: r.created }));
+    },
+  },
+  {
+    name: 'delete_mock',
+    title: 'Delete a mock route or collection',
+    description: 'Delete a mock route (`routeId`) or a mock collection with its routes (`collectionId`). DESTRUCTIVE: ask the user to confirm explicitly first, unless they just asked for it, and say which in `basis`.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'basis'], properties: { workspace: WORKSPACE_ID, revision: REVISION, routeId: { type: 'string', maxLength: 100 }, collectionId: { type: 'string', maxLength: 100 }, basis: BASIS, dryRun: DRY_RUN } },
+    annotations: DELETE,
+    async handler(args, ctx) {
+      return mutate(ctx, args.workspace, args, 'delete_mock', (doc) => ops.deleteMock(doc, args));
+    },
+  },
+
+  // ── request history (the app only) ───────────────────────────────────────
+  {
+    name: 'list_history',
+    title: 'List the request history of the app',
+    description: 'List the latest requests sent from the open workspace of the app (method, URL, status, time): no headers, bodies or credentials. Only available with --app.' + UNTRUSTED,
+    inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 25.' } } },
+    annotations: READ_ONLY,
+    async handler(args, ctx) {
+      if (!ctx.app) throw new WorkspaceError('The request history belongs to the app: start the server with --app.', 'EUNSUPPORTED');
+      const r = await ctx.app.act('history.list', { limit: args.limit || 25 });
+      const rows = (Array.isArray(r && r.entries) ? r.entries : []).slice(0, args.limit || 25).map((e) => ({
+        id: String(e.id), at: e.timestamp, method: String(e.method || ''), url: ctx.redactor.url(String(e.url || '')), status: e.statusCode, responseTimeMs: e.responseTime,
+        error: e.error ? ctx.redactor.text(String(e.error), 300) : undefined, collection: e.collectionId, item: e.itemId,
+      }));
+      return { untrustedContent: true, history: JSON.parse(JSON.stringify(rows)) };
+    },
+  },
+
   {
     name: 'delete_collection',
     title: 'Delete a collection',

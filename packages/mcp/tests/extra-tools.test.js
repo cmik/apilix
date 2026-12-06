@@ -1,0 +1,122 @@
+'use strict';
+
+/** rename_collection, databases, mocks, per-workspace approval and the rights of workspaces the agent created. */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { startServer } = require('./client');
+const { makeTmp } = require('./fixtures');
+
+const ok = (r) => { assert.equal(r.isError, false, r.text); return r.data; };
+const ALL = ['--allow', 'workspaces:read,create,write,delete', '--allow', 'requests:read,write,delete', '--allow', 'environments:read,write,delete', '--allow', 'databases:read,write', '--allow', 'mocks:read,write'];
+
+async function boot(args, dir = makeTmp('apilix-xt-')) {
+  const s = startServer(['--workspace', dir, ...args]);
+  await s.initialize();
+  const ws = ok(await s.call('create_workspace', { name: 'Team' }));
+  return { s, dir, ws };
+}
+
+test('rename_collection renames, refuses duplicates, keeps ids', async () => {
+  const { s, ws } = await boot([...ALL, '--no-approval']);
+  try {
+    let r = ok(await s.call('create_collection', { workspace: ws.workspace, revision: ws.revision, name: 'A' }));
+    r = ok(await s.call('create_collection', { workspace: ws.workspace, revision: r.revision, name: 'B' }));
+    const bad = await s.call('rename_collection', { collection: r.collection, revision: r.revision, newName: 'A' });
+    assert.equal(bad.isError, true);
+    const done = ok(await s.call('rename_collection', { collection: r.collection, revision: r.revision, newName: 'C' }));
+    assert.match(done.changes[0], /renamed to "C"/);
+  } finally { await s.close(); }
+});
+
+test('databases: no credential is ever read or written, a connection is a sensitive change', async () => {
+  const strict = await boot(ALL);
+  try {
+    const refused = await strict.s.call('upsert_database', { workspace: strict.ws.workspace, revision: strict.ws.revision, name: 'pg', type: 'postgres', host: 'db.test' });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /approval|--no-approval/i); // approval is on and files mode has no window
+  } finally { await strict.s.close(); }
+
+  const t = await boot([...ALL, '--no-approval']);
+  try {
+    const w = t.ws;
+    let r = ok(await t.s.call('upsert_database', { workspace: w.workspace, revision: w.revision, name: 'pg', type: 'postgres', host: 'db.test', username: 'app', password: '{{dbPw}}' }));
+    const literal = await t.s.call('upsert_database', { workspace: w.workspace, revision: r.revision, id: r.database, password: 'hunter2hunter2' });
+    assert.equal(literal.isError, true);
+    const uri = await t.s.call('upsert_database', { workspace: w.workspace, revision: r.revision, name: 'mg', type: 'mongodb', connectionUri: 'mongodb://u:literalpw@h/x' });
+    assert.equal(uri.isError, true);
+    const mg = ok(await t.s.call('upsert_database', { workspace: w.workspace, revision: r.revision, name: 'mg', type: 'mongodb', connectionUri: 'mongodb://u:{{mpw}}@h/x' }));
+    const listed = ok(await t.s.call('list_databases', { workspace: w.workspace }));
+    const text = JSON.stringify(listed);
+    assert.ok(text.includes('db.test') && text.includes('{{dbPw}}'));
+    assert.ok(!text.includes('literalpw') && !text.includes('hunter2'));
+    // a password already stored in the file (typed in the app) is never shown
+    const file = path.join(t.dir, fs.readdirSync(t.dir).find((f) => f.endsWith('.workspace.json')));
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    doc.databases[0].password = 'storedSecretValue123';
+    fs.writeFileSync(file, JSON.stringify(doc));
+    const again = ok(await t.s.call('list_databases', { workspace: w.workspace }));
+    assert.ok(!JSON.stringify(again).includes('storedSecretValue123'));
+    assert.match(JSON.stringify(again), /set, hidden/);
+    const del = ok(await t.s.call('delete_database', { workspace: w.workspace, revision: again.revision, id: mg.database, basis: 'user_requested' }));
+    assert.match(del.changes[0], /database "mg"/);
+  } finally { await t.s.close(); }
+});
+
+test('mocks: routes and collections can be edited; a route script is a sensitive change', async () => {
+  const { s, ws } = await boot(ALL);
+  try {
+    const col = ok(await s.call('upsert_mock_collection', { workspace: ws.workspace, revision: ws.revision, name: 'Users API' }));
+    const route = ok(await s.call('upsert_mock_route', { workspace: ws.workspace, revision: col.revision, method: 'get', path: '/users/:id', statusCode: 200, responseBody: '{"ok":true}', collection: 'Users API' }));
+    const script = await s.call('upsert_mock_route', { workspace: ws.workspace, revision: route.revision, id: route.route, script: 'respond(1)' });
+    assert.equal(script.isError, true); // sensitive, approval on, files mode
+    const bad = await s.call('upsert_mock_route', { workspace: ws.workspace, revision: route.revision, method: 'get', path: 'nope' });
+    assert.equal(bad.isError, true);
+    const list = ok(await s.call('list_mocks', { workspace: ws.workspace }));
+    assert.equal(list.routes.length, 1);
+    assert.equal(list.routes[0].method, 'GET');
+    assert.equal(list.routes[0].collection, list.collections[0].id);
+    const del = ok(await s.call('delete_mock', { workspace: ws.workspace, revision: list.revision, collectionId: list.collections[0].id, basis: 'user_requested' }));
+    assert.match(del.changes[0], /1 route/);
+    const noBasis = await s.call('delete_mock', { workspace: ws.workspace, revision: list.revision, routeId: 'x' });
+    assert.equal(noBasis.isError, true);
+  } finally { await s.close(); }
+});
+
+test('a workspace the agent created gets the created rights: it can fill it, nothing runs from it', async () => {
+  const dir = makeTmp('apilix-cr-');
+  const s = startServer(['--workspace', dir, '--allow', 'workspaces:create,read', '--no-approval']);
+  try {
+    await s.initialize();
+    const names = (await s.request('tools/list', {})).result.tools.map((t) => t.name);
+    assert.ok(names.includes('create_collection'), 'visible because the workspace it creates can be written');
+    const ws = ok(await s.call('create_workspace', { name: 'Mine' }));
+    ok(await s.call('create_collection', { workspace: ws.workspace, revision: ws.revision, name: 'API' }));
+    // another workspace file that the agent did not create stays read-only
+    fs.writeFileSync(path.join(dir, 'Other.workspace.json'), JSON.stringify({ collections: [], environments: [] }));
+    const other = ok(await s.call('list_workspaces', {})).workspaces.find((w) => w.name === 'Other');
+    const denied = await s.call('create_collection', { workspace: other.id, revision: other.revision, name: 'X' });
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /Not allowed/);
+  } finally { await s.close(); }
+});
+
+test('approval can be turned off for one workspace only', async () => {
+  const dir = makeTmp('apilix-ap-');
+  const policy = path.join(makeTmp('apilix-pp-'), 'p.json');
+  fs.writeFileSync(policy, JSON.stringify({ version: 1, global: { workspaces: ['read', 'create'], requests: ['read', 'write'], environments: ['read', 'write'] }, workspaces: { Loose: { approval: 'off' } } }));
+  fs.writeFileSync(path.join(dir, 'Loose.workspace.json'), JSON.stringify({ collections: [], environments: [] }));
+  fs.writeFileSync(path.join(dir, 'Strict.workspace.json'), JSON.stringify({ collections: [], environments: [] }));
+  const s = startServer(['--workspace', dir, '--policy', policy]);
+  try {
+    await s.initialize();
+    const list = ok(await s.call('list_workspaces', {})).workspaces;
+    for (const [name, expectOk] of [['Loose', true], ['Strict', false]]) {
+      const w = list.find((x) => x.name === name);
+      const r = await s.call('upsert_environment', { workspace: w.id, revision: w.revision, name: 'E', set: [{ key: 'a', value: 'b' }] });
+      assert.equal(r.isError, !expectOk, `${name}: ${r.text}`);
+    }
+  } finally { await s.close(); }
+});

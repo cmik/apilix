@@ -25,9 +25,11 @@ function wsOfEntry(entry) {
   return { id, name };
 }
 
-function createAccess({ policy, workspaces, app }) {
+function createAccess({ policy, workspaces, app, created = new Set() }) {
+  /** Workspaces this session created get the rights of the policy's `created` block (see policy.rightsFor). */
+  const mark = (ws) => (created.has(ws.id) ? { ...ws, created: true } : ws);
   /** App mode: the rights are matched on the app's own name and id, never on the sanitised file name of the mirror. */
-  const appWs = (e) => ({ id: e.id, name: e.name, group: 'app', ambiguousName: app.entries().filter((w) => w.name === e.name).length > 1 });
+  const appWs = (e) => mark({ id: e.id, name: e.name, group: 'app', ambiguousName: app.entries().filter((w) => w.name === e.name).length > 1 });
   const fromApp = (entry) => {
     const cur = app && app.current;
     const e = cur && app.entries().find((w) => w.id === cur.id);
@@ -47,7 +49,7 @@ function createAccess({ policy, workspaces, app }) {
     const mapped = fromApp(entry);
     if (mapped) return mapped;
     const ws = wsOfEntry(entry);
-    return { ...ws, ambiguousName: (await ambiguousNames()).has(ws.name) };
+    return mark({ ...ws, ambiguousName: (await ambiguousNames()).has(ws.name) });
   }
 
   const rightsOf = (ws) => policyLib.rightsFor(policy, ws);
@@ -67,7 +69,7 @@ function createAccess({ policy, workspaces, app }) {
   /** What a listing may show of the index. `namesOnly` entries carry no content (execute without read). */
   async function filterIndex(idx) {
     const ambiguous = await ambiguousNames();
-    const info = (e) => { const mapped = fromApp(e); if (mapped) return mapped; const ws = wsOfEntry(e); return { ...ws, ambiguousName: ambiguous.has(ws.name) }; };
+    const info = (e) => { const mapped = fromApp(e); if (mapped) return mapped; const ws = wsOfEntry(e); return mark({ ...ws, ambiguousName: ambiguous.has(ws.name) }); };
     const collections = [];
     for (const c of idx.collections) {
       const r = rightsOf(info(c));
@@ -90,7 +92,7 @@ function createAccess({ policy, workspaces, app }) {
       return { ws, rights: rightsOf(ws) };
     }
     const f = await workspaces.readWorkspaceFile(id);
-    const ws = { id: f.id, name: stemOf(f.rel), group: f.root.label, ambiguousName: (await ambiguousNames()).has(stemOf(f.rel)) };
+    const ws = mark({ id: f.id, name: stemOf(f.rel), group: f.root.label, ambiguousName: (await ambiguousNames()).has(stemOf(f.rel)) });
     return { ws, rights: rightsOf(ws) };
   }
 
@@ -189,6 +191,25 @@ function createAccess({ policy, workspaces, app }) {
         await need(ws, rights, 'environments', 'delete');
         return {};
       }
+      case 'list_databases':
+      case 'upsert_database':
+      case 'delete_database': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'databases', tool === 'list_databases' ? 'read' : 'write');
+        return {};
+      }
+      case 'list_mocks':
+      case 'upsert_mock_collection':
+      case 'upsert_mock_route':
+      case 'delete_mock': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'mocks', tool === 'list_mocks' ? 'read' : 'write');
+        return {};
+      }
+      case 'list_history':
+        if (!has(rightsOf(app && app.current ? appWs(app.entries().find((w) => w.id === app.current.id) || { id: app.current.id, name: app.current.name }) : null), 'history', 'read')) throw new WorkspaceError('Not allowed by the server policy: history:read', 'EDENIED');
+        return {};
+      case 'rename_collection':
       case 'upsert_folder':
       case 'upsert_request':
       case 'move_item':
@@ -221,7 +242,7 @@ function createAccess({ policy, workspaces, app }) {
     const ambiguous = await ambiguousNames();
     return list.filter((w) => {
       const name = w.rel ? stemOf(w.rel) : w.name;
-      const ws = { id: w.id, name, group: w.group, ambiguousName: ambiguous.has(name) };
+      const ws = mark({ id: w.id, name, group: w.group, ambiguousName: ambiguous.has(name) });
       return has(rightsOf(ws), 'workspaces', 'read');
     });
   }
@@ -247,6 +268,7 @@ function createAccess({ policy, workspaces, app }) {
   return {
     policy,
     toolVisible: (name) => policyLib.toolVisible(policy, name),
+    approvalOf: async (fileId) => policyLib.approvalFor(policy, (await fileRights(fileId)).ws),
     filterIndex, filterResources, filterWorkspaces, filterAppWorkspaces, authorize, authorizeResource,
   };
 }
