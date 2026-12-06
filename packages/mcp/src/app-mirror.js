@@ -22,10 +22,12 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
   fs.mkdirSync(dir, { mode: 0o700 });
   let provider = await createWorkspaces({ roots: [dir], maxFileBytes, explicit: true });
   let current = null; // { id, name, rel }
+  let known = [];     // every workspace of the app: { id, name, active, type }
 
   async function refresh() {
     const list = await call(dataDir, 'workspace.list', {});
-    const active = (list || []).find((w) => w.active);
+    known = Array.isArray(list) ? list : [];
+    const active = known.find((w) => w.active);
     if (!active) throw new WorkspaceError('The Apilix app has no open workspace.', 'EAPPCLOSED');
     const { doc, name } = await call(dataDir, 'workspace.read', { workspaceId: active.id });
     const rel = `${safeName(name || active.name)}.workspace.json`;
@@ -43,12 +45,24 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
     return { revision: f ? ops.revisionOf(f.doc) : undefined };
   }
 
+  /** Every workspace of the app. The open one is addressed by its file id (what the content tools take), the others as `app:<id>`. */
+  const entries = () => known.map((w) => ({ ...w, safeName: safeName(w.name), fileId: current && w.id === current.id ? current.rel : `app:${w.id}` }));
+
+  /** Id the agent gave -> app workspace id (never a path). */
+  function resolveId(id) {
+    const hit = entries().find((w) => w.fileId === id);
+    if (!hit) throw new WorkspaceError(`Unknown workspace "${String(id).slice(0, 80)}": list_workspaces gives the ids`, 'ENOTFOUND');
+    return hit;
+  }
+
+  const act = (method, params) => call(dataDir, method, params);
+
   function cleanupTmpSync() {
     try { provider.cleanupTmpSync(); } catch { /* nothing to clean */ }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  return { get provider() { return provider; }, refresh, apply, cleanupTmpSync, dir };
+  return { get provider() { return provider; }, refresh, apply, act, entries, resolveId, get current() { return current; }, cleanupTmpSync, dir };
 }
 
-module.exports = { createAppMirror };
+module.exports = { createAppMirror, safeName };

@@ -25,7 +25,7 @@ function wsOfEntry(entry) {
   return { id, name };
 }
 
-function createAccess({ policy, workspaces }) {
+function createAccess({ policy, workspaces, app }) {
   /** Names carried by several workspaces never match a policy block by name (the id must be used). */
   async function ambiguousNames() {
     const list = typeof workspaces.exposed === 'function' ? await workspaces.exposed()
@@ -75,6 +75,11 @@ function createAccess({ policy, workspaces }) {
 
   /** Workspace and rights of a workspace FILE id (what the workspace tools take as `workspace`). */
   async function fileRights(id) {
+    if (app) { // the app's workspaces: the open one is also a mirror file, the others are only known to the app
+      const e = app.resolveId(id);
+      const ws = { id: e.fileId, name: e.safeName, group: 'app' };
+      return { ws, rights: rightsOf(ws) };
+    }
     const f = await workspaces.readWorkspaceFile(id);
     const ws = { id: f.id, name: stemOf(f.rel), group: f.root.label, ambiguousName: (await ambiguousNames()).has(stemOf(f.rel)) };
     return { ws, rights: rightsOf(ws) };
@@ -212,6 +217,11 @@ function createAccess({ policy, workspaces }) {
     });
   }
 
+  /** App mode: the workspaces of the app the agent may list (workspaces:read). */
+  async function filterAppWorkspaces(list) {
+    return list.filter((w) => has(rightsOf({ id: w.fileId, name: w.safeName, group: 'app' }), 'workspaces', 'read'));
+  }
+
   /** Resources expose full definitions: they need the read right itself, names-only is not enough. */
   async function authorizeResource(kind, id) {
     const loader = kind === 'collection' ? workspaces.loadCollection : workspaces.loadEnvironment;
@@ -228,7 +238,7 @@ function createAccess({ policy, workspaces }) {
   return {
     policy,
     toolVisible: (name) => policyLib.toolVisible(policy, name),
-    filterIndex, filterResources, filterWorkspaces, authorize, authorizeResource,
+    filterIndex, filterResources, filterWorkspaces, filterAppWorkspaces, authorize, authorizeResource,
   };
 }
 

@@ -34,7 +34,7 @@ const INSTRUCTIONS = [
 function createMcpServer(cfg) {
   const { opts, workspaces: rawWorkspaces, version } = cfg;
   const policy = cfg.policy || policyLib.policyFromFlags(opts);
-  const access = createAccess({ policy, workspaces: rawWorkspaces });
+  const access = createAccess({ policy, workspaces: rawWorkspaces, app: cfg.app || null });
   // what tool handlers list is already limited by the policy; loading by id is checked before the handler runs
   const workspaces = { ...rawWorkspaces, index: async () => access.filterIndex(await rawWorkspaces.index()) };
   const log = cfg.log || (() => {});

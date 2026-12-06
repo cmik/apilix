@@ -75,6 +75,27 @@ function mutate(ctx, fileId, args, tool, run, extra = () => ({})) {
   });
 }
 
+/** rename / duplicate / delete of an app workspace: the app does it (manifest and files), never the agent's process. */
+async function appWorkspaceOp(ctx, args, op) {
+  const target = ctx.app.resolveId(args.workspace);
+  if (target.active && args.revision !== undefined) {
+    const f = await ctx.workspaces.readWorkspaceFile(target.fileId);
+    const current = ops.revisionOf(f.doc);
+    if (args.revision !== current) throw new WorkspaceError(`The workspace changed since you read it (its revision is now ${current}). List it again and retry.`, 'ECONFLICT');
+  }
+  const name = op === 'delete' ? null : checkWsName(op === 'rename' ? args.newName : args.newName);
+  const changes = {
+    rename: [`~ workspace "${target.name}" renamed to "${name}"`],
+    duplicate: [`+ workspace "${name}" (copy of "${target.name}")`],
+    delete: [`- workspace "${target.name}"`],
+  }[op];
+  if (dryRunOf(ctx, args)) return { dryRun: true, changes };
+  const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name });
+  await ctx.app.refresh();
+  ctx.log(`${op}_workspace: ${target.id} (app)${op === 'delete' ? ` (basis: ${args.basis})` : ''}`);
+  return { workspace: op === 'duplicate' && r && r.id ? `app:${r.id}` : args.workspace, changes, ...(op === 'delete' ? { deleted: true, note: 'A copy was kept in the app data folder (workspaces-trash).' } : {}) };
+}
+
 const tools = [
   // ── workspaces ───────────────────────────────────────────────────────────
   {
@@ -85,6 +106,14 @@ const tools = [
     annotations: READ_ONLY,
     async handler(args, ctx) {
       const w = ctx.workspaces;
+      if (ctx.app) {
+        const rows = [];
+        for (const e of await ctx.access.filterAppWorkspaces(ctx.app.entries())) {
+          const read = e.active ? await w.readWorkspaceFile(e.fileId).catch(() => null) : null;
+          rows.push({ id: e.fileId, name: ctx.redactor.text(e.name, 200), open: e.active, ...(read ? { collections: read.doc.collections.length, environments: read.doc.environments.length, revision: ops.revisionOf(read.doc) } : {}) });
+        }
+        return { untrustedContent: true, workspaces: rows, total: rows.length };
+      }
       if (typeof w.workspaceFiles === 'function') {
         const files = await ctx.access.filterWorkspaces(await w.workspaceFiles());
         const rows = [];
@@ -114,9 +143,16 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: WS_NAME, folder: FOLDER_LABEL, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
-      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
       const name = checkWsName(args.name);
       const rel = `${name}.workspace.json`;
+      if (ctx.app) {
+        const changes = [`+ workspace "${name}"`];
+        if (dryRunOf(ctx, args)) return { dryRun: true, changes };
+        const r = await ctx.app.act('workspace.create', { name });
+        await ctx.app.refresh();
+        ctx.log(`create_workspace: ${name} (app)`);
+        return { workspace: `app:${r.id}`, name, changes, note: 'Created without switching: the user stays on their workspace. To fill it, the user opens it in the app.' };
+      }
       if (dryRunOf(ctx, args)) return { dryRun: true, changes: [`+ workspace "${name}"`], file: rel };
       const doc = ops.emptyWorkspace();
       const r = await ctx.workspaces.locked(() => ctx.workspaces.writeJsonAtomic(args.folder || null, rel, `${JSON.stringify(doc, null, 2)}\n`, {}));
@@ -131,7 +167,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'newName', 'revision'], properties: { workspace: WORKSPACE_ID, newName: WS_NAME, revision: REVISION, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
-      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
+      if (ctx.app) return appWorkspaceOp(ctx, args, 'rename');
       const name = checkWsName(args.newName);
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
@@ -154,7 +190,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'newName'], properties: { workspace: WORKSPACE_ID, newName: WS_NAME, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
-      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
+      if (ctx.app) return appWorkspaceOp(ctx, args, 'duplicate');
       const name = checkWsName(args.newName);
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
@@ -175,7 +211,7 @@ const tools = [
     inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'basis'], properties: { workspace: WORKSPACE_ID, revision: REVISION, basis: BASIS, dryRun: DRY_RUN } },
     annotations: DELETE,
     async handler(args, ctx) {
-      if (ctx.app) throw new WorkspaceError('Not available through the app yet: manage workspaces in the app (or use --workspace folders).', 'EUNSUPPORTED');
+      if (ctx.app) return appWorkspaceOp(ctx, args, 'delete');
       return ctx.workspaces.locked(async () => {
         const f = await ctx.workspaces.readWorkspaceFile(args.workspace);
         const current = ops.revisionOf(f.doc);

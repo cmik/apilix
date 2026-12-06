@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useApp } from '../store';
+import { useApp, generateId } from '../store';
+import * as StorageDriver from '../utils/storageDriver';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { redactDoc, restoreSecrets, revisionOf } from '../utils/mcpBridge';
-import type { AppState, WorkspaceData } from '../types';
+import type { AppState, Workspace, WorkspaceData } from '../types';
 
 /**
  * Agent access: answers the requests that `apilix mcp --app` sends through the app's local channel. The app stays the
@@ -37,6 +38,61 @@ export function useAgentAccess(): { available: boolean; enabled: boolean; setEna
   return { available, enabled, setEnabled };
 }
 
+const COLORS = ['#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ef4444', '#eab308', '#14b8a6', '#ec4899'];
+const emptyData = (): WorkspaceData => ({
+  collections: [], environments: [], activeEnvironmentId: null, databases: [], collectionVariables: {}, globalVariables: {}, globalVariableMeta: {},
+  cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [],
+} as unknown as WorkspaceData);
+
+const cleanName = (v: unknown): string => {
+  const n = typeof v === 'string' ? v.trim() : '';
+  if (!n || n.length > 60) throw new BridgeError('EBADREQUEST', 'Invalid workspace name');
+  return n;
+};
+
+/** Workspace-level operations: the list of workspaces and their files, never the content of the open one (see apply). */
+async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, dispatch: (a: any) => void): Promise<unknown> {
+  const find = (id: unknown) => s.workspaces.find((w) => w.id === id);
+  if (op === 'create') {
+    const ws: Workspace = { id: generateId(), name: cleanName(p.name), color: COLORS[s.workspaces.length % COLORS.length], createdAt: new Date().toISOString(), type: 'local' };
+    await StorageDriver.writeWorkspace(ws.id, emptyData());
+    dispatch({ type: 'ADD_WORKSPACE_ENTRY', payload: ws });
+    await StorageDriver.writeManifest({ workspaces: [...s.workspaces, ws], activeWorkspaceId: s.activeWorkspaceId });
+    return { id: ws.id, name: ws.name };
+  }
+  const src = find(p.id);
+  if (!src) throw new BridgeError('ENOTFOUND', 'Unknown workspace');
+  if (op === 'rename') {
+    const name = cleanName(p.name);
+    dispatch({ type: 'RENAME_WORKSPACE', payload: { id: src.id, name } });
+    await StorageDriver.writeManifest({ workspaces: s.workspaces.map((w) => (w.id === src.id ? { ...w, name } : w)), activeWorkspaceId: s.activeWorkspaceId });
+    return { id: src.id, name };
+  }
+  if (op === 'duplicate') {
+    const name = cleanName(p.name);
+    // Secrets are copied inside the app, as stored: the agent never sees them. Sync settings are not copied.
+    const data = src.id === s.activeWorkspaceId ? dataOf(s) : (await StorageDriver.readWorkspace(src.id)) ?? emptyData();
+    const ws: Workspace = { ...src, id: generateId(), name, createdAt: new Date().toISOString(), type: 'local' };
+    await StorageDriver.writeWorkspace(ws.id, JSON.parse(JSON.stringify(data)) as WorkspaceData);
+    dispatch({ type: 'ADD_WORKSPACE_ENTRY', payload: ws });
+    await StorageDriver.writeManifest({ workspaces: [...s.workspaces, ws], activeWorkspaceId: s.activeWorkspaceId });
+    return { id: ws.id, name };
+  }
+  // delete
+  if (src.id === s.activeWorkspaceId) throw new BridgeError('EREFUSED', 'This workspace is open in the app: switch to another one first.');
+  if (s.workspaces.length <= 1) throw new BridgeError('EREFUSED', 'The last workspace cannot be deleted.');
+  const data = await StorageDriver.readWorkspace(src.id);
+  const api = (window as unknown as { electronAPI?: { getDataDir: () => Promise<string>; writeJsonFile: (f: string, d: unknown) => Promise<void> } }).electronAPI;
+  if (api && data) { // kept in the app data folder so a deletion can be taken back by hand
+    const dir = await api.getDataDir();
+    await api.writeJsonFile(`${dir}/workspaces-trash/${src.id}-${Date.now()}.json`, { workspace: src, data: await StorageDriver.encryptWorkspaceSecrets(data) });
+  }
+  await StorageDriver.deleteWorkspace(src.id);
+  dispatch({ type: 'DELETE_WORKSPACE', payload: { id: src.id, fallbackId: s.activeWorkspaceId } });
+  await StorageDriver.writeManifest({ workspaces: s.workspaces.filter((w) => w.id !== src.id), activeWorkspaceId: s.activeWorkspaceId });
+  return { deleted: true };
+}
+
 const dataOf = (s: AppState): WorkspaceData => ({
   collections: s.collections, environments: s.environments, activeEnvironmentId: s.activeEnvironmentId, databases: s.databases,
   collectionVariables: s.collectionVariables, globalVariables: s.globalVariables, globalVariableMeta: s.globalVariableMeta,
@@ -55,9 +111,12 @@ export default function McpBridge() {
   const [undo, setUndo] = useState<Undo | null>(null);
   const [left, setLeft] = useState(0);
 
+  const handleWorkspaceOp = (op: string, p: Record<string, any>, s: AppState) => runWorkspaceOp(op, p, s, dispatch);
+
   const handle = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
     const s = stateRef.current;
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
+    if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p, s);
     if (method !== 'workspace.read' && method !== 'workspace.apply') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
     if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) {
       throw new BridgeError('ENOTACTIVE', 'Only the workspace open in the app can be read or changed through the app: switch to it first.');
@@ -89,7 +148,7 @@ export default function McpBridge() {
     dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
     setUndo({ tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };
-  }, [dispatch]);
+  }, [dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const a = api();

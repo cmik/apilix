@@ -1357,6 +1357,7 @@ export type AppAction =
   | { type: 'BUMP_SYNC_CONFIG_VERSION' }
   | { type: 'RESTORE_SNAPSHOT'; payload: WorkspaceData }
   | { type: 'APPLY_AGENT_CHANGES'; payload: WorkspaceData }
+  | { type: 'ADD_WORKSPACE_ENTRY'; payload: Workspace }
   // ── CDP Capture actions ──────────────────────────────────────────────────
   | { type: 'CAPTURE_ADD_ENTRY'; payload: { entry: CaptureEntry; generation: number } }
   | { type: 'CAPTURE_UPDATE_ENTRY'; payload: { entry: Partial<CaptureEntry> & { id: string }; generation?: number } }

@@ -993,6 +993,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'BUMP_SYNC_CONFIG_VERSION':
       return { ...state, syncConfigVersion: state.syncConfigVersion + 1 };
 
+    case 'ADD_WORKSPACE_ENTRY':
+      // A workspace added to the list without switching to it (what an agent creates or duplicates).
+      return { ...state, workspaces: [...state.workspaces, action.payload] };
+
     case 'APPLY_AGENT_CHANGES': {
       // Same data as a snapshot restore, but the open Mongo tabs and the terminal are left alone.
       const next = appReducer(state, { type: 'RESTORE_SNAPSHOT', payload: action.payload });

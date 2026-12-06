@@ -13,11 +13,17 @@ const ok = (r) => { assert.equal(r.isError, false, r.text); return r.data; };
 
 async function fakeApp(onApply) {
   const dir = makeTmp('apilix-app-');
-  const state = { doc: ops.emptyWorkspace(), applied: [] };
+  const state = { doc: ops.emptyWorkspace(), applied: [], others: [], ops: [] };
   const ch = await startChannel({
     dataDir: dir,
     dispatch: async (method, p) => {
-      if (method === 'workspace.list') return [{ id: 'w1', name: 'Main', active: true }];
+      if (method === 'workspace.list') return [{ id: 'w1', name: 'Main', active: true }, ...state.others];
+      if (['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete'].includes(method)) {
+        state.ops.push([method, p]);
+        if (method === 'workspace.create') { state.others.push({ id: 'w2', name: p.name, active: false }); return { id: 'w2' }; }
+        if (method === 'workspace.delete') { state.others = state.others.filter((w) => w.id !== p.id); return { deleted: true }; }
+        return { id: 'w3' };
+      }
       if (method === 'workspace.read') return { doc: state.doc, name: 'Main', revision: ops.revisionOf(state.doc) };
       if (method === 'workspace.apply') {
         state.applied.push(p);
@@ -70,14 +76,25 @@ test('--app: a refusal by the user comes back as an error and nothing changes', 
   } finally { await s.close(); await app.close(); }
 });
 
-test('--app: workspace-level tools are not available yet, and the app being closed is explained', async () => {
+test('--app: create, rename, duplicate and delete workspaces go through the app', async () => {
   const app = await fakeApp();
   const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read,create,write,delete', ...RIGHTS.slice(2)]);
   try {
     await s.initialize();
-    const r = await s.call('create_workspace', { name: 'Other' });
-    assert.equal(r.isError, true);
-    assert.match(r.text, /Not available through the app/);
+    const created = ok(await s.call('create_workspace', { name: 'Other' }));
+    assert.equal(created.workspace, 'app:w2');
+    const list = ok(await s.call('list_workspaces', {})).workspaces;
+    assert.deepEqual(list.map((w) => [w.name, !!w.open]), [['Main', true], ['Other', false]]);
+    ok(await s.call('rename_workspace', { workspace: 'app:w2', newName: 'Renamed', revision: 'x'.repeat(8) }));
+    ok(await s.call('duplicate_workspace', { workspace: list[0].id, newName: 'Main copy' }));
+    const refused = await s.call('delete_workspace', { workspace: 'app:w2', revision: 'x'.repeat(8) });
+    assert.equal(refused.isError, true); // basis is required
+    ok(await s.call('delete_workspace', { workspace: 'app:w2', revision: 'x'.repeat(8), basis: 'user_requested' }));
+    assert.deepEqual(app.state.ops.map((o) => o[0]), ['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete']);
+    assert.deepEqual(app.state.ops[1][1], { id: 'w2', name: 'Renamed' });
+    const bad = await s.call('rename_workspace', { workspace: '../../etc', newName: 'x', revision: 'x'.repeat(8) });
+    assert.equal(bad.isError, true);
+    assert.equal(app.state.ops.length, 4);
   } finally { await s.close(); await app.close(); }
   const s2 = startServer(['--app', '--app-dir', makeTmp('apilix-none-'), ...RIGHTS]);
   assert.equal((await s2.exited).code, 2);
