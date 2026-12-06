@@ -27,6 +27,12 @@ function startFakeApi() {
       } else if (url.pathname === '/slow') {
         const t = setTimeout(() => { res.writeHead(200); res.end('late'); }, 10000);
         req.on('close', () => clearTimeout(t));
+      } else if (url.pathname === '/redirect-clean') {
+        res.writeHead(302, { location: '/landed' });
+        res.end();
+      } else if (url.pathname === '/redirect-braces') {
+        res.writeHead(302, { location: '/landed?x=%7B%7BfromServer%7D%7D' });
+        res.end();
       } else if (url.pathname === '/hang') {
         // never answers (the socket is destroyed by close())
       } else if (url.pathname === '/big') {

@@ -19,6 +19,7 @@ const disabledMessage = (o) => (o.noRun
   ? 'Running requests is disabled on this server (started with --no-run).'
   : 'Running requests is not enabled on this server. The operator must restart it with --allow-host <pattern> (recommended: only those hosts are reachable) or --allow-any-host (no host restriction).');
 
+const WARNINGS_NOTE = ' "unresolvedVariables" names the {{placeholders}} sent as is because nothing defined them; "ignoredVariables" names the variables you supplied that the environment or the data rows override.';
 const VARIABLES = {
   type: 'object',
   maxProperties: 100,
@@ -65,7 +66,7 @@ const tools = [
   {
     name: 'run_request',
     title: 'Run one request',
-    description: 'Run a single request of a collection (with its collection/folder scripts) and return the redacted response: status, timing, headers, body (truncated), test results and errors.' + RUN_WARNING + UNTRUSTED,
+    description: 'Run a single request of a collection (with its collection/folder scripts) and return the redacted response: status, timing, headers, body (truncated), test results and errors.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
     enabled: runEnabled,
     disabledMessage,
     inputSchema: {
@@ -88,6 +89,8 @@ const tools = [
       const { collection, skippedNonHttp } = buildRunTree(c.value, entry.pos, runLimits(ctx));
       if (skippedNonHttp.length) throw new exec.ExpectedError('Only HTTP requests can be run through MCP (database/MongoDB requests are not supported).');
       const environment = await loadEnv(ctx, args.environment);
+      const variables = exec.stringMap(args.variables);
+      const dataRows = args.data ? [exec.stringMap(args.data)] : null;
       const started = new Date().toISOString();
       const run = await exec.runTree(ctx, {
         ...commonJob(ctx, args, extra),
@@ -95,9 +98,13 @@ const tools = [
         requestCount: countRequests(collection.item),
         iterations: 1,
         environment,
-        variables: exec.stringMap(args.variables),
-        dataRows: args.data ? [exec.stringMap(args.data)] : null,
+        variables,
+        dataRows,
       });
+      const warnings = {
+        unresolvedVariables: exec.allUnresolvedNames(run.results, ctx.redactor),
+        ignoredVariables: exec.ignoredVariables({ variables, environment, dataRows }, ctx.redactor),
+      };
       const opts = { includeBody: args.includeResponseBody !== false, maxBodyBytes: args.maxBodyBytes === undefined ? 4096 : args.maxBodyBytes };
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
       const { summary } = summarize(run.results);
@@ -108,6 +115,7 @@ const tools = [
         request: ctx.redactor.text(entry.path, 600),
         result: shaped[0] || null,
         summary,
+        ...warnings,
         timedOut: run.timedOut || undefined,
         cancelled: run.cancelled || undefined,
         budgetExceeded: run.budgetExceeded || undefined,
@@ -116,7 +124,7 @@ const tools = [
         budget: budget(ctx),
       };
       exec.recordHistory(ctx.session, {
-        runId: run.runId, tool: 'run_request', collection: c.id, startedAt: started, durationMs: run.durationMs, summary,
+        runId: run.runId, tool: 'run_request', collection: c.id, startedAt: started, durationMs: run.durationMs, summary, ...warnings,
         failures: shaped.filter((_, i) => exec.isFailure(run.results[i])).slice(0, 5).map((s) => ({ name: s.name, status: s.status, error: s.error, failedTests: s.tests.filter((t) => t.passed === false) })),
       });
       return JSON.parse(JSON.stringify(out));
@@ -125,7 +133,7 @@ const tools = [
   {
     name: 'run_collection',
     title: 'Run a collection or folder',
-    description: 'Run a whole collection (or one folder) like `apilix run`: returns a summary, the failing requests/tests, and per-request results (bounded). Optional environment, variable overrides, iterations or data rows, delay between requests, and bail-on-first-failure. Response bodies are omitted unless requested.' + RUN_WARNING + UNTRUSTED,
+    description: 'Run a whole collection (or one folder) like `apilix run`: returns a summary, the failing requests/tests, and per-request results (bounded). Optional environment, variable overrides, iterations or data rows, delay between requests, and bail-on-first-failure. Response bodies are omitted unless requested.' + WARNINGS_NOTE + RUN_WARNING + UNTRUSTED,
     enabled: runEnabled,
     disabledMessage,
     inputSchema: {
@@ -157,6 +165,7 @@ const tools = [
       const dataRows = args.data ? args.data.map((r) => exec.stringMap(r)) : null;
       const iterations = dataRows ? dataRows.length : (args.iterations || 1);
       if (dataRows && dataRows.length === 0) throw new exec.ExpectedError('data must contain at least one row');
+      const variables = exec.stringMap(args.variables);
       const started = new Date().toISOString();
       const run = await exec.runTree(ctx, {
         ...commonJob(ctx, args, extra),
@@ -164,14 +173,18 @@ const tools = [
         requestCount: countRequests(collection.item),
         iterations,
         environment,
-        variables: exec.stringMap(args.variables),
+        variables,
         dataRows,
       });
+      const warnings = {
+        unresolvedVariables: exec.allUnresolvedNames(run.results, ctx.redactor),
+        ignoredVariables: exec.ignoredVariables({ variables, environment, dataRows }, ctx.redactor),
+      };
       const opts = { includeBody: args.includeResponseBody === true, maxBodyBytes: args.maxBodyBytes === undefined ? 1024 : args.maxBodyBytes };
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
       const { iterations: iters, summary } = summarize(run.results);
       const failures = shaped.filter((_, i) => exec.isFailure(run.results[i])).slice(0, 50).map((s) => ({
-        iteration: s.iteration, name: s.name, method: s.method, status: s.status, error: s.error, failedTests: s.tests.filter((t) => t.passed === false),
+        iteration: s.iteration, name: s.name, method: s.method, status: s.status, error: s.error, failedTests: s.tests.filter((t) => t.passed === false), unresolvedVariables: s.unresolvedVariables,
       }));
       const maxResults = args.maxResults || 50;
       const out = {
@@ -180,6 +193,7 @@ const tools = [
         collection: c.id,
         folder: args.folder ? ctx.redactor.text(args.folder, 300) : undefined,
         summary,
+        ...warnings,
         ok: summary.testsFailed === 0 && summary.requestErrors === 0 && run.errors.length === 0 && !run.timedOut,
         durationMs: run.durationMs,
         stopped: run.stopped || undefined,
@@ -206,7 +220,7 @@ const tools = [
         out.results = shaped.slice(0, maxResults);
         out.omittedResults = Math.max(0, shaped.length - maxResults);
       }
-      exec.recordHistory(ctx.session, { runId: run.runId, tool: 'run_collection', collection: c.id, startedAt: started, durationMs: run.durationMs, summary, failures: failures.slice(0, 20) });
+      exec.recordHistory(ctx.session, { runId: run.runId, tool: 'run_collection', collection: c.id, startedAt: started, durationMs: run.durationMs, summary, ...warnings, failures: failures.slice(0, 20) });
       return shrinkToFit(JSON.parse(JSON.stringify(out)), ctx.limits.maxOutputChars);
     },
   },

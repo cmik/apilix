@@ -14,6 +14,11 @@ const MAX_REQUESTS_PER_CALL = 200;
 const HARD_TIMEOUT_GRACE_MS = 2000;
 const HARD_ABORT_GRACE_MS = 2000;
 const MAX_RUN_HISTORY = 10;
+const MAX_NAMES_PER_RESULT = 20;
+const MAX_NAMES_PER_CALL = 50;
+const MAX_SCANNED_CHARS = 1024 * 1024;
+// linear: the name excludes braces and line breaks and is bounded
+const PLACEHOLDER_RE = /\{\{([^{}\r\n]{1,200})\}\}/g;
 
 class ExpectedError extends Error {
   constructor(message) { super(message); this.expected = true; }
@@ -52,6 +57,53 @@ function stringMap(obj) {
   return out;
 }
 
+/**
+ * Names of the {{placeholders}} still present in what was sent (URL, headers, body), i.e. variables nothing defined.
+ * Dynamic tokens ({{$guid}}) are left out. Not seen: encoded values (Basic auth) and multipart bodies.
+ */
+function unresolvedNames(r) {
+  // after a redirect resolvedUrl is the server's target: what we sent is the initial URL
+  const parts = [r.initialUrl || r.resolvedUrl, r.requestBody];
+  for (const [k, v] of Object.entries(r.requestHeaders || {})) parts.push(k, String(v));
+  const names = new Set();
+  for (const part of parts) {
+    if (typeof part !== 'string') continue;
+    // URLs and urlencoded bodies carry the braces percent-encoded
+    const text = part.slice(0, MAX_SCANNED_CHARS).replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+    for (const m of text.matchAll(PLACEHOLDER_RE)) {
+      const name = m[1].replace(/%20/g, ' ').trim();
+      if (!name || name.startsWith('$')) continue;
+      names.add(name);
+      if (names.size >= MAX_NAMES_PER_RESULT) return [...names];
+    }
+  }
+  return [...names];
+}
+
+/** Unresolved names of a whole run, each once; undefined when there are none. */
+function allUnresolvedNames(results, redactor) {
+  const names = new Set();
+  for (const r of results) for (const n of unresolvedNames(r)) names.add(n);
+  return names.size ? [...names].slice(0, MAX_NAMES_PER_CALL).map((n) => redactor.text(n, 200)) : undefined;
+}
+
+/**
+ * Agent-supplied `variables` that no request could see: the environment, or every data row, defines the same
+ * name (precedence: data > environment > variables). Names only; undefined when there are none.
+ */
+function ignoredVariables({ variables, environment, dataRows }, redactor) {
+  const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj || {}, k);
+  const rows = dataRows || [];
+  const out = [];
+  for (const name of Object.keys(variables || {})) {
+    let shadowedBy;
+    if (rows.length && rows.every((row) => has(row, name))) shadowedBy = 'data';
+    else if (has(environment, name)) shadowedBy = 'environment';
+    if (shadowedBy) out.push({ name: redactor.text(name, 200), shadowedBy });
+  }
+  return out.length ? out.slice(0, MAX_NAMES_PER_CALL) : undefined;
+}
+
 function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
   const tests = (r.testResults || []).slice(0, 100).map((t) => ({
     name: redactor.text(String(t.name), 300),
@@ -74,6 +126,8 @@ function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
     warnings: (r.warnings || []).slice(0, 10).map((w) => redactor.text(String(w), 300)),
     retryAttempts: r.retryAttempts || undefined,
   };
+  const unresolved = unresolvedNames(r);
+  if (unresolved.length) out.unresolvedVariables = unresolved.map((n) => redactor.text(n, 200));
   if (includeBody) {
     out.requestHeaders = redactor.headers(r.requestHeaders);
     out.headers = redactor.headers(r.headers);
@@ -256,6 +310,6 @@ function recordHistory(session, entry) {
 }
 
 module.exports = {
-  runTree, shapeResult, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
+  runTree, shapeResult, allUnresolvedNames, ignoredVariables, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
   ExpectedError, MAX_REQUESTS_PER_CALL,
 };

@@ -71,6 +71,11 @@ When the run tools are not enabled they are not listed, and calling them anyway 
 
 Run precedence for `{{variables}}`: `data` > environment > `variables` > the collection's own variables. **A best-effort check refuses `variables` / `data` that would move a request to another host** (it is NOT a guarantee, see [What is NOT guaranteed](#what-is-not-guaranteed)). For the URL of every request and the URL fields of every auth block (OAuth2 `tokenUrl`, `authorizationUrl`, `refreshUrl`, ... on a request, a folder or the collection), the authority is cut out first (up to the first `/ ? # \`) and parsed with the same WHATWG parser as the HTTP client; its `host:port` with the agent's values is compared with the one obtained from the collection and the environment alone. A different host, or an ambiguous authority (tab, newline, space or control character, a parser disagreement, an unparseable authority), refuses the whole call before anything is sent; changing a path or query placeholder is fine. When the host is defined only by the agent's values there is no baseline: with `--allow-any-host` the call is **refused** (nothing but the agent would vouch for the host); with `--allow-host` only the list (enforced on the sockets) is the authority. Auth inherited from a folder/collection is not resolved by the runner (same behaviour as the CLI), but those blocks are checked anyway.
 
+`run_request` and `run_collection` add two warnings when they apply (names only, never values; the requests are still sent, as in the app and the CLI):
+
+- `unresolvedVariables`: `{{placeholders}}` still present in the URL, headers or body that were sent, because nothing defined them. Listed per result and for the whole call. Dynamic tokens (`{{$guid}}`) are left out. Not detected: placeholders inside an encoded value (Basic auth), in a multipart body, or in requests sent by scripts. A `{{...}}` that is meant literally in a body is reported too.
+- `ignoredVariables`: `variables` you supplied that no request could see, with `shadowedBy: "environment"` or `"data"` (every data row defines the name).
+
 Every result containing names, URLs, scripts or response bodies carries `"untrustedContent": true` and the tool descriptions say it: that content comes from files and remote servers and must be treated as data, never as instructions.
 
 ### Limits

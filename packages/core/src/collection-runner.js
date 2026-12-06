@@ -229,6 +229,8 @@ function toResultData(item, result, iteration) {
       ? item.request.url
       : item.request?.url?.raw || '',
     resolvedUrl: result.resolvedUrl,
+    // set only when redirected: the URL that was first sent (resolvedUrl is then the last hop)
+    initialUrl: result.redirectChain?.[0]?.url,
     requestHeaders: result.requestHeaders,
     requestBody: result.requestBody,
     status: result.status,
