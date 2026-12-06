@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = require('electron');
+const { writeFileAtomicSync } = require('./atomic-write');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -225,8 +226,7 @@ ipcMain.handle('read-json-file', async (_event, { filePath }) => {
 // Write JSON data to a file (must be inside userData); creates parent directories
 ipcMain.handle('write-json-file', async (_event, { filePath, data }) => {
   assertInsideUserData(filePath);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2));
 });
 
 // Delete a file (must be inside userData); no-ops if not found
