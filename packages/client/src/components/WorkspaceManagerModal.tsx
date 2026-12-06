@@ -37,8 +37,9 @@ import * as SnapshotEngine from '../utils/snapshotEngine';
 import ConflictMergeModal from './ConflictMergeModal';
 import ConfirmModal from './ConfirmModal';
 import SnapshotHistory from './SnapshotHistory';
+import BackupPanel from './BackupPanel';
 
-type Tab = 'workspaces' | 'sync' | 'history';
+type Tab = 'workspaces' | 'sync' | 'history' | 'backup';
 
 const PRESET_COLORS = ['#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ef4444', '#eab308'];
 
@@ -76,7 +77,7 @@ interface Props {
 
 export default function WorkspaceManagerModal({ onClose }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('workspaces');
-  const visibleTabs: Tab[] = ['workspaces', 'sync', 'history'];
+  const visibleTabs: Tab[] = ['workspaces', 'sync', 'history', 'backup'];
   const [modalDragging, setModalDragging] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
 
@@ -142,6 +143,7 @@ export default function WorkspaceManagerModal({ onClose }: Props) {
           {activeTab === 'workspaces' && <WorkspacesTab onClose={onClose} />}
           {activeTab === 'sync' && <SyncTab />}
           {activeTab === 'history' && <SnapshotHistory />}
+          {activeTab === 'backup' && <BackupPanel />}
         </div>
         {activeTab === 'workspaces' && (
           <ImportPanel
