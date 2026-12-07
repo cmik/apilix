@@ -242,21 +242,71 @@ function upsertFolder(workspace, index, { parent, ref, name, description }) {
   return { doc, ref: folder.id, created, changes: [`${created ? '+' : '~'} folder "${where}"`], sensitive: false };
 }
 
-function moveItem(workspace, index, { ref, toParent, position }) {
+/** What an item placed under these ancestors inherits: authentication (the nearest one), scripts and variables. */
+function inheritedContext(doc, collection, folders) {
+  const chain = [collection, ...folders];
+  const auth = [...chain].reverse().map((n) => n.auth).find(Boolean) || null;
+  const scripts = chain.flatMap((n) => (Array.isArray(n.event) ? n.event : []).map((e) => [e && e.listen, e && e.script && e.script.exec])).filter(([, exec]) => String(exec || '').trim() !== '');
+  return JSON.stringify([auth, scripts, collection.variable || [], (doc.collectionVariables || {})[collection._id] || {}]);
+}
+
+/** The folders above the position `pos` of a collection, outermost first. */
+function foldersAt(collection, pos) {
+  const out = [];
+  let items = collection.item;
+  for (const i of pos) { out.push(items[i]); items = items[i].item; }
+  return out;
+}
+
+const holderOf = (collection, hit) => (hit.pos.length === 1 ? collection.item : foldersAt(collection, hit.pos.slice(0, -1)).at(-1).item);
+
+function moveItem(workspace, index, { ref, toIndex, toParent, position }) {
   const doc = begin(workspace);
   const col = collectionAt(doc, index);
+  const target = toIndex === undefined || toIndex === index ? col : collectionAt(doc, toIndex);
   let hit;
   try { hit = findNode(col, ref); } catch (e) { fail(e.message); }
-  const dest = parentItems(col, toParent);
-  if (isFolder(hit.node) && dest.node && (dest.node === hit.node || listNodes({ item: hit.node.item }).some((n) => n.node === dest.node))) fail('A folder cannot be moved into itself or into one of its own folders');
+  const dest = parentItems(target, toParent);
+  if (target === col && isFolder(hit.node) && dest.node && (dest.node === hit.node || listNodes({ item: hit.node.item }).some((n) => n.node === dest.node))) fail('A folder cannot be moved into itself or into one of its own folders');
   if (dest.items.some((it) => it !== hit.node && it && isFolder(it) === isFolder(hit.node) && sameName(it.name, hit.node.name))) fail(`"${hit.node.name}" already exists in the destination`);
+  const before = inheritedContext(doc, col, foldersAt(col, hit.pos.slice(0, -1)));
+  const after = inheritedContext(doc, target, dest.node ? foldersAt(target, dest.pos) : []);
   // detach from the current parent, then insert
-  const holder = hit.pos.length === 1 ? col.item : findNode(col, `@${hit.pos.slice(0, -1).join('/')}`, { type: 'folder' }).node.item;
+  const holder = holderOf(col, hit);
   holder.splice(holder.indexOf(hit.node), 1);
   const at = Number.isInteger(position) ? Math.max(0, Math.min(position, dest.items.length)) : dest.items.length;
   dest.items.splice(at, 0, hit.node);
   checkSize(doc);
-  return { doc, changes: [`~ moved "${hit.path}" to ${dest.path ? `"${dest.path}"` : 'the collection root'}`], sensitive: false };
+  const where = `${target === col ? '' : `collection "${(target.info && target.info.name) || ''}", `}${dest.path ? `"${dest.path}"` : 'the collection root'}`;
+  // moving under other authentication, scripts or variables changes what the request sends and runs
+  return { doc, changes: [`~ moved "${hit.path}" to ${where}`], sensitive: before !== after };
+}
+
+/** Copy a folder or request. The copy gets new ids and, if the name is taken in the destination, a "copy" suffix. */
+function copyItem(workspace, index, { ref, toIndex, toParent, name }) {
+  const doc = begin(workspace);
+  const col = collectionAt(doc, index);
+  const target = toIndex === undefined || toIndex === index ? col : collectionAt(doc, toIndex);
+  let hit;
+  try { hit = findNode(col, ref); } catch (e) { fail(e.message); }
+  const dest = parentItems(target, toParent);
+  const copy = structuredClone(hit.node);
+  (function renew(node) { node.id = newId(); if (Array.isArray(node.item)) node.item.forEach(renew); }(copy));
+  const taken = (n) => dest.items.some((it) => it && isFolder(it) === isFolder(copy) && sameName(it.name, n));
+  if (name !== undefined) {
+    copy.name = cleanName(name, 'name');
+    if (taken(copy.name)) fail(`"${copy.name}" already exists in the destination`);
+  } else if (taken(copy.name)) {
+    let k = 1;
+    const candidate = () => `${hit.node.name} copy${k > 1 ? ` ${k}` : ''}`;
+    while (taken(candidate())) k += 1;
+    copy.name = candidate();
+  }
+  dest.items.push(copy);
+  checkSize(doc);
+  const path = dest.path ? `${dest.path}/${copy.name}` : copy.name;
+  const where = target === col ? '' : ` in collection "${(target.info && target.info.name) || ''}"`;
+  return { doc, ref: copy.id, changes: [`+ ${isFolder(copy) ? 'folder' : 'request'} "${path}"${where} (copy of "${hit.path}")`], sensitive: true };
 }
 
 function deleteItem(workspace, index, { ref }) {
@@ -408,15 +458,28 @@ function setGlobals(workspace, { set, unset, secrets }) {
   return { doc, changes, sensitive: true };
 }
 
-function renameCollection(workspace, index, newName) {
+function updateCollection(workspace, index, { newName, description }) {
   const doc = begin(workspace);
   const c = collectionAt(doc, index);
-  const n = cleanName(newName, 'newName');
+  if (newName === undefined && description === undefined) fail('Give newName, description, or both');
   const old = (c.info && c.info.name) || '';
-  if (n === old) return { doc, changes: [`~ collection "${old}" (no change)`], sensitive: false };
-  if (doc.collections.some((x) => x !== c && x.info && x.info.name === n)) fail(`A collection named "${n}" already exists here`);
-  c.info = { ...(c.info || {}), name: n };
-  return { doc, changes: [`~ collection "${old}" renamed to "${n}"`], sensitive: false };
+  const changes = [];
+  if (newName !== undefined) {
+    const n = cleanName(newName, 'newName');
+    if (n !== old) {
+      if (doc.collections.some((x) => x !== c && x.info && x.info.name === n)) fail(`A collection named "${n}" already exists here`);
+      c.info = { ...(c.info || {}), name: n };
+      changes.push(`~ collection "${old}" renamed to "${n}"`);
+    }
+  }
+  if (description !== undefined) {
+    const info = { ...(c.info || {}) };
+    if (description === '') delete info.description; else info.description = String(description).slice(0, 20000);
+    c.info = info;
+    changes.push(`~ collection "${(c.info && c.info.name) || old}": description`);
+  }
+  if (!changes.length) changes.push(`~ collection "${old}" (no change)`);
+  return { doc, changes, sensitive: false };
 }
 
 // ── database connections ──────────────────────────────────────────────────────
@@ -614,7 +677,7 @@ function deleteMock(workspace, { routeId, collectionId }) {
 
 module.exports = {
   OpError, emptyWorkspace, revisionOf, PLACEHOLDER,
-  createCollection, deleteCollection, upsertFolder, upsertRequest, moveItem, deleteItem,
+  createCollection, deleteCollection, upsertFolder, upsertRequest, moveItem, copyItem, deleteItem,
   setCollectionVariables, upsertEnvironment, deleteEnvironment, setGlobals,
-  renameCollection, publicDatabase, upsertDatabase, deleteDatabase, publicMocks, upsertMockCollection, upsertMockRoute, deleteMock,
+  updateCollection, publicDatabase, upsertDatabase, deleteDatabase, publicMocks, upsertMockCollection, upsertMockRoute, deleteMock,
 };

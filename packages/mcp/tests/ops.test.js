@@ -159,3 +159,29 @@ test('limits: too many variables in one call', () => {
   const set = Array.from({ length: 1001 }, (_, i) => ({ key: `k${i}`, value: 'v' }));
   assert.throws(() => ops.upsertEnvironment(fresh(), { name: 'E', set }), /At most 1000/);
 });
+
+test('moveItem and copyItem across collections: sensitive only when what is inherited changes', () => {
+  const base = () => ({
+    collections: [
+      { _id: 'a', info: { name: 'Open' }, item: [{ id: 'f', name: 'F', item: [{ id: 'r', name: 'r', request: { method: 'GET' }, response: [{ name: 'saved' }] }] }] },
+      { _id: 'b', info: { name: 'Private' }, auth: { type: 'bearer' }, item: [] },
+      { _id: 'c', info: { name: 'Plain' }, item: [] },
+    ],
+    environments: [],
+  });
+  const plain = ops.moveItem(base(), 0, { ref: 'F', toIndex: 2 });
+  assert.equal(plain.sensitive, false);
+  assert.equal(plain.doc.collections[0].item.length, 0);
+  assert.equal(plain.doc.collections[2].item[0].item[0].id, 'r', 'ids are kept');
+  assert.equal(ops.moveItem(base(), 0, { ref: 'F', toIndex: 1 }).sensitive, true);
+
+  const copy = ops.copyItem(base(), 0, { ref: 'F' });
+  const [original, made] = copy.doc.collections[0].item;
+  assert.equal(made.name, 'F copy');
+  assert.notEqual(made.id, original.id);
+  assert.notEqual(made.item[0].id, 'r');
+  assert.deepEqual(made.item[0].response, [{ name: 'saved' }]);
+  assert.equal(copy.sensitive, true);
+  assert.equal(ops.copyItem(copy.doc, 0, { ref: 'f' }).doc.collections[0].item[2].name, 'F copy 2');
+  assert.throws(() => ops.copyItem(base(), 0, { ref: 'F', name: 'F' }), /already exists/);
+});

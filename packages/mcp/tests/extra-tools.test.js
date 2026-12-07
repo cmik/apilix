@@ -1,6 +1,6 @@
 'use strict';
 
-/** rename_collection, databases, mocks, per-workspace approval and the rights of workspaces the agent created. */
+/** update_collection, databases, mocks, per-workspace approval and the rights of workspaces the agent created. */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,14 +19,14 @@ async function boot(args, dir = makeTmp('apilix-xt-')) {
   return { s, dir, ws };
 }
 
-test('rename_collection renames, refuses duplicates, keeps ids', async () => {
+test('update_collection renames and documents, refuses duplicates, keeps ids', async () => {
   const { s, ws } = await boot([...ALL, '--no-approval']);
   try {
     let r = ok(await s.call('create_collection', { workspace: ws.workspace, revision: ws.revision, name: 'A' }));
     r = ok(await s.call('create_collection', { workspace: ws.workspace, revision: r.revision, name: 'B' }));
-    const bad = await s.call('rename_collection', { collection: r.collection, revision: r.revision, newName: 'A' });
+    const bad = await s.call('update_collection', { collection: r.collection, revision: r.revision, newName: 'A' });
     assert.equal(bad.isError, true);
-    const done = ok(await s.call('rename_collection', { collection: r.collection, revision: r.revision, newName: 'C' }));
+    const done = ok(await s.call('update_collection', { collection: r.collection, revision: r.revision, newName: 'C' }));
     assert.match(done.changes[0], /renamed to "C"/);
   } finally { await s.close(); }
 });
@@ -208,5 +208,29 @@ test('credential headers of any name need approval, and mock responses never sho
     const r = await s.call('upsert_request', { collection: col, revision: w.revision, request: { name: 'n', headers: [{ key: 'X-Access-Token', value: 'literalSecret1' }] } });
     assert.equal(r.isError, true, r.text);
     assert.match(r.text, /approval/i);
+  } finally { await s.close(); }
+});
+
+test('update_collection documents; move_item and copy_item work between collections of one workspace only', async () => {
+  const dir = makeTmp('apilix-mv-');
+  const doc = { collections: [{ _id: 'a', info: { name: 'A' }, item: [{ id: 'r1', name: 'r', request: { method: 'GET', url: { raw: 'http://x/' } } }] }, { _id: 'b', info: { name: 'B' }, item: [] }], environments: [] };
+  fs.writeFileSync(path.join(dir, 'W.workspace.json'), JSON.stringify(doc));
+  fs.writeFileSync(path.join(dir, 'Z.workspace.json'), JSON.stringify(doc));
+  const s = startServer(['--workspace', dir, ...ALL, '--no-approval']);
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces.find((x) => x.name === 'W');
+    const cols = ok(await s.call('list_collections', { workspace: w.id })).collections;
+    const [a, b] = cols.map((c) => c.id);
+    const other = a.replace('W.workspace', 'Z.workspace');
+    const refused = await s.call('move_item', { collection: a, revision: w.revision, ref: 'r1', toCollection: other });
+    assert.match(refused.text, /same workspace/);
+    const documented = ok(await s.call('update_collection', { collection: a, revision: w.revision, description: '# Doc' }));
+    const copied = ok(await s.call('copy_item', { collection: a, revision: documented.revision, ref: 'r1', toCollection: b, name: 'duplicate' }));
+    ok(await s.call('move_item', { collection: a, revision: copied.revision, ref: 'r1', toCollection: b, position: 0 }));
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'W.workspace.json'), 'utf8'));
+    assert.equal(saved.collections[0].info.description, '# Doc');
+    assert.equal(saved.collections[0].item.length, 0);
+    assert.deepEqual(saved.collections[1].item.map((x) => x.name), ['r', 'duplicate']);
   } finally { await s.close(); }
 });

@@ -71,6 +71,11 @@ Préalable dans la PR #152, puis une PR par lot après sa fusion. Mettre à jour
 - Démarrage et arrêt du serveur de mocks (`mocks:execute`).
 - Exécutions de l'agent dans l'historique de l'application (aujourd'hui absentes, voir `get_last_results`).
 
+### Journal des actions de l'agent, visible dans l'application
+- Existant : l'application écrit `mcp-journal.json` (500 entrées : date, outil, workspace, `basis`, noms des changements, appliqué / refusé / échec, sans valeurs). Le mode fichiers tient `.apilix-journal/mcp-journal.jsonl`.
+- Manque : un écran dans l'application (liste, filtres par workspace et résultat), et la journalisation des lectures et des exécutions (`run_request`, `run_collection`), que seul le serveur MCP connaît aujourd'hui.
+- Jamais de valeurs, d'en-têtes ni de corps dans le journal.
+
 ## Décisions (2026-12-08)
 
 1. `update_collection` remplace `rename_collection`.

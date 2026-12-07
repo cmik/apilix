@@ -107,21 +107,41 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
   const cur = current as unknown as Record<string, any>;
   const nxt = next as unknown as Record<string, any>;
 
-  const walk = (where: string, before: any[] = [], after: any[] = []) => {
-    for (const item of after) {
-      const was = item.id ? before.find((b) => b.id === item.id) : undefined;
+  // What an item inherits from where it sits: the nearest authentication, the scripts above it, the collection variables.
+  const contextOf = (doc: Record<string, any>, col: any, folders: any[]): string => {
+    const chain = [col, ...folders];
+    const auth = [...chain].reverse().map((n) => n.auth).find(Boolean);
+    const scripts = chain.map((n) => scriptsOf(n.event)).filter(Boolean).join('\n\n');
+    const vars = [rowsText(col.variable), text(doc.collectionVariables?.[col._id])].filter((v) => v && v !== '{}').join('\n');
+    return `authentication: ${auth ? text(auth) : 'none'}\nscripts: ${scripts || 'none'}\nvariables: ${vars || 'none'}`;
+  };
+  // every item of the current document by id: a moved item is the same one, not a new one
+  const known = new Map<string, { item: any; parent: string; context: string }>();
+  const index = (col: any, items: any[] = [], folders: any[] = []) => {
+    for (const item of items) {
+      if (item.id && !known.has(item.id)) known.set(item.id, { item, parent: [col._id, ...folders.map((f) => f.id)].join('/'), context: contextOf(cur, col, folders) });
+      if (Array.isArray(item.item)) index(col, item.item, [...folders, item]);
+    }
+  };
+  for (const col of cur.collections ?? []) index(col, col.item);
+
+  const walk = (col: any, where: string, items: any[] = [], folders: any[] = []) => {
+    for (const item of items) {
+      const hit = item.id ? known.get(item.id) : undefined;
+      const was = hit?.item;
       const here = `${where} › ${item.name ?? '(unnamed)'}`;
+      if (hit && hit.parent !== [col._id, ...folders.map((f) => f.id)].join('/')) {
+        cmp(`${here}: inherited from its new place`, hit.context, contextOf(nxt, col, folders));
+      }
       // compared even when absent now: removing a script or an authentication matters as much as adding one
       cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
       if (Array.isArray(item.item)) cmp(`${here}: authentication`, text(was?.auth), text(item.auth)); // folder
-      if (item.request || item.event) {
-        if (item.request) {
-          cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
-          cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
-          cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
-        }
+      if (item.request) {
+        cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
+        cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
+        cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
       }
-      if (Array.isArray(item.item)) walk(here, was?.item, item.item);
+      if (Array.isArray(item.item)) walk(col, here, item.item, [...folders, item]);
     }
   };
   for (const col of nxt.collections ?? []) {
@@ -131,7 +151,7 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
     cmp(`${name}: authentication`, text(was?.auth), text(col.auth));
     cmp(`${name}: variables`, rowsText(was?.variable), rowsText(col.variable));
     cmp(`${name}: collection variables`, text(cur.collectionVariables?.[col._id]), text(nxt.collectionVariables?.[col._id]));
-    walk(name, was?.item, col.item);
+    walk(col, name, col.item);
   }
   for (const env of nxt.environments ?? []) {
     const was = (cur.environments ?? []).find((e: any) => e.id === env.id);
