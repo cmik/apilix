@@ -1,6 +1,6 @@
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, lazy, Suspense } from 'react';
 import ScriptEditor from './ScriptEditor';
-import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
+const ScriptSnippetsLibrary = lazy(() => import('./ScriptSnippetsLibrary'));
 import AiScriptAssist, { type AiScriptFixRequest } from './AiScriptAssist';
 
 // ─── Shared ScriptTab component ───────────────────────────────────────────────
@@ -69,7 +69,7 @@ export default function ScriptTab({
         <p className="text-slate-500 text-xs">{label}</p>
         <div className="flex items-center gap-1.5">
           <AiScriptAssist target={target} value={value} onApply={onChange} fixRequest={aiFixRequest} onFixConsumed={onAiFixConsumed} />
-          <ScriptSnippetsLibrary target={target} onInsert={handleInsert} />
+          <Suspense fallback={null}><ScriptSnippetsLibrary target={target} onInsert={handleInsert} /></Suspense>
         </div>
       </div>
       <ScriptEditor
