@@ -2,7 +2,7 @@
 
 Suite de `mcp-authoring-plan.md`, à partir des manques constatés pendant l'essai sur l'application réelle (2026-12-07 et 08) : une quarantaine de fenêtres d'approbation à valider, et des requêtes recréées une à une pour les regrouper.
 
-Aucun de ces points n'est implémenté.
+État : préalable fait (PR #152), lot A fait (branche `feat/mcp-authoring-tools`), lot B à faire.
 
 ## Préalable (à corriger dans la PR #152)
 
@@ -15,7 +15,7 @@ Aucun de ces points n'est implémenté.
 - Toute modification passe par `mutate()` : un document, un `workspace.apply`, donc une seule fenêtre. Un outil par lot n'a pas besoin d'un autre mécanisme côté application.
 - L'exécution applique les scripts de collection et de dossier, mais **ne résout pas l'authentification héritée** (comme la CLI, voir `wiki/MCP-Server.md`).
 
-## Lot A : organiser et documenter
+## Lot A : organiser et documenter : **fait**
 
 ### 1. Déplacer entre collections
 - `move_item` reçoit `toCollection` (même workspace seulement). Les identifiants sont conservés.
