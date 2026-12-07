@@ -160,11 +160,11 @@ test('created rights come from the `created` block only: a block naming the new 
   try {
     await s.initialize();
     const ws = ok(await s.call('create_workspace', { name: 'tests' }));
-    const req = await s.call('upsert_request', { collection: `${ws.workspace}#0`, revision: ws.revision, name: 'r', method: 'GET', url: 'http://localhost/' });
+    const col = ok(await s.call('create_collection', { workspace: ws.workspace, revision: ws.revision, name: 'C' }));
     // writing is possible in the created workspace, running is not: no workspace ever has both
-    const run = await s.call('run_collection', { collection: `${ws.workspace}#0` });
+    const run = await s.call('run_collection', { collection: col.collection });
     assert.equal(run.isError, true);
-    assert.ok(req);
+    assert.match(run.text, /Not allowed/);
   } finally { await s.close(); }
 });
 
