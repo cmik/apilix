@@ -195,3 +195,17 @@ describe('deletions', () => {
     expect(deletions(base(), next)).toEqual([]);
   });
 });
+
+describe('folders in sensitive changes', () => {
+  const base = (): any => ({ collections: [{ _id: 'c1', info: { name: 'API' }, item: [{ id: 'f1', name: 'F', item: [] }] }], environments: [] });
+  const labels = (a: any, b: any) => sensitiveChanges(a, b).map((c) => c.label);
+  it('flags a folder authentication or script that is added or removed', () => {
+    const withBoth = base();
+    withBoth.collections[0].item[0].auth = { type: 'bearer', bearer: [{ key: 'token', value: '{{t}}' }] };
+    withBoth.collections[0].item[0].event = [{ listen: 'test', script: { exec: ['x()'] } }];
+    for (const [a, b] of [[base(), withBoth], [withBoth, base()]]) {
+      expect(labels(a, b)).toEqual(expect.arrayContaining(['API › F: authentication', 'API › F: scripts']));
+    }
+    expect(labels(base(), base())).toEqual([]);
+  });
+});

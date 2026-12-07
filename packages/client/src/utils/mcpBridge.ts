@@ -111,8 +111,10 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
     for (const item of after) {
       const was = item.id ? before.find((b) => b.id === item.id) : undefined;
       const here = `${where} › ${item.name ?? '(unnamed)'}`;
+      // compared even when absent now: removing a script or an authentication matters as much as adding one
+      cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
+      if (Array.isArray(item.item)) cmp(`${here}: authentication`, text(was?.auth), text(item.auth)); // folder
       if (item.request || item.event) {
-        cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
         if (item.request) {
           cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
           cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
