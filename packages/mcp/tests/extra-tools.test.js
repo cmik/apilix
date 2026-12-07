@@ -189,3 +189,24 @@ test('a duplicate is not a created workspace, and a deleted created path is forg
     assert.equal(d2.isError, true);
   } finally { await s.close(); }
 });
+
+test('credential headers of any name need approval, and mock responses never show them', async () => {
+  const dir = makeTmp('apilix-ch-');
+  fs.writeFileSync(path.join(dir, 'W.workspace.json'), JSON.stringify({
+    collections: [{ info: { name: 'C' }, item: [{ name: 'r', request: { method: 'GET', url: { raw: 'http://x/' }, header: [] } }] }], environments: [],
+    mockRoutes: [{ id: 'm1', method: 'GET', path: '/a', statusCode: 200, responseHeaders: [{ key: 'Set-Cookie', value: 'sessionSecret99' }, { key: 'X-Plain', value: 'visible' }], responseBody: '{"access_token":"bodySecret99","ok":"yes"}' }],
+  }));
+  const s = startServer(['--workspace', dir, ...ALL]);
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces[0];
+    const mocks = await s.call('list_mocks', { workspace: w.id });
+    assert.equal(mocks.isError, false, mocks.text);
+    assert.ok(!mocks.text.includes('sessionSecret99') && !mocks.text.includes('bodySecret99'));
+    assert.ok(mocks.text.includes('visible') && mocks.text.includes('yes'));
+    const col = ok(await s.call('list_collections', { workspace: w.id })).collections[0].id;
+    const r = await s.call('upsert_request', { collection: col, revision: w.revision, request: { name: 'n', headers: [{ key: 'X-Access-Token', value: 'literalSecret1' }] } });
+    assert.equal(r.isError, true, r.text);
+    assert.match(r.text, /approval/i);
+  } finally { await s.close(); }
+});

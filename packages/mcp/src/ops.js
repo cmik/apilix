@@ -14,6 +14,7 @@
 
 const crypto = require('node:crypto');
 const { findNode, listNodes, isFolder } = require('./model');
+const coreRedact = require('@apilix/core/redact');
 
 const MAX_ITEMS = 5000;
 const MAX_DEPTH = 20;
@@ -134,7 +135,8 @@ function applyAuth(req, auth) {
   req.auth = { type: auth.type, [auth.type]: AUTH_PARTS[auth.type](auth) };
 }
 
-const CREDENTIAL_HEADERS = /^(authorization|proxy-authorization|cookie|x-api-key|x-auth-token)$/i;
+// same notion of "credential header" as the redactor (x-access-token, api-key, set-cookie...)
+const CREDENTIAL_HEADERS = { test: (name) => coreRedact.isSensitiveHeader(name) };
 
 /**
  * Apply a request spec onto an item. Only the fields present are touched; the rest (saved examples, the app's own
@@ -498,13 +500,26 @@ function deleteDatabase(workspace, id) {
 
 const MOCK_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', '*'];
 
+/** A JSON body: string values under a sensitive key (token, password...) are masked; anything else is kept as is. */
+function maskJsonSecrets(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return text; }
+  const walk = (v, depth) => {
+    if (depth > 20 || !v || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' && x && coreRedact.isSensitiveKey(k) ? PLACEHOLDER : walk(x, depth + 1)]));
+  };
+  return JSON.stringify(walk(data, 0), null, 2);
+}
+
 function publicMocks(doc) {
   return {
     collections: (doc.mockCollections || []).map((c) => ({ id: c.id, name: c.name, enabled: c.enabled !== false, description: c.description || '' })),
     routes: (doc.mockRoutes || []).map((r) => ({
       id: r.id, collection: r.collectionId, enabled: r.enabled !== false, type: r.type || 'http', method: r.method, path: r.path,
       status: r.statusCode, delayMs: r.delay || 0, description: r.description || '',
-      headers: (r.responseHeaders || []).map((h) => ({ key: h.key, value: h.value })), body: typeof r.responseBody === 'string' ? r.responseBody.slice(0, 20000) : '',
+      headers: (r.responseHeaders || []).map((h) => ({ key: h.key, value: typeof h.key === 'string' && coreRedact.isSensitiveHeader(h.key) && h.value ? PLACEHOLDER : h.value })),
+      body: typeof r.responseBody === 'string' ? maskJsonSecrets(r.responseBody.slice(0, 20000)) : '',
       hasScript: typeof r.script === 'string' && r.script.trim() !== '', rules: (r.rules || []).length,
     })),
     port: doc.mockPort,
