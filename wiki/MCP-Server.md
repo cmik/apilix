@@ -67,7 +67,7 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - `rename_collection` (requests:write).
 - `list_databases` (databases:read), `upsert_database`, `delete_database` (databases:write): MySQL, PostgreSQL and MongoDB connections. **No credential is ever read or written**: a password is only a `{{variable}}` reference (a MongoDB URI may carry `user:{{variable}}@host`); a stored password shows as "(set, hidden)". A connection change always counts as sensitive. Running queries is not available (`databases:execute` opens nothing).
 - `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. Starting the mock server is not available (`mocks:execute` opens nothing).
-- `list_history` (history:read, `--app` only): the latest requests sent from the open workspace, without headers, bodies or credentials.
+- `list_history` (history:read, `--app` only): the latest requests sent from the open workspace, without headers, bodies or credentials. Requests run by the agent (`run_request`, `run_collection`) are sent by the MCP server, not by the app, so they are **not** in this history; use `get_last_results` for them.
 - `list_collections`, `list_requests`, `get_request`, `export_docs`, `run_request`, `run_collection` take an optional `workspace`; an id that belongs to another workspace is refused.
 - Every change in files mode is journaled in `<folder>/.apilix-journal/mcp-journal.jsonl` (when, tool, target, names, `basis`; no values); in `--app` mode the app keeps `mcp-journal.json` in its data folder.
 

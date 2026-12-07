@@ -148,3 +148,9 @@ test('a secret inside a base64 token (Basic auth) is masked, and a spaced-out se
   assert.equal(r.canMask('abc'), false);
   assert.equal(r.canMask('true'), false);
 });
+
+test('the CORS flag access-control-allow-credentials is not masked, credential headers still are', () => {
+  const out = require('../src/redact').createRedactor().headers({ 'access-control-allow-credentials': 'true', 'set-cookie': 'sid=abcdef123456' });
+  assert.equal(out['access-control-allow-credentials'], 'true');
+  assert.ok(!out['set-cookie'].includes('abcdef123456'));
+});

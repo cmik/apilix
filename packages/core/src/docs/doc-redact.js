@@ -39,8 +39,12 @@ function isSensitiveKey(name) {
   return name.includes('%') || name.includes('+') ? isSensitiveName(safeDecode(name)) : false;
 }
 
+// CORS flag ("true"), not a credential, although its name says "credentials".
+const NOT_SENSITIVE_HEADERS = new Set(['access-control-allow-credentials']);
+
 function isSensitiveHeader(name) {
   if (typeof name !== 'string') return false;
+  if (NOT_SENSITIVE_HEADERS.has(name.trim().toLowerCase())) return false;
   return SENSITIVE_HEADERS.has(name.trim().toLowerCase()) || isSensitiveKey(name);
 }
 

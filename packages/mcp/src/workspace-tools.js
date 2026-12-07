@@ -26,7 +26,7 @@ const WS_NAME = { type: 'string', minLength: 1, maxLength: 60, pattern: '^[A-Za-
 const FOLDER_LABEL = { type: 'string', minLength: 1, maxLength: 100, description: 'Which --workspace folder to use (required only when several are configured; see list_collections "workspaces").' };
 
 const SECRETS_NOTE = ' Use {{variables}} for base URLs and credentials and never write a secret value: declare a secret variable without a value (secret: true) and the operator types it in the app.';
-const APPROVAL_NOTE = ' A change to a script, URL, authentication or variable is refused unless the operator turned the approval window off (--no-approval); dryRun:true shows what it would do.';
+const APPROVAL_NOTE = ' A change to a script, URL, authentication or variable needs approval. With --app, just make the call: the app asks the user and the call waits for the answer. On files it is refused unless the operator turned approval off (--no-approval). dryRun:true shows what it would do.';
 const APPROVAL_REFUSED = 'This change touches a script, URL, authentication or variable. Those need the approval window of the desktop app, which is not available when working on files, so it was not written. Ask the operator to start the server with --no-approval, or use dryRun:true to preview it.';
 
 const ENTITY_ID = /^(.*\.json)#(\d{1,6})$/;
