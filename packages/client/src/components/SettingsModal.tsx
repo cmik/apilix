@@ -1,6 +1,6 @@
 import { useAgentAccess } from './McpBridge';
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import { getHello, subscribeHello } from '../utils/agentSupport';
+import { getHello, setHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
 import { useApp } from '../store';
 import type { AppSettings, ClientCertificate } from '../types';
@@ -90,7 +90,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
     <div className="space-y-4">
       <Section title="Agent access (MCP)">
         <label className="flex items-center gap-2 text-xs text-slate-200">
-          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false }); }} />
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }} />
           Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
         </label>
         <p className="text-xs text-slate-500">
@@ -106,7 +106,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
             <ul className="text-xs font-mono text-slate-300 space-y-0.5">{hello.rights.map((r, i) => <li key={i}>{r}</li>)}</ul>
           </>
         ) : <p className="text-xs text-slate-500">No server has connected since the app started.</p>}
-        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }}
+        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }}
           className="mt-2 rounded bg-red-900/60 px-3 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40">Revoke all agent access</button>
       </Section>
       <Section title="Approval">

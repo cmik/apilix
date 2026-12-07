@@ -151,3 +151,41 @@ test('files mode keeps a journal of the changes (tool, target, names, basis), wi
     assert.ok(!JSON.stringify(lines).includes('supersecretvalue99') && !JSON.stringify(lines).includes('"eu"'));
   } finally { await s.close(); }
 });
+
+test('created rights come from the `created` block only: a block naming the new workspace adds nothing', async () => {
+  const dir = makeTmp('apilix-cb-');
+  const policy = path.join(makeTmp('apilix-cbp-'), 'p.json');
+  fs.writeFileSync(policy, JSON.stringify({ version: 1, global: { workspaces: ['read', 'create'], runner: { rights: [], allowHosts: ['localhost'] } }, workspaces: { tests: { runner: ['execute'] } }, approval: 'off' }));
+  const s = startServer(['--workspace', dir, '--policy', policy]);
+  try {
+    await s.initialize();
+    const ws = ok(await s.call('create_workspace', { name: 'tests' }));
+    const req = await s.call('upsert_request', { collection: `${ws.workspace}#0`, revision: ws.revision, name: 'r', method: 'GET', url: 'http://localhost/' });
+    // writing is possible in the created workspace, running is not: no workspace ever has both
+    const run = await s.call('run_collection', { collection: `${ws.workspace}#0` });
+    assert.equal(run.isError, true);
+    assert.ok(req);
+  } finally { await s.close(); }
+});
+
+test('a duplicate is not a created workspace, and a deleted created path is forgotten', async () => {
+  const dir = makeTmp('apilix-dup-');
+  fs.writeFileSync(path.join(dir, 'Src.workspace.json'), JSON.stringify({ collections: [], environments: [] }));
+  fs.writeFileSync(path.join(dir, 'B.workspace.json'), JSON.stringify({ collections: [], environments: [] }));
+  const s = startServer(['--workspace', dir, '--allow', 'workspaces:create,read,write,delete', '--no-approval']);
+  try {
+    await s.initialize();
+    const list = ok(await s.call('list_workspaces', {})).workspaces;
+    const src = list.find((w) => w.name === 'Src');
+    const copy = ok(await s.call('duplicate_workspace', { workspace: src.id, newName: 'Copy' }));
+    const denied = await s.call('create_collection', { workspace: copy.workspace, revision: copy.revision, name: 'X' });
+    assert.equal(denied.isError, true);
+    // create A, delete it, rename B onto A: B must not inherit the created rights
+    const a = ok(await s.call('create_workspace', { name: 'A' }));
+    ok(await s.call('delete_workspace', { workspace: a.workspace, revision: a.revision, basis: 'user_requested' }));
+    const b = list.find((w) => w.name === 'B');
+    const renamed = ok(await s.call('rename_workspace', { workspace: b.id, revision: b.revision, newName: 'A' }));
+    const d2 = await s.call('create_collection', { workspace: renamed.workspace, revision: renamed.revision, name: 'X' });
+    assert.equal(d2.isError, true);
+  } finally { await s.close(); }
+});

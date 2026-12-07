@@ -91,7 +91,7 @@ async function appWorkspaceOp(ctx, args, op) {
   }[op];
   if (dryRunOf(ctx, args)) return { dryRun: true, changes };
   const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name, tool: `${op}_workspace`, basis: args.basis });
-  if (op === 'duplicate' && r && r.id) ctx.created.add(r.id);
+  if (op === 'delete') ctx.created.delete(target.id); // a later workspace must not inherit its rights
   await ctx.app.refresh();
   ctx.log(`${op}_workspace: ${target.id} (app)${op === 'delete' ? ` (basis: ${args.basis})` : ''}`);
   const fileIdOf = (id) => (ctx.app.entries().find((w) => w.id === id) || {}).fileId;
@@ -190,7 +190,9 @@ const tools = [
         const changes = [`~ workspace "${stemOf(f.rel)}" renamed to "${name}"`];
         if (dryRunOf(ctx, args)) return { dryRun: true, workspace: f.id, revision: current, changes };
         const r = await ctx.workspaces.renameWorkspaceFile(f.id, newRel);
-        if (ctx.created.delete(f.id)) ctx.created.add(r.file);
+        const wasCreated = ctx.created.delete(f.id);
+        ctx.created.delete(r.file);
+        if (wasCreated) ctx.created.add(r.file);
         ctx.log(`rename_workspace: ${f.id} -> ${r.file}`);
         return { workspace: r.file, revision: current, changes };
       });
@@ -212,7 +214,7 @@ const tools = [
         const changes = [`+ workspace "${name}" (copy of "${stemOf(f.rel)}")`];
         if (dryRunOf(ctx, args)) return { dryRun: true, changes };
         const r = await ctx.workspaces.writeJsonAtomic(f.root.label, newRel, `${JSON.stringify(f.doc, null, 2)}\n`, {});
-        ctx.created.add(r.file);
+        // a copy is not a workspace the agent created: it keeps the rights its name and place give it
         ctx.log(`duplicate_workspace: ${f.id} -> ${r.file}`);
         return { workspace: r.file, revision: ops.revisionOf(f.doc), changes };
       });
@@ -234,6 +236,7 @@ const tools = [
         if (dryRunOf(ctx, args)) return { dryRun: true, workspace: f.id, changes };
         const b = await ctx.workspaces.backupWorkspaceFile(f.id);
         await ctx.workspaces.deleteWorkspaceFile(f.id);
+        ctx.created.delete(f.id);
         ctx.log(`delete_workspace: ${f.id} (basis: ${args.basis}); backup ${b.backup}`);
         return { deleted: f.id, backup: b.backup, changes };
       });

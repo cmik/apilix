@@ -10,9 +10,13 @@ export const PLACEHOLDER = '<redacted>';
 const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
 /** A connection URI with a password that is not a {{variable}} (mongodb://user:pass@host). */
 const hasLiteralCredentials = (uri: string): boolean => {
-  const m = /^[a-z+]+:\/\/([^/?#]*)@/i.exec(uri);
+  // the credentials end at the LAST "@": a password may itself hold "@", "/", "?" or "#" (the server masks the same span)
+  const m = /^[a-z+]+:\/\/(.*)@/i.exec(uri);
   return !!m && m[1].includes(':') && !VAR_REF.test(m[1].slice(m[1].indexOf(':') + 1));
 };
+
+/** Secret fields of a MongoDB connection's `auth` settings. */
+const AUTH_SECRETS = ['password', 'oidcAccessToken'];
 
 type Row = Record<string, unknown>;
 const isSecretRow = (r: unknown): boolean => !!r && typeof r === 'object' && ((r as Row).secret === true || (r as Row).type === 'secret');
@@ -38,6 +42,9 @@ export function redactDoc(data: WorkspaceData): WorkspaceData {
     if (typeof db.password === 'string' && db.password && !VAR_REF.test(db.password)) db.password = PLACEHOLDER;
     if (typeof db.connectionUri === 'string' && hasLiteralCredentials(db.connectionUri)) db.connectionUri = PLACEHOLDER;
     for (const k of ['sslCert', 'sslKey']) if (typeof db[k] === 'string' && db[k]) db[k] = PLACEHOLDER;
+    if (db.auth && typeof db.auth === 'object') {
+      for (const k of AUTH_SECRETS) if (typeof db.auth[k] === 'string' && db.auth[k] && !VAR_REF.test(db.auth[k])) db.auth[k] = PLACEHOLDER;
+    }
   }
   return doc as unknown as WorkspaceData;
 }
@@ -71,6 +78,7 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
   for (const db of doc.databases ?? []) {
     const old = (cur.databases ?? []).find((o: Row) => o._id === db._id);
     for (const k of ['password', 'connectionUri', 'sslCert', 'sslKey']) if (db[k] === PLACEHOLDER) db[k] = fix(db[k], old?.[k]);
+    if (db.auth && typeof db.auth === 'object') for (const k of AUTH_SECRETS) if (db.auth[k] === PLACEHOLDER) db.auth[k] = fix(db.auth[k], old?.auth?.[k]);
   }
   return doc as unknown as WorkspaceData;
 }
@@ -129,7 +137,8 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
   }
   const dbs = (d: Record<string, any>) => new Map<string, any>((d.databases ?? []).map((c: any) => [c._id, c]));
   const curDbs = dbs(cur);
-  const dbLine = (c: any) => (c ? [c.type, c.host ?? '', c.port ?? '', c.database ?? '', c.username ?? '', c.password ?? '', c.connectionUri ?? '', c.ssl ?? ''].join(' | ') : null);
+  // every field but the id and the name: an unlisted setting (sslMode, sslRejectUnauthorized, timeouts, auth...) must not slip through
+  const dbLine = (c: any) => (c ? Object.keys(c).filter((k) => k !== '_id' && k !== 'name' && c[k] !== undefined).sort().map((k) => `${k}=${typeof c[k] === 'object' ? JSON.stringify(c[k]) : c[k]}`).join(' | ') : null);
   for (const [id, c] of dbs(nxt)) cmp(`Database "${c.name}"`, dbLine(curDbs.get(id)), dbLine(c));
   for (const [id, c] of curDbs) if (!dbs(nxt).has(id)) cmp(`Database "${c.name}"`, dbLine(c), null);
   const routes = (d: Record<string, any>) => new Map<string, any>((d.mockRoutes ?? []).map((r: any) => [r.id, r]));

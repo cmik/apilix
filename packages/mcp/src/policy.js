@@ -54,6 +54,8 @@ const createdBlock = (policy) => {
     requests: plus('requests', ['read', 'write', 'delete']),
     environments: plus('environments', ['read', 'write', 'delete']),
     runner: new Set([...(g.runner || [])].filter((r) => r !== 'execute')),
+    // nothing is run from a created workspace, so the other execute rights are dropped as well
+    ...Object.fromEntries(['databases', 'mocks'].filter((f) => g[f]).map((f) => [f, new Set([...g[f]].filter((r) => r !== 'execute'))])),
   };
 };
 
@@ -212,7 +214,11 @@ function rightsFor(policy, ws) {
   const out = cloneBlock(policy.global);
   if (!ws) return out;
   const created = ws.created === true ? createdBlock(policy) : null; // a workspace this session created
-  if (created) for (const [f, s] of Object.entries(created)) out[f] = new Set(s);
+  if (created) {
+    // only the `created` block applies: a block naming the new workspace (it chose the name) must not add rights on top
+    for (const [f, s] of Object.entries(created)) out[f] = new Set(s);
+    return out;
+  }
   // broadest first: the folder the workspace file lives in, then its name, then its id
   const byGroup = ws.group ? policy.overrides.filter((b) => b.key === ws.group && b.key !== ws.id && b.key !== ws.name) : [];
   const byName = policy.overrides.filter((b) => b.key !== ws.id && sameWorkspace(b, ws));
@@ -286,6 +292,7 @@ function validate(policy, { appData = false, unsafeAllowWriteAndRun = false } = 
       warnings.push(`${label}: environments:write together with execute lets the agent change a base URL or a token that a later run will send; keep the approval window on.`);
     }
   }
+  if (policy.created && !grantsAnywhere(policy, 'workspaces', 'create')) warnings.push('"created" is set but nothing grants workspaces:create, so it never applies');
   const anyRun = grantsAnywhere(policy, 'runner', 'execute');
   if (anyRun && policy.allowHosts.length === 0 && !policy.allowAnyHost) {
     throw new PolicyError('runner:execute needs the hosts it may reach: --allow-host <pattern> (or "allowHosts" in the policy), or an explicit --allow-any-host');

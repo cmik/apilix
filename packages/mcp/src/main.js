@@ -71,10 +71,9 @@ async function runMcp(argv, io = {}, hooks = {}) {
   let app = null;
   try {
     if (opts.app) {
-      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log });
+      // the mirror tells the app which rights this server runs with, for its Settings > Agent screen (best effort)
+      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), pid: process.pid } });
       await app.refresh();
-      // tell the app which rights this server runs with, for its Settings > Agent screen (best effort)
-      app.act('agent.hello', { rights: policyLib.describe(policy), pid: process.pid }).catch(() => {});
     }
     const provider = app ? app.provider : opts.appData
       ? await createAppDataWorkspaces({ dir: opts.appDataDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, only: opts.appDataWorkspaces, activeOnly: opts.appDataActiveOnly })

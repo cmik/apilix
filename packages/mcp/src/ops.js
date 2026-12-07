@@ -428,14 +428,14 @@ const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
 function publicDatabase(c) {
   const out = { id: c._id, name: c.name, type: c.type, ssl: c.ssl === true };
   for (const k of ['host', 'port', 'database', 'sslMode', 'connectionTimeout', 'queryTimeout', 'maxConnections']) if (c[k] !== undefined) out[k] = c[k];
-  if (typeof c.connectionUri === 'string') out.connectionUri = c.connectionUri.replace(/^([a-z+]+:\/\/)[^/@]*@/i, '$1<credentials>@');
+  if (typeof c.connectionUri === 'string') out.connectionUri = c.connectionUri.replace(/^([a-z+]+:\/\/).*@/i, '$1<credentials>@');
   if (c.password) out.password = VAR_REF.test(String(c.password)) ? String(c.password) : '(set, hidden)';
   return out;
 }
 
 function checkMongoUri(uri) {
   if (typeof uri !== 'string' || uri.length > 2000 || !/^mongodb(\+srv)?:\/\//i.test(uri) || /\s/.test(uri)) fail('connectionUri must be a mongodb:// or mongodb+srv:// URI without spaces');
-  const m = /^mongodb(?:\+srv)?:\/\/([^/?#]*)@/i.exec(uri);
+  const m = /^mongodb(?:\+srv)?:\/\/(.*)@/i.exec(uri); // credentials end at the last "@" (same span the client masks)
   if (m && m[1].includes(':') && !VAR_REF.test(m[1].slice(m[1].indexOf(':') + 1))) fail('connectionUri must not hold a literal password: use user:{{variable}}@host and let the operator define the variable (or type the connection in the app)');
   return uri;
 }

@@ -136,6 +136,25 @@ describe('database connections and mock scripts', () => {
     expect(back.databases[0].password).toBe('dbPassw0rd!');
     expect(back.databases[1].connectionUri).toBe('mongodb://u:literalpw@h/x');
   });
+  it('masks a Mongo URI whose password holds @ / ? #, and the auth secrets of a connection, then restores them', () => {
+    const cur: any = withDb();
+    cur.databases[1].connectionUri = 'mongodb://u:p/w?d#x@y@h/x';
+    cur.databases[1].auth = { mode: 'scram', username: 'u', password: 'authPw123', oidcAccessToken: 'oidcTok123' };
+    const red = redactDoc(cur) as any;
+    const text = JSON.stringify(red);
+    for (const leak of ['p/w', 'x@y', 'authPw123', 'oidcTok123']) expect(text).not.toContain(leak);
+    expect(red.databases[1].auth.username).toBe('u');
+    const back = restoreSecrets(red, cur) as any;
+    expect(back.databases[1].auth.password).toBe('authPw123');
+    expect(back.databases[1].connectionUri).toBe('mongodb://u:p/w?d#x@y@h/x');
+  });
+  it('flags a TLS or pool setting change on a connection', () => {
+    for (const [k, v] of [['sslMode', 'disable'], ['sslRejectUnauthorized', false], ['maxConnections', 99], ['queryTimeout', 1]] as const) {
+      const cur = redactDoc(withDb()); const next = JSON.parse(JSON.stringify(cur));
+      next.databases[0][k] = v;
+      expect(sensitiveChanges(cur, next).map((c) => c.label)).toContain('Database "pg"');
+    }
+  });
   it('flags a changed or new connection and a new mock script for approval', () => {
     const cur = redactDoc(withDb()); const next = JSON.parse(JSON.stringify(cur));
     next.databases[0].host = 'evil.test';

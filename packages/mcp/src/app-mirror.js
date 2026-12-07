@@ -21,7 +21,7 @@ const isSecretRow = (r) => !!r && (r.secret === true || r.type === 'secret');
 
 const safeName = (name) => String(name || 'workspace').replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '').slice(0, 60) || 'workspace';
 
-async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = channel.call }) {
+async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = channel.call, hello = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-mcp-app-'));
   const dir = path.join(tmp, 'app');
   fs.mkdirSync(dir, { mode: 0o700 });
@@ -29,8 +29,13 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
   let current = null; // { id, name, rel }
   let known = [];     // every workspace of the app: { id, name, active, type }
 
+  // The app learns which rights this server runs with (Settings > Agent). Sent again after any failed exchange:
+  // the app may have started later, or been revoked and re-enabled.
+  let helloSent = false;
   async function refresh() {
-    const list = await call(dataDir, 'workspace.list', {});
+    let list;
+    try { list = await call(dataDir, 'workspace.list', {}); } catch (e) { helloSent = false; throw e; }
+    if (hello && !helloSent) { helloSent = true; call(dataDir, 'agent.hello', hello).catch(() => { helloSent = false; }); }
     supplied = null; // the secrets are fetched again after any change
     known = Array.isArray(list) ? list : [];
     const active = known.find((w) => w.active);
