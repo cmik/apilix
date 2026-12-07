@@ -14,6 +14,7 @@ Apilix has a built-in JavaScript scripting engine that lets you automate work be
   - [Pre-request Scripts](#pre-request-scripts)
   - [Test Scripts](#test-scripts)
   - [Response Object](#response-object)
+  - [Request Object in Tests](#request-object-in-tests)
   - [XML Response Parsing](#xml-response-parsing)
   - [Assertion Chains — `apx.expect()`](#assertion-chains--apxexpect)
     - [Chainable Words (no-op)](#chainable-words-no-op)
@@ -236,6 +237,34 @@ const json = apx.response.json();
 const ct   = apx.response.headers.get('content-type');
 console.log(`${apx.response.code} in ${apx.response.responseTime}ms — ${ct}`);
 ```
+
+---
+
+## Request Object in Tests
+
+In **test scripts** (not pre-request scripts), `apx.request` describes the request **as it was sent**: variables such as `{{token}}` are already resolved, and the values are read-only copies.
+
+| Property / Method | Type | Description |
+|---|---|---|
+| `apx.request.url` | `string` | URL sent |
+| `apx.request.method` | `string` | HTTP method |
+| `apx.request.body` | `string` | Body as sent; `""` when there is no body, or when it is a file or multipart form |
+| `apx.request.json()` | `any` | Body parsed as JSON; `null` when empty or not valid JSON (does not throw) |
+| `apx.request.headers.get(name)` | `string \| undefined` | Header as sent (case-insensitive name) |
+| `apx.request.headers.has(name)` | `boolean` | Whether the header was sent |
+| `apx.request.headers.toObject()` | `object` | Copy of all headers sent |
+
+```js
+const sent = apx.request.json();
+apx.test('echoes the name we sent', () => {
+  apx.expect(apx.response.json().name).to.equal(sent.name);
+});
+```
+
+Notes:
+- If the server redirects (301/302/303) and the request becomes a `GET`, `apx.request` still shows the **original** request.
+- Headers include what Apilix added itself (authentication, cookies), so `Authorization` is visible to test scripts.
+- In pre-request scripts `apx.request.body` is `""`, and `url`, `method` and the header readers have no value: the request does not exist yet at that point.
 
 ---
 

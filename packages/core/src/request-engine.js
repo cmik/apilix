@@ -1758,6 +1758,12 @@ async function executeRequest(item, context) {
             mockBase,
             mongoConnections: context.mongoConnections || {},
             databases: context.databases || [],
+            // Request as it was sent (variables resolved, before any redirect), exposed
+            // read-only as apx.request in test scripts.
+            url,
+            method,
+            requestHeaders: { ...headers },
+            requestBody: requestBodyStr,
           },
           requestId,
           iteration,
