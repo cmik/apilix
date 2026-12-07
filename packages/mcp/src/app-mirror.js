@@ -25,14 +25,27 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-mcp-app-'));
   const dir = path.join(tmp, 'app');
   fs.mkdirSync(dir, { mode: 0o700 });
-  let provider = await createWorkspaces({ roots: [dir], maxFileBytes, explicit: true });
+  const files = await createWorkspaces({ roots: [dir], maxFileBytes, explicit: true });
+
+  // Calls run concurrently, and each one refreshes the copy before reading it. A read must never see the file being
+  // replaced (it fails with "File changed while opening"), so reads and writes of the copy take turns.
+  const queue = () => {
+    let last = Promise.resolve();
+    return (task) => { const run = last.then(task, task); last = run.catch(() => {}); return run; };
+  };
+  const onFile = queue();
+  const oneRefresh = queue(); // an older answer of the app must not overwrite a newer one
+  const guarded = (name) => (...args) => onFile(() => files[name](...args));
+  const provider = { ...files, ...Object.fromEntries(['index', 'workspaceFiles', 'loadCollection', 'loadEnvironment', 'readJsonSafe', 'readWorkspaceFile'].map((n) => [n, guarded(n)])) };
+  let written = null; // text of the copy on disk: an unchanged workspace is not rewritten
   let current = null; // { id, name, rel }
   let known = [];     // every workspace of the app: { id, name, active, type }
 
   // The app learns which rights this server runs with (Settings > Agent). Sent again after any failed exchange:
   // the app may have started later, or been revoked and re-enabled.
   let helloSent = false;
-  async function refresh() {
+  const refresh = () => oneRefresh(readFromApp);
+  async function readFromApp() {
     let list;
     try { list = await call(dataDir, 'workspace.list', {}); } catch (e) { helloSent = false; throw e; }
     if (hello && !helloSent) { helloSent = true; call(dataDir, 'agent.hello', hello).catch(() => { helloSent = false; }); }
@@ -42,8 +55,14 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
     if (!active) throw new WorkspaceError('The Apilix app has no open workspace.', 'EAPPCLOSED');
     const { doc, name } = await call(dataDir, 'workspace.read', { workspaceId: active.id });
     const rel = `${safeName(name || active.name)}.workspace.json`;
-    if (current && current.rel !== rel) await provider.deleteWorkspaceFile(current.rel).catch(() => {});
-    await provider.writeJsonAtomic('app', rel, `${JSON.stringify(doc, null, 2)}\n`, { overwrite: true, workspaceFile: true });
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    if (!current || current.rel !== rel || text !== written) {
+      await onFile(async () => {
+        if (current && current.rel !== rel) await files.deleteWorkspaceFile(current.rel).catch(() => {});
+        await files.writeJsonAtomic('app', rel, text, { overwrite: true, workspaceFile: true });
+        written = text;
+      });
+    }
     current = { id: active.id, name: name || active.name, rel };
     return current;
   }
