@@ -143,8 +143,13 @@ These exist in Apilix but the validation sandbox cannot run them: a script that 
 - `apx.response.xmlPath(expr)`
 - `apx.response.xmlPathAll(expr)`
 - `apx.request.headers.upsert({ key, value })`
+- `apx.request.headers.get(name)`
+- `apx.request.headers.has(name)`
+- `apx.request.headers.toObject()`
 - `apx.request.url` (string)
 - `apx.request.method` (string)
+- `apx.request.body` (string)
+- `apx.request.json()`
 - `apx.expect(value).deepProperty(path, val)`
 - `apx.expect(value).matchSchema(schema)`
 

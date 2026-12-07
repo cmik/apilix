@@ -26,6 +26,9 @@ const RESPONSE_HEADERS: Completion[] = [
 
 const REQUEST_HEADERS: Completion[] = [
   { label: 'upsert({ key, value })', insert: 'upsert({ key: ', detail: 'void' },
+  { label: 'get(name)', insert: "get('", detail: 'string | undefined (tests)' },
+  { label: 'has(name)', insert: "has('", detail: 'boolean (tests)' },
+  { label: 'toObject()', insert: 'toObject()', detail: 'object (tests)' },
 ];
 
 const RESPONSE: Completion[] = [
@@ -62,6 +65,8 @@ const REQUEST: Completion[] = [
   { label: 'headers', insert: 'headers', detail: 'object' },
   { label: 'url',     insert: 'url',     detail: 'string' },
   { label: 'method',  insert: 'method',  detail: 'string' },
+  { label: 'body',    insert: 'body',    detail: 'string (tests)' },
+  { label: 'json()',  insert: 'json()',  detail: 'any (tests)' },
 ];
 
 const EXECUTION: Completion[] = [
