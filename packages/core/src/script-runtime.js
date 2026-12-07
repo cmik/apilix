@@ -572,7 +572,11 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
     request: {
       headers: {
-        upsert({ key, value }) { execContext.headers = execContext.headers || {}; execContext.headers[key] = value; },
+        upsert({ key, value }) {
+          if (typeof key !== 'string' || !key.trim()) return;
+          execContext.headers = execContext.headers || {};
+          execContext.headers[key.trim()] = value;
+        },
         /** Header value as sent (case-insensitive). Test scripts only. */
         get(name) {
           const sent = execContext.requestHeaders || {};

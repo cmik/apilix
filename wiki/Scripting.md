@@ -822,6 +822,11 @@ if (!token) throw new Error('accessToken is not set');
 apx.request.headers.upsert({ key: 'Authorization', value: `Bearer ${token}` });
 ```
 
+How it behaves:
+- The header is added to the request when it is sent. If the request already has a header with that name (the name is matched without regard to case), including one produced by the request's **Auth** tab or a cookie, the script's value **replaces** it.
+- Calling it twice for the same header keeps the last value. The value is sent as text; calls without a `key` are ignored.
+- It only works in **pre-request** scripts. The value is not resolved for `{{variables}}`: pass the final text.
+
 ---
 
 ## Console Output

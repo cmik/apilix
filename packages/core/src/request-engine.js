@@ -1253,6 +1253,8 @@ async function executeRequest(item, context) {
   let preChildRequests = [];
   const preScript = (item.event || []).find(e => e.listen === 'prerequest');
   let preSkipRequest = false;
+  // Headers added by the pre-request script through apx.request.headers.upsert().
+  let scriptHeaders = null;
   if (preScript) {
     const code = Array.isArray(preScript.script.exec)
       ? preScript.script.exec.join('\n')
@@ -1281,6 +1283,7 @@ async function executeRequest(item, context) {
         dbDynamoOperationFn: context.dbDynamoOperationFn || null,
       };
       const result = await runScript(code, null, vars, scriptDeps, vmContext);
+      scriptHeaders = scriptDeps.context.headers || null;
       const preUpdatedVars = result.updatedVariables;
       const preEnvMutations = result.updatedEnvMutations || {};
       const preCollVarMutations = result.updatedCollVarMutations || {};
@@ -1378,6 +1381,18 @@ async function executeRequest(item, context) {
   if (!isMongo && !isDatabase) {
     const cookieHeader = getCookiesForRequest(cookies, url);
     if (cookieHeader) headers['Cookie'] = cookieHeader;
+  }
+
+  // Headers set by the pre-request script win over the request's own headers
+  // (name matched case-insensitively), as with Postman's pm.request.headers.upsert().
+  if (!isMongo && !isDatabase && scriptHeaders) {
+    for (const [name, value] of Object.entries(scriptHeaders)) {
+      if (!name || value === undefined || value === null) continue;
+      for (const existing of Object.keys(headers)) {
+        if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
+      }
+      headers[name] = String(value);
+    }
   }
 
   const buildWarnings = [];
