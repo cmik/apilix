@@ -609,6 +609,8 @@ export interface AppSettings {
   agentShareSecrets?: boolean;
   /** Agent access: apply changes to scripts, URLs, authentication and variables without the approval window. Off by default. */
   agentSkipApproval?: boolean;
+  /** Same, only for these workspace ids. */
+  agentSkipApprovalFor?: string[];
   /** Font size in the terminal pane (px). Default 13. */
   terminalFontSize?: number;
   /** Maximum number of terminal output lines to keep in memory. Default 2000. */

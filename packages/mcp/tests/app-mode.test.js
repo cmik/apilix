@@ -17,6 +17,8 @@ async function fakeApp(onApply) {
   const ch = await startChannel({
     dataDir: dir,
     dispatch: async (method, p) => {
+      if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
+      if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
       if (method === 'workspace.list') return [{ id: 'w1', name: (state.names && state.names.w1) || 'Main', active: true }, ...state.others];
       if (['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete'].includes(method)) {
         state.ops.push([method, p]);
@@ -93,7 +95,7 @@ test('--app: create, rename, duplicate and delete workspaces go through the app'
     assert.equal(refused.isError, true); // basis is required
     ok(await s.call('delete_workspace', { workspace: 'app:w2', revision: 'x'.repeat(8), basis: 'user_requested' }));
     assert.deepEqual(app.state.ops.map((o) => o[0]), ['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete']);
-    assert.deepEqual(app.state.ops[1][1], { id: 'w2', name: 'Renamed' });
+    assert.deepEqual(app.state.ops[1][1], { id: 'w2', name: 'Renamed', tool: 'rename_workspace' });
     const bad = await s.call('rename_workspace', { workspace: '../../etc', newName: 'x', revision: 'x'.repeat(8) });
     assert.equal(bad.isError, true);
     assert.equal(app.state.ops.length, 4);
@@ -207,4 +209,24 @@ test('--app: a policy block matches the app name, not the sanitised file name, a
     assert.match(r.text, /Not allowed/);
     assert.equal(app.state.applied.length, 0);
   } finally { await s.close(); await app.close(); }
+});
+
+test('--app: the server tells the app its rights, and list_history returns the app history without credentials', async () => {
+  const app = await fakeApp();
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'history:read', ...RIGHTS.slice(2)]);
+  try {
+    await s.initialize();
+    const h = ok(await s.call('list_history', {}));
+    assert.equal(h.history.length, 1);
+    assert.equal(h.history[0].status, 200);
+    assert.ok(!JSON.stringify(h).includes('abcdef123456'), 'a credential in the URL is masked');
+    assert.ok(app.state.hello && app.state.hello.rights.some((l) => /history:read/.test(l)));
+  } finally { await s.close(); await app.close(); }
+  const app2 = await fakeApp();
+  const denied = startServer(['--app', '--app-dir', app2.dir, '--allow', 'workspaces:read']);
+  try {
+    await denied.initialize();
+    const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
+    assert.ok(!names.includes('list_history'));
+  } finally { await denied.close(); await app2.close(); }
 });

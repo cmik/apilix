@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
+import { appendJournal, backupManifest, parseHello, setHello } from '../utils/agentSupport';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
@@ -54,6 +55,8 @@ const cleanName = (v: unknown): string => {
 /** Workspace-level operations: the list of workspaces and their files, never the content of the open one (see apply). */
 async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, dispatch: (a: any) => void, onDeleted: (d: Trashed) => void): Promise<unknown> {
   const find = (id: unknown) => s.workspaces.find((w) => w.id === id);
+  // a copy of the workspace list before anything changes it (the deleted workspace's data has its own copy below)
+  await backupManifest({ workspaces: s.workspaces, activeWorkspaceId: s.activeWorkspaceId });
   if (op === 'create') {
     const ws: Workspace = { id: generateId(), name: cleanName(p.name), color: COLORS[s.workspaces.length % COLORS.length], createdAt: new Date().toISOString(), type: 'local' };
     await StorageDriver.writeWorkspace(ws.id, emptyData());
@@ -128,8 +131,14 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
 
   const handleWorkspaceOp = (op: string, p: Record<string, any>, s: AppState) => runWorkspaceOp(op, p, s, dispatch, setTrashed);
 
-  const handle = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
+  const handleInner = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
     const s = stateRef.current;
+    if (method === 'agent.hello') { setHello(parseHello(p)); return { ok: true }; }
+    if (method === 'history.list') {
+      // what was sent from the open workspace: no headers, bodies or snapshots of the request
+      const limit = Math.min(Math.max(Number(p.limit) || 25, 1), 100);
+      return { entries: s.requestHistory.slice(0, limit).map((h) => ({ id: h.id, timestamp: h.timestamp, method: h.method, url: h.url, collectionId: h.collectionId, itemId: h.itemId, statusCode: h.statusCode, responseTime: h.responseTime, error: h.error })) };
+    }
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
     if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p, s);
     if (method !== 'workspace.read' && method !== 'workspace.apply' && method !== 'workspace.secrets') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
@@ -160,7 +169,8 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     };
     guard(s, merged);
 
-    if (sensitive.length > 0 && s.settings.agentSkipApproval !== true) {
+    const skip = s.settings.agentSkipApproval === true || (s.settings.agentSkipApprovalFor ?? []).includes(s.activeWorkspaceId);
+    if (sensitive.length > 0 && !skip) {
       const timeout = Math.min(Math.max(Number(p.approvalTimeoutMs) || 120000, 5000), 120000);
       const ok = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
@@ -180,6 +190,23 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     setUndo({ n: undoSeq.current, tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };
   }, [dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Every change an agent asks for is journaled (what, never values; the outcome, also when it was refused). */
+  const handle = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
+    const op = method.startsWith('workspace.') ? method.slice(10) : '';
+    const journaled = op === 'apply' || ['create', 'rename', 'duplicate', 'delete'].includes(op);
+    const base = { at: new Date().toISOString(), tool: String(p.tool || (op === 'apply' ? 'agent' : `${op}_workspace`)), workspaceId: String(p.workspaceId ?? p.id ?? ''), basis: typeof p.basis === 'string' ? p.basis : undefined };
+    const names = op === 'apply' ? (Array.isArray(p.changes) ? p.changes.map(String) : []) : [`${op} workspace${p.name ? ` "${String(p.name)}"` : ''}`];
+    try {
+      const r = await handleInner(method, p);
+      if (journaled) void appendJournal({ ...base, outcome: 'applied', changes: names });
+      return r;
+    } catch (e) {
+      const err = e as { code?: string; message?: string };
+      if (journaled) void appendJournal({ ...base, outcome: ['EREJECTED', 'EDIRTY', 'ECONFLICT', 'EREFUSED'].includes(err.code ?? '') ? 'refused' : 'failed', changes: names, error: `${err.code ?? 'EFAILED'}: ${String(err.message ?? '').slice(0, 300)}` });
+      throw e;
+    }
+  }, [handleInner]);
 
   useEffect(() => {
     const a = api();

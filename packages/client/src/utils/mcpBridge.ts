@@ -7,6 +7,12 @@ import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
 
 export const PLACEHOLDER = '<redacted>';
+const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
+/** A connection URI with a password that is not a {{variable}} (mongodb://user:pass@host). */
+const hasLiteralCredentials = (uri: string): boolean => {
+  const m = /^[a-z+]+:\/\/([^/?#]*)@/i.exec(uri);
+  return !!m && m[1].includes(':') && !VAR_REF.test(m[1].slice(m[1].indexOf(':') + 1));
+};
 
 type Row = Record<string, unknown>;
 const isSecretRow = (r: unknown): boolean => !!r && typeof r === 'object' && ((r as Row).secret === true || (r as Row).type === 'secret');
@@ -28,6 +34,11 @@ export function redactDoc(data: WorkspaceData): WorkspaceData {
   }
   const meta = doc.globalVariableMeta ?? {};
   for (const k of Object.keys(doc.globalVariables ?? {})) if (meta[k]?.secret && doc.globalVariables[k]) doc.globalVariables[k] = PLACEHOLDER;
+  for (const db of doc.databases ?? []) {
+    if (typeof db.password === 'string' && db.password && !VAR_REF.test(db.password)) db.password = PLACEHOLDER;
+    if (typeof db.connectionUri === 'string' && hasLiteralCredentials(db.connectionUri)) db.connectionUri = PLACEHOLDER;
+    for (const k of ['sslCert', 'sslKey']) if (typeof db[k] === 'string' && db[k]) db[k] = PLACEHOLDER;
+  }
   return doc as unknown as WorkspaceData;
 }
 
@@ -57,6 +68,10 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
     if (vars) for (const k of Object.keys(vars)) vars[k] = fix(vars[k], cur.collectionVariables?.[col._id]?.[k]);
   }
   for (const k of Object.keys(doc.globalVariables ?? {})) doc.globalVariables[k] = fix(doc.globalVariables[k], cur.globalVariables?.[k]);
+  for (const db of doc.databases ?? []) {
+    const old = (cur.databases ?? []).find((o: Row) => o._id === db._id);
+    for (const k of ['password', 'connectionUri', 'sslCert', 'sslKey']) if (db[k] === PLACEHOLDER) db[k] = fix(db[k], old?.[k]);
+  }
   return doc as unknown as WorkspaceData;
 }
 
@@ -112,6 +127,14 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
     const was = (cur.environments ?? []).find((e: any) => e.id === env.id);
     cmp(`Environment "${env.name}": variables`, rowsText(was?.values), rowsText(env.values));
   }
+  const dbs = (d: Record<string, any>) => new Map<string, any>((d.databases ?? []).map((c: any) => [c._id, c]));
+  const curDbs = dbs(cur);
+  const dbLine = (c: any) => (c ? [c.type, c.host ?? '', c.port ?? '', c.database ?? '', c.username ?? '', c.password ?? '', c.connectionUri ?? '', c.ssl ?? ''].join(' | ') : null);
+  for (const [id, c] of dbs(nxt)) cmp(`Database "${c.name}"`, dbLine(curDbs.get(id)), dbLine(c));
+  for (const [id, c] of curDbs) if (!dbs(nxt).has(id)) cmp(`Database "${c.name}"`, dbLine(c), null);
+  const routes = (d: Record<string, any>) => new Map<string, any>((d.mockRoutes ?? []).map((r: any) => [r.id, r]));
+  const curRoutes = routes(cur);
+  for (const [id, r] of routes(nxt)) cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
   cmp('Global variables', text(cur.globalVariables), text(nxt.globalVariables));
   cmp('Global variable flags', text(cur.globalVariableMeta), text(nxt.globalVariableMeta));
   return out;

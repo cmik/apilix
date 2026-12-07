@@ -62,6 +62,19 @@ apilix mcp --app-data --app-data-active-only           # the workspace active wh
 
 The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%\Apilix` (Windows, computed from the home directory) or `~/.config/Apilix` (Linux, not verified); `--app-data-dir` overrides it. Only `workspaces.json` and the `workspaces/<id>.json` of the exposed workspaces are read: never snapshots, history, sync or AI settings. `--allow-write` is refused. Collection ids are `<workspaceId>.json#<index>` and `list_collections` adds `workspaceName`. Runs apply the app's collection variables and globals, as the app does.
 
+### More tools (databases, mocks, history, collections)
+
+- `rename_collection` (requests:write).
+- `list_databases` (databases:read), `upsert_database`, `delete_database` (databases:write): MySQL, PostgreSQL and MongoDB connections. **No credential is ever read or written**: a password is only a `{{variable}}` reference (a MongoDB URI may carry `user:{{variable}}@host`); a stored password shows as "(set, hidden)". A connection change always counts as sensitive. Running queries is not available (`databases:execute` opens nothing).
+- `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. Starting the mock server is not available (`mocks:execute` opens nothing).
+- `list_history` (history:read, `--app` only): the latest requests sent from the open workspace, without headers, bodies or credentials.
+- `list_collections`, `list_requests`, `get_request`, `export_docs`, `run_request`, `run_collection` take an optional `workspace`; an id that belongs to another workspace is refused.
+- Every change in files mode is journaled in `<folder>/.apilix-journal/mcp-journal.jsonl` (when, tool, target, names, `basis`; no values); in `--app` mode the app keeps `mcp-journal.json` in its data folder.
+
+### Workspaces created by the agent
+
+A workspace the agent creates (or duplicates) during the session gets the rights of the policy's `created` block, or by default **adds** requests and environments read/write/delete and workspaces read to the global rights while dropping `execute`: it can fill it, nothing runs from it. A `created` block in a `--policy` file replaces what it lists. A workspace block can also carry `"approval": "on" | "off"` (files mode; in `--app` the app decides).
+
 ## Working in the running app (`--app`)
 
 With the desktop app open, `apilix mcp --app` works on the workspace that is **open in the app**: the same tools as in files mode, but the app is the only writer.
@@ -73,7 +86,7 @@ How it works:
 - The agent works on a copy of the workspace **without any secret value** (they are replaced by a placeholder and put back by the app).
 - A change to a script, URL, authentication, header or variable opens an **approval window** in the app showing the text **before and after** (accept all / refuse all, refused automatically after `--approval-timeout`, 120 s by default). The app decides what is sensitive from the two documents, and only the user can turn the window off (**Settings → Agent → Approval**); `--no-approval` has no effect with `--app`.
 - Before each applied change the app takes a **snapshot** ("Before agent: …"), and an "Undo" button appears afterwards. Undo is only offered while nothing else was saved since; afterwards, restore the snapshot from the snapshot history.
-- Policy blocks match the app's workspace name and id. `import_collection` is not offered with `--app` (it writes files, not the app).
+- Policy blocks match the app's workspace name and id. Settings → Agent also shows the rights the connected server runs with, a **Revoke all agent access** button and an approval switch for the open workspace only. Before an agent changes the workspace list the app keeps a copy of it in `workspaces-trash/`. `import_collection` is not offered with `--app` (it writes files, not the app).
 - **Running requests** (`run_request`, `run_collection`, with `--allow runner:execute` and `--allow-host`) works as without `--app`: the server sends the requests, with its host limits, budgets and masking. The copy it works on has no secret values, so by default a secret variable is left undefined and named in `undecryptableSecrets`. To let runs use them, turn on **Settings → Agent → "Let the MCP server use my secret values to run requests"**: the app then gives the server the secret values of the open workspace, only to run requests; they stay in the server's memory (never written to disk, never returned to the agent, which sees them masked) until the next change of the workspace. Masking recognises the value, its JSON, URL and base64 forms (also inside a Basic-auth header) and, in script output, a value spaced out or split by punctuation; it cannot recognise a real transformation (reversal, hex), which is why the approval window shows the scripts. With `--allow-any-host` there is no host limit: only share secrets with a restricted `--allow-host`.
 - While runs are enabled the host guard blocks every local socket; the app channel is reachable only through the server's own client, not from a script.
 - If the workspace changed between the read and the change, nothing is applied (`revision`).

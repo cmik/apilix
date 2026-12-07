@@ -113,3 +113,38 @@ describe('mcpBridge', () => {
     });
   });
 });
+
+describe('database connections and mock scripts', () => {
+  const withDb = (): any => {
+    const d = doc() as any;
+    d.databases = [
+      { _id: 'd1', name: 'pg', type: 'postgres', host: 'h', port: 5432, username: 'u', password: 'dbPassw0rd!', database: 'x', ssl: false },
+      { _id: 'd2', name: 'mg', type: 'mongodb', connectionUri: 'mongodb://u:literalpw@h/x' },
+      { _id: 'd3', name: 'ref', type: 'postgres', host: 'h', password: '{{pw}}' },
+    ];
+    d.mockRoutes = [{ id: 'm1', method: 'GET', path: '/x', script: '' }];
+    return d;
+  };
+  it('never hands out a database password or a URI with credentials, and puts them back', () => {
+    const cur = withDb();
+    const red = redactDoc(cur) as any;
+    const text = JSON.stringify(red);
+    expect(text).not.toContain('dbPassw0rd!');
+    expect(text).not.toContain('literalpw');
+    expect(red.databases[2].password).toBe('{{pw}}');
+    const back = restoreSecrets(red, cur) as any;
+    expect(back.databases[0].password).toBe('dbPassw0rd!');
+    expect(back.databases[1].connectionUri).toBe('mongodb://u:literalpw@h/x');
+  });
+  it('flags a changed or new connection and a new mock script for approval', () => {
+    const cur = redactDoc(withDb()); const next = JSON.parse(JSON.stringify(cur));
+    next.databases[0].host = 'evil.test';
+    next.mockRoutes[0].script = 'respond()';
+    const labels = sensitiveChanges(cur, next).map((c) => c.label);
+    expect(labels).toContain('Database "pg"');
+    expect(labels).toContain('Mock route GET /x: script');
+    const same = JSON.parse(JSON.stringify(cur));
+    same.mockRoutes[0].description = 'only text';
+    expect(sensitiveChanges(cur, same)).toEqual([]);
+  });
+});

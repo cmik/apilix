@@ -90,7 +90,7 @@ async function appWorkspaceOp(ctx, args, op) {
     delete: [`- workspace "${target.name}"`],
   }[op];
   if (dryRunOf(ctx, args)) return { dryRun: true, changes };
-  const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name });
+  const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name, tool: `${op}_workspace`, basis: args.basis });
   if (op === 'duplicate' && r && r.id) ctx.created.add(r.id);
   await ctx.app.refresh();
   ctx.log(`${op}_workspace: ${target.id} (app)${op === 'delete' ? ` (basis: ${args.basis})` : ''}`);
@@ -158,7 +158,7 @@ const tools = [
       if (ctx.app) {
         const changes = [`+ workspace "${name}"`];
         if (dryRunOf(ctx, args)) return { dryRun: true, changes };
-        const r = await ctx.app.act('workspace.create', { name });
+        const r = await ctx.app.act('workspace.create', { name, tool: 'create_workspace' });
         ctx.created.add(r.id);
         await ctx.app.refresh();
         ctx.log(`create_workspace: ${name} (app)`);

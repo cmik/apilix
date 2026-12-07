@@ -1,5 +1,6 @@
 import { useAgentAccess } from './McpBridge';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import { getHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
 import { useApp } from '../store';
 import type { AppSettings, ClientCertificate } from '../types';
@@ -81,6 +82,10 @@ function AppearanceTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) 
 
 function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
   const { available, enabled, setEnabled } = useAgentAccess();
+  const { state } = useApp();
+  const hello = useSyncExternalStore(subscribeHello, getHello);
+  const active = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
+  const skipHere = (s.agentSkipApprovalFor ?? []).includes(state.activeWorkspaceId);
   return (
     <div className="space-y-4">
       <Section title="Agent access (MCP)">
@@ -94,6 +99,16 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
             : 'Only available in the desktop app.'}
         </p>
       </Section>
+      <Section title="Connected MCP server">
+        {hello ? (
+          <>
+            <p className="text-xs text-slate-400">Last connection {new Date(hello.at).toLocaleTimeString()}. Rights it runs with (set by whoever started it, not by this app):</p>
+            <ul className="text-xs font-mono text-slate-300 space-y-0.5">{hello.rights.map((r, i) => <li key={i}>{r}</li>)}</ul>
+          </>
+        ) : <p className="text-xs text-slate-500">No server has connected since the app started.</p>}
+        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }}
+          className="mt-2 rounded bg-red-900/60 px-3 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40">Revoke all agent access</button>
+      </Section>
       <Section title="Approval">
         <label className="flex items-center gap-2 text-xs text-slate-200">
           <input type="checkbox" checked={s.agentSkipApproval === true} disabled={!available || !enabled} onChange={e => u({ agentSkipApproval: e.target.checked })} />
@@ -102,6 +117,10 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
         <p className="text-xs text-slate-500">
           Off by default: such changes open a window showing the text before and after. This choice is made here only; the server's <code className="font-mono">--no-approval</code> flag does not change it. Snapshots and Undo stay available.
         </p>
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={skipHere} disabled={!available || !enabled || s.agentSkipApproval === true} onChange={e => u({ agentSkipApprovalFor: e.target.checked ? [...(s.agentSkipApprovalFor ?? []), state.activeWorkspaceId] : (s.agentSkipApprovalFor ?? []).filter(id => id !== state.activeWorkspaceId) })} />
+          …only for the open workspace{active ? ` (${active.name})` : ''}
+        </label>
       </Section>
       <Section title="Running requests">
         <label className="flex items-center gap-2 text-xs text-slate-200">

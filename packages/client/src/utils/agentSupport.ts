@@ -1,0 +1,65 @@
+/**
+ * Small helpers of the agent channel that touch the app data folder: the journal of what an agent changed, the
+ * backup of the workspace list before it is changed, and what the connected MCP server said about its rights.
+ */
+
+interface FileAPI {
+  getDataDir: () => Promise<string>;
+  readJsonFile: (filePath: string) => Promise<unknown>;
+  writeJsonFile: (filePath: string, data: unknown) => Promise<void>;
+}
+const api = (): FileAPI | null => {
+  const a = (window as unknown as { electronAPI?: FileAPI }).electronAPI;
+  return a && typeof a.getDataDir === 'function' ? a : null;
+};
+
+export interface JournalEntry {
+  at: string;
+  tool: string;
+  workspaceId?: string;
+  outcome: 'applied' | 'refused' | 'failed';
+  /** Names of what changed, never values. */
+  changes?: string[];
+  basis?: string;
+  error?: string;
+}
+
+const MAX_JOURNAL = 500;
+let journalQueue: Promise<void> = Promise.resolve();
+
+/** Append to <app data>/mcp-journal.json (the last 500 entries). Never throws: a journal problem must not block a change. */
+export function appendJournal(entry: JournalEntry): Promise<void> {
+  journalQueue = journalQueue.then(async () => {
+    const a = api();
+    if (!a) return;
+    try {
+      const file = `${await a.getDataDir()}/mcp-journal.json`;
+      const old = await a.readJsonFile(file).catch(() => null);
+      const list = Array.isArray(old) ? old : [];
+      list.push({ ...entry, changes: entry.changes?.slice(0, 50) });
+      await a.writeJsonFile(file, list.slice(-MAX_JOURNAL));
+    } catch { /* best effort */ }
+  });
+  return journalQueue;
+}
+
+/** Copy of the workspace list before an agent changes it (create, rename, duplicate, delete). */
+export async function backupManifest(manifest: unknown): Promise<void> {
+  const a = api();
+  if (!a) return;
+  try { await a.writeJsonFile(`${await a.getDataDir()}/workspaces-trash/manifest-${Date.now()}.json`, manifest); } catch { /* best effort */ }
+}
+
+// ── what the connected MCP server told us about its rights ────────────────────────────────────────────────────
+export interface AgentHello { at: number; rights: string[]; readOnly?: boolean }
+let hello: AgentHello | null = null;
+const listeners = new Set<() => void>();
+export const setHello = (h: AgentHello | null) => { hello = h; listeners.forEach((l) => l()); };
+export const getHello = () => hello;
+export const subscribeHello = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+
+/** Parse what the server sends: a short list of text lines (never trusted as markup). */
+export function parseHello(p: Record<string, unknown>): AgentHello {
+  const rights = Array.isArray(p.rights) ? p.rights.filter((x): x is string => typeof x === 'string').slice(0, 40).map((x) => x.slice(0, 400)) : [];
+  return { at: Date.now(), rights };
+}
