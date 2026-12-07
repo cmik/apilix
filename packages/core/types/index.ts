@@ -611,6 +611,8 @@ export interface AppSettings {
   agentSkipApproval?: boolean;
   /** Same, only for these workspace ids. */
   agentSkipApprovalFor?: string[];
+  /** Agent access: delete without asking the user in the app. Off by default, independent of agentSkipApproval. */
+  agentSkipDeleteConfirm?: boolean;
   /** Font size in the terminal pane (px). Default 13. */
   terminalFontSize?: number;
   /** Maximum number of terminal output lines to keep in memory. Default 2000. */

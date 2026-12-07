@@ -90,7 +90,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
     <div className="space-y-4">
       <Section title="Agent access (MCP)">
         <label className="flex items-center gap-2 text-xs text-slate-200">
-          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }} />
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }} />
           Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
         </label>
         <p className="text-xs text-slate-500">
@@ -106,7 +106,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
             <ul className="text-xs font-mono text-slate-300 space-y-0.5">{hello.rights.map((r, i) => <li key={i}>{r}</li>)}</ul>
           </>
         ) : <p className="text-xs text-slate-500">No server has connected since the app started.</p>}
-        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [] }); }}
+        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }}
           className="mt-2 rounded bg-red-900/60 px-3 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40">Revoke all agent access</button>
       </Section>
       <Section title="Approval">
@@ -121,6 +121,15 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
           <input type="checkbox" checked={skipHere} disabled={!available || !enabled || s.agentSkipApproval === true} onChange={e => u({ agentSkipApprovalFor: e.target.checked ? [...(s.agentSkipApprovalFor ?? []), state.activeWorkspaceId] : (s.agentSkipApprovalFor ?? []).filter(id => id !== state.activeWorkspaceId) })} />
           …only for the open workspace{active ? ` (${active.name})` : ''}
         </label>
+      </Section>
+      <Section title="Deletions">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={s.agentSkipDeleteConfirm !== true} disabled={!available || !enabled} onChange={e => u({ agentSkipDeleteConfirm: !e.target.checked })} />
+          Ask me before an agent deletes something
+        </label>
+        <p className="text-xs text-slate-500">
+          On by default, whatever the approval choice above: requests, folders, collections, environments, database connections, mocks and workspaces.
+        </p>
       </Section>
       <Section title="Running requests">
         <label className="flex items-center gap-2 text-xs text-slate-200">

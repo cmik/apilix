@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, PLACEHOLDER } from './mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions, PLACEHOLDER } from './mcpBridge';
 import type { WorkspaceData } from '../types';
 
 const doc = (): WorkspaceData => ({
@@ -165,5 +165,33 @@ describe('database connections and mock scripts', () => {
     const same = JSON.parse(JSON.stringify(cur));
     same.mockRoutes[0].description = 'only text';
     expect(sensitiveChanges(cur, same)).toEqual([]);
+  });
+});
+
+describe('deletions', () => {
+  const base = (): any => ({
+    collections: [{ _id: 'c1', info: { name: 'API' }, item: [
+      { id: 'f1', name: 'Read', item: [{ id: 'r1', name: 'get', request: {} }, { id: 'r2', name: 'list', request: {} }] },
+      { id: 'r3', name: 'post', request: {} },
+    ] }],
+    environments: [{ id: 'e1', name: 'Test', values: [] }],
+    databases: [{ _id: 'd1', name: 'pg' }],
+    mockCollections: [{ id: 'mc', name: 'M' }],
+    mockRoutes: [{ id: 'm1', method: 'GET', path: '/x' }],
+  });
+  it('names what disappears, a folder once with its requests', () => {
+    const next = base();
+    next.collections[0].item = [next.collections[0].item[1]];
+    next.environments = []; next.databases = []; next.mockCollections = []; next.mockRoutes = [];
+    expect(deletions(base(), next)).toEqual(['Folder API › Read (2 requests)', 'Environment "Test"', 'Database connection "pg"', 'Mock collection "M"', 'Mock route GET /x']);
+    expect(deletions(base(), { ...base(), collections: [] })).toEqual(['Collection "API" (3 requests)']);
+  });
+  it('a move, a rename or an addition is not a deletion', () => {
+    const next = base();
+    const [folder, post] = next.collections[0].item;
+    folder.item.push(post);
+    folder.name = 'Renamed';
+    next.collections[0].item = [folder, { id: 'new', name: 'n', request: {} }];
+    expect(deletions(base(), next)).toEqual([]);
   });
 });

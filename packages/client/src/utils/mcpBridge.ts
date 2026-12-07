@@ -150,6 +150,58 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
 }
 
 /**
+ * What the agent's change removes (requests, folders, collections, environments, database connections, mocks), as one
+ * line each. Decided from the two documents, like the sensitive changes. Moving or renaming something is not removing it.
+ */
+export function deletions(current: WorkspaceData, next: WorkspaceData): string[] {
+  const cur = current as unknown as Record<string, any>;
+  const nxt = next as unknown as Record<string, any>;
+  const out: string[] = [];
+  const keyOf = (item: any, path: string) => (item.id ? `id:${item.id}` : `path:${path}`);
+
+  const kept = new Set<string>(); // every folder and request still there, wherever it moved
+  const index = (items: any[] = [], path = '') => {
+    for (const item of items) {
+      const here = `${path}/${item.name ?? ''}`;
+      kept.add(keyOf(item, here));
+      if (Array.isArray(item.item)) index(item.item, here);
+    }
+  };
+  for (const col of nxt.collections ?? []) index(col.item, col._id);
+
+  const lostRequests = (items: any[] = [], path: string): number => items.reduce((n, item) => {
+    const here = `${path}/${item.name ?? ''}`;
+    return n + (Array.isArray(item.item) ? lostRequests(item.item, here) : (kept.has(keyOf(item, here)) ? 0 : 1));
+  }, 0);
+  const count = (n: number) => `${n} request${n === 1 ? '' : 's'}`;
+
+  const walk = (items: any[] = [], path: string, where: string) => {
+    for (const item of items) {
+      const here = `${path}/${item.name ?? ''}`;
+      const label = `${where} › ${item.name ?? '(unnamed)'}`;
+      const folder = Array.isArray(item.item);
+      if (!kept.has(keyOf(item, here))) out.push(folder ? `Folder ${label} (${count(lostRequests(item.item, here))})` : `Request ${label}`);
+      else if (folder) walk(item.item, here, label);
+    }
+  };
+  const nextCollections = new Set((nxt.collections ?? []).map((c: any) => c._id));
+  for (const col of cur.collections ?? []) {
+    const name = col.info?.name ?? col._id;
+    if (!nextCollections.has(col._id)) out.push(`Collection "${name}" (${count(lostRequests(col.item, col._id))})`);
+    else walk(col.item, col._id, name);
+  }
+  const gone = (field: string, id: string, label: (x: any) => string) => {
+    const ids = new Set((nxt[field] ?? []).map((x: any) => x[id]));
+    for (const x of cur[field] ?? []) if (!ids.has(x[id])) out.push(label(x));
+  };
+  gone('environments', 'id', (e) => `Environment "${e.name}"`);
+  gone('databases', '_id', (d) => `Database connection "${d.name}"`);
+  gone('mockCollections', 'id', (c) => `Mock collection "${c.name}"`);
+  gone('mockRoutes', 'id', (r) => `Mock route ${r.method} ${r.path}`);
+  return out;
+}
+
+/**
  * The secret values of a workspace, by owner, for the MCP server to run requests with. Only what is flagged secret
  * and not empty; the server keeps them in memory and masks them in everything it returns.
  */

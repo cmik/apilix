@@ -3,7 +3,7 @@ import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import { appendJournal, backupManifest, parseHello, setHello } from '../utils/agentSupport';
 import * as SnapshotEngine from '../utils/snapshotEngine';
-import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges } from '../utils/mcpBridge';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 import type { SensitiveChange } from '../utils/mcpBridge';
 
@@ -12,6 +12,8 @@ import type { SensitiveChange } from '../utils/mcpBridge';
  * only writer of its data: the agent works on a copy without secret values and the result is applied here, after an
  * approval when the change is sensitive, and after a snapshot.
  */
+
+type Ask = (request: { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; timeoutMs?: unknown }) => Promise<boolean>;
 
 interface AgentAPI {
   mcpGetAccess: () => Promise<{ enabled: boolean }>;
@@ -53,7 +55,19 @@ const cleanName = (v: unknown): string => {
 };
 
 /** Workspace-level operations: the list of workspaces and their files, never the content of the open one (see apply). */
-async function runWorkspaceOp(op: string, p: Record<string, any>, s: AppState, dispatch: (a: any) => void, onDeleted: (d: Trashed) => void): Promise<unknown> {
+async function runWorkspaceOp(op: string, p: Record<string, any>, getState: () => AppState, dispatch: (a: any) => void, onDeleted: (d: Trashed) => void, ask: Ask): Promise<unknown> {
+  let s = getState();
+  if (op === 'delete' && s.settings.agentSkipDeleteConfirm !== true) {
+    const target = s.workspaces.find((w) => w.id === p.id);
+    if (target && target.id !== s.activeWorkspaceId && s.workspaces.length > 1) {
+      const content = await StorageDriver.readWorkspace(target.id);
+      const removed = [`Workspace "${target.name}" (${content?.collections?.length ?? 0} collection(s), ${content?.environments?.length ?? 0} environment(s))`];
+      if (!(await ask({ tool: String(p.tool || 'delete_workspace'), changes: [], sensitive: [], removed }))) {
+        throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the confirmation of this deletion. Nothing was deleted.');
+      }
+      s = getState(); // the user may have switched or changed the list while the window was open
+    }
+  }
   const find = (id: unknown) => s.workspaces.find((w) => w.id === id);
   // a copy of the workspace list before anything changes it (the deleted workspace's data has its own copy below)
   await backupManifest({ workspaces: s.workspaces, activeWorkspaceId: s.activeWorkspaceId });
@@ -108,7 +122,7 @@ const dataOf = (s: AppState): WorkspaceData => ({
   cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
 });
 
-interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; decide: (ok: boolean) => void; deadline: number }
+interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; decide: (ok: boolean) => void; deadline: number }
 interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
 interface Trashed { workspace: Workspace; data: WorkspaceData }
 
@@ -129,7 +143,22 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
   const [trashed, setTrashed] = useState<Trashed | null>(null);
   const [left, setLeft] = useState(0);
 
-  const handleWorkspaceOp = (op: string, p: Record<string, any>, s: AppState) => runWorkspaceOp(op, p, s, dispatch, setTrashed);
+  const asking = useRef(false);
+  /** Opens the approval window and waits for the answer; refused after the timeout, or while another one is open. */
+  const ask = useCallback<Ask>(async ({ tool, changes, sensitive, removed, timeoutMs }) => {
+    if (asking.current) throw new BridgeError('ECONFLICT', 'Another change is already waiting for the user: retry once it is answered.');
+    asking.current = true;
+    const timeout = Math.min(Math.max(Number(timeoutMs) || 120000, 5000), 120000);
+    try {
+      return await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
+        setLeft(Math.round(timeout / 1000));
+        setPending({ tool, changes, sensitive, removed, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
+      });
+    } finally { asking.current = false; }
+  }, []);
+
+  const handleWorkspaceOp = (op: string, p: Record<string, any>) => runWorkspaceOp(op, p, () => stateRef.current, dispatch, setTrashed, ask);
 
   const handleInner = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
     const s = stateRef.current;
@@ -140,7 +169,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       return { entries: s.requestHistory.slice(0, limit).map((h) => ({ id: h.id, timestamp: h.timestamp, method: h.method, url: h.url, collectionId: h.collectionId, itemId: h.itemId, statusCode: h.statusCode, responseTime: h.responseTime, error: h.error })) };
     }
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
-    if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p, s);
+    if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p);
     if (method !== 'workspace.read' && method !== 'workspace.apply' && method !== 'workspace.secrets') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
     if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) {
       throw new BridgeError('ENOTACTIVE', 'Only the workspace open in the app can be read or changed through the app: switch to it first.');
@@ -169,15 +198,14 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     };
     guard(s, merged);
 
+    // Two separate switches: not asking about edits does not mean not asking about deletions.
     const skip = s.settings.agentSkipApproval === true || (s.settings.agentSkipApprovalFor ?? []).includes(s.activeWorkspaceId);
-    if (sensitive.length > 0 && !skip) {
-      const timeout = Math.min(Math.max(Number(p.approvalTimeoutMs) || 120000, 5000), 120000);
-      const ok = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
-        setLeft(Math.round(timeout / 1000));
-        setPending({ tool, changes, sensitive, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
-      });
-      if (!ok) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the approval for these changes. Nothing was applied.');
+    const askAbout = skip ? [] : sensitive;
+    const removed = s.settings.agentSkipDeleteConfirm === true ? [] : deletions(redacted, p.doc as WorkspaceData);
+    if (askAbout.length > 0 || removed.length > 0) {
+      if (!(await ask({ tool, changes, sensitive: askAbout, removed, timeoutMs: p.approvalTimeoutMs }))) {
+        throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the approval for these changes. Nothing was applied.');
+      }
     }
 
     const now = stateRef.current;
@@ -275,8 +303,13 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       {pending && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">
           <div role="dialog" aria-label="Agent approval" className="w-[520px] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3">
-            <h3 className="text-sm font-semibold text-slate-200">An agent wants to change scripts, URLs, authentication or variables</h3>
+            <h3 className="text-sm font-semibold text-slate-200">{pending.removed.length > 0 ? 'An agent wants to delete' : 'An agent wants to change scripts, URLs, authentication or variables'}</h3>
             <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>
+            {pending.removed.length > 0 && (
+              <ul className="max-h-48 overflow-auto rounded border border-red-500/40 bg-red-950/20 p-2 space-y-1 text-xs text-red-200">
+                {pending.removed.map((r, i) => <li key={i} className="break-all">{r}</li>)}
+              </ul>
+            )}
             <div className="space-y-2">
               {pending.sensitive.map((c, i) => (
                 <div key={i} className="rounded border border-slate-700 bg-slate-950/60 p-2">

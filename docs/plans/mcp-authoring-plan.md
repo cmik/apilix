@@ -180,6 +180,8 @@ Mode application uniquement (il faut l'application pour afficher la fenêtre). Q
 
 ### Suppression : confirmation demandée par l'agent
 
+**Révision (2026-12-07), après essai sur l'application réelle :** en `--app`, l'application confirme aussi les suppressions dans sa fenêtre d'approbation (réglage séparé « Ask me before an agent deletes something », activé par défaut ; détection par comparaison des documents, `delete_workspace` compris). Le mode fichiers est inchangé. Ce qui suit reste vrai pour `basis`.
+
 Le serveur MCP ne peut pas vérifier ce que l'utilisateur a dit à l'agent. Ce garde-fou est donc **comportemental**, pas une barrière : la barrière reste le droit `delete`.
 
 - Les outils de suppression portent `destructiveHint: true` et leur description impose : « demander une confirmation explicite à l'utilisateur avant d'appeler, sauf s'il vient de demander explicitement cette suppression ».
