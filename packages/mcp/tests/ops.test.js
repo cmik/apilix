@@ -174,6 +174,10 @@ test('moveItem and copyItem across collections: sensitive only when what is inhe
   assert.equal(plain.doc.collections[0].item.length, 0);
   assert.equal(plain.doc.collections[2].item[0].item[0].id, 'r', 'ids are kept');
   assert.equal(ops.moveItem(base(), 0, { ref: 'F', toIndex: 1 }).sensitive, true);
+  const saved = base();
+  saved.collections[2].auth = { type: 'noauth' };
+  saved.collections[2].event = [{ listen: 'test', script: { exec: [''] } }];
+  assert.equal(ops.moveItem(saved, 0, { ref: 'F', toIndex: 2 }).sensitive, false, 'noauth and empty scripts pass nothing on');
 
   const copy = ops.copyItem(base(), 0, { ref: 'F' });
   const [original, made] = copy.doc.collections[0].item;

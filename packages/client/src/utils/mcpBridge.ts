@@ -110,8 +110,11 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
   // What an item inherits from where it sits: the nearest authentication, the scripts above it, the collection variables.
   const contextOf = (doc: Record<string, any>, col: any, folders: any[]): string => {
     const chain = [col, ...folders];
-    const auth = [...chain].reverse().map((n) => n.auth).find(Boolean);
-    const scripts = chain.map((n) => scriptsOf(n.event)).filter(Boolean).join('\n\n');
+    // "noauth" and an empty script (both written when settings are saved in the app) pass nothing on
+    const nearest = [...chain].reverse().map((n) => n.auth).find(Boolean);
+    const auth = nearest && nearest.type !== 'noauth' ? nearest : undefined;
+    const written = (e: any) => String(Array.isArray(e?.script?.exec) ? e.script.exec.join('') : e?.script?.exec ?? '').trim() !== '';
+    const scripts = chain.map((n) => scriptsOf((n.event ?? []).filter(written))).filter(Boolean).join('\n\n');
     const vars = [rowsText(col.variable), text(doc.collectionVariables?.[col._id])].filter((v) => v && v !== '{}').join('\n');
     return `authentication: ${auth ? text(auth) : 'none'}\nscripts: ${scripts || 'none'}\nvariables: ${vars || 'none'}`;
   };

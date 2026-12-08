@@ -220,6 +220,11 @@ describe('moves between collections and folders', () => {
     environments: [],
   });
   const move = (to: (d: any) => any[]) => { const d = base(); const [r] = d.collections[0].item.splice(0, 1); to(d).push(r); return sensitiveChanges(base(), d); };
+  it('"noauth" and empty scripts pass nothing on', () => {
+    const saved = (): any => { const d = base(); d.collections[2].auth = { type: 'noauth' }; d.collections[2].event = [{ listen: 'test', script: { exec: [''] } }]; return d; };
+    const next = saved(); const [r] = next.collections[0].item.splice(0, 1); next.collections[2].item.push(r);
+    expect(sensitiveChanges(saved(), next)).toEqual([]);
+  });
   it('asks only when what the request inherits changes', () => {
     expect(move((d) => d.collections[2].item)).toEqual([]);
     expect(move((d) => d.collections[0].item[0].item)).toEqual([]);

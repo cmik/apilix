@@ -245,7 +245,9 @@ function upsertFolder(workspace, index, { parent, ref, name, description }) {
 /** What an item placed under these ancestors inherits: authentication (the nearest one), scripts and variables. */
 function inheritedContext(doc, collection, folders) {
   const chain = [collection, ...folders];
-  const auth = [...chain].reverse().map((n) => n.auth).find(Boolean) || null;
+  // "noauth" (which the app writes when settings are saved) has the same effect as no authentication at all
+  const nearest = [...chain].reverse().map((n) => n.auth).find(Boolean);
+  const auth = nearest && nearest.type !== 'noauth' ? nearest : null;
   const scripts = chain.flatMap((n) => (Array.isArray(n.event) ? n.event : []).map((e) => [e && e.listen, e && e.script && e.script.exec])).filter(([, exec]) => String(exec || '').trim() !== '');
   return JSON.stringify([auth, scripts, collection.variable || [], (doc.collectionVariables || {})[collection._id] || {}]);
 }
