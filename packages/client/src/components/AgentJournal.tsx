@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { clearJournal, readJournal, type JournalEntry } from '../utils/agentSupport';
+import { clearJournal, readJournal, subscribeJournal, type JournalEntry } from '../utils/agentSupport';
 
 const OUTCOMES: Record<JournalEntry['outcome'], string> = {
   applied: 'text-green-300 border-green-500/40',
@@ -20,15 +20,15 @@ export default function AgentJournal({ workspaces }: { workspaces: { id: string;
   const [confirming, setConfirming] = useState(false);
 
   const load = useCallback(() => { void readJournal().then(setEntries); }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return subscribeJournal(load); }, [load]);
 
   const tools = useMemo(() => [...new Set(entries.map((e) => e.tool))].sort(), [entries]);
   const matching = entries.filter((e) => (!workspace || e.workspaceId === workspace) && (!outcome || e.outcome === outcome) && (!tool || e.tool === tool));
   const nameOf = (id?: string) => (id ? workspaces.find((w) => w.id === id)?.name ?? 'deleted workspace' : '');
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex-1 flex flex-col min-h-0 gap-2 p-2">
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
         <select aria-label="Workspace" value={workspace} onChange={(e) => setWorkspace(e.target.value)} className={SELECT}>
           <option value="">All workspaces</option>
           {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -41,17 +41,17 @@ export default function AgentJournal({ workspaces }: { workspaces: { id: string;
           <option value="">All results</option>
           {Object.keys(OUTCOMES).map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
-        <button type="button" onClick={load} className="rounded bg-slate-700 px-2 py-1 text-xs text-slate-200 hover:bg-slate-600">Refresh</button>
         <button
           type="button"
           disabled={entries.length === 0}
-          onClick={() => { if (!confirming) { setConfirming(true); return; } setConfirming(false); void clearJournal().then(load); }}
+          onClick={() => { if (!confirming) { setConfirming(true); return; } setConfirming(false); void clearJournal(); }}
           onBlur={() => setConfirming(false)}
           className="rounded bg-red-900/60 px-2 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40"
         >{confirming ? 'Click again to clear' : 'Clear'}</button>
+        <span className="text-[11px] text-slate-500 ml-auto" title="Kept in mcp-journal.json in the app data folder. Reads and runs are reported by the MCP server.">{matching.length} of {entries.length} (last 500 kept)</span>
       </div>
       {matching.length === 0 ? <p className="text-xs text-slate-500">Nothing to show.</p> : (
-        <ul className="max-h-72 overflow-auto rounded border border-slate-700 divide-y divide-slate-800">
+        <ul className="flex-1 min-h-0 overflow-auto rounded border border-slate-700 divide-y divide-slate-800">
           {matching.slice(0, limit).map((e, i) => (
             <li key={`${e.at}-${i}`} className="px-2 py-1.5 text-[11px] text-slate-300">
               <div className="flex items-center gap-2">
@@ -71,8 +71,7 @@ export default function AgentJournal({ workspaces }: { workspaces: { id: string;
           ))}
         </ul>
       )}
-      {matching.length > limit && <button type="button" onClick={() => setLimit((n) => n + SHOWN)} className="text-xs text-orange-400 hover:underline">Show more ({matching.length - limit})</button>}
-      <p className="text-xs text-slate-500">The last 500 entries, kept in <code className="font-mono">mcp-journal.json</code> in the app data folder. Reads and runs are reported by the MCP server.</p>
+      {matching.length > limit && <button type="button" onClick={() => setLimit((n) => n + SHOWN)} className="self-start shrink-0 text-xs text-orange-400 hover:underline">Show more ({matching.length - limit})</button>}
     </div>
   );
 }

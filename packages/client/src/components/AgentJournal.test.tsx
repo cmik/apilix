@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest';
 import AgentJournal from './AgentJournal';
 import * as support from '../utils/agentSupport';
 
-vi.mock('../utils/agentSupport', () => ({ readJournal: vi.fn(), clearJournal: vi.fn(async () => {}) }));
+vi.mock('../utils/agentSupport', () => ({ readJournal: vi.fn(), clearJournal: vi.fn(async () => {}), subscribeJournal: vi.fn(() => () => {}) }));
 afterEach(cleanup);
 
 describe('AgentJournal', () => {

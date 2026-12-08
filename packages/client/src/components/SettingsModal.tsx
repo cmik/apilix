@@ -2,7 +2,6 @@ import { useAgentAccess } from './McpBridge';
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { getHello, setHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
-import AgentJournal from './AgentJournal';
 import { useApp } from '../store';
 import type { AppSettings, ClientCertificate } from '../types';
 import apilixLogo from '../assets/apilix1.svg';
@@ -142,7 +141,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
         </p>
       </Section>
       <Section title="Activity">
-        <AgentJournal workspaces={state.workspaces} />
+        <p className="text-xs text-slate-500">What agents did is listed in the <strong>Agent</strong> tab of the bottom panel, next to Console and Terminal.</p>
       </Section>
     </div>
   );

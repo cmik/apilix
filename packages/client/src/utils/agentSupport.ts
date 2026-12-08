@@ -53,10 +53,16 @@ export function appendJournal(entry: JournalEntry): Promise<void> {
       const list = Array.isArray(old) ? old : [];
       list.push({ ...entry, changes: entry.changes?.slice(0, 50) });
       await a.writeJsonFile(file, list.slice(-MAX_JOURNAL));
+      journalChanged();
     } catch { /* best effort */ }
   });
   return journalQueue;
 }
+
+const journalListeners = new Set<() => void>();
+/** Called each time the journal changes, so that an open view follows. */
+export const subscribeJournal = (l: () => void) => { journalListeners.add(l); return () => { journalListeners.delete(l); }; };
+const journalChanged = () => journalListeners.forEach((l) => l());
 
 const journalFile = async (a: FileAPI) => `${await a.getDataDir()}/mcp-journal.json`;
 
@@ -73,7 +79,7 @@ export function clearJournal(): Promise<void> {
   journalQueue = journalQueue.then(async () => {
     const a = api();
     if (!a) return;
-    try { await a.writeJsonFile(await journalFile(a), []); } catch { /* best effort */ }
+    try { await a.writeJsonFile(await journalFile(a), []); journalChanged(); } catch { /* best effort */ }
   });
   return journalQueue;
 }
