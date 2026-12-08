@@ -2,7 +2,7 @@
 
 Suite de `mcp-authoring-plan.md`, à partir des manques constatés pendant l'essai sur l'application réelle (2026-12-07 et 08) : une quarantaine de fenêtres d'approbation à valider, et des requêtes recréées une à une pour les regrouper.
 
-État : préalable fait (PR #152), lot A fait (branche `feat/mcp-authoring-tools`), lot B à faire.
+État : préalable et lot A faits et fusionnés (PR #152 et #155), lot B fait (branche `feat/mcp-inheritance-batch`).
 
 ## Préalable (à corriger dans la PR #152)
 
@@ -33,7 +33,7 @@ Suite de `mcp-authoring-plan.md`, à partir des manques constatés pendant l'ess
 - `update_collection` (`newName`, `description`) remplace `rename_collection`, qui n'est pas encore publié.
 - La description n'est pas sensible.
 
-## Lot B : moins répéter, moins valider
+## Lot B : moins répéter, moins valider : **fait**
 
 ### 4. Scripts et authentification de collection et de dossier
 - `update_collection` et `upsert_folder` acceptent `scripts` et `auth` (mêmes formes que `upsert_request`, valeurs en `{{variables}}`).
@@ -55,26 +55,9 @@ Suite de `mcp-authoring-plan.md`, à partir des manques constatés pendant l'ess
 
 Préalable dans la PR #152, puis une PR par lot après sa fusion. Mettre à jour `wiki/MCP-Server.md` à chaque lot.
 
-## À faire plus tard (après les lots A et B)
+## À faire plus tard
 
-### Types de requêtes
-- Corps `form-data`, fichier et GraphQL (aujourd'hui : texte brut ou `urlencoded`). Un fichier désigne un chemin local : à encadrer, l'agent ne doit pas pouvoir faire envoyer un fichier de son choix.
-- Authentification OAuth2 (aujourd'hui : bearer, basic, clé d'API).
-
-### Éléments sans outil
-- Exemples de réponses enregistrés.
-- Bibliothèque de schémas de réponse.
-- Choix de l'environnement actif.
-
-### Exécution
-- Requêtes de base de données (`databases:execute`).
-- Démarrage et arrêt du serveur de mocks (`mocks:execute`).
-- Exécutions de l'agent dans l'historique de l'application (aujourd'hui absentes, voir `get_last_results`).
-
-### Journal des actions de l'agent, visible dans l'application
-- Existant : l'application écrit `mcp-journal.json` (500 entrées : date, outil, workspace, `basis`, noms des changements, appliqué / refusé / échec, sans valeurs). Le mode fichiers tient `.apilix-journal/mcp-journal.jsonl`.
-- Manque : un écran dans l'application (liste, filtres par workspace et résultat), et la journalisation des lectures et des exécutions (`run_request`, `run_collection`), que seul le serveur MCP connaît aujourd'hui.
-- Jamais de valeurs, d'en-têtes ni de corps dans le journal.
+Voir `mcp-later-plan.md`.
 
 ## Décisions (2026-12-08)
 
