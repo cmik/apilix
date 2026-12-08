@@ -81,7 +81,7 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - `list_examples` (requests:read), `add_example` (requests:write), `delete_example` (requests:delete): the saved response examples of a request. Credential headers and keys are masked when read.
 - `list_schemas` (requests:read), `upsert_schema`, `set_request_schemas` (requests:write): the response schema library and the checks of a request. Changing an existing schema, or changing or removing an existing check, needs approval; adding one does not. There is no tool to delete a schema.
 
-Runs started by the agent (`--app` and `--workspace`) check responses against the library of the workspace.
+Runs started by the agent (`--app` and `--workspace`) check responses against the library of the workspace. `schemaMode` on `run_request` / `run_collection` sets the strictness: `warn` (default) reports a mismatch without failing the test, `strict` fails it, `off` skips the check.
 
 ### Workspaces created by the agent
 

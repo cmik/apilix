@@ -151,5 +151,12 @@ test('a run checks the response against the schema of the workspace library', as
     assert.ok(check, JSON.stringify(r.result.tests));
     assert.match(JSON.stringify(check), /Wanted/);
     assert.doesNotMatch(JSON.stringify(check), /not found/);
+    assert.equal(check.passed, true, 'warn by default');
+    const strict = ok(await s.call('run_request', { collection: C, request: 'Get', schemaMode: 'strict' }));
+    assert.equal(strict.summary.testsFailed, 1);
+    const all = ok(await s.call('run_collection', { collection: C, schemaMode: 'strict' }));
+    assert.equal(all.summary.testsFailed, 1);
+    const off = ok(await s.call('run_request', { collection: C, request: 'Get', schemaMode: 'off' }));
+    assert.equal(off.result.tests.length, 0);
   } finally { await s.close(); await api.close(); }
 });
