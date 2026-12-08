@@ -1201,3 +1201,109 @@ test('executeRequest does not send disabled request headers', async () => {
     assert.equal(body.disabled, '');
   });
 });
+
+test('apx.request exposes the request as sent in test scripts (body, url, method, headers)', async () => {
+  setExecutorConfig({ followRedirects: false, requestTimeout: 3000, sslVerification: false });
+
+  await withServer((req, res) => {
+    req.resume();
+    req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });
+  }, async (url) => {
+    const item = {
+      name: 'Request in tests',
+      request: {
+        method: 'POST',
+        url,
+        header: [{ key: 'X-Trace', value: 'abc-{{suffix}}' }],
+        body: { mode: 'raw', raw: '{"name":"{{who}}","n":2}', options: { raw: { language: 'json' } } },
+      },
+      event: [{
+        listen: 'test',
+        script: { type: 'text/javascript', exec: [
+          "apx.environment.set('seenBody', apx.request.body);",
+          "apx.environment.set('seenName', String(apx.request.json().name));",
+          "apx.environment.set('seenMethod', apx.request.method);",
+          "apx.environment.set('seenUrl', apx.request.url);",
+          "apx.environment.set('seenTrace', String(apx.request.headers.get('x-trace')));",
+          "apx.environment.set('hasTrace', String(apx.request.headers.has('X-TRACE')));",
+          "apx.environment.set('hasNope', String(apx.request.headers.has('nope')));",
+          "apx.environment.set('seenContentType', String(apx.request.headers.toObject()['Content-Type']));",
+        ] },
+      }],
+    };
+    const ctx = makeContext();
+    ctx.environment = { who: 'Alice', suffix: '42' };
+
+    const r = await executeRequest(item, ctx);
+    const env = r.updatedEnvironment;
+
+    assert.equal(r.error, null);
+    assert.equal(env.seenBody, '{"name":"Alice","n":2}');
+    assert.equal(env.seenName, 'Alice');
+    assert.equal(env.seenMethod, 'POST');
+    assert.equal(env.seenUrl, url);
+    assert.equal(env.seenTrace, 'abc-42');
+    assert.equal(env.hasTrace, 'true');
+    assert.equal(env.hasNope, 'false');
+    assert.match(env.seenContentType, /application\/json/);
+  });
+});
+
+test('apx.request.body is empty and json() is null when the request has no body', async () => {
+  setExecutorConfig({ followRedirects: false, requestTimeout: 3000, sslVerification: false });
+
+  await withServer((req, res) => { res.writeHead(200); res.end(''); }, async (url) => {
+    const item = {
+      name: 'No body',
+      request: { method: 'GET', url },
+      event: [{ listen: 'test', script: { type: 'text/javascript', exec: [
+        "apx.environment.set('b', JSON.stringify(apx.request.body));",
+        "apx.environment.set('j', JSON.stringify(apx.request.json()));",
+      ] } }],
+    };
+    const r = await executeRequest(item, makeContext());
+    assert.equal(r.updatedEnvironment.b, '""');
+    assert.equal(r.updatedEnvironment.j, 'null');
+  });
+});
+
+test('apx.request.body in a test script is the original body even when a redirect turns the request into a GET', async () => {
+  setExecutorConfig({ followRedirects: true, requestTimeout: 3000, sslVerification: false });
+
+  await withServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.url === '/test') { res.writeHead(303, { location: '/final' }); res.end(); }
+      else { res.writeHead(200); res.end('ok'); }
+    });
+  }, async (url) => {
+    const item = {
+      name: 'Redirect',
+      request: { method: 'POST', url, body: { mode: 'raw', raw: 'payload' } },
+      event: [{ listen: 'test', script: { type: 'text/javascript', exec: [
+        "apx.environment.set('b', apx.request.body);",
+        "apx.environment.set('m', apx.request.method);",
+      ] } }],
+    };
+    const r = await executeRequest(item, makeContext());
+    assert.equal(r.updatedEnvironment.b, 'payload');
+    assert.equal(r.updatedEnvironment.m, 'POST');
+  });
+});
+
+test('apx.request body, url and headers are not available in pre-request scripts', async () => {
+  setExecutorConfig({ followRedirects: false, requestTimeout: 3000, sslVerification: false });
+
+  await withServer((req, res) => { res.writeHead(200); res.end(''); }, async (url) => {
+    const item = {
+      name: 'Pre',
+      request: { method: 'POST', url, body: { mode: 'raw', raw: 'x' } },
+      event: [{ listen: 'prerequest', script: { type: 'text/javascript', exec: [
+        "console.log(JSON.stringify([apx.request.body, apx.request.url, apx.request.headers.get('x')]));",
+      ] } }],
+    };
+    const r = await executeRequest(item, makeContext());
+    assert.equal(r.error, null);
+    assert.ok(JSON.stringify(r.scriptLogs).includes('[\\"\\",\\"\\",null]'), JSON.stringify(r.scriptLogs));
+  });
+});

@@ -82,7 +82,13 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
       if (has(r, 'environments', 'read')) environments.push(e);
       else if (has(r, 'runner', 'execute')) environments.push({ ...e, namesOnly: true });
     }
-    return { ...idx, collections, environments };
+    return { ...idx, collections, environments, labels: visibleLabels([...collections, ...environments]) };
+  }
+
+  /** The --workspace folders a listing may name: one where nothing is allowed stays unnamed. */
+  function visibleLabels(entries) {
+    if (typeof workspaces.exposed === 'function') return workspaces.labels; // app data: a fixed label, not a workspace
+    return workspaces.labels.filter((l) => visible(rightsOf({ id: l, name: l })) || entries.some((e) => e.root && e.root.label === l));
   }
 
   /** Workspace and rights of a workspace FILE id (what the workspace tools take as `workspace`). */
@@ -238,7 +244,8 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         const label = args.workspace || (workspaces.labels.length === 1 ? workspaces.labels[0] : null);
         const ws = { id: label || '', name: label || '(unspecified)' };
         const r = rightsOf(ws);
-        if (!label) return {}; // the write itself will ask which workspace is meant
+        // asked here, not by the write itself, whose message would name every folder
+        if (!label) throw new WorkspaceError(`Specify which workspace to write to (one of: ${visibleLabels([]).join(', ')})`, 'EBADPATH');
         await need(ws, r, 'requests', 'write');
         return {};
       }
