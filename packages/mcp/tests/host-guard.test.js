@@ -87,7 +87,8 @@ test('the app channel client gets through the guard; any other connect to any lo
   const os = require('node:os');
   const path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apx-ipc-'));
-  const mk = (name) => new Promise((resolve) => { const p = path.join(dir, name); const s = net.createServer((c) => c.end('ok')); s.listen(p, () => resolve({ p, s })); });
+  // the client hangs up at once, which the server side sees as ECONNRESET on Linux: not what is tested here
+  const mk = (name) => new Promise((resolve) => { const p = path.join(dir, name); const s = net.createServer((c) => { c.on('error', () => {}); c.end('ok'); }); s.listen(p, () => resolve({ p, s })); });
   const a = await mk('a.sock');
   const b = await mk('b.sock');
   const { installHostGuard, withIpcAllowed } = require('../src/host-guard');
