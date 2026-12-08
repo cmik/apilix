@@ -204,7 +204,7 @@ describe('folders in sensitive changes', () => {
     withBoth.collections[0].item[0].auth = { type: 'bearer', bearer: [{ key: 'token', value: '{{t}}' }] };
     withBoth.collections[0].item[0].event = [{ listen: 'test', script: { exec: ['x()'] } }];
     for (const [a, b] of [[base(), withBoth], [withBoth, base()]]) {
-      expect(labels(a, b)).toEqual(expect.arrayContaining(['API › F: authentication', 'API › F: scripts']));
+      expect(labels(a, b)).toEqual(expect.arrayContaining([expect.stringMatching(/^API › F: authentication \(\d+ requests? below\)$/), expect.stringMatching(/^API › F: scripts \(\d+ requests? below\)$/)]));
     }
     expect(labels(base(), base())).toEqual([]);
   });

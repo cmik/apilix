@@ -114,6 +114,23 @@ async function appWorkspaceOp(ctx, args, op) {
   return { workspace, ...(revision ? { revision } : {}), changes, ...(op === 'delete' ? { deleted: true, note: 'A copy was kept in the app data folder (workspaces-trash).' } : {}) };
 }
 
+const AUTH_SPEC = { type: 'object', description: '{ type: "none"|"inherit" } or bearer { token }, basic { username, password }, apikey { key, value, in: "header"|"query" } — values should be {{variables}}.' };
+const SCRIPTS_SPEC = { type: 'object', additionalProperties: false, properties: { prerequest: { type: 'string', maxLength: 200000 }, test: { type: 'string', maxLength: 200000 } }, description: 'Empty string removes a script.' };
+const REQUEST_SPEC = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    name: NAME,
+    method: { type: 'string', maxLength: 15 },
+    url: { type: 'string', maxLength: 8000, description: 'Use {{baseUrl}}-style variables for the host.' },
+    headers: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['key'], properties: { key: { type: 'string', maxLength: 200 }, value: { type: 'string', maxLength: 20000 }, disabled: { type: 'boolean' } } } },
+    body: { type: ['object', 'null'], description: '{ mode: "raw", raw, language? } or { mode: "urlencoded", fields: [{ key, value }] }; null removes it.' },
+    auth: AUTH_SPEC,
+    description: { type: 'string', maxLength: 20000 },
+    scripts: SCRIPTS_SPEC,
+  },
+};
+const INHERITED_NOTE = ' Scripts and authentication set here apply to every request below. Runs started by the agent execute these scripts but do not apply inherited authentication. You cannot read the existing ones: sending a script or auth replaces it.';
+
 const tools = [
   // ── workspaces ───────────────────────────────────────────────────────────
   {
@@ -264,9 +281,9 @@ const tools = [
   },
   {
     name: 'update_collection',
-    title: 'Rename or document a collection',
-    description: 'Change the name and/or the description (its documentation, Markdown) of a collection. An empty description removes it. A name already used by another collection is refused.',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision'], properties: { collection: COLLECTION_ID, revision: REVISION, newName: NAME, description: { type: 'string', maxLength: 20000 }, dryRun: DRY_RUN } },
+    title: 'Update a collection',
+    description: 'Change the name and/or the description (its documentation, Markdown) of a collection. An empty description removes it. A name already used by another collection is refused. Also sets the authentication and scripts of the collection.' + INHERITED_NOTE + APPROVAL_NOTE,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision'], properties: { collection: COLLECTION_ID, revision: REVISION, newName: NAME, description: { type: 'string', maxLength: 20000 }, auth: AUTH_SPEC, scripts: SCRIPTS_SPEC, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
       const t = entity(args.collection, 'collection');
@@ -401,8 +418,8 @@ const tools = [
   {
     name: 'upsert_folder',
     title: 'Create or update a folder',
-    description: 'Create a folder in a collection (or update the one with that name or `ref`).',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision'], properties: { collection: COLLECTION_ID, revision: REVISION, parent: { ...REF, description: 'Parent folder ref or "A/B" path; omit for the collection root.' }, ref: { ...REF, description: 'Existing folder to update.' }, name: NAME, description: { type: 'string', maxLength: 20000 }, dryRun: DRY_RUN } },
+    description: 'Create a folder in a collection (or update the one with that name or `ref`), with its description, authentication and scripts.' + INHERITED_NOTE + APPROVAL_NOTE,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision'], properties: { collection: COLLECTION_ID, revision: REVISION, parent: { ...REF, description: 'Parent folder ref or "A/B" path; omit for the collection root.' }, ref: { ...REF, description: 'Existing folder to update.' }, name: NAME, description: { type: 'string', maxLength: 20000 }, auth: AUTH_SPEC, scripts: SCRIPTS_SPEC, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
       const t = entity(args.collection, 'collection');
@@ -419,19 +436,7 @@ const tools = [
         collection: COLLECTION_ID, revision: REVISION,
         parent: { ...REF, description: 'Parent folder ref or "A/B" path; omit for the collection root.' },
         ref: { ...REF, description: 'Existing request to update (from list_requests).' },
-        request: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            name: NAME,
-            method: { type: 'string', maxLength: 15 },
-            url: { type: 'string', maxLength: 8000, description: 'Use {{baseUrl}}-style variables for the host.' },
-            headers: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['key'], properties: { key: { type: 'string', maxLength: 200 }, value: { type: 'string', maxLength: 20000 }, disabled: { type: 'boolean' } } } },
-            body: { type: ['object', 'null'], description: '{ mode: "raw", raw, language? } or { mode: "urlencoded", fields: [{ key, value }] }; null removes it.' },
-            auth: { type: 'object', description: '{ type: "none"|"inherit" } or bearer { token }, basic { username, password }, apikey { key, value, in: "header"|"query" } — values should be {{variables}}.' },
-            description: { type: 'string', maxLength: 20000 },
-            scripts: { type: 'object', additionalProperties: false, properties: { prerequest: { type: 'string', maxLength: 200000 }, test: { type: 'string', maxLength: 200000 } }, description: 'Empty string removes a script.' },
-          },
-        },
+        request: REQUEST_SPEC,
         dryRun: DRY_RUN,
       },
     },
@@ -439,6 +444,24 @@ const tools = [
     async handler(args, ctx) {
       const t = entity(args.collection, 'collection');
       return mutate(ctx, t.file, args, 'upsert_request', (doc) => ops.upsertRequest(doc, t.index, args), (r) => ({ ref: r.ref, created: r.created }));
+    },
+  },
+  {
+    name: 'upsert_requests',
+    title: 'Create or update several requests',
+    description: `Create or update up to ${ops.MAX_BATCH} requests of one collection in a single change (one approval window). Each entry works like upsert_request. If one entry is invalid, nothing is changed.` + SECRETS_NOTE + APPROVAL_NOTE,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['collection', 'revision', 'requests'],
+      properties: {
+        collection: COLLECTION_ID, revision: REVISION,
+        requests: { type: 'array', minItems: 1, maxItems: ops.MAX_BATCH, items: { type: 'object', additionalProperties: false, required: ['request'], properties: { parent: { ...REF, description: 'Parent folder ref or "A/B" path; omit for the collection root.' }, ref: { ...REF, description: 'Existing request to update.' }, request: REQUEST_SPEC } } },
+        dryRun: DRY_RUN,
+      },
+    },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const t = entity(args.collection, 'collection');
+      return mutate(ctx, t.file, args, 'upsert_requests', (doc) => ops.upsertRequests(doc, t.index, args), (r) => ({ requests: r.results }));
     },
   },
   {

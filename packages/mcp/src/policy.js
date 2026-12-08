@@ -330,6 +330,7 @@ const TOOL_VISIBILITY = {
   create_collection: [[['requests', 'write']]],
   upsert_folder: [[['requests', 'write']]],
   upsert_request: [[['requests', 'write']]],
+  upsert_requests: [[['requests', 'write']]],
   move_item: [[['requests', 'write']]],
   delete_collection: [[['requests', 'delete']]],
   delete_item: [[['requests', 'delete']]],

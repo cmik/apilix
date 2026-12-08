@@ -189,3 +189,30 @@ test('moveItem and copyItem across collections: sensitive only when what is inhe
   assert.equal(ops.copyItem(copy.doc, 0, { ref: 'f' }).doc.collections[0].item[2].name, 'F copy 2');
   assert.throws(() => ops.copyItem(base(), 0, { ref: 'F', name: 'F' }), /already exists/);
 });
+
+test('collection and folder auth and scripts are sensitive and say when they replace one', () => {
+  const base = () => ({ collections: [{ _id: 'a', info: { name: 'A' }, item: [{ id: 'f', name: 'F', item: [] }] }], environments: [] });
+  const first = ops.upsertFolder(base(), 0, { ref: 'f', scripts: { test: 'one()' }, auth: { type: 'bearer', token: '{{t}}' } });
+  assert.equal(first.sensitive, true);
+  assert.equal(first.doc.collections[0].item[0].auth.type, 'bearer');
+  assert.deepEqual(first.changes, ['~ folder "F": auth, test script']);
+  const again = ops.upsertFolder(first.doc, 0, { ref: 'f', scripts: { test: '' } });
+  assert.deepEqual(again.changes, ['~ folder "F": test script (replaces the existing one)']);
+  assert.equal(again.doc.collections[0].item[0].event, undefined);
+  assert.equal(ops.upsertFolder(base(), 0, { ref: 'f', description: 'd' }).sensitive, false);
+  const col = ops.updateCollection(base(), 0, { auth: { type: 'basic', username: '{{u}}', password: '{{p}}' } });
+  assert.equal(col.sensitive, true);
+  assert.equal(col.doc.collections[0].auth.type, 'basic');
+});
+
+test('upsertRequests applies all or nothing, and refuses two entries for one request', () => {
+  const base = { collections: [{ _id: 'a', info: { name: 'A' }, item: [] }], environments: [] };
+  const done = ops.upsertRequests(base, 0, { requests: [{ request: { name: 'one', url: '{{u}}/1' } }, { request: { name: 'two' } }] });
+  assert.deepEqual(done.doc.collections[0].item.map((i) => i.name), ['one', 'two']);
+  assert.equal(done.results.length, 2);
+  assert.equal(done.sensitive, true);
+  assert.equal(base.collections[0].item.length, 0, 'the input is not modified');
+  assert.throws(() => ops.upsertRequests(base, 0, { requests: [{ request: { name: 'one' } }, { request: { name: 'x', method: '!!' } }] }), /requests\[1\].*Nothing was changed/);
+  assert.throws(() => ops.upsertRequests(base, 0, { requests: [{ request: { name: 'one' } }, { request: { name: 'ONE' } }] }), /same request as requests\[0\]/);
+  assert.throws(() => ops.upsertRequests(base, 0, { requests: Array.from({ length: 26 }, (_, i) => ({ request: { name: `r${i}` } })) }), /1 to 25/);
+});
