@@ -27,6 +27,13 @@ describe('agent changes to the active environment, schemas and examples', () => 
     expect(labels(doc((d) => { d.responseSchemas.push({ id: 's2', name: 'Other', schema: {} as never, version: 1 }); }))).toEqual([]);
   });
 
+  it('does the same for a request that has no id', () => {
+    const idless = (change: (d: ReturnType<typeof base>) => void = () => {}) => doc((d) => { delete (d.collections[0].item[0] as { id?: string }).id; change(d); });
+    expect(deletions(idless(), idless((d) => { d.collections[0].item[0].response.shift(); }))).toEqual(['Example "ok" of API › Get']);
+    expect(deletions(idless(), idless())).toEqual([]);
+    expect(sensitiveChanges(idless(), idless((d) => { d.collections[0].item[0].request.apilix.schemaLinks = []; })).map((c) => c.label)).toContain('API › Get: response schema checks');
+  });
+
   it('confirms the removal of an example or a schema, not the addition of one', () => {
     expect(deletions(doc(), doc((d) => { d.collections[0].item[0].response.shift(); }))).toEqual(['Example "ok" of API › Get']);
     expect(deletions(doc(), doc((d) => { d.collections[0].item[0].response.push({ name: 'new', code: 201 }); }))).toEqual([]);

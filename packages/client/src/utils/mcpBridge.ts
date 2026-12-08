@@ -143,9 +143,20 @@ export function sensitiveChanges(
     }
   };
   for (const col of cur.collections ?? []) index(col, col.item);
+  // an imported item may have no id: its schema checks are then found by where it sits
+  const checksByPath = new Map<string, any[]>();
+  const indexChecks = (items: any[] = [], path: string) => {
+    for (const item of items) {
+      const here = `${path}/${item.name ?? ''}`;
+      if (!item.id && item.request?.apilix?.schemaLinks?.length) checksByPath.set(here, item.request.apilix.schemaLinks);
+      if (Array.isArray(item.item)) indexChecks(item.item, here);
+    }
+  };
+  for (const col of cur.collections ?? []) indexChecks(col.item, col._id);
 
   const walk = (col: any, where: string, items: any[] = [], folders: any[] = []) => {
     for (const item of items) {
+      const path = [col._id, ...folders.map((f) => f.name ?? ''), item.name ?? ''].join('/');
       const hit = item.id ? known.get(item.id) : undefined;
       const was = hit?.item;
       const here = `${where} › ${item.name ?? '(unnamed)'}`;
@@ -165,7 +176,7 @@ export function sensitiveChanges(
         cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
         cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
         // adding a first check only adds a control; changing or removing one can weaken it
-        const checks = was?.request?.apilix?.schemaLinks;
+        const checks = item.id ? was?.request?.apilix?.schemaLinks : checksByPath.get(path);
         if (checks?.length) cmp(`${here}: response schema checks`, linksText(cur, checks), linksText(nxt, item.request.apilix?.schemaLinks));
       }
       if (Array.isArray(item.item)) walk(col, here, item.item, [...folders, item]);
@@ -264,28 +275,31 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
 
   // saved examples of requests that stay: an example replaced by another one is gone too
-  const nextExamples = new Map<string, any[]>();
-  const collect = (items: any[] = []) => {
-    for (const item of items) {
-      if (item.id && item.response) nextExamples.set(item.id, item.response);
-      if (Array.isArray(item.item)) collect(item.item);
-    }
-  };
-  for (const col of nxt.collections ?? []) collect(col.item);
-  const lostExamples = (items: any[] = [], where: string) => {
-    for (const item of items) {
-      const label = `${where} › ${item.name ?? '(unnamed)'}`;
-      if (Array.isArray(item.item)) lostExamples(item.item, label);
-      else if (item.id && item.response?.length && kept.has(keyOf(item, ''))) {
-        const left = (nextExamples.get(item.id) ?? []).map((r) => JSON.stringify(r));
-        for (const r of item.response) {
-          const i = left.indexOf(JSON.stringify(r));
-          if (i < 0) out.push(`Example "${r.name ?? ''}" of ${label}`); else left.splice(i, 1);
+  const examplesOf = (doc: Record<string, any>) => {
+    const out = new Map<string, { label: string; list: any[] }>();
+    const walkItems = (items: any[] = [], path: string, where: string) => {
+      for (const item of items) {
+        const here = `${path}/${item.name ?? ''}`;
+        const label = `${where} › ${item.name ?? '(unnamed)'}`;
+        if (Array.isArray(item.item)) walkItems(item.item, here, label);
+        else if (item.response?.length) {
+          const key = keyOf(item, here); // two id-less requests of the same name share a key: their examples add up
+          out.set(key, { label, list: [...(out.get(key)?.list ?? []), ...item.response] });
         }
       }
-    }
+    };
+    for (const col of doc.collections ?? []) walkItems(col.item, col._id, col.info?.name ?? col._id);
+    return out;
   };
-  for (const col of cur.collections ?? []) lostExamples(col.item, col.info?.name ?? col._id);
+  const nextExamples = examplesOf(nxt);
+  for (const [key, { label, list }] of examplesOf(cur)) {
+    if (!kept.has(key)) continue; // the request itself is gone: already listed
+    const left = (nextExamples.get(key)?.list ?? []).map((r) => JSON.stringify(r));
+    for (const r of list) {
+      const i = left.indexOf(JSON.stringify(r));
+      if (i < 0) out.push(`Example "${r.name ?? ''}" of ${label}`); else left.splice(i, 1);
+    }
+  }
   return out;
 }
 
