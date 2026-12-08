@@ -1,8 +1,10 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { Writable } = require('node:stream');
-const { parseMcpArgs, helpText, runEnabled, runMode } = require('./args');
+const { parseMcpArgs, checkSecretsFlags, helpText, runEnabled, runMode } = require('./args');
+const policyLib = require('./policy');
 const { createWorkspaces } = require('./workspace');
 const { createAppDataWorkspaces, defaultAppDataDir } = require('./app-data');
 const { loadSecretsFile, checkSecrets, withSecrets } = require('./secrets');
@@ -10,6 +12,19 @@ const { createMcpServer } = require('./server');
 const { installHostGuard } = require('./host-guard');
 
 const pkg = require('../package.json');
+
+/** Read the --policy file. Errors never quote its content. */
+function readPolicyFile(file) {
+  let text;
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > 256 * 1024) throw new Error('not a regular file, or larger than 256 KiB');
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    throw new Error(`--policy: cannot read the file (${e.code || e.message})`);
+  }
+  try { return JSON.parse(text.replace(/^\uFEFF/, '')); } catch { throw new Error('--policy: the file is not valid JSON'); }
+}
 
 /**
  * Entry point of `apilix mcp`. Returns the process exit code once stdin is closed.
@@ -34,6 +49,22 @@ async function runMcp(argv, io = {}, hooks = {}) {
   if (opts.help) { stdout.write(`${helpText()}\n`); return 0; }
   if (opts.version) { stdout.write(`${pkg.version}\n`); return 0; }
 
+  // Rights: from the flags or from --policy. The legacy fields (allowHosts, allowWrite, ...) are then derived from it so
+  // that the code which still reads them sees the same truth.
+  let policy;
+  try {
+    policy = opts.policyFile ? policyLib.parsePolicyFile(readPolicyFile(opts.policyFile)) : policyLib.policyFromFlags(opts);
+    opts.allowHosts = policy.allowHosts.slice();
+    opts.allowAnyHost = policy.allowAnyHost;
+    opts.allowWrite = policyLib.grantsAnywhere(policy, 'requests', 'write');
+    const { warnings } = policyLib.validate(policy, { appData: opts.appData, unsafeAllowWriteAndRun: opts.unsafeAllowWriteAndRun });
+    checkSecretsFlags(opts);
+    for (const w of warnings) log(`warning: policy: ${w}`);
+  } catch (e) {
+    stderr.write(`Error: ${e.message}\n`);
+    return 2;
+  }
+
   let workspaces;
   let secrets = null;
   try {
@@ -54,7 +85,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   else if (!opts.workspaceExplicit) log(`no --workspace given: using the current directory (${path.basename(workspaces.rootPaths[0])})`);
 
   const server = createMcpServer({
-    opts, workspaces, version: pkg.version, log,
+    opts, policy, workspaces, version: pkg.version, log,
     extraTools: hooks.extraTools, session: hooks.session,
     secretValues: secrets ? secrets.allValues : [],
   });
@@ -82,6 +113,8 @@ async function runMcp(argv, io = {}, hooks = {}) {
     any: 'run tools ENABLED FOR ALL HOSTS (--allow-any-host)',
   }[mode];
   log(`execution mode: ${execution}`);
+  for (const line of policyLib.describe(policy)) log(`rights (${policy.source}) ${line}`);
+  if (policy.approval.mode === 'off') log('warning: approval window turned off; it has no effect yet (no tool needs it) and will matter once the app channel exists.');
   if (mode === 'any') log('WARNING: --allow-any-host: requests, and the secrets they carry (headers, tokens), can be sent to ANY host this machine can reach, and collection scripts run with your rights. Prefer --allow-host <pattern>.');
   if (opts.unsafeAllowWriteAndRun && !(opts.allowWrite && runEnabled(opts))) log('warning: --unsafe-allow-write-and-run has no effect here: it only matters together with --allow-write AND a run flag (--allow-host / --allow-any-host); nothing was enabled by it.');
   if (opts.allowWrite && runEnabled(opts)) log('WARNING: --unsafe-allow-write-and-run: the agent can WRITE a collection (import_collection) and then RUN it (run_*): that is arbitrary code execution with your rights. The script sandbox is not a security boundary.');

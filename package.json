@@ -30,6 +30,7 @@
     "gen:apx-reference": "node scripts/gen-apx-reference.js",
     "test:mcp": "npm test -w @apilix/mcp",
     "test:cli": "npm test -w @apilix/cli",
+    "test:electron": "node --test \"electron/**/*.test.js\"",
     "client": "npm run dev -w @apilix/client",
     "setup": "npm install",
     "build": "npm run build -w @apilix/client",
@@ -86,6 +87,7 @@
     "productName": "Apilix",
     "files": [
       "electron/**/*",
+      "!electron/**/*.test.js",
       "packages/client/dist/**/*",
       "!node_modules/@apilix",
       "node_modules/**/*"
