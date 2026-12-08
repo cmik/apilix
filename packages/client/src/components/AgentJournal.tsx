@@ -55,10 +55,10 @@ export default function AgentJournal({ workspaces }: { workspaces: { id: string;
           {matching.slice(0, limit).map((e, i) => (
             <li key={`${e.at}-${i}`} className="px-2 py-1.5 text-[11px] text-slate-300">
               <div className="flex items-center gap-2">
-                <span className="text-slate-500 shrink-0">{new Date(e.at).toLocaleString()}</span>
-                <span className="font-mono">{e.tool}</span>
+                {e.workspaceId && <span className="text-slate-500 truncate">{nameOf(e.workspaceId)}</span>}
                 <span className={`rounded border px-1 shrink-0 ${OUTCOMES[e.outcome] ?? OUTCOMES.ok}`}>{e.outcome}</span>
-                <span className="text-slate-500 truncate">{nameOf(e.workspaceId)}</span>
+                <span className="font-mono shrink-0">{e.tool}</span>
+                <span className="text-slate-500 shrink-0 ml-auto pl-2">{new Date(e.at).toLocaleString()}</span>
               </div>
               {e.changes?.map((c, k) => <div key={k} className="font-mono text-slate-400 break-all">{c}</div>)}
               {e.runs?.map((r, k) => (
