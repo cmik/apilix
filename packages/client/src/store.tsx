@@ -1003,14 +1003,23 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       // Open tabs hold their own copy of the request: refresh it from the changed collections, or a later save would
       // write the old content back over the agent's change. (Tabs with unsaved edits never get here: see mcpBridge.)
       const tabs = state.tabs.map((t) => {
-        const col = next.collections.find((c) => c._id === t.collectionId);
-        const found = col && t.item.id ? findItemInTree(col.item, t.item.id) : null;
-        if (!found) return t;
+        if (!t.item.id) return t;
+        // the request may have moved to another collection: follow it, or saving the tab would not find it any more
+        const own = next.collections.find((c) => c._id === t.collectionId);
+        const col = own && findItemInTree(own.item, t.item.id) ? own : next.collections.find((c) => findItemInTree(c.item, t.item.id!));
+        const found = col ? findItemInTree(col.item, t.item.id) : null;
+        if (!col || !found) return t;
+        if (col._id !== t.collectionId) return { ...t, collectionId: col._id, item: found, agentRev: (t.agentRev ?? 0) + 1 };
         return JSON.stringify(found) === JSON.stringify(t.item) ? t : { ...t, item: found, agentRev: (t.agentRev ?? 0) + 1 };
       });
       // The selected database connection is not part of what the agent changes: keep it while it still exists.
       const keepDb = state.activeDatabaseId && next.databases.some((d) => d._id === state.activeDatabaseId);
-      return { ...next, tabs, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
+      // the active request is a second copy of the active tab: variables are looked up through its collection
+      const active = tabs.find((t) => t.id === next.activeTabId);
+      const activeRequest = active && next.activeRequest && next.activeRequest.item.id === active.item.id
+        ? { collectionId: active.collectionId, item: active.item }
+        : next.activeRequest;
+      return { ...next, tabs, activeRequest, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
     }
 
     case 'RESTORE_SNAPSHOT': {

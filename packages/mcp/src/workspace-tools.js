@@ -36,6 +36,14 @@ function entity(id, what) {
   return { file: m[1], index: Number(m[2]) };
 }
 
+/** `toCollection` must be a collection of the same workspace file as the source. */
+function destinationIndex(source, toCollection) {
+  if (toCollection === undefined) return undefined;
+  const d = entity(toCollection, 'collection');
+  if (d.file !== source.file) throw new WorkspaceError('The destination collection must be in the same workspace', 'EBADARG');
+  return d.index;
+}
+
 const stemOf = (rel) => path.posix.basename(rel).replace(/\.workspace\.json$/i, '').replace(/\.json$/i, '');
 
 function checkWsName(name) {
@@ -255,14 +263,14 @@ const tools = [
     },
   },
   {
-    name: 'rename_collection',
-    title: 'Rename a collection',
-    description: 'Rename a collection of a workspace. Fails if another collection already has that name.',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision', 'newName'], properties: { collection: COLLECTION_ID, revision: REVISION, newName: NAME, dryRun: DRY_RUN } },
+    name: 'update_collection',
+    title: 'Rename or document a collection',
+    description: 'Change the name and/or the description (its documentation, Markdown) of a collection. An empty description removes it. A name already used by another collection is refused.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision'], properties: { collection: COLLECTION_ID, revision: REVISION, newName: NAME, description: { type: 'string', maxLength: 20000 }, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
       const t = entity(args.collection, 'collection');
-      return mutate(ctx, t.file, args, 'rename_collection', (doc) => ops.renameCollection(doc, t.index, args.newName));
+      return mutate(ctx, t.file, args, 'update_collection', (doc) => ops.updateCollection(doc, t.index, args));
     },
   },
 
@@ -436,12 +444,25 @@ const tools = [
   {
     name: 'move_item',
     title: 'Move a folder or request',
-    description: 'Move a folder or request to another folder (or the collection root), optionally at a position.',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision', 'ref'], properties: { collection: COLLECTION_ID, revision: REVISION, ref: REF, toParent: { ...REF, description: 'Destination folder ref or path; omit for the collection root.' }, position: { type: 'integer', minimum: 0, maximum: 5000 }, dryRun: DRY_RUN } },
+    description: 'Move a folder or request to another folder or to the root, in the same collection or in another one of the same workspace, optionally at a position. Moving it under different authentication, scripts or collection variables needs approval (collection variables do not follow).' + APPROVAL_NOTE,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision', 'ref'], properties: { collection: COLLECTION_ID, revision: REVISION, ref: REF, toCollection: { ...COLLECTION_ID, description: 'Destination collection of the same workspace; omit to stay in the collection.' }, toParent: { ...REF, description: 'Destination folder ref or path; omit for the collection root.' }, position: { type: 'integer', minimum: 0, maximum: 5000 }, dryRun: DRY_RUN } },
     annotations: WRITE,
     async handler(args, ctx) {
       const t = entity(args.collection, 'collection');
-      return mutate(ctx, t.file, args, 'move_item', (doc) => ops.moveItem(doc, t.index, args));
+      const toIndex = destinationIndex(t, args.toCollection);
+      return mutate(ctx, t.file, args, 'move_item', (doc) => ops.moveItem(doc, t.index, { ...args, toIndex }));
+    },
+  },
+  {
+    name: 'copy_item',
+    title: 'Copy a folder or request',
+    description: 'Copy a folder (with everything in it) or a request, in the same collection or in another one of the same workspace. The copy gets new refs; without `name`, a taken name gets a "copy" suffix.' + APPROVAL_NOTE,
+    inputSchema: { type: 'object', additionalProperties: false, required: ['collection', 'revision', 'ref'], properties: { collection: COLLECTION_ID, revision: REVISION, ref: REF, toCollection: { ...COLLECTION_ID, description: 'Destination collection of the same workspace; omit to stay in the collection.' }, toParent: { ...REF, description: 'Destination folder ref or path; omit for the collection root.' }, name: NAME, dryRun: DRY_RUN } },
+    annotations: WRITE,
+    async handler(args, ctx) {
+      const t = entity(args.collection, 'collection');
+      const toIndex = destinationIndex(t, args.toCollection);
+      return mutate(ctx, t.file, args, 'copy_item', (doc) => ops.copyItem(doc, t.index, { ...args, toIndex }), (r) => ({ ref: r.ref }));
     },
   },
   {

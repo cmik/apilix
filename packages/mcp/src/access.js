@@ -224,7 +224,8 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         if (app) await app.refresh(); // the app answers for the workspace open now, authorize that one
         if (!has(rightsOf(app && app.current ? appWs(app.entries().find((w) => w.id === app.current.id) || { id: app.current.id, name: app.current.name }) : null), 'history', 'read')) throw new WorkspaceError('Not allowed by the server policy: history:read', 'EDENIED');
         return {};
-      case 'rename_collection':
+      case 'update_collection':
+      case 'copy_item':
       case 'upsert_folder':
       case 'upsert_request':
       case 'move_item':

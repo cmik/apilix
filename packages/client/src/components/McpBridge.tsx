@@ -189,7 +189,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     const changes: string[] = Array.isArray(p.changes) ? p.changes.map(String).slice(0, 200) : [];
     // What needs approval is decided here, from the two documents: the caller's `sensitive` / `approval` are ignored
     // (a process that is not the MCP server could send anything). The window is skipped only if the user said so.
-    const sensitive = sensitiveChanges(redacted, p.doc as WorkspaceData);
+    const sensitive = sensitiveChanges(redacted, p.doc as WorkspaceData, secretValuesOf(dataOf(s)).collections);
 
     const merged = restoreSecrets(p.doc as WorkspaceData, dataOf(s));
     const guard = (st: AppState, doc: WorkspaceData) => {

@@ -209,3 +209,35 @@ describe('folders in sensitive changes', () => {
     expect(labels(base(), base())).toEqual([]);
   });
 });
+
+describe('moves between collections and folders', () => {
+  const base = (): any => ({
+    collections: [
+      { _id: 'a', info: { name: 'Open' }, item: [{ id: 'r', name: 'r', request: { url: 'http://x/' } }, { id: 'f', name: 'F', item: [] }] },
+      { _id: 'b', info: { name: 'Private' }, auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{t}}' }] }, item: [] },
+      { _id: 'c', info: { name: 'Also open' }, item: [] },
+    ],
+    environments: [],
+  });
+  const move = (to: (d: any) => any[]) => { const d = base(); const [r] = d.collections[0].item.splice(0, 1); to(d).push(r); return sensitiveChanges(base(), d); };
+  it('"noauth" and empty scripts pass nothing on', () => {
+    const saved = (): any => { const d = base(); d.collections[2].auth = { type: 'noauth' }; d.collections[2].event = [{ listen: 'test', script: { exec: [''] } }]; return d; };
+    const next = saved(); const [r] = next.collections[0].item.splice(0, 1); next.collections[2].item.push(r);
+    expect(sensitiveChanges(saved(), next)).toEqual([]);
+  });
+  it('asks when two masked secrets of the same name hide different values, without showing them', () => {
+    const doc = (): any => { const d = base(); for (const i of [0, 2]) d.collections[i].variable = [{ key: 'token', value: '<redacted>', secret: true }]; return d; };
+    const next = doc(); const [r] = next.collections[0].item.splice(0, 1); next.collections[2].item.push(r);
+    expect(sensitiveChanges(doc(), next, { a: { token: 'sk-AAA' }, c: { token: 'sk-AAA' } })).toEqual([]);
+    const changes = sensitiveChanges(doc(), next, { a: { token: 'sk-AAA' }, c: { token: 'sk-BBB' } });
+    expect(changes.map((c) => c.label)).toEqual(['Also open › r: inherited from its new place (secret values differ)']);
+    expect(JSON.stringify(changes)).not.toMatch(/sk-AAA|sk-BBB/);
+  });
+  it('asks only when what the request inherits changes', () => {
+    expect(move((d) => d.collections[2].item)).toEqual([]);
+    expect(move((d) => d.collections[0].item[0].item)).toEqual([]);
+    const changes = move((d) => d.collections[1].item);
+    expect(changes.map((c) => c.label)).toEqual(['Private › r: inherited from its new place']);
+    expect(changes[0].after).toContain('bearer');
+  });
+});
