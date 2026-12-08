@@ -348,6 +348,13 @@ const TOOL_VISIBILITY = {
   upsert_mock_route: [[['mocks', 'write']]],
   delete_mock: [[['mocks', 'write']]],
   list_history: [[['history', 'read']]],
+  set_active_environment: [[['environments', 'write']]],
+  list_examples: [[['requests', 'read']]],
+  add_example: [[['requests', 'write']]],
+  delete_example: [[['requests', 'delete']]],
+  list_schemas: [[['requests', 'read']]],
+  upsert_schema: [[['requests', 'write']]],
+  set_request_schemas: [[['requests', 'write']]],
 };
 
 /** Is the tool worth listing? (A call is still checked against the workspace it targets.) */

@@ -189,7 +189,22 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         await need(ws, rights, 'workspaces', 'delete');
         return {};
       }
+      case 'list_schemas':
+      case 'upsert_schema': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'requests', tool === 'list_schemas' ? 'read' : 'write');
+        return {};
+      }
+      case 'list_examples':
+      case 'add_example':
+      case 'delete_example':
+      case 'set_request_schemas': {
+        const { ws, rights } = await entryRights(workspaces.loadCollection, args.collection);
+        await need(ws, rights, 'requests', tool === 'list_examples' ? 'read' : (tool === 'delete_example' ? 'delete' : 'write'));
+        return {};
+      }
       case 'create_collection':
+      case 'set_active_environment':
       case 'set_globals': {
         const { ws, rights } = await fileRights(args.workspace);
         await need(ws, rights, tool === 'create_collection' ? 'requests' : 'environments', 'write');

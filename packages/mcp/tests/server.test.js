@@ -48,7 +48,7 @@ test('initialize -> tools/list -> tools/call over a real stdio process', async (
 test('every tool has a strict schema, a description and coherent annotations', async () => {
   await withServer(['--allow-write', '--allow-host', '127.0.0.1', '--unsafe-allow-write-and-run'], async (s) => {
     const { result } = await s.request('tools/list', {});
-    assert.deepEqual(result.tools.map((t) => t.name).sort(), ['copy_item', 'create_collection', 'export_docs', 'get_last_results', 'get_request', 'import_collection', 'list_collections', 'list_requests', 'move_item', 'run_collection', 'run_request', 'update_collection', 'upsert_folder', 'upsert_request', 'upsert_requests']);
+    assert.deepEqual(result.tools.map((t) => t.name).sort(), ['add_example', 'copy_item', 'create_collection', 'export_docs', 'get_last_results', 'get_request', 'import_collection', 'list_collections', 'list_examples', 'list_requests', 'list_schemas', 'move_item', 'run_collection', 'run_request', 'set_request_schemas', 'update_collection', 'upsert_folder', 'upsert_request', 'upsert_requests', 'upsert_schema']);
     for (const t of result.tools) {
       assert.equal(t.inputSchema.type, 'object', t.name);
       assert.equal(t.inputSchema.additionalProperties, false, `${t.name} must reject unknown properties`);

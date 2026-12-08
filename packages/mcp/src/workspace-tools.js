@@ -53,6 +53,12 @@ function checkWsName(name) {
   return name;
 }
 
+/** Id of the active environment of a workspace document, as the other tools take it. */
+function activeEnvironmentOf(f) {
+  const i = (f.doc.environments || []).findIndex((e) => e && f.doc.activeEnvironmentId && (e._id || e.id) === f.doc.activeEnvironmentId);
+  return i < 0 ? {} : { activeEnvironment: `${f.id}#${i}` };
+}
+
 const dryRunOf = (ctx, args) => args.dryRun === true || ctx.opts.dryRunOnly === true;
 
 /** Read, check the revision, apply an operation, and write the result (or only describe it). */
@@ -147,7 +153,7 @@ const tools = [
         const rows = [];
         for (const e of await ctx.access.filterAppWorkspaces(ctx.app.entries())) {
           const read = e.active ? await w.readWorkspaceFile(e.fileId).catch(() => null) : null;
-          rows.push({ id: e.fileId, name: ctx.redactor.text(e.name, 200), open: e.active, ...(read ? { collections: read.doc.collections.length, environments: read.doc.environments.length, revision: ops.revisionOf(read.doc) } : {}) });
+          rows.push({ id: e.fileId, name: ctx.redactor.text(e.name, 200), open: e.active, ...(read ? { collections: read.doc.collections.length, environments: read.doc.environments.length, revision: ops.revisionOf(read.doc), ...activeEnvironmentOf(read) } : {}) });
         }
         return { untrustedContent: true, workspaces: rows, total: rows.length };
       }
@@ -156,7 +162,7 @@ const tools = [
         const rows = [];
         for (const f of files.slice(0, 200)) {
           const read = await w.readWorkspaceFile(f.id).catch(() => null);
-          rows.push({ id: f.id, name: ctx.redactor.text(stemOf(f.rel), 200), folder: f.group, collections: f.collections, environments: f.environments, revision: read ? ops.revisionOf(read.doc) : undefined });
+          rows.push({ id: f.id, name: ctx.redactor.text(stemOf(f.rel), 200), folder: f.group, collections: f.collections, environments: f.environments, revision: read ? ops.revisionOf(read.doc) : undefined, ...(read ? activeEnvironmentOf(read) : {}) });
         }
         return { untrustedContent: true, workspaces: rows, total: files.length };
       }
@@ -553,5 +559,7 @@ const tools = [
     },
   },
 ];
+
+tools.push(...require('./content-tools')({ mutate, entity, WRITE, DELETE, WORKSPACE_ID, REVISION, DRY_RUN, BASIS, NAME, APPROVAL_NOTE }));
 
 module.exports = { tools, APPROVAL_REFUSED };

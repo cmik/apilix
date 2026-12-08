@@ -75,6 +75,14 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - `list_collections`, `list_requests`, `get_request`, `export_docs`, `run_request`, `run_collection` take an optional `workspace`; an id that belongs to another workspace is refused.
 - Every change in files mode is journaled in `<folder>/.apilix-journal/mcp-journal.jsonl` (when, tool, target, names, `basis`; no values); in `--app` mode the app keeps `mcp-journal.json` in its data folder.
 
+### Active environment, examples and response schemas
+
+- `set_active_environment` (environments:write): which environment the user's next requests use. Always needs approval. `list_workspaces` gives `activeEnvironment`.
+- `list_examples` (requests:read), `add_example` (requests:write), `delete_example` (requests:delete): the saved response examples of a request. Credential headers and keys are masked when read.
+- `list_schemas` (requests:read), `upsert_schema`, `set_request_schemas` (requests:write): the response schema library and the checks of a request. Changing an existing schema, or changing or removing an existing check, needs approval; adding one does not. There is no tool to delete a schema.
+
+Runs started by the agent (`--app` and `--workspace`) check responses against the library of the workspace. `schemaMode` on `run_request` / `run_collection` sets the strictness: `warn` (default) reports a mismatch without failing the test, `strict` fails it, `off` skips the check.
+
 ### Workspaces created by the agent
 
 A workspace the agent creates (or duplicates) during the session gets the rights of the policy's `created` block, or by default **adds** requests and environments read/write/delete and workspaces read to the global rights while dropping `execute`: it can fill it, nothing runs from it. A `created` block in a `--policy` file replaces what it lists. A workspace block can also carry `"approval": "on" | "off"` (files mode; in `--app` the app decides).

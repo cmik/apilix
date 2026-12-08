@@ -32,6 +32,21 @@ const VARIABLES = {
 const TIMEOUT = { type: 'integer', minimum: 1000, maximum: 900000, description: 'Wall-clock limit for this call in ms (default: the server --run-timeout).' };
 
 /** Variables of a run besides the agent's: the chosen environment and, with --app-data, what the app stores. */
+const SCHEMA_MODE = {
+  type: 'string', enum: ['off', 'warn', 'strict'],
+  description: 'Response schema checks. "warn" (default): a mismatch is reported in the test\'s `error` but the test still counts as passed. "strict": it fails (a link set to "warn" or "off" keeps its own mode). "off": no check.',
+};
+
+/** The response schemas a run checks against: the library of the workspace, else those the collection carries. */
+async function librarySchemas(ctx, collectionEntry) {
+  if (typeof ctx.workspaces.readWorkspaceFile !== 'function') return undefined; // --app-data: as before
+  const f = await ctx.workspaces.readWorkspaceFile(String(collectionEntry.id).split('#')[0]).catch(() => null);
+  const library = f && Array.isArray(f.doc.responseSchemas) ? f.doc.responseSchemas : [];
+  if (!library.length) return undefined;
+  const own = (collectionEntry.value.apilix && collectionEntry.value.apilix.schemas) || [];
+  return [...library, ...own.filter((s) => s && !library.some((l) => l.id === s.id))];
+}
+
 async function loadVariables(ctx, id, collectionEntry) {
   const rows = id ? (await ctx.loadEnvironment(id, RUN_LOAD)).value.values : [];
   const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
@@ -52,6 +67,7 @@ function commonJob(ctx, args, extra) {
     timeoutMs: args.timeoutMs || ctx.opts.runTimeoutSec * 1000,
     delayMs: args.delayMs || 0,
     bail: args.bail === true,
+    schemaMode: args.schemaMode,
     signal: extra && extra.signal,
     ...extra,
   };
@@ -87,6 +103,7 @@ const tools = [
         variables: VARIABLES,
         data: { ...VARIABLES, description: 'Optional data row ({{name}} values with the highest precedence).' },
         includeResponseBody: { type: 'boolean', description: 'Return headers and body (default true).' },
+        schemaMode: SCHEMA_MODE,
         maxBodyBytes: { type: 'integer', minimum: 0, maximum: 65536, description: 'Maximum characters of response body returned (default 4096).' },
         timeoutMs: TIMEOUT,
       },
@@ -109,6 +126,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
       });
@@ -163,6 +181,7 @@ const tools = [
         reporter: { type: 'string', enum: ['json', 'junit'], description: 'json (default): structured results. junit: JUnit XML in "report" (bounded).' },
         maxResults: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum per-request results listed (default 50). Failures are always listed separately.' },
         includeResponseBody: { type: 'boolean', description: 'Include headers/body in per-request results (default false).' },
+        schemaMode: SCHEMA_MODE,
         maxBodyBytes: { type: 'integer', minimum: 0, maximum: 16384, description: 'Maximum characters of body per result when included (default 1024).' },
         timeoutMs: TIMEOUT,
       },
@@ -188,6 +207,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
       });

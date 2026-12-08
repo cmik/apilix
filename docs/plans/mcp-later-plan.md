@@ -1,6 +1,6 @@
 # Plan : les points MCP reportés à plus tard
 
-Préparé le 2026-12-08, après la fusion des PR #151, #152 et #155. Seul le lot C est fait.
+Préparé le 2026-12-08, après la fusion des PR #151, #152 et #155. Les lots C et D sont faits.
 
 Il reprend la section « À faire plus tard » de `mcp-authoring-v2-plan.md` et la décision « cookies, bases de données et mocks : plus tard » de `mcp-authoring-plan.md`. Le lot B du plan v2 (scripts et authentification de dossier, création par lot) n'est pas un report : il reste dans le plan v2.
 
@@ -37,7 +37,7 @@ C vient en premier : vous l'avez demandé, et il permet de contrôler ce que fon
 
 **Sécurité :** le journal vient en partie d'un processus extérieur. L'application revalide chaque champ et l'affiche comme du texte.
 
-## Lot D : éléments sans outil
+## Lot D : éléments sans outil : **fait** (branche `feat/mcp-lot-d`)
 
 1. `set_active_environment` : change ce que les prochains envois de l'utilisateur utiliseront (adresses, jetons). Toujours soumis à approbation.
 2. Exemples de réponses : lecture, ajout, suppression. Un exemple peut contenir des données reçues d'un serveur : masquage des en-têtes et clés sensibles à la lecture, comme pour les mocks.
