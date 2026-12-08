@@ -133,7 +133,7 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
       const sup = await secretsNow();
       const v = entry.value;
       if (!v || !Array.isArray(v.values)) return entry;
-      return { ...entry, value: { ...v, values: fill(v.values, sup.environments[v.id]) } };
+      return { ...entry, value: { ...v, values: fill(v.values, sup.environments[v._id ?? v.id]) } };
     },
     async loadCollection(id, o) {
       const entry = await provider.loadCollection(id);
