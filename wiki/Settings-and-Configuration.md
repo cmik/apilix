@@ -176,3 +176,16 @@ Click **Check for update** to query the [GitHub Releases API](https://api.github
 All settings are stored in the active workspace and persist across sessions.
 
 > Database connection entries are tracked separately from `settings` in workspace data (`databases`), and are managed in the **Database** panel.
+
+## Network access
+
+The API server only listens on this computer (`127.0.0.1` and `::1`) and only answers to the names `localhost`, `127.0.0.1` and `[::1]`.
+
+To run it behind a reverse proxy or reach it from another machine, set before starting it:
+
+| Variable | Effect |
+|---|---|
+| `APILIX_ALLOWED_HOSTS` | Extra names the server answers to, comma separated (for example the public name of your reverse proxy) |
+| `APILIX_HOST` | Address to listen on instead of the loopback ones (for example `0.0.0.0`) |
+
+The server has no authentication: open it only on a network you trust.

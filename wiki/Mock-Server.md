@@ -596,3 +596,7 @@ Delay: 1000
 - [Scripting](Scripting) — pre-request and test scripts for requests hitting the mock server
 - [Import & Export](Import-and-Export) — HAR import for capturing real traffic
 - [Collections & Requests](Collections-and-Requests) — building the collection to import routes from
+
+## Calling the mock server from another device
+
+By default only this computer can call the mock server. Check **Allow other devices** before clicking **Start** to reach it from a phone or another machine. The choice is not saved.

@@ -1,0 +1,65 @@
+'use strict';
+
+/**
+ * Who can reach the local servers. By default only this machine: both loopback addresses, since "localhost" may
+ * resolve to either. APILIX_HOST opens the API server to another address, APILIX_ALLOWED_HOSTS lists the extra names
+ * it may be called by (a reverse proxy, for instance).
+ */
+
+const LOOPBACK = ['127.0.0.1', '::1'];
+const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
+
+const bindAddresses = (host) => (String(host || '').trim() ? [String(host).trim()] : LOOPBACK);
+
+/** Host header without its port: "[::1]:3001" -> "[::1]", "LocalHost.:80" -> "localhost". */
+function hostnameOf(header) {
+  const value = String(header || '').trim().toLowerCase();
+  if (value.startsWith('[')) return value.slice(0, value.indexOf(']') + 1);
+  return value.split(':')[0].replace(/\.$/, '');
+}
+
+/**
+ * Refuse requests addressed to a name that is not ours: a web page whose domain was repointed to 127.0.0.1 (DNS
+ * rebinding) is same-origin for the browser, and only the Host header tells it apart.
+ * Not applied when the server was deliberately opened to the network without a list of names.
+ */
+function hostGuard({ host, allowedHosts } = {}) {
+  const extra = String(allowedHosts || '').split(',').map(hostnameOf).filter(Boolean);
+  const address = String(host || '').trim();
+  const open = address !== '' && address !== 'localhost' && !LOOPBACK.includes(address) && extra.length === 0;
+  const names = new Set([...LOCAL_NAMES, ...extra]);
+  return (req, res, next) => {
+    if (open || names.has(hostnameOf(req.headers.host))) return next();
+    return res.status(403).json({ error: 'Forbidden: unknown Host header (see APILIX_ALLOWED_HOSTS)', code: 'FORBIDDEN' });
+  };
+}
+
+function listenOne(server, port, address) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    const done = () => { server.removeListener('error', reject); resolve(server); };
+    if (address) server.listen(port, address, done); else server.listen(port, done);
+  });
+}
+
+/**
+ * One server per address, all on the same port. `[undefined]` means every interface. A missing IPv6 loopback is
+ * ignored; any other failure (port already taken) closes what was opened and is thrown.
+ */
+async function listenAll(makeServer, port, addresses) {
+  const servers = [];
+  let actual = port;
+  for (const address of addresses) {
+    try {
+      servers.push(await listenOne(makeServer(), actual, address));
+      actual = servers[0].address().port;
+    } catch (err) {
+      if (servers.length && (err.code === 'EADDRNOTAVAIL' || err.code === 'EAFNOSUPPORT')) continue;
+      for (const s of servers) s.close();
+      throw err;
+    }
+  }
+  return servers;
+}
+
+module.exports = { LOOPBACK, bindAddresses, hostnameOf, hostGuard, listenAll };

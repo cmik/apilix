@@ -2,6 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
+const { LOOPBACK, bindAddresses, hostGuard, listenAll } = require('./local-access');
 const multer = require('multer');
 const vm = require('vm');
 const axios = require('axios');
@@ -53,6 +54,7 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
 /** @type {Map<string, { paused: boolean, stopped: boolean }>} */
 const runStates = new Map();
 
+app.use(hostGuard({ host: process.env.APILIX_HOST, allowedHosts: process.env.APILIX_ALLOWED_HOSTS }));
 app.use(cors({
   origin: (origin, callback) => {
     // Allow requests with no origin (Electron renderer via file://, curl, Postman, …)
@@ -997,7 +999,7 @@ let _staticWs   = new Map(); // key: "/path"
 let _paramWs    = [];         // [{ route, originalIndex }]
 
 /** The running mock HTTP server, or null. */
-let mockServerInstance = null;
+let mockServerInstance = null; // the http servers of the running mock server (one per address), or null
 let mockServerPort = 3002;
 
 /** Active WebSocketServer (noServer mode), or null. */
@@ -1947,32 +1949,23 @@ function handleWsUpgrade(req, socket, head) {
   });
 }
 
-function startMockServer(port, routes) {
-  return new Promise((resolve, reject) => {
-    if (mockServerInstance) {
-      mockServerInstance.close(() => { mockServerInstance = null; });
-    }
-    mockRoutes = routes || [];
-    buildRouteIndex(mockRoutes);
-    mockServerPort = port;
-    mockRequestLog = [];
-    _clearMockLogFile();
-    mockDb = Object.create(null);
-    routeHitCounts.clear();
-    wsClientCounter = 0;
+async function startMockServer(port, routes, { network = false } = {}) {
+  await stopMockServer();
+  mockRoutes = routes || [];
+  buildRouteIndex(mockRoutes);
+  mockServerPort = port;
+  mockRequestLog = [];
+  _clearMockLogFile();
+  mockDb = Object.create(null);
+  routeHitCounts.clear();
+  wsClientCounter = 0;
 
-    const server = http.createServer(buildMockHandler());
-
-    // WebSocket support — noServer mode shares the same port
-    mockWss = new WebSocketServer({ noServer: true });
-    server.on('upgrade', handleWsUpgrade);
-
-    server.on('error', err => reject(err));
-    server.listen(port, () => {
-      mockServerInstance = server;
-      resolve();
-    });
-  });
+  // WebSocket support — noServer mode shares the same port
+  mockWss = new WebSocketServer({ noServer: true });
+  const handler = buildMockHandler();
+  const makeServer = () => http.createServer(handler).on('upgrade', handleWsUpgrade);
+  // this machine only, unless the user asked to reach the mocks from other devices
+  mockServerInstance = await listenAll(makeServer, port, network ? [undefined] : LOOPBACK);
 }
 
 function stopMockServer() {
@@ -1990,7 +1983,7 @@ function stopMockServer() {
       mockWss = null;
     }
 
-    mockServerInstance.close(() => {
+    Promise.all(mockServerInstance.map(server => new Promise(done => server.close(done)))).then(() => {
       mockServerInstance = null;
       resolve();
     });
@@ -2004,13 +1997,13 @@ app.get('/api/mock/status', (_req, res) => {
 
 // POST /api/mock/start  { port, routes }
 app.post('/api/mock/start', async (req, res) => {
-  const { port, routes } = req.body;
+  const { port, routes, network } = req.body;
   const p = parseInt(port, 10) || 3002;
   if (p < 1024 || p > 65535) {
     return res.status(400).json({ error: 'Port must be between 1024 and 65535' });
   }
   try {
-    await startMockServer(p, routes || []);
+    await startMockServer(p, routes || [], { network: network === true });
     res.json({ ok: true, port: p });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2931,6 +2924,7 @@ app.post('/api/database/query', async (req, res) => {
 
 // ─── Start ─────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, () => {
-  console.log(`\n  APILIX server running on http://localhost:${PORT}\n`);
-});
+listenAll(() => http.createServer(app), PORT, bindAddresses(process.env.APILIX_HOST))
+  .then(() => console.log(`\n  APILIX server running on http://localhost:${PORT}\n`))
+  // same as app.listen: a port that cannot be opened is an uncaught error (Electron loads this file in its process)
+  .catch(err => setImmediate(() => { throw err; }));
