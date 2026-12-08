@@ -1306,6 +1306,8 @@ export default function MockServerPanel() {
   const { mockRoutes, mockCollections, mockServerRunning, mockPort, collections: appCollections } = state;
 
   const [portInput, setPortInput] = useState(String(mockPort));
+  // not saved on purpose: opening the mock server to the network is a choice made at each start
+  const [networkAccess, setNetworkAccess] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingRoute, setEditingRoute] = useState<MockRoute | null>(null);
@@ -1340,7 +1342,7 @@ export default function MockServerPanel() {
         const port = parseInt(portInput, 10) || 3002;
         if (port < 1024 || port > 65535) { setError('Port must be between 1024 and 65535'); setToggling(false); return; }
         const effective = getEffectiveRoutes(mockRoutes, mockCollections);
-        await startMockServer(port, effective);
+        await startMockServer(port, effective, networkAccess);
         dispatch({ type: 'SET_MOCK_PORT', payload: port });
         dispatch({ type: 'SET_MOCK_SERVER_RUNNING', payload: true });
         toast.success(`Mock server started on port ${port}.`);
@@ -1404,6 +1406,10 @@ export default function MockServerPanel() {
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400 shrink-0">Port</span>
                 <input type="number" min={1024} max={65535} value={portInput} onChange={e => setPortInput(e.target.value)} disabled={mockServerRunning} className="w-24 bg-slate-800 border border-slate-700 focus:border-orange-500 rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none disabled:opacity-40" />
+                <label className="flex items-center gap-1.5 text-xs text-slate-400 ml-2 cursor-pointer" title="Off: only this computer can call the mock server">
+                  <input type="checkbox" checked={networkAccess} onChange={e => setNetworkAccess(e.target.checked)} className="accent-orange-500" />
+                  Allow other devices
+                </label>
               </div>
             )}
           </div>

@@ -303,8 +303,8 @@ export async function getMockStatus(): Promise<MockStatus> {
   return res.data;
 }
 
-export async function startMockServer(port: number, routes: MockRoute[]): Promise<void> {
-  await api.post('/mock/start', { port, routes });
+export async function startMockServer(port: number, routes: MockRoute[], network = false): Promise<void> {
+  await api.post('/mock/start', { port, routes, network });
 }
 
 export async function stopMockServer(): Promise<void> {
