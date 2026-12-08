@@ -572,10 +572,30 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
     request: {
       headers: {
-        upsert({ key, value }) { execContext.headers = execContext.headers || {}; execContext.headers[key] = value; },
+        upsert({ key, value }) {
+          if (typeof key !== 'string' || !key.trim()) return;
+          execContext.headers = execContext.headers || {};
+          execContext.headers[key.trim()] = value;
+        },
+        /** Header value as sent (case-insensitive). Test scripts only. */
+        get(name) {
+          const sent = execContext.requestHeaders || {};
+          const k = Object.keys(sent).find(h => h.toLowerCase() === String(name).toLowerCase());
+          return k === undefined ? undefined : sent[k];
+        },
+        has(name) { return this.get(name) !== undefined; },
+        /** Copy of all headers as sent. */
+        toObject() { return { ...(execContext.requestHeaders || {}) }; },
       },
       url: (execContext && execContext.url) || '',
       method: (execContext && execContext.method) || '',
+      /** Request body as sent (variables resolved). Test scripts only; '' otherwise or for binary/multipart bodies. */
+      body: typeof execContext.requestBody === 'string' ? execContext.requestBody : '',
+      /** Parse the request body as JSON; null when it is empty or not valid JSON. */
+      json() {
+        if (typeof execContext.requestBody !== 'string') return null;
+        try { return JSON.parse(execContext.requestBody); } catch (_) { return null; }
+      },
     },
 
     execution: {
