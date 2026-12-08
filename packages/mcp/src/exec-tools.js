@@ -118,6 +118,7 @@ const tools = [
         undecryptableSecrets,
       };
       const opts = { includeBody: args.includeResponseBody !== false, maxBodyBytes: args.maxBodyBytes === undefined ? 4096 : args.maxBodyBytes };
+      if (ctx.call) ctx.call.runs = exec.runLog(run.results, ctx.redactor, { collectionId: c.value._id, itemId: entry.node.id });
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
       const { summary } = summarize(run.results);
       const out = {
@@ -196,6 +197,7 @@ const tools = [
         undecryptableSecrets,
       };
       const opts = { includeBody: args.includeResponseBody === true, maxBodyBytes: args.maxBodyBytes === undefined ? 1024 : args.maxBodyBytes };
+      if (ctx.call) ctx.call.runs = exec.runLog(run.results, ctx.redactor);
       const shaped = run.results.map((r) => exec.shapeResult(r, ctx.redactor, opts));
       const { iterations: iters, summary } = summarize(run.results);
       const failures = shaped.filter((_, i) => exec.isFailure(run.results[i])).slice(0, 50).map((s) => ({

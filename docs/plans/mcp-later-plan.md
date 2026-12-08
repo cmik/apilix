@@ -1,6 +1,6 @@
 # Plan : les points MCP reportés à plus tard
 
-Préparé le 2026-12-08, après la fusion des PR #151, #152 et #155. Rien de ce plan n'est implémenté.
+Préparé le 2026-12-08, après la fusion des PR #151, #152 et #155. Seul le lot C est fait.
 
 Il reprend la section « À faire plus tard » de `mcp-authoring-v2-plan.md` et la décision « cookies, bases de données et mocks : plus tard » de `mcp-authoring-plan.md`. Le lot B du plan v2 (scripts et authentification de dossier, création par lot) n'est pas un report : il reste dans le plan v2.
 
@@ -23,7 +23,7 @@ Il reprend la section « À faire plus tard » de `mcp-authoring-v2-plan.md` et 
 
 C vient en premier : vous l'avez demandé, et il permet de contrôler ce que font les lots suivants.
 
-## Lot C : voir ce que fait l'agent
+## Lot C : voir ce que fait l'agent : **fait** (branche `feat/mcp-agent-journal`)
 
 **Existant**
 - L'application écrit `mcp-journal.json` (`client/src/utils/agentSupport.ts`) : modifications et opérations sur les workspaces, avec le résultat (appliqué, refusé, échec).

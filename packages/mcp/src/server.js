@@ -119,17 +119,24 @@ function createMcpServer(cfg) {
       const extraProp = e.keyword === 'additionalProperties' ? `: unexpected property "${String(e.params.additionalProperty).slice(0, 60)}"` : '';
       return failResult(`Invalid arguments: ${where} ${e.message}${extraProp}`);
     }
-    if (!access.toolVisible(tool.name)) return failResult(`Tool ${tool.name} is not allowed by the server policy`);
+    // --app: the app journals the changes it applies or refuses itself; reads and runs are only known here
+    const call = { journaled: false, runs: null };
+    const report = (outcome, code) => {
+      if (cfg.app && !call.journaled && cfg.app.current) cfg.app.log({ tool: tool.name, workspaceId: cfg.app.current.id, outcome, error: code, runs: call.runs || undefined });
+    };
+    if (!access.toolVisible(tool.name)) { report('refused', 'EDENIED'); return failResult(`Tool ${tool.name} is not allowed by the server policy`); }
     try {
       if (cfg.app) await cfg.app.refresh();
       await refreshSecrets();
       const decision = await access.authorize(tool.name, args);
-      const data = await tool.handler(args, ctx, decision.namesOnly ? { ...extra, access: { namesOnly: true } } : extra);
+      const data = await tool.handler(args, { ...ctx, call }, decision.namesOnly ? { ...extra, access: { namesOnly: true } } : extra);
       if (journal && data && Array.isArray(data.changes) && data.dryRun !== true) {
         journal.write({ tool: tool.name, target: args.workspace || args.collection || args.environment || data.workspace || '', changes: data.changes, basis: args.basis });
       }
+      report('ok');
       return okResult(redactor.scrubDeep(data), limits.maxOutputChars);
     } catch (err) {
+      report(err && err.code === 'EDENIED' ? 'refused' : 'failed', err && err.code);
       if (!(err instanceof WorkspaceError) && !(err && err.code === 'EBADARG') && !(err && err.expected)) log(`tool ${tool.name} failed: ${redactor.scrub(err && err.message)}`);
       return failResult(describeError(err));
     }

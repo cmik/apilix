@@ -13,11 +13,26 @@ const api = (): FileAPI | null => {
   return a && typeof a.getDataDir === 'function' ? a : null;
 };
 
+/** One request an agent ran: no URL, header or body. */
+export interface JournalRun {
+  method: string;
+  host: string;
+  status: number | null;
+  durationMs: number;
+  passed: number;
+  failed: number;
+  error: boolean;
+  collectionId?: string;
+  itemId?: string;
+}
+
 export interface JournalEntry {
   at: string;
   tool: string;
   workspaceId?: string;
-  outcome: 'applied' | 'refused' | 'failed';
+  /** `ok`: a read or a run; the others are changes, or anything refused or failed. */
+  outcome: 'applied' | 'ok' | 'refused' | 'failed';
+  runs?: JournalRun[];
   /** Names of what changed, never values. */
   changes?: string[];
   basis?: string;
@@ -41,6 +56,67 @@ export function appendJournal(entry: JournalEntry): Promise<void> {
     } catch { /* best effort */ }
   });
   return journalQueue;
+}
+
+const journalFile = async (a: FileAPI) => `${await a.getDataDir()}/mcp-journal.json`;
+
+/** The journal, newest first. */
+export async function readJournal(): Promise<JournalEntry[]> {
+  const a = api();
+  if (!a) return [];
+  await journalQueue;
+  const list = await a.readJsonFile(await journalFile(a)).catch(() => null);
+  return Array.isArray(list) ? (list.filter((e) => e && typeof e.tool === 'string') as JournalEntry[]).reverse() : [];
+}
+
+export function clearJournal(): Promise<void> {
+  journalQueue = journalQueue.then(async () => {
+    const a = api();
+    if (!a) return;
+    try { await a.writeJsonFile(await journalFile(a), []); } catch { /* best effort */ }
+  });
+  return journalQueue;
+}
+
+// What the MCP server reports about reads and runs comes from another process: every field is checked again here.
+const LOG_PER_MINUTE = 120;
+let logTimes: number[] = [];
+
+/** False when the server reports faster than a journal is of any use. */
+export function allowLog(now = Date.now()): boolean {
+  logTimes = logTimes.filter((t) => now - t < 60000);
+  if (logTimes.length >= LOG_PER_MINUTE) return false;
+  logTimes.push(now);
+  return true;
+}
+
+const count = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 0), max) : 0);
+const idOf = (v: unknown) => (typeof v === 'string' && v && v.length <= 100 ? v : undefined);
+
+export function parseAgentLog(p: Record<string, unknown>): JournalEntry | null {
+  if (typeof p.tool !== 'string' || !/^[a-z_]{1,40}$/.test(p.tool)) return null;
+  if (p.outcome !== 'ok' && p.outcome !== 'refused' && p.outcome !== 'failed') return null;
+  const runs = (Array.isArray(p.runs) ? p.runs.slice(0, 50) : [])
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+    .map((r): JournalRun => ({
+      method: typeof r.method === 'string' && /^[A-Z]{1,15}$/.test(r.method) ? r.method : '?',
+      // a host name only: anything that could carry a path, a query or credentials is dropped
+      host: typeof r.host === 'string' && r.host.length <= 260 && !/[\s/?#@\\]/.test(r.host) ? r.host : '',
+      status: typeof r.status === 'number' && Number.isInteger(r.status) && r.status >= 0 && r.status < 1000 ? r.status : null,
+      durationMs: count(r.durationMs, 3600000),
+      passed: count(r.passed, 100000),
+      failed: count(r.failed, 100000),
+      error: r.error === true,
+      collectionId: idOf(r.collectionId),
+      itemId: idOf(r.itemId),
+    }));
+  return {
+    at: new Date().toISOString(),
+    tool: p.tool,
+    outcome: p.outcome,
+    ...(typeof p.error === 'string' && /^[A-Z_]{1,40}$/.test(p.error) ? { error: p.error } : {}),
+    ...(runs.length ? { runs } : {}),
+  };
 }
 
 /** Copy of the workspace list before an agent changes it (create, rename, duplicate, delete). */

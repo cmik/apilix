@@ -18,6 +18,7 @@ async function fakeApp(onApply) {
     dataDir: dir,
     dispatch: async (method, p) => {
       if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
+      if (method === 'agent.log') { (state.logs ||= []).push(p); return { ok: true }; }
       if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
       if (method === 'workspace.list') return [{ id: 'w1', name: (state.names && state.names.w1) || 'Main', active: true }, ...state.others];
       if (['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete'].includes(method)) {
@@ -229,4 +230,19 @@ test('--app: the server tells the app its rights, and list_history returns the a
     const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
     assert.ok(!names.includes('list_history'));
   } finally { await denied.close(); await app2.close(); }
+});
+
+test('--app: reads and failures are reported to the app journal, applied changes are not reported twice', async () => {
+  const app = await fakeApp();
+  const s = startServer(['--app', '--app-dir', app.dir, ...RIGHTS]);
+  const until = async (n) => { for (let i = 0; i < 100 && (app.state.logs || []).length < n; i += 1) await new Promise((r) => setTimeout(r, 20)); };
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces[0];
+    ok(await s.call('create_collection', { workspace: w.id, revision: w.revision, name: 'API' }));
+    await s.call('get_request', { collection: `${w.id}#0`, request: 'nope' });
+    await until(2);
+    assert.deepEqual(app.state.logs.map((l) => [l.tool, l.outcome, l.workspaceId]), [['list_workspaces', 'ok', 'w1'], ['get_request', 'failed', 'w1']]);
+    assert.ok(!JSON.stringify(app.state.logs).includes('nope'), 'no argument is reported');
+  } finally { await s.close(); await app.close(); }
 });

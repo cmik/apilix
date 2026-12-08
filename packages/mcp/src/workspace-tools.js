@@ -66,6 +66,7 @@ function mutate(ctx, fileId, args, tool, run, extra = () => ({})) {
     const dry = dryRunOf(ctx, args);
     if (ctx.app && !dry) {
       // The app is the only writer: it asks the user when the change is sensitive, takes a snapshot, then applies it.
+      if (ctx.call) ctx.call.journaled = true;
       const applied = await ctx.app.apply({
         baseRevision: current, doc: result.doc, changes: result.changes, sensitive: result.sensitive === true,
         approval: ctx.policy.approval.mode === 'on', approvalTimeoutMs: (ctx.policy.approval.timeoutSec || 120) * 1000, tool, basis: args.basis,
@@ -98,6 +99,7 @@ async function appWorkspaceOp(ctx, args, op) {
     delete: [`- workspace "${target.name}"`],
   }[op];
   if (dryRunOf(ctx, args)) return { dryRun: true, changes };
+  if (ctx.call) ctx.call.journaled = true;
   const r = await ctx.app.act(`workspace.${op}`, { id: target.id, name, tool: `${op}_workspace`, basis: args.basis });
   if (op === 'delete') ctx.created.delete(target.id); // a later workspace must not inherit its rights
   await ctx.app.refresh();
@@ -183,6 +185,7 @@ const tools = [
       if (ctx.app) {
         const changes = [`+ workspace "${name}"`];
         if (dryRunOf(ctx, args)) return { dryRun: true, changes };
+        if (ctx.call) ctx.call.journaled = true;
         const r = await ctx.app.act('workspace.create', { name, tool: 'create_workspace' });
         ctx.created.add(r.id);
         await ctx.app.refresh();
