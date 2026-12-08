@@ -56,6 +56,18 @@ test('the API server answers on this machine only, and only to its own names', a
   });
 });
 
+test('a local mock server also checks the name it is called by, unless opened to other devices', async () => {
+  await withApiServer({}, async (port) => {
+    const mockPort = await freePort();
+    const start = (network) => fetch(`http://127.0.0.1:${port}/api/mock/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: mockPort, network, routes: [] }) });
+    await start(false);
+    assert.equal(await get('127.0.0.1', mockPort, `evil.example:${mockPort}`), 403);
+    assert.equal(await get('127.0.0.1', mockPort, `localhost:${mockPort}`), 404); // no route: it reached the mock
+    await start(true);
+    assert.equal(await get('127.0.0.1', mockPort, `evil.example:${mockPort}`), 404);
+  });
+});
+
 test('APILIX_ALLOWED_HOSTS adds names, APILIX_HOST opens the server on purpose', async () => {
   await withApiServer({ APILIX_ALLOWED_HOSTS: 'apilix.lan' }, async (port) => {
     assert.equal(await get('127.0.0.1', port, 'apilix.lan'), 200);

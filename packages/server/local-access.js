@@ -18,6 +18,12 @@ function hostnameOf(header) {
   return value.split(':')[0].replace(/\.$/, '');
 }
 
+/** True for a Host header naming this machine, or one of the extra names. */
+function hostCheck(allowedHosts) {
+  const names = new Set([...LOCAL_NAMES, ...String(allowedHosts || '').split(',').map(hostnameOf).filter(Boolean)]);
+  return (header) => names.has(hostnameOf(header));
+}
+
 /**
  * Refuse requests addressed to a name that is not ours: a web page whose domain was repointed to 127.0.0.1 (DNS
  * rebinding) is same-origin for the browser, and only the Host header tells it apart.
@@ -27,9 +33,9 @@ function hostGuard({ host, allowedHosts } = {}) {
   const extra = String(allowedHosts || '').split(',').map(hostnameOf).filter(Boolean);
   const address = String(host || '').trim();
   const open = address !== '' && address !== 'localhost' && !LOOPBACK.includes(address) && extra.length === 0;
-  const names = new Set([...LOCAL_NAMES, ...extra]);
+  const known = hostCheck(allowedHosts);
   return (req, res, next) => {
-    if (open || names.has(hostnameOf(req.headers.host))) return next();
+    if (open || known(req.headers.host)) return next();
     return res.status(403).json({ error: 'Forbidden: unknown Host header (see APILIX_ALLOWED_HOSTS)', code: 'FORBIDDEN' });
   };
 }
@@ -62,4 +68,4 @@ async function listenAll(makeServer, port, addresses) {
   return servers;
 }
 
-module.exports = { LOOPBACK, bindAddresses, hostnameOf, hostGuard, listenAll };
+module.exports = { LOOPBACK, bindAddresses, hostnameOf, hostCheck, hostGuard, listenAll };

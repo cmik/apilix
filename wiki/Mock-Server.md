@@ -599,4 +599,4 @@ Delay: 1000
 
 ## Calling the mock server from another device
 
-By default only this computer can call the mock server. Check **Allow other devices** before clicking **Start** to reach it from a phone or another machine. The choice is not saved.
+By default only this computer can call the mock server, using `localhost`, `127.0.0.1`, `[::1]` or a name listed in `APILIX_ALLOWED_HOSTS`. Check **Allow other devices** before clicking **Start** to reach it from a phone or another machine. The choice is not saved.

@@ -2,7 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
-const { LOOPBACK, bindAddresses, hostGuard, listenAll } = require('./local-access');
+const { LOOPBACK, bindAddresses, hostCheck, hostGuard, listenAll } = require('./local-access');
 const multer = require('multer');
 const vm = require('vm');
 const axios = require('axios');
@@ -1064,9 +1064,16 @@ function safeDecode(str) {
  * Returns param map if matched, null otherwise.
  * Supports syntax like /api/users/:id([0-9]+)/orders
  */
+/** Without a regular expression: /\/+$/ backtracks quadratically on long runs of slashes, and paths come from callers. */
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 function matchPath(pattern, incoming) {
-  const patParts = pattern.replace(/\/+$/, '').split('/');
-  const incParts = incoming.replace(/\?.*$/, '').replace(/\/+$/, '').split('/');
+  const patParts = stripTrailingSlashes(pattern).split('/');
+  const incParts = stripTrailingSlashes(incoming.replace(/\?.*$/, '')).split('/');
   if (patParts.length !== incParts.length) return null;
   const params = {};
   for (let i = 0; i < patParts.length; i++) {
@@ -1485,7 +1492,7 @@ function buildRouteIndex(routes) {
 
     const isWs     = route.type === 'websocket';
     const hasParam = route.path.includes(':');
-    const normPath = route.path.replace(/\/+$/, '') || '/';
+    const normPath = stripTrailingSlashes(route.path) || '/';
 
     if (hasParam) {
       const segCount = normPath.split('/').length;
@@ -1547,7 +1554,7 @@ function buildMockHandler() {
     let matched = null;
     let pathParams = {};
     {
-      const normPath    = pathname.replace(/\/+$/, '') || '/';
+      const normPath    = stripTrailingSlashes(pathname) || '/';
       const specificKey = `${method}:${normPath}`;
       const wildcardKey = `*:${normPath}`;
 
@@ -1564,7 +1571,7 @@ function buildMockHandler() {
       }
 
       // Scan only the parametric subset — indexed by segment count for O(1) bucket lookup
-      const incomingSegCount = pathname.replace(/\/+$/, '').split('/').length;
+      const incomingSegCount = stripTrailingSlashes(pathname).split('/').length;
       let paramCandidate = null;
       for (const entry of (_paramHttp.get(incomingSegCount) ?? [])) {
         const { route } = entry;
@@ -1767,10 +1774,10 @@ function handleWsUpgrade(req, socket, head) {
   let matched = null;
   let pathParams = {};
   {
-    const normWsPath = pathname.replace(/\/+$/, '') || '/';
+    const normWsPath = stripTrailingSlashes(pathname) || '/';
     const staticWsEntry = _staticWs.get(normWsPath) ?? null;
 
-    const wsSegCount = pathname.replace(/\/+$/, '').split('/').length;
+    const wsSegCount = stripTrailingSlashes(pathname).split('/').length;
     let paramWsCandidate = null;
     for (const entry of (_paramWs.get(wsSegCount) ?? [])) {
       const params = matchPath(entry.route.path, pathname);
@@ -1963,7 +1970,13 @@ async function startMockServer(port, routes, { network = false } = {}) {
   // WebSocket support — noServer mode shares the same port
   mockWss = new WebSocketServer({ noServer: true });
   const handler = buildMockHandler();
-  const makeServer = () => http.createServer(handler).on('upgrade', handleWsUpgrade);
+  // local only also means by a local name: a web page can point its own domain at 127.0.0.1 (DNS rebinding)
+  const known = network ? () => true : hostCheck(process.env.APILIX_ALLOWED_HOSTS);
+  const makeServer = () => http.createServer((req, res) => {
+    if (known(req.headers.host)) return handler(req, res);
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Forbidden: unknown Host header' }));
+  }).on('upgrade', (req, socket, head) => (known(req.headers.host) ? handleWsUpgrade(req, socket, head) : socket.destroy()));
   // this machine only, unless the user asked to reach the mocks from other devices
   mockServerInstance = await listenAll(makeServer, port, network ? [undefined] : LOOPBACK);
 }
