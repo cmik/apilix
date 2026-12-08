@@ -201,3 +201,30 @@ test('a policy file can supply the hosts and the unsafe flag still applies to wr
   await accepted.close();
   assert.match(accepted.stderr, /WARNING: --unsafe-allow-write-and-run/);
 });
+
+test('write by name and execute by id on one workspace do not add up to write and run', () => {
+  const policyLib = require('../src/policy');
+  const doc = { workspaces: { Alpha: { requests: ['read', 'write'] }, wsa: { runner: ['read', 'execute'] } }, global: { runner: { rights: ['read'], allowHosts: ['127.0.0.1'] } } };
+  const policy = policyLib.parsePolicyFile(doc);
+  policyLib.validate(policy);
+  const ws = { id: 'wsa', name: 'Alpha' };
+  assert.equal(policyLib.rightsFor(policy, ws).runner.has('execute'), false);
+  assert.equal(policyLib.rightsFor(policy, ws).requests.has('write'), true);
+  policyLib.validate(policy, { unsafeAllowWriteAndRun: true });
+  assert.equal(policyLib.rightsFor(policy, ws).runner.has('execute'), true);
+});
+
+test('list_collections does not name a --workspace folder where nothing is allowed', async () => {
+  const open = makeTmp('apilix-open-');
+  const hidden = makeTmp('apilix-hidden-');
+  writeJson(open, 'a.json', collectionFixture());
+  writeJson(hidden, 'b.json', collectionFixture());
+  const label = require('node:path').basename(hidden);
+  const policy = writePolicy({ workspaces: { [label]: { requests: [], environments: [], docs: [], runner: [] } } });
+  const s = startServer(['--workspace', open, '--workspace', hidden, '--policy', policy]);
+  try {
+    await s.initialize();
+    const list = await s.call('list_collections');
+    assert.deepEqual(list.data.workspaces, [require('node:path').basename(open)]);
+  } finally { await s.close(); }
+});

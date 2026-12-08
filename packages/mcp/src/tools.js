@@ -113,7 +113,7 @@ const tools = [
       const envs = allEnvs.slice(envOffset, envOffset + envLimit).map((e) => (e.namesOnly ? { id: e.id, name: ctx.redactor.text(e.name, 200), workspaceName: e.workspaceName ? ctx.redactor.text(e.workspaceName, 200) : undefined } : envSummary(e)));
       return {
         untrustedContent: true,
-        workspaces: ctx.workspaces.labels,
+        workspaces: idx.labels,
         collections: page,
         totalCollections: cols.length,
         nextOffset: offset + limit < cols.length ? offset + limit : null,

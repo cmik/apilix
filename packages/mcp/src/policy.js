@@ -197,6 +197,10 @@ function rightsFor(policy, ws) {
   const byName = policy.overrides.filter((b) => b.key !== ws.id && sameWorkspace(b, ws));
   const byId = policy.overrides.filter((b) => b.key === ws.id);
   for (const b of [...byName, ...byId]) for (const [f, s] of Object.entries(b.rights)) out[f] = new Set(s);
+  // validate() checks each block alone; two blocks can name the same workspace (by name and by id) and add up
+  if (!policy.unsafeAllowWriteAndRun && has(out, 'requests', 'write')) {
+    for (const f of ['runner', 'databases']) if (has(out, f, 'execute')) out[f].delete('execute');
+  }
   return out;
 }
 
@@ -234,6 +238,7 @@ const has = (rights, feature, right) => !!(rights[feature] && rights[feature].ha
  */
 function validate(policy, { appData = false, unsafeAllowWriteAndRun = false } = {}) {
   const warnings = [];
+  policy.unsafeAllowWriteAndRun = unsafeAllowWriteAndRun; // rightsFor() applies the same rule to what blocks add up to
   for (const { label, rights } of scopes(policy)) {
     for (const feature of Object.keys(rights)) {
       if (has(rights, feature, 'write') && !has(rights, feature, 'read')) {
