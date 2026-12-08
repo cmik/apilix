@@ -87,6 +87,9 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
 
   const act = (method, params) => call(dataDir, method, params);
 
+  /** What the agent did, for the app's journal. Never awaited and never fatal: logging must not slow or break a tool. */
+  const logAction = (entry) => { Promise.resolve(call(dataDir, 'agent.log', entry, { timeoutMs: 3000 })).catch(() => {}); };
+
   // ── secret values, for running requests only ────────────────────────────────────────────────────────────────
   // The copy the app hands out holds a placeholder instead of every secret value. To run a request the server needs
   // the real ones: the app gives them (only when the user allowed it in Settings > Agent), they live in this
@@ -163,7 +166,7 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  return { get provider() { return { ...provider, ...withRealSecrets }; }, get raw() { return provider; }, refresh, apply, act, entries, resolveId, get current() { return current; }, cleanupTmpSync, dir };
+  return { get provider() { return { ...provider, ...withRealSecrets }; }, get raw() { return provider; }, refresh, apply, act, log: logAction, entries, resolveId, get current() { return current; }, cleanupTmpSync, dir };
 }
 
 module.exports = { createAppMirror, safeName };

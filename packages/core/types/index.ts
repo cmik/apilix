@@ -544,6 +544,8 @@ export interface HistoryRequest {
   statusText: string;
   responseTime: number;
   error: string | null;
+  /** Sent by an agent through MCP, not by the user. */
+  source?: 'agent';
 }
 
 export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas';

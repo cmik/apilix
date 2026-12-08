@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
-import { appendJournal, backupManifest, parseHello, setHello } from '../utils/agentSupport';
+import { allowLog, appendJournal, backupManifest, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
+import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
@@ -163,6 +164,37 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
   const handleInner = useCallback(async (method: string, p: Record<string, any>): Promise<unknown> => {
     const s = stateRef.current;
     if (method === 'agent.hello') { setHello(parseHello(p)); return { ok: true }; }
+    if (method === 'agent.log') {
+      const entry = parseAgentLog(p);
+      if (!entry || !allowLog()) return { ok: false };
+      const workspaceId = s.workspaces.find((w) => w.id === p.workspaceId)?.id;
+      void appendJournal({ ...entry, workspaceId });
+      // a single request the agent sent also shows in the history; the URL comes from our own copy, not from the log
+      const run = entry.tool === 'run_request' && workspaceId === s.activeWorkspaceId ? entry.runs?.[0] : undefined;
+      const items = run?.collectionId ? s.collections.find((c) => c._id === run.collectionId)?.item : undefined;
+      const item = items && run?.itemId ? findItemInTree(items, run.itemId) : null;
+      if (run && item?.request) {
+        const url = item.request.url;
+        dispatch({
+          type: 'ADD_REQUEST_HISTORY',
+          payload: {
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2),
+            timestamp: Date.now(),
+            method: run.method,
+            url: typeof url === 'string' ? url : url?.raw ?? '',
+            collectionId: run.collectionId!,
+            itemId: run.itemId!,
+            requestSnapshot: item,
+            statusCode: run.status,
+            statusText: '',
+            responseTime: run.durationMs,
+            error: run.error ? 'Request failed' : null,
+            source: 'agent',
+          },
+        });
+      }
+      return { ok: true };
+    }
     if (method === 'history.list') {
       // what was sent from the open workspace: no headers, bodies or snapshots of the request
       const limit = Math.min(Math.max(Number(p.limit) || 25, 1), 100);

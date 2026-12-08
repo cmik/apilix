@@ -180,6 +180,7 @@ export default function HistoryPanel() {
                   {/* Row 1: method + status + time */}
                   <div className="flex items-center gap-1.5 mb-1">
                     {methodBadge(entry.method)}
+                    {entry.source === 'agent' && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 border border-orange-500/50 text-orange-300" title="Sent by an agent through MCP">agent</span>}
                     {entry.statusCode !== null ? (
                       <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${statusBadgeClass(entry.statusCode, !!entry.error, entry.statusText)}`}>
                         {entry.statusCode}

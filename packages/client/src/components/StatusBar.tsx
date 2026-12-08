@@ -12,6 +12,9 @@ interface StatusBarProps {
   latestVersion?: string | null;
   terminalSessionActive?: boolean;
   onSwitchToTerminal?: () => void;
+  /** Set in the desktop app only: opens the agent activity in the bottom panel. */
+  onSwitchToAgent?: () => void;
+  agentActive?: boolean;
 }
 
 function statusColor(status: number): string {
@@ -36,6 +39,8 @@ export default function StatusBar({
   latestVersion,
   terminalSessionActive,
   onSwitchToTerminal,
+  onSwitchToAgent,
+  agentActive,
 }: StatusBarProps) {
   const serverDot =
     serverStatus === 'online'
@@ -80,6 +85,23 @@ export default function StatusBar({
 
       {/* Separator */}
       <span className="w-px h-3.5 bg-slate-700 mx-1" />
+
+      {onSwitchToAgent && (
+        <>
+          <button
+            onClick={onSwitchToAgent}
+            title="What agents did through MCP"
+            className={`flex items-center gap-1.5 h-full px-2.5 rounded transition-colors ${agentActive ? 'text-orange-400 bg-orange-900/20 hover:bg-orange-900/30' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
+          >
+            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <rect x="5" y="8" width="14" height="11" rx="2" />
+              <path strokeLinecap="round" d="M12 4v4M9 13h.01M15 13h.01" />
+            </svg>
+            <span>Agent</span>
+          </button>
+          <span className="w-px h-3.5 bg-slate-700 mx-1" />
+        </>
+      )}
 
       {/* Terminal session active indicator */}
       {terminalSessionActive && (

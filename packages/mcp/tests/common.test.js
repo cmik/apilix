@@ -30,3 +30,10 @@ test('an error leaking a path through a tool call is masked end to end', async (
     assert.ok(!r.text.includes(dir), r.text);
   } finally { await s.close(); }
 });
+
+test('runLog keeps method, host, status, time and test counts only', () => {
+  const { runLog } = require('../src/exec');
+  const redactor = { text: (v) => v };
+  const [r] = runLog([{ method: 'GET', resolvedUrl: 'https://user:pw@api.test:8443/a/b?token=x', status: 200, responseTime: 12.4, requestHeaders: { authorization: 'Bearer x' }, body: 'secret', testResults: [{ passed: true }, { passed: false }, { skipped: true, passed: true }] }], redactor, { itemId: 'r1' });
+  assert.deepEqual(r, { itemId: 'r1', method: 'GET', host: 'api.test:8443', status: 200, durationMs: 12, passed: 1, failed: 1, error: false });
+});

@@ -305,12 +305,29 @@ function toIterations(results) {
   return [...byIter.values()];
 }
 
+const MAX_RUN_LOG = 50;
+const hostOf = (url) => { try { return new URL(String(url)).host; } catch { return ''; } };
+
+/** What the app's journal keeps of a run: method, host, status, time and test counts. No URL, header or body. */
+function runLog(results, redactor, ids = {}) {
+  return results.slice(0, MAX_RUN_LOG).map((r) => ({
+    ...ids,
+    method: String(r.method || '').slice(0, 15),
+    host: redactor.text(hostOf(r.resolvedUrl), 260),
+    status: Number.isInteger(r.status) ? r.status : null,
+    durationMs: Math.max(0, Math.round(Number(r.responseTime) || 0)),
+    passed: (r.testResults || []).filter((t) => t && t.passed === true && !t.skipped).length,
+    failed: (r.testResults || []).filter((t) => t && t.passed === false && !t.skipped).length,
+    error: !!r.error,
+  }));
+}
+
 function recordHistory(session, entry) {
   session.history.unshift(entry);
   if (session.history.length > MAX_RUN_HISTORY) session.history.length = MAX_RUN_HISTORY;
 }
 
 module.exports = {
-  runTree, shapeResult, allUnresolvedNames, ignoredVariables, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
+  runTree, runLog, shapeResult, allUnresolvedNames, ignoredVariables, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
   ExpectedError, MAX_REQUESTS_PER_CALL,
 };

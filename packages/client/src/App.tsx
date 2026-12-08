@@ -533,7 +533,7 @@ export default function App() {
     if (!Number.isFinite(saved) || saved <= 0) return DEFAULT_CONSOLE_HEIGHT;
     return Math.min(MAX_CONSOLE_PANEL_HEIGHT, Math.max(MIN_CONSOLE_PANEL_HEIGHT, saved));
   });
-  const [consolePanelMode, setConsolePanelMode] = useState<'console' | 'terminal'>('console');
+  const [consolePanelMode, setConsolePanelMode] = useState<'console' | 'terminal' | 'agent'>('console');
   const [responsePanelHeight, setResponsePanelHeight] = useState(() => {
     const saved = Number(localStorage.getItem('apilix_response_panel_height'));
     return Number.isFinite(saved) && saved > 0 ? saved : DEFAULT_RESPONSE_PANEL_HEIGHT;
@@ -1391,6 +1391,10 @@ export default function App() {
         latestVersion={latestVersion}
         terminalSessionActive={state.terminalSession.connected}
         onSwitchToTerminal={() => { setConsoleOpen(true); setConsolePanelMode('terminal'); }}
+        onSwitchToAgent={(window as unknown as { electronAPI?: { mcpOnRequest?: unknown } }).electronAPI?.mcpOnRequest
+          ? () => { if (consoleOpen && consolePanelMode === 'agent') setConsoleOpen(false); else { setConsoleOpen(true); setConsolePanelMode('agent'); } }
+          : undefined}
+        agentActive={consoleOpen && consolePanelMode === 'agent'}
       />
 
       {/* Env quick panel */}

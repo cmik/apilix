@@ -140,6 +140,9 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
           Off by default: a secret is then left undefined when the agent runs a request. When on, the server receives the values of the open workspace's secret variables, keeps them in memory only, and masks them in everything it returns to the agent. Requests are limited to the hosts the server allows with <code className="font-mono">--allow-host</code>; with <code className="font-mono">--allow-any-host</code> there is no limit, so only turn this on with a restricted host list.
         </p>
       </Section>
+      <Section title="Activity">
+        <p className="text-xs text-slate-500">What agents did is listed in the <strong>Agent</strong> tab of the bottom panel, next to Console and Terminal.</p>
+      </Section>
     </div>
   );
 }

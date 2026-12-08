@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../store';
+import AgentJournal from './AgentJournal';
+import DetachedWindow from './DetachedWindow';
 import type { ConsoleEntry } from '../types';
 import { maskSecrets } from '../utils/secretMask';
 import { aiFeatureReady } from '../utils/ai/nlContext';
@@ -750,14 +752,16 @@ render();
 
 // ─── ConsolePanel ─────────────────────────────────────────────────────────────
 
+export type BottomPanelMode = 'console' | 'terminal' | 'agent';
+
 interface ConsolePanelProps {
   height: number;
   onHeightChange: (h: number) => void;
   onClose: () => void;
   theme: 'dark' | 'light';
-  /** Active bottom-panel mode: 'console' (default) or 'terminal'. */
-  mode: 'console' | 'terminal';
-  onModeChange: (m: 'console' | 'terminal') => void;
+  /** Active bottom-panel mode: 'console' (default), 'terminal' or 'agent'. */
+  mode: BottomPanelMode;
+  onModeChange: (m: BottomPanelMode) => void;
 }
 
 export default function ConsolePanel({ height, onHeightChange, onClose, theme, mode, onModeChange }: ConsolePanelProps) {
@@ -1023,6 +1027,21 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
     };
   }, [onHeightChange]);
 
+  // Agent activity: only the desktop app has agents
+  const agentAvailable = !!(window as unknown as { electronAPI?: { mcpOnRequest?: unknown } }).electronAPI?.mcpOnRequest;
+  const [agentWin, setAgentWin] = useState<Window | null>(null);
+  const agentWinClosed = useCallback(() => setAgentWin(null), []);
+
+  function openAgentWindow() {
+    if (agentWin && !agentWin.closed) agentWin.focus();
+    else {
+      const win = window.open('', '_blank', 'width=1000,height=650,left=140,top=110');
+      if (!win) return;
+      setAgentWin(win);
+    }
+    onClose();
+  }
+
   function openInNewWindow() {
     // Reuse the window if it's still open
     if (winRef.current && !winRef.current.closed) {
@@ -1099,7 +1118,29 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
           )}
         </button>
 
+        {agentAvailable && (
+          <button
+            onClick={() => onModeChange('agent')}
+            className={`text-xs px-2 py-0.5 rounded transition-colors ${mode === 'agent' ? 'text-orange-400 bg-orange-900/20' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800'}`}
+          >
+            Agent
+          </button>
+        )}
+
         <div className="flex-1" />
+
+        {mode === 'agent' && (
+          <button
+            onClick={openAgentWindow}
+            className="flex items-center gap-1 text-xs text-slate-500 hover:text-orange-400 px-2 py-0.5 rounded hover:bg-slate-800 transition-colors"
+            title="Open in new window"
+          >
+            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+            </svg>
+            <span>New window</span>
+          </button>
+        )}
 
         {mode === 'console' && (
           <>
@@ -1191,6 +1232,14 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
             </>
           )}
         </div>
+      )}
+
+      {mode === 'agent' && <AgentJournal workspaces={state.workspaces} />}
+
+      {agentWin && (
+        <DetachedWindow win={agentWin} title="Agent activity — APILIX" theme={theme} onClosed={agentWinClosed}>
+          <AgentJournal workspaces={state.workspaces} />
+        </DetachedWindow>
       )}
 
       {/* Log list */}
