@@ -723,6 +723,8 @@ function deleteMock(workspace, { routeId, collectionId }) {
 }
 
 module.exports = {
+  // shared with content-ops.js
+  internals: { begin, collectionAt, fail, isPlain, cleanName, newId, maskJsonSecrets, PLACEHOLDER },
   OpError, emptyWorkspace, revisionOf, PLACEHOLDER,
   createCollection, deleteCollection, upsertFolder, upsertRequest, upsertRequests, MAX_BATCH, moveItem, copyItem, deleteItem,
   setCollectionVariables, upsertEnvironment, deleteEnvironment, setGlobals,

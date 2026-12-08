@@ -215,6 +215,7 @@ async function runTree(ctx, job) {
       const payload = {
         collection: job.collection,
         environment: job.environment,
+        schemas: job.schemas,
         // as in the app: its collection variables, overridden by the agent's; then its globals below them
         collectionVariables: { ...(job.scopeVariables || {}), ...job.variables },
         globals: { ...(job.globals || {}) },

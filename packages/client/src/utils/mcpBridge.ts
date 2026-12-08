@@ -131,6 +131,9 @@ export function sensitiveChanges(
     const vars = [rowsText(col.variable), text(doc.collectionVariables?.[col._id])].filter((v) => v && v !== '{}').join('\n');
     return `authentication: ${auth ? text(auth) : 'none'}\nscripts: ${scripts || 'none'}\nvariables: ${vars || 'none'}`;
   };
+  const linksText = (doc: Record<string, any>, links: any[] = []): string | null => (links.length
+    ? links.map((l) => `${l.match}: ${(doc.responseSchemas ?? []).find((s: any) => s.id === l.schemaId)?.name ?? l.schemaId}${l.mode ? ` (${l.mode})` : ''}`).join('\n')
+    : null);
   // every item of the current document by id: a moved item is the same one, not a new one
   const known = new Map<string, { item: any; col: string; parent: string; context: string }>();
   const index = (col: any, items: any[] = [], folders: any[] = []) => {
@@ -161,6 +164,9 @@ export function sensitiveChanges(
         cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
         cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
         cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
+        // adding a first check only adds a control; changing or removing one can weaken it
+        const checks = was?.request?.apilix?.schemaLinks;
+        if (checks?.length) cmp(`${here}: response schema checks`, linksText(cur, checks), linksText(nxt, item.request.apilix?.schemaLinks));
       }
       if (Array.isArray(item.item)) walk(col, here, item.item, [...folders, item]);
     }
@@ -188,6 +194,19 @@ export function sensitiveChanges(
   const routes = (d: Record<string, any>) => new Map<string, any>((d.mockRoutes ?? []).map((r: any) => [r.id, r]));
   const curRoutes = routes(cur);
   for (const [id, r] of routes(nxt)) cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
+  const schemaText = (s: any) => `name: ${s.name}\n${JSON.stringify(s.schema, null, 1)}`;
+  for (const was of cur.responseSchemas ?? []) {
+    const now = (nxt.responseSchemas ?? []).find((s: any) => s.id === was.id);
+    if (now) cmp(`Response schema "${was.name}"`, schemaText(was), schemaText(now));
+  }
+  // the active environment decides which addresses and tokens the user's next requests send
+  const activeBefore = cur.activeEnvironmentId ?? null;
+  const activeAfter = nxt.activeEnvironmentId ?? null;
+  const envOf = (doc: Record<string, any>, key: string | null) => (key === null ? undefined : (doc.environments ?? []).find((e: any) => envKey(e) === key));
+  // (an active environment that is deleted leaves none: the deletion confirmation covers that)
+  if (activeBefore !== activeAfter && !(activeAfter === null && !envOf(nxt, activeBefore))) {
+    out.push({ label: 'Active environment', before: envOf(cur, activeBefore)?.name ?? 'none', after: envOf(nxt, activeAfter)?.name ?? 'none' });
+  }
   cmp('Global variables', text(cur.globalVariables), text(nxt.globalVariables));
   cmp('Global variable flags', text(cur.globalVariableMeta), text(nxt.globalVariableMeta));
   return out;
@@ -242,6 +261,31 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('databases', (d) => d._id, (d) => `Database connection "${d.name}"`);
   gone('mockCollections', (c) => c.id, (c) => `Mock collection "${c.name}"`);
   gone('mockRoutes', (r) => r.id, (r) => `Mock route ${r.method} ${r.path}`);
+  gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
+
+  // saved examples of requests that stay: an example replaced by another one is gone too
+  const nextExamples = new Map<string, any[]>();
+  const collect = (items: any[] = []) => {
+    for (const item of items) {
+      if (item.id && item.response) nextExamples.set(item.id, item.response);
+      if (Array.isArray(item.item)) collect(item.item);
+    }
+  };
+  for (const col of nxt.collections ?? []) collect(col.item);
+  const lostExamples = (items: any[] = [], where: string) => {
+    for (const item of items) {
+      const label = `${where} › ${item.name ?? '(unnamed)'}`;
+      if (Array.isArray(item.item)) lostExamples(item.item, label);
+      else if (item.id && item.response?.length && kept.has(keyOf(item, ''))) {
+        const left = (nextExamples.get(item.id) ?? []).map((r) => JSON.stringify(r));
+        for (const r of item.response) {
+          const i = left.indexOf(JSON.stringify(r));
+          if (i < 0) out.push(`Example "${r.name ?? ''}" of ${label}`); else left.splice(i, 1);
+        }
+      }
+    }
+  };
+  for (const col of cur.collections ?? []) lostExamples(col.item, col.info?.name ?? col._id);
   return out;
 }
 

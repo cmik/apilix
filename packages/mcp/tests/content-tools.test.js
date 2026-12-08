@@ -1,0 +1,155 @@
+'use strict';
+
+/** Active environment, saved examples and response schemas on workspace files, end to end over stdio. */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { startServer } = require('./client');
+const { makeTmp, writeJson } = require('./fixtures');
+const { startFakeApi } = require('./fake-server');
+const ops = require('../src/ops');
+
+const FILE = 'Team.workspace.json';
+const RIGHTS = ['--allow', 'workspaces:read', '--allow', 'requests:read,write,delete', '--allow', 'environments:read,write'];
+const ok = (r) => { assert.equal(r.isError, false, r.text); return r.data; };
+const read = (dir) => JSON.parse(fs.readFileSync(path.join(dir, FILE), 'utf8'));
+
+function workspace(url = '{{base}}/u') {
+  return {
+    ...ops.emptyWorkspace(),
+    collections: [{ _id: 'c1', info: { name: 'API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, variable: [], item: [{ id: 'r1', name: 'Get', request: { method: 'GET', header: [], url: { raw: url } } }] }],
+    environments: [{ _id: 'dev', name: 'Dev', values: [] }, { _id: 'prod', name: 'Prod', values: [{ key: 'tok', value: 'prodSecret_5f4e3d2c', enabled: true, secret: true }] }],
+    activeEnvironmentId: 'dev',
+  };
+}
+
+async function setup(args = RIGHTS, doc = workspace(), approval = false) {
+  const dir = makeTmp('apilix-content-');
+  writeJson(dir, FILE, doc);
+  const s = startServer(['--workspace', dir, ...args, ...(approval ? [] : ['--no-approval'])]);
+  await s.initialize();
+  const revision = ok(await s.call('list_workspaces')).workspaces[0].revision;
+  return { s, dir, revision, done: async () => { await s.close(); assert.equal(s.badStdout.length, 0); } };
+}
+
+const C = `${FILE}#0`;
+
+test('set_active_environment switches or clears it, and list_workspaces says which one it is', async () => {
+  const { s, dir, revision, done } = await setup();
+  try {
+    assert.equal(ok(await s.call('list_workspaces')).workspaces[0].activeEnvironment, `${FILE}#0`);
+    const r = ok(await s.call('set_active_environment', { workspace: FILE, revision, environment: `${FILE}#1` }));
+    assert.deepEqual(r.changes, ['~ active environment: "Dev" -> "Prod"']);
+    assert.equal(r.sensitive, true);
+    assert.equal(read(dir).activeEnvironmentId, 'prod');
+    ok(await s.call('set_active_environment', { workspace: FILE, revision: r.revision }));
+    assert.equal(read(dir).activeEnvironmentId, null);
+    assert.equal((await s.call('set_active_environment', { workspace: FILE, revision: 'x'.repeat(16), environment: `Other.workspace.json#0` })).isError, true);
+  } finally { await done(); }
+});
+
+test('examples: added, read back with credentials masked, deleted by index', async () => {
+  const { s, dir, revision, done } = await setup();
+  try {
+    let r = ok(await s.call('add_example', {
+      collection: C, request: 'Get', revision, name: 'ok', code: 200,
+      headers: [{ key: 'Set-Cookie', value: 'sid=abcdef123456' }, { key: 'X-Id', value: '7' }],
+      body: JSON.stringify({ access_token: 'tokenValue_abc123', echoed: 'prodSecret_5f4e3d2c', name: 'Ann' }),
+    }));
+    assert.equal(r.sensitive, false);
+    const listed = await s.call('list_examples', { collection: C, request: 'Get' });
+    assert.match(listed.text, /Ann/);
+    for (const secret of ['abcdef123456', 'tokenValue_abc123', 'prodSecret_5f4e3d2c']) assert.ok(!listed.text.includes(secret), secret);
+    assert.equal((await s.call('delete_example', { collection: C, request: 'Get', revision: r.revision, example: 3, basis: 'user_requested' })).isError, true);
+    r = ok(await s.call('delete_example', { collection: C, request: 'Get', revision: r.revision, example: 0, basis: 'user_requested' }));
+    assert.equal(read(dir).collections[0].item[0].response, undefined);
+  } finally { await done(); }
+});
+
+test('schemas: created, edited with a history, linked to a request; invalid and slow ones are refused', async () => {
+  const { s, dir, revision, done } = await setup();
+  try {
+    let r = ok(await s.call('upsert_schema', { workspace: FILE, revision, name: 'User', schema: { type: 'object', required: ['id'] } }));
+    assert.equal(r.sensitive, false);
+    const id = r.schema;
+    assert.equal((await s.call('upsert_schema', { workspace: FILE, revision: r.revision, name: 'user', schema: {} })).isError, true);
+    assert.equal((await s.call('upsert_schema', { workspace: FILE, revision: r.revision, name: 'Bad', schema: { type: 'nope' } })).isError, true);
+    assert.match((await s.call('upsert_schema', { workspace: FILE, revision: r.revision, name: 'Slow', schema: { type: 'string', pattern: '^(a+)+$' } })).text, /regular expression/);
+
+    r = ok(await s.call('set_request_schemas', { collection: C, request: 'Get', revision: r.revision, links: [{ schema: 'User', match: '2XX', mode: 'strict' }] }));
+    assert.equal(r.sensitive, false, 'a first check only adds a control');
+    assert.deepEqual(read(dir).collections[0].item[0].request.apilix.schemaLinks, [{ schemaId: id, match: '2xx', mode: 'strict' }]);
+
+    r = ok(await s.call('upsert_schema', { workspace: FILE, revision: r.revision, id, schema: { type: 'object' } }));
+    assert.equal(r.sensitive, true);
+    const stored = read(dir).responseSchemas[0];
+    assert.equal(stored.version, 2);
+    assert.deepEqual(stored.history[0].schema, { type: 'object', required: ['id'] });
+    assert.equal(ok(await s.call('list_schemas', { workspace: FILE })).schemas[0].linkedRequests, 1);
+
+    r = ok(await s.call('set_request_schemas', { collection: C, request: 'Get', revision: r.revision, links: [] }));
+    assert.equal(r.sensitive, true);
+    assert.equal(read(dir).collections[0].item[0].request.apilix, undefined);
+  } finally { await done(); }
+});
+
+test('what needs approval is not written on files, and each tool needs its own right', async () => {
+  const asking = await setup(RIGHTS, workspace(), true);
+  try {
+    const r = await asking.s.call('set_active_environment', { workspace: FILE, revision: asking.revision, environment: `${FILE}#1` });
+    assert.equal(r.isError, true);
+    assert.equal(read(asking.dir).activeEnvironmentId, 'dev');
+  } finally { await asking.done(); }
+
+  const reader = await setup(['--allow', 'workspaces:read', '--allow', 'requests:read']);
+  try {
+    const names = (await reader.s.request('tools/list', {})).result.tools.map((t) => t.name);
+    for (const n of ['list_examples', 'list_schemas']) assert.ok(names.includes(n), n);
+    for (const n of ['set_active_environment', 'add_example', 'delete_example', 'upsert_schema', 'set_request_schemas']) assert.ok(!names.includes(n), n);
+  } finally { await reader.done(); }
+
+  // the right is checked on the workspace targeted, not only for listing the tool
+  const scoped = makeTmp('apilix-content-p-');
+  writeJson(scoped, FILE, workspace());
+  writeJson(scoped, 'Other.workspace.json', workspace());
+  const policy = path.join(makeTmp('apilix-pol-'), 'policy.json');
+  fs.writeFileSync(policy, JSON.stringify({ global: { workspaces: ['read'], requests: [], environments: [] }, workspaces: { Other: { requests: ['read', 'write', 'delete'], environments: ['read', 'write'] } }, approval: { mode: 'off' } }));
+  const s = startServer(['--workspace', scoped, '--policy', policy]);
+  try {
+    await s.initialize();
+    for (const [tool, args] of [
+      ['set_active_environment', { workspace: FILE, revision: 'x'.repeat(16) }],
+      ['upsert_schema', { workspace: FILE, revision: 'x'.repeat(16), name: 'n', schema: {} }],
+      ['list_schemas', { workspace: FILE }],
+      ['list_examples', { collection: C, request: 'Get' }],
+      ['add_example', { collection: C, request: 'Get', revision: 'x'.repeat(16), name: 'n', code: 200 }],
+      ['delete_example', { collection: C, request: 'Get', revision: 'x'.repeat(16), example: 0, basis: 'user_requested' }],
+      ['set_request_schemas', { collection: C, request: 'Get', revision: 'x'.repeat(16), links: [] }],
+    ]) {
+      const r = await s.call(tool, args);
+      assert.equal(r.isError, true, tool);
+      assert.match(r.text, /Not allowed|File not found/, `${tool}: ${r.text}`); // a workspace with no right at all looks absent
+      assert.doesNotMatch(r.text, /changed since/, `${tool} passed the rights check`);
+    }
+  } finally { await s.close(); }
+});
+
+test('a run checks the response against the schema of the workspace library', async () => {
+  const api = await startFakeApi();
+  const doc = workspace(`${api.base}/echo`);
+  doc.responseSchemas = [{ id: 's1', name: 'Wanted', version: 1, schema: { type: 'object', required: ['definitely_absent'] } }];
+  doc.collections[0].item[0].request.apilix = { schemaLinks: [{ schemaId: 's1', match: '2xx' }] };
+  const dir = makeTmp('apilix-content-run-');
+  writeJson(dir, FILE, doc);
+  const s = startServer(['--workspace', dir, '--allow', 'requests:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
+  try {
+    await s.initialize();
+    const r = ok(await s.call('run_request', { collection: C, request: 'Get' }));
+    const check = r.result.tests.find((t) => /Schema/.test(t.name));
+    assert.ok(check, JSON.stringify(r.result.tests));
+    assert.match(JSON.stringify(check), /Wanted/);
+    assert.doesNotMatch(JSON.stringify(check), /not found/);
+  } finally { await s.close(); await api.close(); }
+});

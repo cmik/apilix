@@ -32,6 +32,16 @@ const VARIABLES = {
 const TIMEOUT = { type: 'integer', minimum: 1000, maximum: 900000, description: 'Wall-clock limit for this call in ms (default: the server --run-timeout).' };
 
 /** Variables of a run besides the agent's: the chosen environment and, with --app-data, what the app stores. */
+/** The response schemas a run checks against: the library of the workspace, else those the collection carries. */
+async function librarySchemas(ctx, collectionEntry) {
+  if (typeof ctx.workspaces.readWorkspaceFile !== 'function') return undefined; // --app-data: as before
+  const f = await ctx.workspaces.readWorkspaceFile(String(collectionEntry.id).split('#')[0]).catch(() => null);
+  const library = f && Array.isArray(f.doc.responseSchemas) ? f.doc.responseSchemas : [];
+  if (!library.length) return undefined;
+  const own = (collectionEntry.value.apilix && collectionEntry.value.apilix.schemas) || [];
+  return [...library, ...own.filter((s) => s && !library.some((l) => l.id === s.id))];
+}
+
 async function loadVariables(ctx, id, collectionEntry) {
   const rows = id ? (await ctx.loadEnvironment(id, RUN_LOAD)).value.values : [];
   const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
@@ -109,6 +119,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
       });
@@ -188,6 +199,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
       });
