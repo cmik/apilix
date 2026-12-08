@@ -62,8 +62,8 @@ export default function AgentJournal({ workspaces }: { workspaces: { id: string;
               </div>
               {e.changes?.map((c, k) => <div key={k} className="font-mono text-slate-400 break-all">{c}</div>)}
               {e.runs?.map((r, k) => (
-                <div key={k} className="font-mono text-slate-400 break-all">
-                  {r.method} {r.host || '(unknown host)'} → {r.error && r.status === null ? 'error' : r.status ?? '—'} · {r.durationMs} ms · {r.passed} passed, {r.failed} failed
+                <div key={k} className={`font-mono break-all ${r.error || r.failed > 0 ? 'text-red-300' : 'text-slate-400'}`}>
+                  {r.method} {r.host || '(unknown host)'} → {r.status || (r.error ? 'request failed' : '—')} · {r.durationMs} ms · {r.passed} passed, {r.failed} failed
                 </div>
               ))}
               {e.error && <div className="text-red-300/80 break-all">{e.error}</div>}
