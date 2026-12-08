@@ -64,7 +64,9 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 
 ### More tools (databases, mocks, history, collections)
 
-- `update_collection` (requests:write): name and description (documentation) of a collection.
+- `update_collection` (requests:write): name, description (documentation), authentication and scripts of a collection.
+- `upsert_folder` also takes authentication and scripts. Setting them on a collection or folder always needs approval, and the app shows how many requests are below. Agent runs execute these scripts but do not apply inherited authentication.
+- `upsert_requests` (requests:write): up to 25 requests of one collection in one change and one approval window; one invalid entry and nothing is written.
 - `move_item` and `copy_item` (requests:write) also work between two collections of the same workspace (`toCollection`). A move needs approval only when what the item inherits changes (authentication, scripts, collection variables); collection variables do not follow. A copy is new content and needs approval.
 - `list_databases` (databases:read), `upsert_database`, `delete_database` (databases:write): MySQL, PostgreSQL and MongoDB connections. **No credential is ever read or written**: a password is only a `{{variable}}` reference (a MongoDB URI may carry `user:{{variable}}@host`); a stored password shows as "(set, hidden)". A connection change always counts as sensitive. Running queries is not available (`databases:execute` opens nothing).
 - `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. Starting the mock server is not available (`mocks:execute` opens nothing).
@@ -145,7 +147,7 @@ With `--workspace <folder>` and the matching rights, an agent can create and man
 | `rename_workspace` | `workspaces:write` | rename the file (never replaces one) |
 | `duplicate_workspace` | `workspaces:read` + `workspaces:create` | copy to a new file |
 | `delete_workspace` | `workspaces:delete` | delete the file (a backup is kept) |
-| `create_collection`, `upsert_folder`, `upsert_request`, `update_collection`, `move_item`, `copy_item` | `requests:write` | edit the collection tree |
+| `create_collection`, `upsert_folder`, `upsert_request`, `upsert_requests`, `update_collection`, `move_item`, `copy_item` | `requests:write` | edit the collection tree |
 | `delete_collection`, `delete_item` | `requests:delete` | remove |
 | `set_collection_variables`, `upsert_environment`, `set_globals` | `environments:write` | variables, environments, globals |
 | `delete_environment` | `environments:delete` | remove (refused if it holds secret variables) |

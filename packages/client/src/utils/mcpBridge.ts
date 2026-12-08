@@ -101,6 +101,10 @@ const rowsText = (rows: unknown): string | null => {
  * with the text before and after. Decided HERE, from the two documents: the caller's own opinion is never used.
  * Secret values are placeholders on both sides, so nothing secret is shown.
  */
+const countRequests = (items: any[] = []): number => items.reduce((n, i) => n + (Array.isArray(i?.item) ? countRequests(i.item) : i?.request ? 1 : 0), 0);
+/** Shown next to a change of a collection or folder: what is set there applies to what it holds. */
+const belowText = (items: any[] = []): string => { const n = countRequests(items); return ` (${n} request${n === 1 ? '' : 's'} below)`; };
+
 export function sensitiveChanges(
   current: WorkspaceData,
   next: WorkspaceData,
@@ -147,8 +151,9 @@ export function sensitiveChanges(
         } else cmp(`${here}: inherited from its new place`, hit.context, after);
       }
       // compared even when absent now: removing a script or an authentication matters as much as adding one
-      cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
-      if (Array.isArray(item.item)) cmp(`${here}: authentication`, text(was?.auth), text(item.auth)); // folder
+      const below = Array.isArray(item.item) ? belowText(item.item) : '';
+      cmp(`${here}: scripts${below}`, scriptsOf(was?.event), scriptsOf(item.event));
+      if (Array.isArray(item.item)) cmp(`${here}: authentication${below}`, text(was?.auth), text(item.auth)); // folder
       if (item.request) {
         cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
         cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
@@ -160,8 +165,9 @@ export function sensitiveChanges(
   for (const col of nxt.collections ?? []) {
     const was = (cur.collections ?? []).find((c: any) => c._id === col._id);
     const name = col.info?.name ?? col._id;
-    cmp(`${name}: scripts`, scriptsOf(was?.event), scriptsOf(col.event));
-    cmp(`${name}: authentication`, text(was?.auth), text(col.auth));
+    const below = belowText(col.item);
+    cmp(`${name}: scripts${below}`, scriptsOf(was?.event), scriptsOf(col.event));
+    cmp(`${name}: authentication${below}`, text(was?.auth), text(col.auth));
     cmp(`${name}: variables`, rowsText(was?.variable), rowsText(col.variable));
     cmp(`${name}: collection variables`, text(cur.collectionVariables?.[col._id]), text(nxt.collectionVariables?.[col._id]));
     walk(col, name, col.item);

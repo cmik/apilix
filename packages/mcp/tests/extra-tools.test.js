@@ -234,3 +234,19 @@ test('update_collection documents; move_item and copy_item work between collecti
     assert.deepEqual(saved.collections[1].item.map((x) => x.name), ['r', 'duplicate']);
   } finally { await s.close(); }
 });
+
+test('upsert_requests writes one revision for a batch; collection scripts need approval on files', async () => {
+  const dir = makeTmp('apilix-batch-');
+  fs.writeFileSync(path.join(dir, 'W.workspace.json'), JSON.stringify({ collections: [{ _id: 'a', info: { name: 'A' }, item: [] }], environments: [] }));
+  const s = startServer(['--workspace', dir, ...ALL]);
+  try {
+    await s.initialize();
+    const w = ok(await s.call('list_workspaces', {})).workspaces[0];
+    const [a] = ok(await s.call('list_collections', {})).collections.map((c) => c.id);
+    const plain = ok(await s.call('upsert_requests', { collection: a, revision: w.revision, requests: [{ request: { name: 'one' } }, { request: { name: 'two' } }] }));
+    assert.equal(plain.requests.length, 2);
+    const refused = await s.call('update_collection', { collection: a, revision: plain.revision, scripts: { test: 'x()' } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /approval/);
+  } finally { await s.close(); }
+});

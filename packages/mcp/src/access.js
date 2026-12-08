@@ -228,6 +228,7 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
       case 'copy_item':
       case 'upsert_folder':
       case 'upsert_request':
+      case 'upsert_requests':
       case 'move_item':
       case 'delete_collection':
       case 'delete_item':

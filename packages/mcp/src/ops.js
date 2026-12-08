@@ -26,6 +26,7 @@ class OpError extends Error {
   constructor(message) { super(message); this.code = 'EBADARG'; this.expected = true; }
 }
 
+const MAX_BATCH = 25; // one approval window must stay readable
 const fail = (m) => { throw new OpError(m); };
 const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Same shape as the app's generateId(): short, unique enough inside one workspace. */
@@ -179,15 +180,56 @@ function applyRequestSpec(item, spec) {
   }
   if (spec.auth !== undefined) { applyAuth(req, spec.auth); touch('auth', true); }
   if (spec.description !== undefined) { req.description = String(spec.description).slice(0, 20000); touch('description'); }
-  if (spec.scripts !== undefined) {
-    if (!isPlain(spec.scripts)) fail('scripts must be { prerequest?, test? }');
-    for (const [key, listen] of [['prerequest', 'prerequest'], ['test', 'test']]) {
-      if (spec.scripts[key] === undefined) continue;
-      if (typeof spec.scripts[key] !== 'string' || spec.scripts[key].length > 200000) fail(`scripts.${key} must be a string`);
-      setScript(item, listen, spec.scripts[key]); touch(`${key} script`, true);
-    }
-  }
+  if (spec.scripts !== undefined) applyScripts(item, spec.scripts, (area) => touch(area, true));
   return { touched, sensitive };
+}
+
+function applyScripts(node, scripts, touch) {
+  if (!isPlain(scripts)) fail('scripts must be { prerequest?, test? }');
+  for (const listen of ['prerequest', 'test']) {
+    if (scripts[listen] === undefined) continue;
+    if (typeof scripts[listen] !== 'string' || scripts[listen].length > 200000) fail(`scripts.${listen} must be a string`);
+    setScript(node, listen, scripts[listen]); touch(`${listen} script`);
+  }
+}
+
+/** Scripts and authentication of a collection or folder: every request below inherits them, so always sensitive. */
+function applyShared(node, { auth, scripts }) {
+  const touched = [];
+  if (auth !== undefined) {
+    const had = !!node.auth && node.auth.type !== 'noauth';
+    applyAuth(node, auth);
+    touched.push(had ? 'auth (replaces the existing one)' : 'auth');
+  }
+  if (scripts !== undefined) {
+    // the agent cannot read these: say when it overwrites one
+    const before = new Set((node.event || []).filter((e) => String([].concat((e && e.script && e.script.exec) || []).join('')).trim()).map((e) => `${e.listen} script`));
+    applyScripts(node, scripts, (area) => touched.push(before.has(area) ? `${area} (replaces the existing one)` : area));
+  }
+  return touched;
+}
+
+/** Several requests of one collection in one change: all are applied, or none. */
+function upsertRequests(workspace, index, { requests }) {
+  if (!Array.isArray(requests) || requests.length === 0 || requests.length > MAX_BATCH) fail(`requests must list 1 to ${MAX_BATCH} entries`);
+  let doc = workspace;
+  let sensitive = false;
+  const changes = [];
+  const results = [];
+  requests.forEach((entry, i) => {
+    let one;
+    try { one = upsertRequest(doc, index, isPlain(entry) ? entry : {}); } catch (e) {
+      if (e instanceof OpError) fail(`requests[${i}]: ${e.message}. Nothing was changed`);
+      throw e;
+    }
+    const same = results.findIndex((r) => r.ref === one.ref);
+    if (same >= 0) fail(`requests[${i}] targets the same request as requests[${same}]. Nothing was changed`);
+    doc = one.doc;
+    sensitive = sensitive || one.sensitive;
+    changes.push(...one.changes);
+    results.push({ ref: one.ref, created: one.created });
+  });
+  return { doc, results, changes, sensitive };
 }
 
 function upsertRequest(workspace, index, { parent, ref, request }) {
@@ -219,7 +261,7 @@ function upsertRequest(workspace, index, { parent, ref, request }) {
   return { doc, ref: item.id, created, changes, sensitive };
 }
 
-function upsertFolder(workspace, index, { parent, ref, name, description }) {
+function upsertFolder(workspace, index, { parent, ref, name, description, auth, scripts }) {
   const doc = begin(workspace);
   const col = collectionAt(doc, index);
   let folder;
@@ -238,8 +280,9 @@ function upsertFolder(workspace, index, { parent, ref, name, description }) {
     if (!folder) { folder = { id: newId(), name: n, item: [] }; items.push(folder); created = true; }
   }
   if (description !== undefined) folder.description = String(description).slice(0, 20000);
+  const touched = applyShared(folder, { auth, scripts });
   checkSize(doc);
-  return { doc, ref: folder.id, created, changes: [`${created ? '+' : '~'} folder "${where}"`], sensitive: false };
+  return { doc, ref: folder.id, created, changes: [`${created ? '+' : '~'} folder "${where}"${touched.length ? `: ${touched.join(', ')}` : ''}`], sensitive: touched.length > 0 };
 }
 
 /** What an item placed under these ancestors inherits: authentication (the nearest one), scripts and variables. */
@@ -460,10 +503,10 @@ function setGlobals(workspace, { set, unset, secrets }) {
   return { doc, changes, sensitive: true };
 }
 
-function updateCollection(workspace, index, { newName, description }) {
+function updateCollection(workspace, index, { newName, description, auth, scripts }) {
   const doc = begin(workspace);
   const c = collectionAt(doc, index);
-  if (newName === undefined && description === undefined) fail('Give newName, description, or both');
+  if (newName === undefined && description === undefined && auth === undefined && scripts === undefined) fail('Give at least one of newName, description, auth or scripts');
   const old = (c.info && c.info.name) || '';
   const changes = [];
   if (newName !== undefined) {
@@ -480,8 +523,10 @@ function updateCollection(workspace, index, { newName, description }) {
     c.info = info;
     changes.push(`~ collection "${(c.info && c.info.name) || old}": description`);
   }
+  const touched = applyShared(c, { auth, scripts });
+  if (touched.length) changes.push(`~ collection "${(c.info && c.info.name) || old}": ${touched.join(', ')}`);
   if (!changes.length) changes.push(`~ collection "${old}" (no change)`);
-  return { doc, changes, sensitive: false };
+  return { doc, changes, sensitive: touched.length > 0 };
 }
 
 // ── database connections ──────────────────────────────────────────────────────
@@ -679,7 +724,7 @@ function deleteMock(workspace, { routeId, collectionId }) {
 
 module.exports = {
   OpError, emptyWorkspace, revisionOf, PLACEHOLDER,
-  createCollection, deleteCollection, upsertFolder, upsertRequest, moveItem, copyItem, deleteItem,
+  createCollection, deleteCollection, upsertFolder, upsertRequest, upsertRequests, MAX_BATCH, moveItem, copyItem, deleteItem,
   setCollectionVariables, upsertEnvironment, deleteEnvironment, setGlobals,
   updateCollection, publicDatabase, upsertDatabase, deleteDatabase, publicMocks, upsertMockCollection, upsertMockRoute, deleteMock,
 };
