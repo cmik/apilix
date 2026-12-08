@@ -101,7 +101,13 @@ const rowsText = (rows: unknown): string | null => {
  * with the text before and after. Decided HERE, from the two documents: the caller's own opinion is never used.
  * Secret values are placeholders on both sides, so nothing secret is shown.
  */
-export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): SensitiveChange[] {
+export function sensitiveChanges(
+  current: WorkspaceData,
+  next: WorkspaceData,
+  /** Real secret values per collection id (secretValuesOf). Only compared: both documents mask them. Never shown. */
+  collectionSecrets: Record<string, Record<string, string>> = {},
+): SensitiveChange[] {
+  const secretsOf = (id: string) => JSON.stringify(Object.entries(collectionSecrets[id] ?? {}).sort());
   const out: SensitiveChange[] = [];
   const cmp = (label: string, before: string | null, after: string | null) => { if (before !== after) out.push({ label, before, after }); };
   const cur = current as unknown as Record<string, any>;
@@ -119,10 +125,10 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
     return `authentication: ${auth ? text(auth) : 'none'}\nscripts: ${scripts || 'none'}\nvariables: ${vars || 'none'}`;
   };
   // every item of the current document by id: a moved item is the same one, not a new one
-  const known = new Map<string, { item: any; parent: string; context: string }>();
+  const known = new Map<string, { item: any; col: string; parent: string; context: string }>();
   const index = (col: any, items: any[] = [], folders: any[] = []) => {
     for (const item of items) {
-      if (item.id && !known.has(item.id)) known.set(item.id, { item, parent: [col._id, ...folders.map((f) => f.id)].join('/'), context: contextOf(cur, col, folders) });
+      if (item.id && !known.has(item.id)) known.set(item.id, { item, col: col._id, parent: [col._id, ...folders.map((f) => f.id)].join('/'), context: contextOf(cur, col, folders) });
       if (Array.isArray(item.item)) index(col, item.item, [...folders, item]);
     }
   };
@@ -134,7 +140,11 @@ export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): S
       const was = hit?.item;
       const here = `${where} › ${item.name ?? '(unnamed)'}`;
       if (hit && hit.parent !== [col._id, ...folders.map((f) => f.id)].join('/')) {
-        cmp(`${here}: inherited from its new place`, hit.context, contextOf(nxt, col, folders));
+        const after = contextOf(nxt, col, folders);
+        // two secrets of the same name look alike once masked, yet the request would send the other one
+        if (hit.context === after && secretsOf(hit.col) !== secretsOf(col._id)) {
+          out.push({ label: `${here}: inherited from its new place (secret values differ)`, before: hit.context, after });
+        } else cmp(`${here}: inherited from its new place`, hit.context, after);
       }
       // compared even when absent now: removing a script or an authentication matters as much as adding one
       cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));

@@ -1014,7 +1014,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       });
       // The selected database connection is not part of what the agent changes: keep it while it still exists.
       const keepDb = state.activeDatabaseId && next.databases.some((d) => d._id === state.activeDatabaseId);
-      return { ...next, tabs, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
+      // the active request is a second copy of the active tab: variables are looked up through its collection
+      const active = tabs.find((t) => t.id === next.activeTabId);
+      const activeRequest = active && next.activeRequest && next.activeRequest.item.id === active.item.id
+        ? { collectionId: active.collectionId, item: active.item }
+        : next.activeRequest;
+      return { ...next, tabs, activeRequest, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
     }
 
     case 'RESTORE_SNAPSHOT': {

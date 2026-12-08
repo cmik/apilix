@@ -1466,9 +1466,10 @@ describe('APPLY_AGENT_CHANGES', () => {
     const item = { id: 'r1', name: 'One', request: { method: 'GET', url: 'same' } } as unknown as CollectionItem;
     const from = { _id: 'c1', info: { name: 'A' }, item: [item] };
     const to = { _id: 'c2', info: { name: 'B' }, item: [] as CollectionItem[] };
-    const state = { ...initialState, collections: [from, to], tabs: [{ id: 't1', collectionId: 'c1', item, response: null, isLoading: false }] } as unknown as AppState;
+    const state = { ...initialState, collections: [from, to], tabs: [{ id: 't1', collectionId: 'c1', item, response: null, isLoading: false }], activeTabId: 't1', activeRequest: { collectionId: 'c1', item } } as unknown as AppState;
     const next = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, collections: [{ ...from, item: [] }, { ...to, item: [item] }] } as unknown as WorkspaceData });
     expect(next.tabs[0].collectionId).toBe('c2');
+    expect(next.activeRequest?.collectionId).toBe('c2');
     expect(next.tabs[0].agentRev).toBe(1);
   });
 

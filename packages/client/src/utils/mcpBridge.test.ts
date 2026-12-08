@@ -225,6 +225,14 @@ describe('moves between collections and folders', () => {
     const next = saved(); const [r] = next.collections[0].item.splice(0, 1); next.collections[2].item.push(r);
     expect(sensitiveChanges(saved(), next)).toEqual([]);
   });
+  it('asks when two masked secrets of the same name hide different values, without showing them', () => {
+    const doc = (): any => { const d = base(); for (const i of [0, 2]) d.collections[i].variable = [{ key: 'token', value: '<redacted>', secret: true }]; return d; };
+    const next = doc(); const [r] = next.collections[0].item.splice(0, 1); next.collections[2].item.push(r);
+    expect(sensitiveChanges(doc(), next, { a: { token: 'sk-AAA' }, c: { token: 'sk-AAA' } })).toEqual([]);
+    const changes = sensitiveChanges(doc(), next, { a: { token: 'sk-AAA' }, c: { token: 'sk-BBB' } });
+    expect(changes.map((c) => c.label)).toEqual(['Also open › r: inherited from its new place (secret values differ)']);
+    expect(JSON.stringify(changes)).not.toMatch(/sk-AAA|sk-BBB/);
+  });
   it('asks only when what the request inherits changes', () => {
     expect(move((d) => d.collections[2].item)).toEqual([]);
     expect(move((d) => d.collections[0].item[0].item)).toEqual([]);
