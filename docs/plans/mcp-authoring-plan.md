@@ -117,7 +117,9 @@ apilix mcp --app --allow requests:read --allow-in Test requests:read,write,delet
 - Moteur de politique : analyse de `--policy` / `--allow`, contrôle central avant chaque outil, liste des outils filtrée, refus des combinaisons dangereuses, tests.
 - Electron : écriture atomique.
 
-### Phase 1 : canal application (grande, cœur du besoin)
+### Phase 1 : canal application (grande, cœur du besoin) : **faite pour le workspace ouvert** (branche `feat/mcp-file-backend`)
+
+Écarts : l'application ne chiffre ni ne déchiffre rien pour l'agent ; elle lui remet une copie sans valeurs secrètes (`client/src/utils/mcpBridge.ts`) et les opérations pures restent dans `packages/mcp/src/ops.js`, exécutées côté MCP puis renvoyées (`workspace.apply`, avec révision, fenêtre de validation, snapshot et « Annuler »). Réglage : Paramètres → Agent. Seul le contenu du workspace ouvert est accessible. Création, renommage, duplication et suppression de workspaces passent par l'application (création sans bascule ; suppression refusée pour le workspace ouvert et le dernier, copie préalable dans `workspaces-trash/`). Onglets : un changement qui toucherait une requête modifiée et non enregistrée dans un onglet est refusé (`EDIRTY`) ; les autres onglets sont rafraîchis depuis le changement ; « Annuler » est bloqué de la même façon.
 - Electron ouvre un canal **local uniquement** : socket Unix (0600) ou named pipe Windows, avec jeton. Pas de port TCP, pas via le serveur Express.
 - Désactivé par défaut, activé dans les réglages, indicateur visible.
 - Processus principal → renderer par IPC (`preload.js`) → actions du store.
@@ -133,7 +135,23 @@ apilix mcp --app --allow requests:read --allow-in Test requests:read,write,delet
 - Chaque écriture exige la révision lue (empreinte), échoue si le contenu a changé ; `dryRun` qui renvoie la différence.
 - Onglet ouvert avec modifications non enregistrées : refuser l'écriture sur cette requête.
 
-### Phase 1bis : backend fichiers (moyenne, indépendant de la phase 1)
+### Phase 1ter : exécution en mode application : **faite** (branche `feat/mcp-file-backend`)
+
+Décision (2026-12-07) : le serveur MCP exécute lui-même, avec sa chaîne existante (garde des hôtes au niveau des sockets, budgets, masquage). L'exécuter dans l'application aurait obligé à réécrire un contrôle d'hôtes côté application (impossible au niveau des sockets sans gêner les envois de l'utilisateur) et à dupliquer budgets et masquage.
+- La copie remise à l'agent n'a pas de valeurs secrètes : sans autre, un secret reste indéfini et est signalé (`undecryptableSecrets`).
+- Réglage **Paramètres → Agent → « Laisser le serveur MCP utiliser mes secrets pour exécuter »** (désactivé par défaut) : l'application répond alors à `workspace.secrets` avec les valeurs secrètes du workspace ouvert ; le serveur les garde en mémoire (jamais écrites, pas même dans le miroir), seuls les outils `run_*` les chargent, le masqueur les connaît, elles sont redemandées après chaque changement.
+- Variables de collection et globales du workspace ouvert appliquées aux exécutions (comme dans l'application).
+- La garde des hôtes laisse passer uniquement le socket exact du canal de l'application.
+- Garde des hôtes : le canal n'est joignable que pendant l'appel synchrone du client du serveur (pas par chemin pour tout le processus). Même alors, un script qui s'échapperait du bac à sable n'obtient rien d'utile : l'application décide elle-même de ce qui est sensible (comparaison des deux documents, fenêtre qui montre le texte avant/après) et ignore les drapeaux `sensitive` / `approval` envoyés ; seule la case « sans me demander » des Paramètres (désactivée par défaut, remise à zéro quand l'accès agent est coupé) supprime la fenêtre. `--no-approval` est sans effet en `--app`.
+- Masquage : valeur exacte et formes JSON/URL/base64 (y compris dans un en-tête Basic), texte de script espacé ou ponctué retenu en entier ; une vraie transformation (inversion, hexadécimal) n'est pas reconnue, d'où le texte des scripts montré dans la fenêtre. Secrets de moins de 4 caractères ou mots courants non utilisés (nom journalisé). Une erreur de l'application sur `workspace.secrets` fait échouer l'exécution avec sa cause.
+
+### Rattrapage du plan : **fait** (branche `feat/mcp-file-backend`)
+
+Bloc `created` appliqué (défaut : ajoute lecture/écriture/suppression sur requêtes et environnements, retire `execute`) ; `approval` par workspace (fichier de politique, et réglage de l'application pour l'ouvert) ; outils `rename_collection`, `list_databases` / `upsert_database` / `delete_database` (aucun identifiant lu ni écrit), `list_mocks` / `upsert_mock_collection` / `upsert_mock_route` / `delete_mock`, `list_history` (`--app`) ; paramètre `workspace` sur les outils de lecture et d'exécution ; journal (fichiers : `.apilix-journal/`, application : `mcp-journal.json`) ; l'application affiche les droits du serveur connecté avec « tout révoquer » ; copie de la liste des workspaces avant chaque opération. Reste hors périmètre : exécuter des requêtes de base de données (`databases:execute`) et démarrer/arrêter le serveur de mocks (`mocks:execute`) restent sans outil, test Windows (named pipe) et essai avec l'application réelle.
+
+### Phase 1bis : backend fichiers (moyenne, indépendant de la phase 1) : **faite** (branche `feat/mcp-file-backend`)
+
+Écarts avec ce qui était prévu : pas d'interface `WorkspaceBackend` séparée (les opérations pures sont dans `packages/mcp/src/ops.js`, le backend fichiers dans `workspace.js` et `workspace-tools.js`) ; elles passeront dans `@apilix/core` au moment du canal application. Sans fenêtre de validation en mode fichiers, les changements sensibles sont **refusés** tant que `--no-approval` n'est pas donné (`dryRun` les montre). Pas de `rename_collection` pour l'instant.
 - Interface commune `WorkspaceBackend` (lister, lire, appliquer une opération) avec deux implémentations : application et fichiers.
 - Backend fichiers : mêmes outils de workspaces et de contenu, sur des fichiers `WorkspaceData` d'un dossier `--workspace`.
 - `create_workspace` crée un nouveau fichier, sans jamais en écraser un ; `delete_workspace` n'agit que sur ces fichiers et exige le droit `delete`.
@@ -161,6 +179,8 @@ Mode application uniquement (il faut l'application pour afficher la fenêtre). Q
 - **Dépendance :** livrée avec le canal de la phase 1. Tant qu'elle n'existe pas, l'écriture en mode application n'est pas activée.
 
 ### Suppression : confirmation demandée par l'agent
+
+**Révision (2026-12-07), après essai sur l'application réelle :** en `--app`, l'application confirme aussi les suppressions dans sa fenêtre d'approbation (réglage séparé « Ask me before an agent deletes something », activé par défaut ; détection par comparaison des documents, `delete_workspace` compris). Le mode fichiers est inchangé. Ce qui suit reste vrai pour `basis`.
 
 Le serveur MCP ne peut pas vérifier ce que l'utilisateur a dit à l'agent. Ce garde-fou est donc **comportemental**, pas une barrière : la barrière reste le droit `delete`.
 

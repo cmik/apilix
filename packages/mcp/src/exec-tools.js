@@ -14,6 +14,8 @@ const { runEnabled } = require('./args');
 
 const RUN_WARNING = ' This tool SENDS REAL HTTP REQUESTS from the machine running the server (only to the hosts the operator allowed with --allow-host, or to ANY host when started with --allow-any-host) and EXECUTES the collection\'s pre-request/test scripts; requests can have side effects. A best-effort check refuses variables/data that would change the host of a request or of an auth URL (OAuth token URL), but it does not cover scripts. Scripts are NOT sandboxed against the host: any collection present in the workspace (even one the operator never reviewed, e.g. from a git clone) executes its scripts with the operator\'s rights as soon as it is run, and a collection written with import_collection is just as trusted.';
 const RUN_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+/** Run tools are the only ones that may see the real secret values of --app (see app-mirror.js). */
+const RUN_LOAD = { withSecrets: true };
 /** Why the run tools are unavailable, and how the operator can enable them. */
 const disabledMessage = (o) => (o.noRun
   ? 'Running requests is disabled on this server (started with --no-run).'
@@ -31,7 +33,7 @@ const TIMEOUT = { type: 'integer', minimum: 1000, maximum: 900000, description: 
 
 /** Variables of a run besides the agent's: the chosen environment and, with --app-data, what the app stores. */
 async function loadVariables(ctx, id, collectionEntry) {
-  const rows = id ? (await ctx.loadEnvironment(id)).value.values : [];
+  const rows = id ? (await ctx.loadEnvironment(id, RUN_LOAD)).value.values : [];
   const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
   const undecryptable = [...rows, ...scope.globalRows].filter((r) => r && r.undecryptable).map((r) => ctx.redactor.text(String(r.key), 200));
   return {
@@ -91,7 +93,7 @@ const tools = [
     },
     annotations: RUN_ANNOTATIONS,
     async handler(args, ctx, extra) {
-      const c = await ctx.loadCollection(args.collection);
+      const c = await ctx.loadCollection(args.collection, RUN_LOAD);
       const entry = findNode(c.value, args.request, { type: 'request' });
       const { collection, skippedNonHttp } = buildRunTree(c.value, entry.pos, runLimits(ctx));
       if (skippedNonHttp.length) throw new exec.ExpectedError('Only HTTP requests can be run through MCP (database/MongoDB requests are not supported).');
@@ -167,7 +169,7 @@ const tools = [
     annotations: RUN_ANNOTATIONS,
     async handler(args, ctx, extra) {
       if (args.data && args.iterations) throw new exec.ExpectedError('Use either data or iterations, not both');
-      const c = await ctx.loadCollection(args.collection);
+      const c = await ctx.loadCollection(args.collection, RUN_LOAD);
       let pos = null;
       if (args.folder) pos = findNode(c.value, args.folder, { type: 'folder' }).pos;
       const { collection, skippedNonHttp } = buildRunTree(c.value, pos, runLimits(ctx));

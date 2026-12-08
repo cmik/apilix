@@ -43,6 +43,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('terminal-exit', listener);
     return () => ipcRenderer.removeListener('terminal-exit', listener);
   },
+  // Agent access (MCP channel)
+  mcpGetAccess: () => ipcRenderer.invoke('mcp-get-access'),
+  mcpSetAccess: (enabled) => ipcRenderer.invoke('mcp-set-access', { enabled }),
+  mcpOnRequest: (cb) => {
+    const listener = (_event, req) => cb(req);
+    ipcRenderer.on('mcp:request', listener);
+    return () => ipcRenderer.removeListener('mcp:request', listener);
+  },
+  mcpRespond: (reqId, result, error) => ipcRenderer.send('mcp:response', { reqId, result, error }),
+  mcpOnState: (cb) => {
+    const listener = (_event, s) => cb(s);
+    ipcRenderer.on('mcp:state', listener);
+    return () => ipcRenderer.removeListener('mcp:state', listener);
+  },
   // Close guard: main process notifies renderer before closing the window.
   onWillClose: (cb) => ipcRenderer.on('app:will-close', () => cb()),
   respondClose: (confirmed) => ipcRenderer.send('app:close-response', { confirmed }),

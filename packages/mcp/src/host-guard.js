@@ -45,14 +45,26 @@ function isAllowed(patterns, host, port) {
   });
 }
 
+/**
+ * The one local socket the guard lets through: the app channel of --app, and only during the synchronous call of its
+ * client (withIpcAllowed). A script running in this process cannot connect inside that window (one thread), so the
+ * guard still refuses it, even with the path in hand.
+ */
+let ipcWindow = null;
+function withIpcAllowed(socketPath, fn) {
+  const before = ipcWindow;
+  ipcWindow = socketPath;
+  try { return fn(); } finally { ipcWindow = before; }
+}
+
 function extractTarget(args) {
   let a0 = args[0];
   if (Array.isArray(a0)) a0 = a0[0]; // node's internal normalized form: [options, cb]
   if (a0 && typeof a0 === 'object') {
-    if (a0.path) return { ipc: true };
+    if (a0.path) return { ipc: true, path: String(a0.path) };
     return { host: a0.host || 'localhost', port: a0.port };
   }
-  if (typeof a0 === 'string' && Number.isNaN(Number(a0))) return { ipc: true };
+  if (typeof a0 === 'string' && Number.isNaN(Number(a0))) return { ipc: true, path: a0 };
   return { host: typeof args[1] === 'string' ? args[1] : 'localhost', port: Number(a0) };
 }
 
@@ -98,6 +110,7 @@ const MAX_DENIED_KEPT = 100;
 
 /**
  * @param {string[]} hostPatterns "host", "*.domain" or "host:port"
+ * @param {{onDeny?:Function}} [opts]
  * @returns {{ uninstall: () => void, denied: string[] }} `denied` keeps the first 100 labels only
  */
 function installHostGuard(hostPatterns, { onDeny } = {}) {
@@ -105,6 +118,7 @@ function installHostGuard(hostPatterns, { onDeny } = {}) {
   const denied = [];
   const remove = addHook((socket, args) => {
     const t = extractTarget(args);
+    if (t.ipc && t.path && ipcWindow === t.path) return undefined; // the app channel of --app, only while its client connects
     if (!t.ipc && isAllowed(patterns, t.host, t.port)) return undefined;
     const label = t.ipc ? 'local socket' : normalizeHost(t.host).slice(0, 120);
     if (denied.length < MAX_DENIED_KEPT) denied.push(label);
@@ -136,4 +150,4 @@ function trackSockets() {
   };
 }
 
-module.exports = { installHostGuard, trackSockets, isAllowed, parsePattern, normalizeHost };
+module.exports = { withIpcAllowed, installHostGuard, trackSockets, isAllowed, parsePattern, normalizeHost };

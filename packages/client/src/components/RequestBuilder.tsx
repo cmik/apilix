@@ -932,11 +932,13 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   const activeTab = state.tabs.find(t => t.id === state.activeTabId) ?? null;
   const activeTabId = state.activeTabId;
   const activeTabItemKey = activeTab
-    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}`
+    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}:${activeTab.agentRev ?? 0}`
     : '';
 
   // Per-tab edit state lives in a ref (no store round-trips on every keystroke)
   const cacheRef = useRef<Map<string, TabCache>>(new Map());
+  // Last agent revision each tab's editor was built from (see agentRev): a clean editor is rebuilt when it moves.
+  const seenAgentRevRef = useRef<Map<string, number>>(new Map());
   const previewSourceRef = useRef<{ tabId: string; itemKey: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const _sendRef = useRef<() => void>(() => {});
@@ -1011,7 +1013,10 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       previewSourceRef.current?.tabId !== activeTab.id ||
       previewSourceRef.current.itemKey !== activeTabItemKey
     );
-    if (cached && !previewTargetChanged) {
+    const agentRev = activeTab.agentRev ?? 0;
+    const staleByAgent = !!cached && !cached.dirty && agentRev !== (seenAgentRevRef.current.get(activeTab.id) ?? 0);
+    seenAgentRevRef.current.set(activeTab.id, agentRev);
+    if (cached && !previewTargetChanged && !staleByAgent) {
       setEditRaw(cached.edit);
       setDirty(cached.dirty);
       setActiveRequestTab(cached.activeRequestTab);

@@ -162,6 +162,20 @@ function createRedactor({ includeCredentials = false } = {}) {
     return pairs;
   }
 
+  /**
+   * A base64 token that DECODES to something holding a secret (a Basic-auth header is base64("user:secret"), which is
+   * not the base64 of the secret alone). Only tokens of 12+ characters are decoded.
+   */
+  function scrubEncoded(text) {
+    const secrets = activeSecrets();
+    if (secrets.length === 0 || text.length > 2097152) return text;
+    return text.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (tok) => {
+      let decoded;
+      try { decoded = Buffer.from(tok.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); } catch { return tok; }
+      return secrets.some((s) => decoded.includes(s)) ? REDACTED : tok;
+    });
+  }
+
   /** Replace every known secret value inside a string. */
   function scrub(text) {
     if (typeof text !== 'string' || text === '') return text;
@@ -170,7 +184,24 @@ function createRedactor({ includeCredentials = false } = {}) {
     for (const needle of variants) {
       if (out.includes(needle)) out = out.split(needle).join(REDACTED);
     }
-    return out;
+    return scrubEncoded(out);
+  }
+
+  const alnum = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  /**
+   * Text a script may have produced (log lines, test names, errors): a secret that was spaced out, dashed or
+   * otherwise split by punctuation ("a b c ...") is still recognised and the whole text is withheld. It does not
+   * catch a real transformation (reversal, hex): those are why the approval window shows the script itself.
+   */
+  function scrubScriptText(text) {
+    const s = scrub(text);
+    if (typeof s !== 'string' || s === REDACTED) return s;
+    const flat = alnum(s);
+    for (const secret of hardSecrets) {
+      const a = alnum(secret);
+      if (a.length >= 6 && flat.includes(a)) return `${REDACTED} (withheld: contains a secret)`;
+    }
+    return s;
   }
 
   /** Scrub the string LEAVES of a JSON-compatible structure. Keys, numbers, booleans and null are never touched. */
@@ -207,6 +238,10 @@ function createRedactor({ includeCredentials = false } = {}) {
     clip,
     /** Free text (log lines, errors, test names): known secrets + Bearer/Basic + URL credentials. */
     text: (s, max = 2000) => (typeof s === 'string' ? clip(scrub(core.redactUrlsInText(s, includeCredentials)), max) : s),
+    /** Same, for what a script wrote (see scrubScriptText). */
+    scriptText: (s, max = 2000) => (typeof s === 'string' ? clip(scrubScriptText(core.redactUrlsInText(s, includeCredentials)), max) : s),
+    /** Whether a secret value can be recognised when it comes back (long enough, not a common word). */
+    canMask: (v) => typeof v === 'string' && v.length >= MIN_HARD_LENGTH && !BANAL.has(v.trim().toLowerCase()),
     url: (s, max = 2000) => (typeof s === 'string' ? clip(scrub(core.redactUrl(s, includeCredentials)), max) : s),
     header: (name, value) => (typeof value === 'string' || typeof value === 'number' ? scrub(core.redactHeaderValue(name, String(value), includeCredentials)) : value),
     body: (s) => (typeof s === 'string' ? scrub(core.redactBodyText(s, includeCredentials)) : s),

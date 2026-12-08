@@ -1,5 +1,6 @@
 'use strict';
 
+const { startChannel } = require('./mcp-channel');
 const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = require('electron');
 const { writeFileAtomicSync } = require('./atomic-write');
 const path = require('path');
@@ -464,6 +465,43 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+
+// ── Agent access (MCP channel) ────────────────────────────────────────────────
+// Off unless the user turns it on; the choice is kept in <userData>/mcp-access.json. Requests from `apilix mcp --app`
+// are handed to the renderer (which owns the workspace state) and its answer goes back over the channel.
+let mcpChannel = null;
+const mcpPending = new Map();
+let mcpSeq = 0;
+const mcpFlagFile = () => path.join(app.getPath('userData'), 'mcp-access.json');
+
+function mcpDispatch(method, params) {
+  return new Promise((resolve, reject) => {
+    if (!mainWindow || mainWindow.isDestroyed()) { const e = new Error('The Apilix window is closed.'); e.code = 'EAPPCLOSED'; reject(e); return; }
+    const reqId = ++mcpSeq;
+    const timer = setTimeout(() => { mcpPending.delete(reqId); const e = new Error('The app did not answer in time.'); e.code = 'ETIMEOUT'; reject(e); }, 125000);
+    mcpPending.set(reqId, { resolve, reject, timer });
+    mainWindow.webContents.send('mcp:request', { reqId, method, params });
+  });
+}
+
+async function setMcpAccess(enabled, persist = true) {
+  if (enabled && !mcpChannel) mcpChannel = await startChannel({ dataDir: app.getPath('userData'), dispatch: mcpDispatch });
+  if (!enabled && mcpChannel) { const c = mcpChannel; mcpChannel = null; await c.close(); }
+  if (persist) writeFileAtomicSync(mcpFlagFile(), JSON.stringify({ enabled: !!enabled }));
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('mcp:state', { enabled: !!enabled });
+  return !!enabled;
+}
+
+ipcMain.handle('mcp-get-access', () => ({ enabled: !!mcpChannel }));
+ipcMain.handle('mcp-set-access', (_e, { enabled }) => setMcpAccess(!!enabled));
+ipcMain.on('mcp:response', (_e, { reqId, result, error }) => {
+  const p = mcpPending.get(reqId);
+  if (!p) return;
+  mcpPending.delete(reqId); clearTimeout(p.timer);
+  if (error) { const e = new Error(error.message || 'Failed'); e.code = error.code || 'EFAILED'; p.reject(e); } else p.resolve(result);
+});
+app.on('before-quit', () => { if (mcpChannel) { mcpChannel.close().catch(() => {}); mcpChannel = null; } });
+
 app.whenReady().then(async () => {
   // In dev, keep port 3001 so Vite's proxy config stays valid.
   // In production, prefer port 65301 (stable across restarts for OAuth redirect
@@ -473,6 +511,7 @@ app.whenReady().then(async () => {
   writeLog('Using port ' + port);
   startServer(port);
   createWindow();
+  try { if (JSON.parse(fs.readFileSync(mcpFlagFile(), 'utf8')).enabled) await setMcpAccess(true, false); } catch { /* off */ }
   buildAppMenu();
   waitAndLoadApp(port);
 

@@ -34,12 +34,29 @@ const MUTATING = new Set(['write', 'delete', 'create']);
 
 /** Rights with no tool yet: accepted in a policy, but they open nothing until a later phase. */
 const NO_TOOL_YET = {
-  workspaces: ['create', 'write', 'delete'],
-  requests: ['delete'],
-  environments: ['write', 'delete'],
-  databases: ['read', 'write', 'execute'],
-  mocks: ['read', 'write', 'execute'],
-  history: ['read'],
+  databases: ['execute'],
+  mocks: ['execute'],
+};
+
+/**
+ * Rights of a workspace the agent created itself: the `created` block of the policy (it replaces what it lists), or
+ * this default, which only ADDS to the global rights: it can fill the workspace (requests and environments read,
+ * write, delete) but nothing is run from it (execute is dropped), so that creating + writing never amounts to
+ * writing + running.
+ */
+const createdBlock = (policy) => {
+  if (policy.created) return policy.created;
+  if (!grantsAnywhere(policy, 'workspaces', 'create')) return null;
+  const g = policy.global;
+  const plus = (f, extra) => new Set([...(g[f] || []), ...extra]);
+  return {
+    workspaces: plus('workspaces', ['read']),
+    requests: plus('requests', ['read', 'write', 'delete']),
+    environments: plus('environments', ['read', 'write', 'delete']),
+    runner: new Set([...(g.runner || [])].filter((r) => r !== 'execute')),
+    // nothing is run from a created workspace, so the other execute rights are dropped as well
+    ...Object.fromEntries(['databases', 'mocks'].filter((f) => g[f]).map((f) => [f, new Set([...g[f]].filter((r) => r !== 'execute'))])),
+  };
 };
 
 class PolicyError extends Error {}
@@ -125,7 +142,9 @@ function parsePolicyFile(doc) {
     if (!isPlainObject(doc.workspaces)) throw new PolicyError('"workspaces" must be an object keyed by workspace name or id');
     for (const [key, block] of Object.entries(doc.workspaces)) {
       if (!key) throw new PolicyError('"workspaces": a key is empty');
-      overrides.push({ key, rights: parseBlock(`workspaces["${key.slice(0, 60)}"]`, block, { allowHostsOk: false }).rights });
+      const { approval: wsApproval, ...rest } = isPlainObject(block) ? block : {};
+      if (wsApproval !== undefined && wsApproval !== 'on' && wsApproval !== 'off') throw new PolicyError(`workspaces["${key.slice(0, 60)}"].approval must be "on" or "off"`);
+      overrides.push({ key, rights: parseBlock(`workspaces["${key.slice(0, 60)}"]`, isPlainObject(block) ? rest : block, { allowHostsOk: false }).rights, ...(wsApproval ? { approval: wsApproval } : {}) });
     }
   }
   const created = doc.created === undefined ? null : parseBlock('created', doc.created, { allowHostsOk: false }).rights;
@@ -194,14 +213,33 @@ const sameWorkspace = (block, ws) => block.key === ws.id || (!ws.ambiguousName &
 function rightsFor(policy, ws) {
   const out = cloneBlock(policy.global);
   if (!ws) return out;
+  const created = ws.created === true ? createdBlock(policy) : null; // a workspace this session created
+  if (created) {
+    // only the `created` block applies: a block naming the new workspace (it chose the name) must not add rights on top
+    for (const [f, s] of Object.entries(created)) out[f] = new Set(s);
+    return out;
+  }
+  // broadest first: the folder the workspace file lives in, then its name, then its id
+  const byGroup = ws.group ? policy.overrides.filter((b) => b.key === ws.group && b.key !== ws.id && b.key !== ws.name) : [];
   const byName = policy.overrides.filter((b) => b.key !== ws.id && sameWorkspace(b, ws));
   const byId = policy.overrides.filter((b) => b.key === ws.id);
-  for (const b of [...byName, ...byId]) for (const [f, s] of Object.entries(b.rights)) out[f] = new Set(s);
+  for (const b of [...byGroup, ...byName, ...byId]) for (const [f, s] of Object.entries(b.rights)) out[f] = new Set(s);
   // validate() checks each block alone; two blocks can name the same workspace (by name and by id) and add up
   if (!policy.unsafeAllowWriteAndRun && has(out, 'requests', 'write')) {
     for (const f of ['runner', 'databases']) if (has(out, f, 'execute')) out[f].delete('execute');
   }
   return out;
+}
+
+/** Approval mode for one workspace: the global one, overlaid by the blocks that name it (same order as the rights). */
+function approvalFor(policy, ws) {
+  let mode = policy.approval.mode;
+  if (!ws) return mode;
+  const byGroup = ws.group ? policy.overrides.filter((b) => b.key === ws.group && b.key !== ws.id && b.key !== ws.name) : [];
+  const byName = policy.overrides.filter((b) => b.key !== ws.id && sameWorkspace(b, ws));
+  const byId = policy.overrides.filter((b) => b.key === ws.id);
+  for (const b of [...byGroup, ...byName, ...byId]) if (b.approval) mode = b.approval;
+  return mode;
 }
 
 const can = (policy, ws, feature, right) => !!(rightsFor(policy, ws)[feature] || new Set()).has(right);
@@ -220,9 +258,10 @@ function scopes(policy) {
     for (const [f, s] of Object.entries(b.rights)) r[f] = new Set(s);
     list.push({ label: `workspace "${b.key}"`, rights: r });
   }
-  if (policy.created) {
+  const created = createdBlock(policy);
+  if (created) {
     const r = cloneBlock(policy.global);
-    for (const [f, s] of Object.entries(policy.created)) r[f] = new Set(s);
+    for (const [f, s] of Object.entries(created)) r[f] = new Set(s);
     list.push({ label: 'created workspaces', rights: r });
   }
   return list;
@@ -258,6 +297,7 @@ function validate(policy, { appData = false, unsafeAllowWriteAndRun = false } = 
       warnings.push(`${label}: environments:write together with execute lets the agent change a base URL or a token that a later run will send; keep the approval window on.`);
     }
   }
+  if (policy.created && !grantsAnywhere(policy, 'workspaces', 'create')) warnings.push('"created" is set but nothing grants workspaces:create, so it never applies');
   const anyRun = grantsAnywhere(policy, 'runner', 'execute');
   if (anyRun && policy.allowHosts.length === 0 && !policy.allowAnyHost) {
     throw new PolicyError('runner:execute needs the hosts it may reach: --allow-host <pattern> (or "allowHosts" in the policy), or an explicit --allow-any-host');
@@ -282,6 +322,30 @@ const TOOL_VISIBILITY = {
   run_request: [[['runner', 'execute']]],
   run_collection: [[['runner', 'execute']]],
   import_collection: [[['requests', 'write']]],
+  list_workspaces: [[['workspaces', 'read']]],
+  create_workspace: [[['workspaces', 'create']]],
+  rename_workspace: [[['workspaces', 'write']]],
+  duplicate_workspace: [[['workspaces', 'read'], ['workspaces', 'create']]],
+  delete_workspace: [[['workspaces', 'delete']]],
+  create_collection: [[['requests', 'write']]],
+  upsert_folder: [[['requests', 'write']]],
+  upsert_request: [[['requests', 'write']]],
+  move_item: [[['requests', 'write']]],
+  delete_collection: [[['requests', 'delete']]],
+  delete_item: [[['requests', 'delete']]],
+  set_collection_variables: [[['environments', 'write']]],
+  upsert_environment: [[['environments', 'write']]],
+  set_globals: [[['environments', 'write']]],
+  delete_environment: [[['environments', 'delete']]],
+  rename_collection: [[['requests', 'write']]],
+  list_databases: [[['databases', 'read']]],
+  upsert_database: [[['databases', 'write']]],
+  delete_database: [[['databases', 'write']]],
+  list_mocks: [[['mocks', 'read']]],
+  upsert_mock_collection: [[['mocks', 'write']]],
+  upsert_mock_route: [[['mocks', 'write']]],
+  delete_mock: [[['mocks', 'write']]],
+  list_history: [[['history', 'read']]],
 };
 
 /** Is the tool worth listing? (A call is still checked against the workspace it targets.) */
@@ -292,7 +356,8 @@ function toolVisible(policy, name) {
 }
 
 function scopesGrant(policy, pairs) {
-  return scopes(policy).filter((s) => s.label !== 'created workspaces').some((s) => pairs.every(([f, r]) => has(s.rights, f, r)));
+  // the scope of the workspaces this session creates counts too: the agent can create one, then fill it
+  return scopes(policy).some((s) => pairs.every(([f, r]) => has(s.rights, f, r)));
 }
 
 const fmt = (rights) => Object.entries(rights).filter(([, s]) => s.size).map(([f, s]) => `${f}:${[...s].join(',')}`).join(' ') || '(nothing)';
@@ -305,5 +370,5 @@ function describe(policy) {
 module.exports = {
   FEATURES, DEFAULT_RIGHTS, PolicyError,
   parsePolicyFile, parseGrant, policyFromFlags, validate,
-  rightsFor, can, grantsAnywhere, toolVisible, describe,
+  rightsFor, approvalFor, can, grantsAnywhere, toolVisible, describe,
 };

@@ -993,6 +993,26 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'BUMP_SYNC_CONFIG_VERSION':
       return { ...state, syncConfigVersion: state.syncConfigVersion + 1 };
 
+    case 'ADD_WORKSPACE_ENTRY':
+      // A workspace added to the list without switching to it (what an agent creates or duplicates).
+      return { ...state, workspaces: [...state.workspaces, action.payload] };
+
+    case 'APPLY_AGENT_CHANGES': {
+      // Same data as a snapshot restore, but the open Mongo tabs and the terminal are left alone.
+      const next = appReducer(state, { type: 'RESTORE_SNAPSHOT', payload: action.payload });
+      // Open tabs hold their own copy of the request: refresh it from the changed collections, or a later save would
+      // write the old content back over the agent's change. (Tabs with unsaved edits never get here: see mcpBridge.)
+      const tabs = state.tabs.map((t) => {
+        const col = next.collections.find((c) => c._id === t.collectionId);
+        const found = col && t.item.id ? findItemInTree(col.item, t.item.id) : null;
+        if (!found) return t;
+        return JSON.stringify(found) === JSON.stringify(t.item) ? t : { ...t, item: found, agentRev: (t.agentRev ?? 0) + 1 };
+      });
+      // The selected database connection is not part of what the agent changes: keep it while it still exists.
+      const keepDb = state.activeDatabaseId && next.databases.some((d) => d._id === state.activeDatabaseId);
+      return { ...next, tabs, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
+    }
+
     case 'RESTORE_SNAPSHOT': {
       const data = normalizeWorkspaceDataShape(action.payload);
       const restoredCollections = (data.collections ?? []).map(col => ({

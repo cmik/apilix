@@ -1,0 +1,257 @@
+/**
+ * Pure helpers of the agent channel (MCP). The MCP server computes changes on a copy of the workspace; the app stays
+ * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
+ * is replaced by the real value again when the changes come back.
+ */
+import type { RequestTab, WorkspaceData } from '../types';
+import { findItemInTree } from './treeHelpers';
+
+export const PLACEHOLDER = '<redacted>';
+const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
+/** A connection URI with a password that is not a {{variable}} (mongodb://user:pass@host). */
+const hasLiteralCredentials = (uri: string): boolean => {
+  // the credentials end at the LAST "@": a password may itself hold "@", "/", "?" or "#" (the server masks the same span)
+  const m = /^[a-z+]+:\/\/(.*)@/i.exec(uri);
+  return !!m && m[1].includes(':') && !VAR_REF.test(m[1].slice(m[1].indexOf(':') + 1));
+};
+
+/** Secret fields of a MongoDB connection's `auth` settings. */
+const AUTH_SECRETS = ['password', 'oidcAccessToken'];
+
+type Row = Record<string, unknown>;
+const isSecretRow = (r: unknown): boolean => !!r && typeof r === 'object' && ((r as Row).secret === true || (r as Row).type === 'secret');
+const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/** A copy of the workspace without any secret value. */
+export function redactDoc(data: WorkspaceData): WorkspaceData {
+  const doc = clone(data) as unknown as Record<string, any>;
+  for (const env of doc.environments ?? []) {
+    for (const v of env.values ?? []) if (isSecretRow(v) && v.value) v.value = PLACEHOLDER;
+  }
+  for (const col of doc.collections ?? []) {
+    const secretKeys = new Set<string>();
+    for (const v of col.variable ?? []) {
+      if (isSecretRow(v)) { secretKeys.add(v.key); if (v.value) v.value = PLACEHOLDER; }
+    }
+    const vars = col._id ? doc.collectionVariables?.[col._id] : undefined;
+    if (vars) for (const k of secretKeys) if (vars[k]) vars[k] = PLACEHOLDER;
+  }
+  const meta = doc.globalVariableMeta ?? {};
+  for (const k of Object.keys(doc.globalVariables ?? {})) if (meta[k]?.secret && doc.globalVariables[k]) doc.globalVariables[k] = PLACEHOLDER;
+  for (const db of doc.databases ?? []) {
+    if (typeof db.password === 'string' && db.password && !VAR_REF.test(db.password)) db.password = PLACEHOLDER;
+    if (typeof db.connectionUri === 'string' && hasLiteralCredentials(db.connectionUri)) db.connectionUri = PLACEHOLDER;
+    for (const k of ['sslCert', 'sslKey']) if (typeof db[k] === 'string' && db[k]) db[k] = PLACEHOLDER;
+    if (db.auth && typeof db.auth === 'object') {
+      for (const k of AUTH_SECRETS) if (typeof db.auth[k] === 'string' && db.auth[k] && !VAR_REF.test(db.auth[k])) db.auth[k] = PLACEHOLDER;
+    }
+  }
+  return doc as unknown as WorkspaceData;
+}
+
+/**
+ * Put the real secret values back in a document that came back from the agent. A placeholder with no counterpart
+ * in `current` (a variable that did not exist) becomes empty; the agent can never supply a value.
+ */
+export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): WorkspaceData {
+  const doc = clone(next) as unknown as Record<string, any>;
+  const cur = current as unknown as Record<string, any>;
+  const fix = (value: unknown, real: unknown) => (value === PLACEHOLDER ? (typeof real === 'string' ? real : '') : value);
+
+  for (const env of doc.environments ?? []) {
+    const before = (cur.environments ?? []).find((e: Row) => e.id === env.id);
+    for (const v of env.values ?? []) {
+      const old = (before?.values ?? []).find((o: Row) => o.key === v.key);
+      v.value = fix(v.value, old?.value);
+    }
+  }
+  for (const col of doc.collections ?? []) {
+    const before = (cur.collections ?? []).find((c: Row) => c._id === col._id);
+    for (const v of col.variable ?? []) {
+      const old = (before?.variable ?? []).find((o: Row) => o.key === v.key);
+      v.value = fix(v.value, old?.value);
+    }
+    const vars = col._id ? doc.collectionVariables?.[col._id] : undefined;
+    if (vars) for (const k of Object.keys(vars)) vars[k] = fix(vars[k], cur.collectionVariables?.[col._id]?.[k]);
+  }
+  for (const k of Object.keys(doc.globalVariables ?? {})) doc.globalVariables[k] = fix(doc.globalVariables[k], cur.globalVariables?.[k]);
+  for (const db of doc.databases ?? []) {
+    const old = (cur.databases ?? []).find((o: Row) => o._id === db._id);
+    for (const k of ['password', 'connectionUri', 'sslCert', 'sslKey']) if (db[k] === PLACEHOLDER) db[k] = fix(db[k], old?.[k]);
+    if (db.auth && typeof db.auth === 'object') for (const k of AUTH_SECRETS) if (db.auth[k] === PLACEHOLDER) db.auth[k] = fix(db.auth[k], old?.auth?.[k]);
+  }
+  return doc as unknown as WorkspaceData;
+}
+
+export interface SensitiveChange { label: string; before: string | null; after: string | null }
+
+const text = (v: unknown): string | null => (v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 1));
+const scriptsOf = (event: unknown): string | null => {
+  if (!Array.isArray(event) || event.length === 0) return null;
+  return event.map((e: any) => `[${e?.listen ?? '?'}]\n${Array.isArray(e?.script?.exec) ? e.script.exec.join('\n') : String(e?.script?.exec ?? '')}`).join('\n\n');
+};
+const urlOf = (req: any): string | null => (req ? text(typeof req.url === 'string' ? req.url : req.url?.raw) : null);
+const rowsText = (rows: unknown): string | null => {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  return rows.map((r: any) => `${r.disabled || r.enabled === false ? '# ' : ''}${r.key}${isSecretRow(r) ? ' (secret)' : `: ${r.value ?? ''}`}`).join('\n');
+};
+
+/**
+ * What the agent's change touches that the user must approve: scripts, URLs, authentication, headers and variables,
+ * with the text before and after. Decided HERE, from the two documents: the caller's own opinion is never used.
+ * Secret values are placeholders on both sides, so nothing secret is shown.
+ */
+export function sensitiveChanges(current: WorkspaceData, next: WorkspaceData): SensitiveChange[] {
+  const out: SensitiveChange[] = [];
+  const cmp = (label: string, before: string | null, after: string | null) => { if (before !== after) out.push({ label, before, after }); };
+  const cur = current as unknown as Record<string, any>;
+  const nxt = next as unknown as Record<string, any>;
+
+  const walk = (where: string, before: any[] = [], after: any[] = []) => {
+    for (const item of after) {
+      const was = item.id ? before.find((b) => b.id === item.id) : undefined;
+      const here = `${where} › ${item.name ?? '(unnamed)'}`;
+      // compared even when absent now: removing a script or an authentication matters as much as adding one
+      cmp(`${here}: scripts`, scriptsOf(was?.event), scriptsOf(item.event));
+      if (Array.isArray(item.item)) cmp(`${here}: authentication`, text(was?.auth), text(item.auth)); // folder
+      if (item.request || item.event) {
+        if (item.request) {
+          cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
+          cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
+          cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
+        }
+      }
+      if (Array.isArray(item.item)) walk(here, was?.item, item.item);
+    }
+  };
+  for (const col of nxt.collections ?? []) {
+    const was = (cur.collections ?? []).find((c: any) => c._id === col._id);
+    const name = col.info?.name ?? col._id;
+    cmp(`${name}: scripts`, scriptsOf(was?.event), scriptsOf(col.event));
+    cmp(`${name}: authentication`, text(was?.auth), text(col.auth));
+    cmp(`${name}: variables`, rowsText(was?.variable), rowsText(col.variable));
+    cmp(`${name}: collection variables`, text(cur.collectionVariables?.[col._id]), text(nxt.collectionVariables?.[col._id]));
+    walk(name, was?.item, col.item);
+  }
+  for (const env of nxt.environments ?? []) {
+    const was = (cur.environments ?? []).find((e: any) => e.id === env.id);
+    cmp(`Environment "${env.name}": variables`, rowsText(was?.values), rowsText(env.values));
+  }
+  const dbs = (d: Record<string, any>) => new Map<string, any>((d.databases ?? []).map((c: any) => [c._id, c]));
+  const curDbs = dbs(cur);
+  // every field but the id and the name: an unlisted setting (sslMode, sslRejectUnauthorized, timeouts, auth...) must not slip through
+  const dbLine = (c: any) => (c ? Object.keys(c).filter((k) => k !== '_id' && k !== 'name' && c[k] !== undefined).sort().map((k) => `${k}=${typeof c[k] === 'object' ? JSON.stringify(c[k]) : c[k]}`).join(' | ') : null);
+  for (const [id, c] of dbs(nxt)) cmp(`Database "${c.name}"`, dbLine(curDbs.get(id)), dbLine(c));
+  for (const [id, c] of curDbs) if (!dbs(nxt).has(id)) cmp(`Database "${c.name}"`, dbLine(c), null);
+  const routes = (d: Record<string, any>) => new Map<string, any>((d.mockRoutes ?? []).map((r: any) => [r.id, r]));
+  const curRoutes = routes(cur);
+  for (const [id, r] of routes(nxt)) cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
+  cmp('Global variables', text(cur.globalVariables), text(nxt.globalVariables));
+  cmp('Global variable flags', text(cur.globalVariableMeta), text(nxt.globalVariableMeta));
+  return out;
+}
+
+/**
+ * What the agent's change removes (requests, folders, collections, environments, database connections, mocks), as one
+ * line each. Decided from the two documents, like the sensitive changes. Moving or renaming something is not removing it.
+ */
+export function deletions(current: WorkspaceData, next: WorkspaceData): string[] {
+  const cur = current as unknown as Record<string, any>;
+  const nxt = next as unknown as Record<string, any>;
+  const out: string[] = [];
+  const keyOf = (item: any, path: string) => (item.id ? `id:${item.id}` : `path:${path}`);
+
+  const kept = new Set<string>(); // every folder and request still there, wherever it moved
+  const index = (items: any[] = [], path = '') => {
+    for (const item of items) {
+      const here = `${path}/${item.name ?? ''}`;
+      kept.add(keyOf(item, here));
+      if (Array.isArray(item.item)) index(item.item, here);
+    }
+  };
+  for (const col of nxt.collections ?? []) index(col.item, col._id);
+
+  const lostRequests = (items: any[] = [], path: string): number => items.reduce((n, item) => {
+    const here = `${path}/${item.name ?? ''}`;
+    return n + (Array.isArray(item.item) ? lostRequests(item.item, here) : (kept.has(keyOf(item, here)) ? 0 : 1));
+  }, 0);
+  const count = (n: number) => `${n} request${n === 1 ? '' : 's'}`;
+
+  const walk = (items: any[] = [], path: string, where: string) => {
+    for (const item of items) {
+      const here = `${path}/${item.name ?? ''}`;
+      const label = `${where} › ${item.name ?? '(unnamed)'}`;
+      const folder = Array.isArray(item.item);
+      if (!kept.has(keyOf(item, here))) out.push(folder ? `Folder ${label} (${count(lostRequests(item.item, here))})` : `Request ${label}`);
+      else if (folder) walk(item.item, here, label);
+    }
+  };
+  const nextCollections = new Set((nxt.collections ?? []).map((c: any) => c._id));
+  for (const col of cur.collections ?? []) {
+    const name = col.info?.name ?? col._id;
+    if (!nextCollections.has(col._id)) out.push(`Collection "${name}" (${count(lostRequests(col.item, col._id))})`);
+    else walk(col.item, col._id, name);
+  }
+  const gone = (field: string, id: string, label: (x: any) => string) => {
+    const ids = new Set((nxt[field] ?? []).map((x: any) => x[id]));
+    for (const x of cur[field] ?? []) if (!ids.has(x[id])) out.push(label(x));
+  };
+  gone('environments', 'id', (e) => `Environment "${e.name}"`);
+  gone('databases', '_id', (d) => `Database connection "${d.name}"`);
+  gone('mockCollections', 'id', (c) => `Mock collection "${c.name}"`);
+  gone('mockRoutes', 'id', (r) => `Mock route ${r.method} ${r.path}`);
+  return out;
+}
+
+/**
+ * The secret values of a workspace, by owner, for the MCP server to run requests with. Only what is flagged secret
+ * and not empty; the server keeps them in memory and masks them in everything it returns.
+ */
+export function secretValuesOf(data: WorkspaceData): { environments: Record<string, Record<string, string>>; collections: Record<string, Record<string, string>>; globals: Record<string, string> } {
+  const d = data as unknown as Record<string, any>;
+  const environments: Record<string, Record<string, string>> = {};
+  for (const env of d.environments ?? []) {
+    const m: Record<string, string> = {};
+    for (const v of env.values ?? []) if (isSecretRow(v) && typeof v.value === 'string' && v.value) m[v.key] = v.value;
+    if (Object.keys(m).length) environments[env.id] = m;
+  }
+  const collections: Record<string, Record<string, string>> = {};
+  for (const col of d.collections ?? []) {
+    const m: Record<string, string> = {};
+    const secretKeys = new Set<string>();
+    for (const v of col.variable ?? []) if (isSecretRow(v)) { secretKeys.add(v.key); if (typeof v.value === 'string' && v.value) m[v.key] = v.value; }
+    const vars = d.collectionVariables?.[col._id] ?? {};
+    for (const k of secretKeys) if (typeof vars[k] === 'string' && vars[k]) m[k] = vars[k];
+    if (Object.keys(m).length) collections[col._id] = m;
+  }
+  const globals: Record<string, string> = {};
+  const meta = d.globalVariableMeta ?? {};
+  for (const [k, v] of Object.entries(d.globalVariables ?? {})) if (meta[k]?.secret && typeof v === 'string' && v) globals[k] = v;
+  return { environments, collections, globals };
+}
+
+/** Same fingerprint as the MCP server computes (sha256 of the JSON text, first 16 hex digits). */
+export async function revisionOf(redacted: WorkspaceData): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(redacted));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+/**
+ * Names of the open tabs with unsaved edits whose request the agent's change would touch (changed, moved away or
+ * deleted). Writing over them would silently throw the user's edits away; tabs on other requests are not concerned.
+ * `next` must already carry the real secret values (see restoreSecrets) so that only real differences count.
+ */
+export function dirtyTabConflicts(tabs: RequestTab[], dirtyIds: ReadonlySet<string>, current: WorkspaceData, next: WorkspaceData): string[] {
+  const names: string[] = [];
+  for (const tab of tabs) {
+    if (!dirtyIds.has(tab.id) || !tab.item.id) continue;
+    const before = current.collections.find((c) => c._id === tab.collectionId);
+    const was = before ? findItemInTree(before.item, tab.item.id) : null;
+    if (!was) continue; // a draft that is not in the workspace yet: nothing to overwrite
+    const after = next.collections.find((c) => c._id === tab.collectionId);
+    const now = after ? findItemInTree(after.item, tab.item.id) : null;
+    if (!now || JSON.stringify(now) !== JSON.stringify(was)) names.push(tab.item.name || '(unnamed request)');
+  }
+  return names;
+}

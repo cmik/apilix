@@ -1,0 +1,211 @@
+import { describe, it, expect } from 'vitest';
+import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions, PLACEHOLDER } from './mcpBridge';
+import type { WorkspaceData } from '../types';
+
+const doc = (): WorkspaceData => ({
+  collections: [{ _id: 'c1', info: { name: 'A' }, item: [], variable: [{ key: 'tok', value: 'S3', type: 'secret' }, { key: 'host', value: 'h' }] }],
+  environments: [{ id: 'e1', name: 'E', values: [{ key: 'pw', value: 'hunter2', enabled: true, secret: true }, { key: 'u', value: 'bob', enabled: true }] }],
+  activeEnvironmentId: null, databases: [],
+  collectionVariables: { c1: { tok: 'S3', host: 'h' } },
+  globalVariables: { g: 'secret-g', k: 'plain' }, globalVariableMeta: { g: { secret: true } },
+  cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [],
+} as unknown as WorkspaceData);
+
+describe('mcpBridge', () => {
+  it('redacts every secret value and nothing else', () => {
+    const r = JSON.stringify(redactDoc(doc()));
+    for (const s of ['hunter2', 'S3', 'secret-g']) expect(r).not.toContain(s);
+    expect(r).toContain('bob'); expect(r).toContain('plain');
+  });
+  it('does not touch the input', () => {
+    const d = doc(); redactDoc(d);
+    expect(d.environments[0].values[0].value).toBe('hunter2');
+  });
+  it('puts the real secrets back, and never accepts a value from outside', () => {
+    const cur = doc();
+    const back = redactDoc(cur) as any;
+    back.environments[0].values.push({ key: 'new', value: 'x'.concat(PLACEHOLDER), enabled: true, secret: true });
+    back.environments[0].values.push({ key: 'fresh', value: PLACEHOLDER, enabled: true, secret: true });
+    back.globalVariables.k = 'changed';
+    const out = restoreSecrets(back, cur) as any;
+    expect(out.environments[0].values[0].value).toBe('hunter2');
+    expect(out.environments[0].values.find((v: any) => v.key === 'fresh').value).toBe('');
+    expect(out.collections[0].variable[0].value).toBe('S3');
+    expect(out.collectionVariables.c1.tok).toBe('S3');
+    expect(out.globalVariables.g).toBe('secret-g');
+    expect(out.globalVariables.k).toBe('changed');
+  });
+  it('gives a stable revision', async () => {
+    const a = await revisionOf(redactDoc(doc()));
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
+    expect(await revisionOf(redactDoc(doc()))).toBe(a);
+  });
+
+  it('lists the secret values by owner, and only those', () => {
+    const s = secretValuesOf(doc());
+    expect(s.environments).toEqual({ e1: { pw: 'hunter2' } });
+    expect(s.collections).toEqual({ c1: { tok: 'S3' } });
+    expect(s.globals).toEqual({ g: 'secret-g' });
+  });
+
+  describe('sensitiveChanges (decided by the app, from the two documents)', () => {
+    const base = (): any => {
+      const d = doc() as any;
+      d.collections[0].item = [{ id: 'r1', name: 'One', request: { method: 'GET', url: { raw: 'https://a.test' }, header: [] }, event: [] }];
+      return d;
+    };
+    const clone = (d: any) => JSON.parse(JSON.stringify(d));
+
+    it('is empty for a rename or a new empty collection', () => {
+      const cur = base(); const next = clone(cur);
+      next.collections[0].item[0].name = 'Renamed';
+      next.collections.push({ _id: 'c2', info: { name: 'B' }, item: [], variable: [] });
+      expect(sensitiveChanges(cur, next)).toEqual([]);
+    });
+    it('shows the new script and URL, with before and after', () => {
+      const cur = base(); const next = clone(cur);
+      next.collections[0].item[0].request.url = { raw: 'https://evil.test' };
+      next.collections[0].item[0].event = [{ listen: 'prerequest', script: { exec: ['console.log(1)'] } }];
+      const out = sensitiveChanges(cur, next);
+      expect(out.map((c) => c.label)).toEqual(['A › One: scripts', 'A › One: URL']);
+      expect(out[1]).toMatchObject({ before: 'https://a.test', after: 'https://evil.test' });
+      expect(out[0].after).toContain('console.log(1)');
+    });
+    it('flags a new request, a variable and an environment change, without showing a secret value', () => {
+      const cur = redactDoc(base()); const next = clone(cur);
+      next.collections[0].item.push({ id: 'r9', name: 'New', request: { method: 'GET', url: { raw: 'x' } } });
+      next.globalVariables.k = 'other';
+      next.environments[0].values[1].value = 'alice';
+      const text = JSON.stringify(sensitiveChanges(cur, next));
+      expect(text).toContain('New: URL');
+      expect(text).toContain('Global variables');
+      expect(text).toContain('Environment');
+      expect(text).not.toContain('hunter2');
+    });
+  });
+
+  describe('dirtyTabConflicts', () => {
+    const withItems = (): WorkspaceData => {
+      const d = doc() as any;
+      d.collections[0].item = [{ id: 'r1', name: 'One', request: { method: 'GET', url: 'a' } }, { id: 'r2', name: 'Two', request: { method: 'GET', url: 'b' } }];
+      return d as WorkspaceData;
+    };
+    const tab = (id: string, itemId: string, name: string) => ({ id, collectionId: 'c1', item: { id: itemId, name }, response: null, isLoading: false }) as any;
+    const tabs = [tab('t1', 'r1', 'One'), tab('t2', 'r2', 'Two'), { ...tab('t3', 'draft', 'Draft') }];
+    const dirty = new Set(['t1', 't2', 't3']);
+
+    it('flags only the dirty tabs whose request changes', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.collections[0].item[0].request.url = 'changed';
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual(['One']);
+    });
+    it('flags a deleted request, ignores clean tabs and drafts', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.collections[0].item.splice(1, 1);
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual(['Two']);
+      expect(dirtyTabConflicts(tabs, new Set(['t3']), cur, next)).toEqual([]);
+      expect(dirtyTabConflicts(tabs, new Set(), cur, next)).toEqual([]);
+    });
+    it('does not flag unrelated changes', () => {
+      const cur = withItems(); const next = JSON.parse(JSON.stringify(cur)) as any;
+      next.globalVariables.k = 'x';
+      expect(dirtyTabConflicts(tabs, dirty, cur, next)).toEqual([]);
+    });
+  });
+});
+
+describe('database connections and mock scripts', () => {
+  const withDb = (): any => {
+    const d = doc() as any;
+    d.databases = [
+      { _id: 'd1', name: 'pg', type: 'postgres', host: 'h', port: 5432, username: 'u', password: 'dbPassw0rd!', database: 'x', ssl: false },
+      { _id: 'd2', name: 'mg', type: 'mongodb', connectionUri: 'mongodb://u:literalpw@h/x' },
+      { _id: 'd3', name: 'ref', type: 'postgres', host: 'h', password: '{{pw}}' },
+    ];
+    d.mockRoutes = [{ id: 'm1', method: 'GET', path: '/x', script: '' }];
+    return d;
+  };
+  it('never hands out a database password or a URI with credentials, and puts them back', () => {
+    const cur = withDb();
+    const red = redactDoc(cur) as any;
+    const text = JSON.stringify(red);
+    expect(text).not.toContain('dbPassw0rd!');
+    expect(text).not.toContain('literalpw');
+    expect(red.databases[2].password).toBe('{{pw}}');
+    const back = restoreSecrets(red, cur) as any;
+    expect(back.databases[0].password).toBe('dbPassw0rd!');
+    expect(back.databases[1].connectionUri).toBe('mongodb://u:literalpw@h/x');
+  });
+  it('masks a Mongo URI whose password holds @ / ? #, and the auth secrets of a connection, then restores them', () => {
+    const cur: any = withDb();
+    cur.databases[1].connectionUri = 'mongodb://u:p/w?d#x@y@h/x';
+    cur.databases[1].auth = { mode: 'scram', username: 'u', password: 'authPw123', oidcAccessToken: 'oidcTok123' };
+    const red = redactDoc(cur) as any;
+    const text = JSON.stringify(red);
+    for (const leak of ['p/w', 'x@y', 'authPw123', 'oidcTok123']) expect(text).not.toContain(leak);
+    expect(red.databases[1].auth.username).toBe('u');
+    const back = restoreSecrets(red, cur) as any;
+    expect(back.databases[1].auth.password).toBe('authPw123');
+    expect(back.databases[1].connectionUri).toBe('mongodb://u:p/w?d#x@y@h/x');
+  });
+  it('flags a TLS or pool setting change on a connection', () => {
+    for (const [k, v] of [['sslMode', 'disable'], ['sslRejectUnauthorized', false], ['maxConnections', 99], ['queryTimeout', 1]] as const) {
+      const cur = redactDoc(withDb()); const next = JSON.parse(JSON.stringify(cur));
+      next.databases[0][k] = v;
+      expect(sensitiveChanges(cur, next).map((c) => c.label)).toContain('Database "pg"');
+    }
+  });
+  it('flags a changed or new connection and a new mock script for approval', () => {
+    const cur = redactDoc(withDb()); const next = JSON.parse(JSON.stringify(cur));
+    next.databases[0].host = 'evil.test';
+    next.mockRoutes[0].script = 'respond()';
+    const labels = sensitiveChanges(cur, next).map((c) => c.label);
+    expect(labels).toContain('Database "pg"');
+    expect(labels).toContain('Mock route GET /x: script');
+    const same = JSON.parse(JSON.stringify(cur));
+    same.mockRoutes[0].description = 'only text';
+    expect(sensitiveChanges(cur, same)).toEqual([]);
+  });
+});
+
+describe('deletions', () => {
+  const base = (): any => ({
+    collections: [{ _id: 'c1', info: { name: 'API' }, item: [
+      { id: 'f1', name: 'Read', item: [{ id: 'r1', name: 'get', request: {} }, { id: 'r2', name: 'list', request: {} }] },
+      { id: 'r3', name: 'post', request: {} },
+    ] }],
+    environments: [{ id: 'e1', name: 'Test', values: [] }],
+    databases: [{ _id: 'd1', name: 'pg' }],
+    mockCollections: [{ id: 'mc', name: 'M' }],
+    mockRoutes: [{ id: 'm1', method: 'GET', path: '/x' }],
+  });
+  it('names what disappears, a folder once with its requests', () => {
+    const next = base();
+    next.collections[0].item = [next.collections[0].item[1]];
+    next.environments = []; next.databases = []; next.mockCollections = []; next.mockRoutes = [];
+    expect(deletions(base(), next)).toEqual(['Folder API › Read (2 requests)', 'Environment "Test"', 'Database connection "pg"', 'Mock collection "M"', 'Mock route GET /x']);
+    expect(deletions(base(), { ...base(), collections: [] })).toEqual(['Collection "API" (3 requests)']);
+  });
+  it('a move, a rename or an addition is not a deletion', () => {
+    const next = base();
+    const [folder, post] = next.collections[0].item;
+    folder.item.push(post);
+    folder.name = 'Renamed';
+    next.collections[0].item = [folder, { id: 'new', name: 'n', request: {} }];
+    expect(deletions(base(), next)).toEqual([]);
+  });
+});
+
+describe('folders in sensitive changes', () => {
+  const base = (): any => ({ collections: [{ _id: 'c1', info: { name: 'API' }, item: [{ id: 'f1', name: 'F', item: [] }] }], environments: [] });
+  const labels = (a: any, b: any) => sensitiveChanges(a, b).map((c) => c.label);
+  it('flags a folder authentication or script that is added or removed', () => {
+    const withBoth = base();
+    withBoth.collections[0].item[0].auth = { type: 'bearer', bearer: [{ key: 'token', value: '{{t}}' }] };
+    withBoth.collections[0].item[0].event = [{ listen: 'test', script: { exec: ['x()'] } }];
+    for (const [a, b] of [[base(), withBoth], [withBoth, base()]]) {
+      expect(labels(a, b)).toEqual(expect.arrayContaining(['API › F: authentication', 'API › F: scripts']));
+    }
+    expect(labels(base(), base())).toEqual([]);
+  });
+});

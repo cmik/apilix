@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useAgentAccess } from './McpBridge';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import { getHello, setHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
 import { useApp } from '../store';
 import type { AppSettings, ClientCertificate } from '../types';
@@ -7,7 +9,7 @@ import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtil
 import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsFormParts';
 import AiSettingsTab from './AiSettingsTab';
 
-export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'about';
+export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'about';
 
 const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'appearance', label: 'Appearance' },
@@ -17,6 +19,7 @@ const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'shortcuts',  label: 'Shortcuts'  },
   { key: 'terminal',   label: 'Terminal'   },
   { key: 'ai',         label: 'AI'         },
+  { key: 'agent',      label: 'Agent'      },
   { key: 'about',      label: 'About'      },
 ];
 
@@ -76,6 +79,70 @@ function AppearanceTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) 
   );
 }
 // ─── Terminal Tab ──────────────────────────────────────────────────────────────
+
+function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
+  const { available, enabled, setEnabled } = useAgentAccess();
+  const { state } = useApp();
+  const hello = useSyncExternalStore(subscribeHello, getHello);
+  const active = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
+  const skipHere = (s.agentSkipApprovalFor ?? []).includes(state.activeWorkspaceId);
+  return (
+    <div className="space-y-4">
+      <Section title="Agent access (MCP)">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }} />
+          Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
+        </label>
+        <p className="text-xs text-slate-500">
+          {available
+            ? 'Off by default. Local only (no network port). What an agent may do is set by the rights you give the MCP server; secret values are never sent to it. Changes to scripts, URLs, authentication and variables ask for your approval unless the server runs with --no-approval.'
+            : 'Only available in the desktop app.'}
+        </p>
+      </Section>
+      <Section title="Connected MCP server">
+        {hello ? (
+          <>
+            <p className="text-xs text-slate-400">Last connection {new Date(hello.at).toLocaleTimeString()}. Rights it runs with (set by whoever started it, not by this app):</p>
+            <ul className="text-xs font-mono text-slate-300 space-y-0.5">{hello.rights.map((r, i) => <li key={i}>{r}</li>)}</ul>
+          </>
+        ) : <p className="text-xs text-slate-500">No server has connected since the app started.</p>}
+        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }}
+          className="mt-2 rounded bg-red-900/60 px-3 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40">Revoke all agent access</button>
+      </Section>
+      <Section title="Approval">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={s.agentSkipApproval === true} disabled={!available || !enabled} onChange={e => u({ agentSkipApproval: e.target.checked })} />
+          Apply agent changes to scripts, URLs, authentication and variables without asking me
+        </label>
+        <p className="text-xs text-slate-500">
+          Off by default: such changes open a window showing the text before and after. This choice is made here only; the server's <code className="font-mono">--no-approval</code> flag does not change it. Snapshots and Undo stay available.
+        </p>
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={skipHere} disabled={!available || !enabled || s.agentSkipApproval === true} onChange={e => u({ agentSkipApprovalFor: e.target.checked ? [...(s.agentSkipApprovalFor ?? []), state.activeWorkspaceId] : (s.agentSkipApprovalFor ?? []).filter(id => id !== state.activeWorkspaceId) })} />
+          …only for the open workspace{active ? ` (${active.name})` : ''}
+        </label>
+      </Section>
+      <Section title="Deletions">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={s.agentSkipDeleteConfirm !== true} disabled={!available || !enabled} onChange={e => u({ agentSkipDeleteConfirm: !e.target.checked })} />
+          Ask me before an agent deletes something
+        </label>
+        <p className="text-xs text-slate-500">
+          On by default, whatever the approval choice above: requests, folders, collections, environments, database connections, mocks and workspaces.
+        </p>
+      </Section>
+      <Section title="Running requests">
+        <label className="flex items-center gap-2 text-xs text-slate-200">
+          <input type="checkbox" checked={s.agentShareSecrets === true} disabled={!available || !enabled} onChange={e => u({ agentShareSecrets: e.target.checked })} />
+          Let the MCP server use my secret values to run requests
+        </label>
+        <p className="text-xs text-slate-500">
+          Off by default: a secret is then left undefined when the agent runs a request. When on, the server receives the values of the open workspace's secret variables, keeps them in memory only, and masks them in everything it returns to the agent. Requests are limited to the hosts the server allows with <code className="font-mono">--allow-host</code>; with <code className="font-mono">--allow-any-host</code> there is no limit, so only turn this on with a restricted host list.
+        </p>
+      </Section>
+    </div>
+  );
+}
 
 function TerminalTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
   return (
@@ -740,6 +807,7 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
           {activeTab === 'shortcuts'  && <ShortcutsTab />}
           {activeTab === 'terminal'   && <TerminalTab   s={settings} u={update} />}
           {activeTab === 'ai'         && <AiSettingsTab />}
+          {activeTab === 'agent'      && <AgentTab s={settings} u={update} />}
           {activeTab === 'about'      && <AboutTab />}
         </div>
       </div>

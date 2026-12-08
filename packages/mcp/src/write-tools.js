@@ -43,8 +43,8 @@ const tools = [
     name: 'import_collection',
     title: 'Write a Postman collection file into the workspace',
     description: 'Save a Postman Collection v2.0/v2.1 JSON document as a file inside the workspace folder so it can be listed and run. WRITE tool: available only when the server was started with --allow-write. Never replaces an existing file unless overwrite is true, and then only a file that holds EXACTLY ONE collection (never an environment, nor a file with several collections/environments). The collection\'s scripts are not executed by this call, but they WILL run if the collection is later run with run_collection/run_request: write + run is arbitrary code execution with the operator\'s rights (the script sandbox is not a security boundary), which is why the server refuses to start with both unless the operator passed --unsafe-allow-write-and-run.',
-    enabled: (o) => o.allowWrite === true,
-    disabledMessage: 'Writing is disabled on this server (read-only). The operator must start it with --allow-write.',
+    enabled: (o) => o.allowWrite === true && !o.app,
+    disabledMessage: (o) => (o.app ? 'import_collection writes files, not the app: with --app use upsert_request / create_collection (the app applies them).' : 'Writing is disabled on this server (read-only). The operator must start it with --allow-write.'),
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['file', 'collection'],
       properties: {

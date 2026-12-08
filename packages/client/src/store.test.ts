@@ -1439,3 +1439,35 @@ describe('OPEN_TAB with a response', () => {
     expect(next.collections[0].item[0].response!.map(e => e.id)).toEqual(['i1:ex0', 'i1:ex1']);
   });
 });
+
+describe('APPLY_AGENT_CHANGES', () => {
+  it('refreshes the open tabs from the changed collections and keeps Mongo tabs and the terminal', () => {
+    const item = { id: 'r1', name: 'One', request: { method: 'GET', url: 'old' } } as unknown as CollectionItem;
+    const col = { _id: 'c1', info: { name: 'A' }, item: [item] };
+    const tab = { id: 't1', collectionId: 'c1', item, response: null, isLoading: false };
+    const state = { ...initialState, collections: [col], tabs: [tab], activeTabId: 't1', terminalSession: { connected: true, sessionId: 's', cwd: '/', shell: 'sh', pid: 1, exitCode: null } } as unknown as AppState;
+    const data = { ...emptyWorkspaceData, collections: [{ ...col, item: [{ ...item, request: { method: 'GET', url: 'new' } }] }] } as unknown as WorkspaceData;
+    const next = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: data });
+    expect((next.tabs[0].item as any).request.url).toBe('new');
+    expect(next.terminalSession.connected).toBe(true);
+    expect(next.activeTabId).toBe('t1');
+    expect(next.tabs[0].agentRev).toBe(1); // the editor drops its cached copy of this request
+  });
+
+  it('does not bump agentRev on a tab whose request did not change', () => {
+    const item = { id: 'r1', name: 'One', request: { method: 'GET', url: 'same' } } as unknown as CollectionItem;
+    const col = { _id: 'c1', info: { name: 'A' }, item: [item] };
+    const state = { ...initialState, collections: [col], tabs: [{ id: 't1', collectionId: 'c1', item, response: null, isLoading: false }] } as unknown as AppState;
+    const next = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, collections: [JSON.parse(JSON.stringify(col))] } as unknown as WorkspaceData });
+    expect(next.tabs[0].agentRev).toBeUndefined();
+  });
+
+  it('keeps the selected database connection while it still exists', () => {
+    const dbs = [{ _id: 'd1' }, { _id: 'd2' }] as any;
+    const state = { ...initialState, databases: dbs, activeDatabaseId: 'd2' } as unknown as AppState;
+    const keep = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, databases: dbs } as unknown as WorkspaceData });
+    expect(keep.activeDatabaseId).toBe('d2');
+    const gone = appReducer(state, { type: 'APPLY_AGENT_CHANGES', payload: { ...emptyWorkspaceData, databases: [dbs[0]], activeDatabaseId: 'd1' } as unknown as WorkspaceData });
+    expect(gone.activeDatabaseId).toBe('d1');
+  });
+});

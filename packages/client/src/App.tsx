@@ -1,3 +1,4 @@
+import McpBridge from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import VarInput from './components/VarInput';
 import { API_BASE } from './api';
@@ -1504,6 +1505,8 @@ export default function App() {
           zIndex="z-[65]"
         />
       )}
+
+      <McpBridge dirtyIds={dirtyIds} />
 
       {settingsOpen && (
         <Suspense fallback={null}>

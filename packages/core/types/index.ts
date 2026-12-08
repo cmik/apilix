@@ -605,6 +605,14 @@ export interface AppSettings {
   // Terminal
   /** Override the default shell path used by the integrated terminal. */
   terminalShellPath?: string;
+  /** Agent access: let `apilix mcp --app` receive secret values (in memory) to run requests. Off by default. */
+  agentShareSecrets?: boolean;
+  /** Agent access: apply changes to scripts, URLs, authentication and variables without the approval window. Off by default. */
+  agentSkipApproval?: boolean;
+  /** Same, only for these workspace ids. */
+  agentSkipApprovalFor?: string[];
+  /** Agent access: delete without asking the user in the app. Off by default, independent of agentSkipApproval. */
+  agentSkipDeleteConfirm?: boolean;
   /** Font size in the terminal pane (px). Default 13. */
   terminalFontSize?: number;
   /** Maximum number of terminal output lines to keep in memory. Default 2000. */
@@ -1257,6 +1265,8 @@ export interface RequestTab {
   isPreview?: boolean;
   /** True when the tab was opened via OPEN_HISTORY_SNAPSHOT; cleared after a save. */
   fromHistory?: boolean;
+  /** Bumped when an agent change rewrote this request: the editor drops its clean cached copy. */
+  agentRev?: number;
 }
 
 export interface ConsoleEntry {
@@ -1356,6 +1366,8 @@ export type AppAction =
   | { type: 'SET_SYNC_STATUS'; payload: { workspaceId: string; status: 'idle' | 'syncing' | 'error' } }
   | { type: 'BUMP_SYNC_CONFIG_VERSION' }
   | { type: 'RESTORE_SNAPSHOT'; payload: WorkspaceData }
+  | { type: 'APPLY_AGENT_CHANGES'; payload: WorkspaceData }
+  | { type: 'ADD_WORKSPACE_ENTRY'; payload: Workspace }
   // ── CDP Capture actions ──────────────────────────────────────────────────
   | { type: 'CAPTURE_ADD_ENTRY'; payload: { entry: CaptureEntry; generation: number } }
   | { type: 'CAPTURE_UPDATE_ENTRY'; payload: { entry: Partial<CaptureEntry> & { id: string }; generation?: number } }

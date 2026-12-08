@@ -6,6 +6,7 @@ const { Writable } = require('node:stream');
 const { parseMcpArgs, checkSecretsFlags, helpText, runEnabled, runMode } = require('./args');
 const policyLib = require('./policy');
 const { createWorkspaces } = require('./workspace');
+const { createAppMirror } = require('./app-mirror');
 const { createAppDataWorkspaces, defaultAppDataDir } = require('./app-data');
 const { loadSecretsFile, checkSecrets, withSecrets } = require('./secrets');
 const { createMcpServer } = require('./server');
@@ -67,8 +68,14 @@ async function runMcp(argv, io = {}, hooks = {}) {
 
   let workspaces;
   let secrets = null;
+  let app = null;
   try {
-    const provider = opts.appData
+    if (opts.app) {
+      // the mirror tells the app which rights this server runs with, for its Settings > Agent screen (best effort)
+      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), pid: process.pid } });
+      await app.refresh();
+    }
+    const provider = app ? app.provider : opts.appData
       ? await createAppDataWorkspaces({ dir: opts.appDataDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, only: opts.appDataWorkspaces, activeOnly: opts.appDataActiveOnly })
       : await createWorkspaces({ roots: opts.workspaces, maxFileBytes: opts.maxFileBytes, explicit: opts.workspaceExplicit });
     if (opts.secretsFile) {
@@ -81,12 +88,13 @@ async function runMcp(argv, io = {}, hooks = {}) {
     return 2;
   }
   for (const w of workspaces.warnings) log(`warning: ${w}`);
-  if (opts.appData) log(`app data (read-only): ${(await workspaces.exposed()).map((w) => w.name).join(', ')}`);
+  if (app) log('app: working on the workspace open in the Apilix app (changes are applied by the app, sensitive ones after your approval there)');
+  else if (opts.appData) log(`app data (read-only): ${(await workspaces.exposed()).map((w) => w.name).join(', ')}`);
   else if (!opts.workspaceExplicit) log(`no --workspace given: using the current directory (${path.basename(workspaces.rootPaths[0])})`);
 
   const server = createMcpServer({
     opts, policy, workspaces, version: pkg.version, log,
-    extraTools: hooks.extraTools, session: hooks.session,
+    extraTools: hooks.extraTools, session: hooks.session, app,
     secretValues: secrets ? secrets.allValues : [],
   });
 
@@ -114,7 +122,11 @@ async function runMcp(argv, io = {}, hooks = {}) {
   }[mode];
   log(`execution mode: ${execution}`);
   for (const line of policyLib.describe(policy)) log(`rights (${policy.source}) ${line}`);
-  if (policy.approval.mode === 'off') log('warning: approval window turned off; it has no effect yet (no tool needs it) and will matter once the app channel exists.');
+  const writes = ['requests', 'environments', 'workspaces'].some((f) => ['write', 'create', 'delete'].some((r) => policyLib.grantsAnywhere(policy, f, r)));
+  if (writes && policy.approval.mode === 'on' && !opts.dryRunOnly && !app) log('note: approval is on and this mode has no approval window: changes to scripts, URLs, authentication and variables are refused (dryRun shows them). Start with --no-approval to allow them.');
+  if (opts.dryRunOnly) log('--dry-run-only: change tools only describe what they would do; nothing is written.');
+  if (app && policy.approval.mode === 'off') log('note: with --app the approval window is decided in the app (Settings > Agent), not by --no-approval: the user can turn it off there.');
+  else if (policy.approval.mode === 'off') log('warning: approval window turned off: the agent may change scripts, URLs, authentication and variables without anyone looking. Snapshots (backups) and the stderr log stay on.');
   if (mode === 'any') log('WARNING: --allow-any-host: requests, and the secrets they carry (headers, tokens), can be sent to ANY host this machine can reach, and collection scripts run with your rights. Prefer --allow-host <pattern>.');
   if (opts.unsafeAllowWriteAndRun && !(opts.allowWrite && runEnabled(opts))) log('warning: --unsafe-allow-write-and-run has no effect here: it only matters together with --allow-write AND a run flag (--allow-host / --allow-any-host); nothing was enabled by it.');
   if (opts.allowWrite && runEnabled(opts)) log('WARNING: --unsafe-allow-write-and-run: the agent can WRITE a collection (import_collection) and then RUN it (run_*): that is arbitrary code execution with your rights. The script sandbox is not a security boundary.');
@@ -128,6 +140,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   const onSignal = (sig) => {
     log(`received ${sig}: stopping`);
     workspaces.cleanupTmpSync();
+    if (app) app.cleanupTmpSync();
     server.rpc.stop();
   };
   const signalHandlers = [];
@@ -139,6 +152,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   } finally {
     for (const [sig, h] of signalHandlers) process.removeListener(sig, h);
     workspaces.cleanupTmpSync();
+    if (app) app.cleanupTmpSync();
     if (guard) guard.uninstall();
     for (const r of restore) r();
   }

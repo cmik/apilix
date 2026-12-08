@@ -62,6 +62,38 @@ apilix mcp --app-data --app-data-active-only           # the workspace active wh
 
 The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%\Apilix` (Windows, computed from the home directory) or `~/.config/Apilix` (Linux, not verified); `--app-data-dir` overrides it. Only `workspaces.json` and the `workspaces/<id>.json` of the exposed workspaces are read: never snapshots, history, sync or AI settings. `--allow-write` is refused. Collection ids are `<workspaceId>.json#<index>` and `list_collections` adds `workspaceName`. Runs apply the app's collection variables and globals, as the app does.
 
+### More tools (databases, mocks, history, collections)
+
+- `rename_collection` (requests:write).
+- `list_databases` (databases:read), `upsert_database`, `delete_database` (databases:write): MySQL, PostgreSQL and MongoDB connections. **No credential is ever read or written**: a password is only a `{{variable}}` reference (a MongoDB URI may carry `user:{{variable}}@host`); a stored password shows as "(set, hidden)". A connection change always counts as sensitive. Running queries is not available (`databases:execute` opens nothing).
+- `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. Starting the mock server is not available (`mocks:execute` opens nothing).
+- `list_history` (history:read, `--app` only): the latest requests sent from the open workspace, without headers, bodies or credentials. Requests run by the agent (`run_request`, `run_collection`) are sent by the MCP server, not by the app, so they are **not** in this history; use `get_last_results` for them.
+- `list_collections`, `list_requests`, `get_request`, `export_docs`, `run_request`, `run_collection` take an optional `workspace`; an id that belongs to another workspace is refused.
+- Every change in files mode is journaled in `<folder>/.apilix-journal/mcp-journal.jsonl` (when, tool, target, names, `basis`; no values); in `--app` mode the app keeps `mcp-journal.json` in its data folder.
+
+### Workspaces created by the agent
+
+A workspace the agent creates (or duplicates) during the session gets the rights of the policy's `created` block, or by default **adds** requests and environments read/write/delete and workspaces read to the global rights while dropping `execute`: it can fill it, nothing runs from it. A `created` block in a `--policy` file replaces what it lists. A workspace block can also carry `"approval": "on" | "off"` (files mode; in `--app` the app decides).
+
+## Working in the running app (`--app`)
+
+With the desktop app open, `apilix mcp --app` works on the workspace that is **open in the app**: the same tools as in files mode, but the app is the only writer.
+
+1. In the app: **Settings → Agent → Agent access (MCP)**. It is off by default, local only (a Unix socket or named pipe, never a network port) and a visible "Agent access on" badge shows while it is on.
+2. Start the server: `apilix mcp --app --allow workspaces:read --allow requests:read,write --allow environments:read,write`.
+
+How it works:
+- The agent works on a copy of the workspace **without any secret value** (they are replaced by a placeholder and put back by the app).
+- A change to a script, URL, authentication, header or variable opens an **approval window** in the app showing the text **before and after** (accept all / refuse all, refused automatically after `--approval-timeout`, 120 s by default). The app decides what is sensitive from the two documents, and only the user can turn the window off (**Settings → Agent → Approval**); `--no-approval` has no effect with `--app`.
+- Before each applied change the app takes a **snapshot** ("Before agent: …"), and an "Undo" button appears afterwards. Undo is only offered while nothing else was saved since; afterwards, restore the snapshot from the snapshot history.
+- A **deletion** (request, folder, collection, environment, database connection, mock, workspace) opens the same window, listing what disappears. This is a separate switch (**Settings → Agent → Deletions**, on by default): turning off the approval of changes does not turn it off. The agent still has to give `basis`. In files mode there is no window: the `delete` right, `basis` and the backups apply.
+- Policy blocks match the app's workspace name and id. Settings → Agent also shows the rights the connected server runs with, a **Revoke all agent access** button and an approval switch for the open workspace only. Before an agent changes the workspace list the app keeps a copy of it in `workspaces-trash/`. `import_collection` is not offered with `--app` (it writes files, not the app).
+- **Running requests** (`run_request`, `run_collection`, with `--allow runner:execute` and `--allow-host`) works as without `--app`: the server sends the requests, with its host limits, budgets and masking. The copy it works on has no secret values, so by default a secret variable is left undefined and named in `undecryptableSecrets`. To let runs use them, turn on **Settings → Agent → "Let the MCP server use my secret values to run requests"**: the app then gives the server the secret values of the open workspace, only to run requests; they stay in the server's memory (never written to disk, never returned to the agent, which sees them masked) until the next change of the workspace. Masking recognises the value, its JSON, URL and base64 forms (also inside a Basic-auth header) and, in script output, a value spaced out or split by punctuation; it cannot recognise a real transformation (reversal, hex), which is why the approval window shows the scripts. With `--allow-any-host` there is no host limit: only share secrets with a restricted `--allow-host`.
+- While runs are enabled the host guard blocks every local socket; the app channel is reachable only through the server's own client, not from a script.
+- If the workspace changed between the read and the change, nothing is applied (`revision`).
+- **Unsaved edits are protected**: a change that would touch a request you have modified but not saved in an open tab is refused (`EDIRTY`, the agent is told to ask you to save or discard). Other open tabs are refreshed from the change, so a later save cannot write the old content back; "Undo" is blocked the same way.
+- Only the open workspace's content is reachable; switch in the app to work on another. Workspaces can be created, renamed, duplicated and deleted through the app: the list shows the open one by its id and the others as `app:<id>`; a creation or duplicate does **not** switch the app to it (the agent cannot fill it until you open it); secrets are copied inside the app, never shown; the open workspace and the last one cannot be deleted, and a deleted workspace is first copied to `workspaces-trash/` in the app data folder (no copy, no deletion) while the app shows a "Restore" banner. `--app-dir <dir>` points to a non-default app data folder. `--app` cannot be combined with `--workspace` or `--app-data`.
+
 ## Secret values (`--secrets-file`)
 
 The app encrypts secret variables with the OS keychain; the server cannot decrypt them. The ciphertext is never used: the variable stays undefined and is listed in `undecryptableSecrets`. To run requests that need it, give the values yourself:
@@ -100,6 +132,30 @@ All tools take strict JSON input (unknown properties are rejected, every string/
 | `get_last_results` | summaries/failures of the latest runs of this session | read-only | at most 10 kept in memory |
 | `export_docs` | `generateDocs` as `html`, `markdown`, `openapi` | read-only | redacted; returned inline, truncated with an explicit flag, never written to disk |
 | `import_collection` | write a Postman collection file | **write**, destructive | listed only with `--allow-write`; `overwrite: true` only replaces a file that holds exactly one collection |
+
+### Workspaces and content (files mode)
+
+With `--workspace <folder>` and the matching rights, an agent can create and manage **workspaces**: a workspace is a file `<name>.workspace.json` in the folder, in the same format as the app's `workspaces/<id>.json` (so it can be imported in the app). These tools do not exist with `--app-data` (read-only), except `list_workspaces`.
+
+| Tool | Right needed | Effect |
+|---|---|---|
+| `list_workspaces` | `workspaces:read` | workspaces with their `revision` |
+| `create_workspace` | `workspaces:create` (on the folder) | new empty workspace file; never replaces a file |
+| `rename_workspace` | `workspaces:write` | rename the file (never replaces one) |
+| `duplicate_workspace` | `workspaces:read` + `workspaces:create` | copy to a new file |
+| `delete_workspace` | `workspaces:delete` | delete the file (a backup is kept) |
+| `create_collection`, `upsert_folder`, `upsert_request`, `move_item` | `requests:write` | edit the collection tree |
+| `delete_collection`, `delete_item` | `requests:delete` | remove |
+| `set_collection_variables`, `upsert_environment`, `set_globals` | `environments:write` | variables, environments, globals |
+| `delete_environment` | `environments:delete` | remove (refused if it holds secret variables) |
+
+- **Rights are checked against the workspace file** being changed. In a policy file a `workspaces` block can be keyed by the folder name (applies to every workspace file in it), by the workspace name (the file name without `.workspace.json`) or by its id (the file path); the most specific wins.
+- **`revision`:** every change to an existing workspace passes the `revision` it read. If the file changed since (the app, another tool), nothing is written and the agent must list again. Ids of collections and environments are positions in the file (`Team.workspace.json#0`): they shift after a deletion, so list again.
+- **Backups:** before every change a copy of the file goes to `<folder>/.apilix-backups/` (the latest 20 per file are kept; never readable through MCP).
+- **Approval:** a change to a script, URL, authentication or variable (including every `upsert_environment`, `set_collection_variables` and `set_globals`) needs the approval window of the desktop app, which does not exist when working on files. So with `approval` on (the default) such a change is **refused**; the agent can use `dryRun: true` to show it. Start with `--no-approval` (or `"approval": "off"`) to allow them. Changes that touch none of those (names, structure, method, headers, body, description) are always allowed. `import_collection` is unchanged.
+- **`--dry-run-only`:** every change tool only describes what it would do.
+- **Deleting:** the `delete_*` tools require `basis` (`user_requested` or `user_confirmed`). The server cannot check what the user said: the barrier is the `delete` right; `basis` is a declaration that is logged, and the tool descriptions tell the agent to ask first.
+- **Secrets:** an agent can declare a secret variable (`secret: true`) with **no value**; it can never set, replace, read, clear the flag of or remove a secret value. The operator types it in the app, which encrypts it. Answers list what changed by name, never values.
 
 Resources (read-only): `apilix://collection/<id>` (redacted collection tree) and `apilix://environment/<id>` (secret values never returned).
 
@@ -142,11 +198,12 @@ What the agent may do is a set of **rights per feature**, chosen by you when the
 
 | Feature | Rights | Today |
 |---|---|---|
-| `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` |
-| `environments` | read, write, delete | `read` only |
+| `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` and the collection tools below |
+| `environments` | read, write, delete | `read`; `write`/`delete`: the variable and environment tools below |
 | `runner` | read, execute | `read`: `get_last_results`. `execute`: `run_request`, `run_collection` (needs hosts) |
 | `docs` | read | `export_docs` (also needs `requests:read`) |
-| `workspaces`, `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
+| `workspaces` | read, create, write, delete | the workspace tools below |
+| `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
 
 **Default** (no flag): read on `requests`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
 
@@ -182,13 +239,14 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 - A tool is listed when at least one scope grants it; each call is checked against the workspace it targets (an environment from another workspace needs the right there too). A refusal names the right and the workspace.
 - Refused at start (exit 2): `write` without `read`; `requests:write` together with `execute` in the same scope (unless `--unsafe-allow-write-and-run`); `execute` without hosts; any `write`, `delete` or `create` with `--app-data`; unknown features, rights or keys. Rights that no tool implements yet, and `environments:write` with `execute`, are warnings.
 - The effective rights are printed on stderr at start (`rights (flags) global: ...`).
-- `approval` and `created` are accepted and reserved: they take effect with the desktop app channel, which does not exist yet.
+- `approval` decides what happens to changes of scripts, URLs, authentication and variables (see [Workspaces and content](#workspaces-and-content-files-mode)); `created` is accepted and reserved for the desktop app channel.
 
 ## Flags
 
 | Flag | Meaning |
 |---|---|
 | `--workspace <dir>` | allow-listed folder (repeatable) |
+| `--app`, `--app-dir <dir>` | work on the workspace open in the running app, [through its channel](#working-in-the-running-app---app) |
 | `--app-data`, `--app-data-dir <dir>` | read the [desktop app data](#desktop-app-data---app-data) instead (read-only) |
 | `--app-data-workspace <name\|id>`, `--app-data-active-only` | limit the exposed workspaces |
 | `--secrets-file <file>` | [values of secret variables](#secret-values---secrets-file); requires `--allow-host` |
@@ -198,7 +256,8 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 | `--policy <file>` | [rights](#rights---allow---policy) from a JSON file (exclusive with the rights flags) |
 | `--allow <feature>:<rights>`, `--allow-in <workspace> <feature>:<rights>` | grant rights globally or for one workspace (repeatable) |
 | `--read-only` | read rights only, everywhere |
-| `--no-approval`, `--approval-timeout <sec>` | reserved for the app channel (approval window) |
+| `--no-approval`, `--approval-timeout <sec>` | turn the approval window off / its timeout. With files there is no window: sensitive changes are refused unless `--no-approval` |
+| `--dry-run-only` | change tools describe what they would do and write nothing |
 | `--allow-write` | enable `import_collection` (default: read-only). **Refused (exit 2) together with an enabled run mode** unless `--unsafe-allow-write-and-run` is also given |
 | `--unsafe-allow-write-and-run` | accept write + run (arbitrary code execution with your rights); a warning is printed at every start, and also when it has no effect (no `--allow-write`, or no run mode). Enables nothing by itself |
 | `--ssl-verification` | verify TLS certificates of outgoing requests (default off, like the CLI). A collection can never turn verification off; it may turn it on for one request |
