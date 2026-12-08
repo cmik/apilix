@@ -140,6 +140,24 @@ test('--app: import_collection is not offered; a run uses the secrets the app sh
   } finally { await s.close(); await app.close(); await api.close(); }
 });
 
+test('--app: a run takes the secrets of the environment named by its app id, not by the Postman one', async () => {
+  const api = await startFakeApi();
+  const app = await fakeApp();
+  const doc = runDoc(api);
+  // two environments imported from the same file: same `id`, told apart by `_id` only
+  const [first] = doc.environments;
+  doc.environments = [{ ...first, _id: 'dev', name: 'Dev' }, { ...first, _id: 'prod', name: 'Prod' }];
+  app.state.doc = doc;
+  app.state.shared = { shared: true, environments: { dev: { tok: 'secretOfDev_1a2b3c4d' }, prod: { tok: REAL } }, collections: {}, globals: {} };
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'environments:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
+  try {
+    await s.initialize();
+    const r = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#1' });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(api.lastHeaders && api.lastHeaders['x-env-secret'], REAL);
+  } finally { await s.close(); await app.close(); await api.close(); }
+});
+
 test('--app: a secret that lives only in the collection variables, a short one, and an app error are handled', async () => {
   const api = await startFakeApi();
   const app = await fakeApp();

@@ -21,6 +21,9 @@ const AUTH_SECRETS = ['password', 'oidcAccessToken'];
 type Row = Record<string, unknown>;
 const isSecretRow = (r: unknown): boolean => !!r && typeof r === 'object' && ((r as Row).secret === true || (r as Row).type === 'secret');
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** The app identifies an environment by `_id`. `id` comes from Postman files: it can be missing or repeated. */
+const envKey = (e: any): string | undefined => e?._id ?? e?.id;
+const sameEnv = (a: any, b: any): boolean => envKey(a) !== undefined && envKey(a) === envKey(b);
 
 /** A copy of the workspace without any secret value. */
 export function redactDoc(data: WorkspaceData): WorkspaceData {
@@ -59,7 +62,7 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
   const fix = (value: unknown, real: unknown) => (value === PLACEHOLDER ? (typeof real === 'string' ? real : '') : value);
 
   for (const env of doc.environments ?? []) {
-    const before = (cur.environments ?? []).find((e: Row) => e.id === env.id);
+    const before = (cur.environments ?? []).find((e: Row) => sameEnv(e, env));
     for (const v of env.values ?? []) {
       const old = (before?.values ?? []).find((o: Row) => o.key === v.key);
       v.value = fix(v.value, old?.value);
@@ -173,7 +176,7 @@ export function sensitiveChanges(
     walk(col, name, col.item);
   }
   for (const env of nxt.environments ?? []) {
-    const was = (cur.environments ?? []).find((e: any) => e.id === env.id);
+    const was = (cur.environments ?? []).find((e: any) => sameEnv(e, env));
     cmp(`Environment "${env.name}": variables`, rowsText(was?.values), rowsText(env.values));
   }
   const dbs = (d: Record<string, any>) => new Map<string, any>((d.databases ?? []).map((c: any) => [c._id, c]));
@@ -231,14 +234,14 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
     if (!nextCollections.has(col._id)) out.push(`Collection "${name}" (${count(lostRequests(col.item, col._id))})`);
     else walk(col.item, col._id, name);
   }
-  const gone = (field: string, id: string, label: (x: any) => string) => {
-    const ids = new Set((nxt[field] ?? []).map((x: any) => x[id]));
-    for (const x of cur[field] ?? []) if (!ids.has(x[id])) out.push(label(x));
+  const gone = (field: string, key: (x: any) => unknown, label: (x: any) => string) => {
+    const ids = new Set((nxt[field] ?? []).map(key));
+    for (const x of cur[field] ?? []) if (!ids.has(key(x))) out.push(label(x));
   };
-  gone('environments', 'id', (e) => `Environment "${e.name}"`);
-  gone('databases', '_id', (d) => `Database connection "${d.name}"`);
-  gone('mockCollections', 'id', (c) => `Mock collection "${c.name}"`);
-  gone('mockRoutes', 'id', (r) => `Mock route ${r.method} ${r.path}`);
+  gone('environments', envKey, (e) => `Environment "${e.name}"`);
+  gone('databases', (d) => d._id, (d) => `Database connection "${d.name}"`);
+  gone('mockCollections', (c) => c.id, (c) => `Mock collection "${c.name}"`);
+  gone('mockRoutes', (r) => r.id, (r) => `Mock route ${r.method} ${r.path}`);
   return out;
 }
 
@@ -252,7 +255,8 @@ export function secretValuesOf(data: WorkspaceData): { environments: Record<stri
   for (const env of d.environments ?? []) {
     const m: Record<string, string> = {};
     for (const v of env.values ?? []) if (isSecretRow(v) && typeof v.value === 'string' && v.value) m[v.key] = v.value;
-    if (Object.keys(m).length) environments[env.id] = m;
+    const key = envKey(env);
+    if (key !== undefined && Object.keys(m).length) environments[key] = m;
   }
   const collections: Record<string, Record<string, string>> = {};
   for (const col of d.collections ?? []) {
