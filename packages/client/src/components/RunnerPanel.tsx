@@ -5,6 +5,8 @@ import { useApp, generateId } from '../store';
 import { saveSchemaRunMode } from '../utils/responseSchemas';
 import type { SchemaRunMode } from '../types';
 import { runCollectionStream, pauseRun, resumeRun, stopRun } from '../api';
+import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerunFailed';
+import type { RerunPlan } from '../utils/rerunFailed';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -726,6 +728,24 @@ function buildRunSummary(iterations: RunnerIteration[]): RunnerRunSummary {
   return schemaWarnings > 0 ? { requests, passed, failed, errors, schemaWarnings } : { requests, passed, failed, errors };
 }
 
+interface RunParams {
+  collection: AppCollection;
+  selectedRequestIds: Set<string>;
+  executionOrder: string[];
+  iterations: number;
+  delay: number;
+  executeChildRequests: boolean;
+  conditionalExecution: boolean;
+  maxRetries: number;
+  retryDelay: number;
+  retryBackoff: 'fixed' | 'exponential';
+  retryOn: 'failures' | 'errors' | 'both';
+  csvFile: File | null;
+  chains: ChainEntry[][] | null;
+  /** Set to run again only the failed requests of an earlier run. */
+  rerun?: { plan: RerunPlan; source: { id: string; name: string } };
+}
+
 export default function RunnerPanel() {
   const { state, dispatch, getEnvironmentVars, getCollectionVars } = useApp();
   const toast = useToast();
@@ -756,6 +776,8 @@ export default function RunnerPanel() {
   const [saveRunModalOpen, setSaveRunModalOpen] = useState(false);
   const [saveRunName, setSaveRunName] = useState('');
   const [isViewingLoadedRun, setIsViewingLoadedRun] = useState(false);
+  /** The run whose results are on screen (finished live run, or one loaded from the side panel). */
+  const [shownRun, setShownRun] = useState<SavedRunnerRun | null>(null);
   const lastRunRef = useRef<SavedRunnerRun | null>(null);
   const loadedSavedRunIdRef = useRef<string | null>(null);
   const loadedRunDataRef = useRef<SavedRunnerRun | null>(null);
@@ -812,6 +834,7 @@ export default function RunnerPanel() {
     setSaveRunModalOpen(false);
     setSaveRunName('');
     setIsViewingLoadedRun(false);
+    setShownRun(null);
     lastRunRef.current = null;
     loadedSavedRunIdRef.current = null;
     loadedRunDataRef.current = null;
@@ -843,12 +866,32 @@ export default function RunnerPanel() {
     setExecuteChildRequests(config.executeChildRequests);
     setConditionalExecution(config.conditionalExecution);
     setResults(run.iterations);
+    setShownRun(run);
     setIsViewingLoadedRun(true);
     loadedSavedRunIdRef.current = state.savedRuns.some(r => r.id === run.id) ? run.id : null;
     loadedRunDataRef.current = loadedSavedRunIdRef.current ? run : null;
     setConfigOpen(false);
     setError(null);
   }, [dispatch, state.runnerLoadedRun]);
+
+  // "Re-run failed" from the side panel: show the run's configuration, then run its failed requests.
+  useEffect(() => {
+    const run = state.runnerRerunRequest;
+    if (!run) return;
+    dispatch({ type: 'CLEAR_RERUN_REQUEST' });
+    const collection = state.collections.find(c => c._id === run.config.collectionId);
+    if (!collection) {
+      setError('The collection of this run no longer exists.');
+      return;
+    }
+    skipAutoSelectRef.current = true;
+    setSelectedCollectionId(collection._id);
+    setSelectedRequestIds(new Set(run.config.selectedRequestIds ?? []));
+    setExecutionOrder(run.config.executionOrder ?? []);
+    setConfigOpen(false);
+    void handleRerunFailed(run, collection);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch, state.runnerRerunRequest]);
 
   // Auto-select all requests when collection changes
   useEffect(() => {
@@ -960,8 +1003,62 @@ export default function RunnerPanel() {
     return getAllRequestIds(items).length;
   }
 
-  async function handleRun() {
-    if (!selectedCollection) return;
+  function handleRun() {
+    if (!selectedCollection) return Promise.resolve();
+    return startRun({
+      collection: selectedCollection,
+      selectedRequestIds,
+      executionOrder,
+      iterations,
+      delay,
+      executeChildRequests,
+      conditionalExecution,
+      maxRetries,
+      retryDelay,
+      retryBackoff,
+      retryOn,
+      csvFile,
+      chains: conditionalChains,
+    });
+  }
+
+  /** Run again only the failed requests of `source`, with their original data row and iteration number. */
+  function handleRerunFailed(source: SavedRunnerRun, collection: AppCollection) {
+    const plan = planRerun(source.iterations, collection.item, source.config.executionOrder ?? executionOrder);
+    if (plan.only.length === 0) return Promise.resolve();
+    const c = source.config;
+    if (c.environmentId !== undefined && (c.environmentId ?? null) !== (state.activeEnvironmentId ?? null)) {
+      const now = state.environments.find(e => e.id === state.activeEnvironmentId)?.name ?? 'No environment';
+      toast.warning(`The original run used the environment "${c.environmentName ?? 'none'}", the active one is "${now}".`, 8000);
+    }
+    return startRun({
+      collection,
+      selectedRequestIds: new Set(plan.requestIds),
+      executionOrder: plan.requestIds,
+      iterations: c.iterations,
+      delay: c.delay,
+      executeChildRequests: c.executeChildRequests,
+      conditionalExecution: false,
+      maxRetries: c.maxRetries ?? 0,
+      retryDelay: c.retryDelay ?? 1000,
+      retryBackoff: c.retryBackoff ?? 'fixed',
+      retryOn: c.retryOn ?? 'both',
+      csvFile: null,
+      chains: null,
+      rerun: { plan, source: { id: source.id, name: source.name } },
+    });
+  }
+
+  async function startRun(p: RunParams) {
+    const selectedCollection = p.collection;
+    const selectedCollectionId = selectedCollection._id;
+    const { selectedRequestIds, executionOrder, iterations, delay, executeChildRequests, conditionalExecution,
+      maxRetries, retryDelay, retryBackoff, retryOn, chains: conditionalChains, rerun } = p;
+    // A re-run sends its data rows as a JSON file; they replace any data file and the iteration count.
+    const csvFile: File | null = rerun
+      ? new File([JSON.stringify(rerun.plan.dataRows)], 'rerun-rows.json', { type: 'application/json' })
+      : p.csvFile;
+    setShownRun(null);
     setIsRunning(true);
     setIsPaused(false);
     setRunId(null);
@@ -1019,6 +1116,9 @@ export default function RunnerPanel() {
             retryDelay,
             retryBackoff,
             retryOn,
+            environmentId: state.activeEnvironmentId ?? null,
+            environmentName: state.environments.find(e => e.id === state.activeEnvironmentId)?.name,
+            ...(rerun ? { rerunOf: rerun.source } : {}),
           },
           summary: buildRunSummary(streamingResults),
         };
@@ -1035,6 +1135,7 @@ export default function RunnerPanel() {
           databases: state.databases,
           delay,
           iterations: csvFile ? undefined : iterations,
+          ...(rerun ? { only: rerun.plan.only, iterationNumbers: rerun.plan.iterationNumbers } : {}),
           executeChildRequests,
           conditionalExecution,
           maxRetries: maxRetries > 0 ? maxRetries : undefined,
@@ -1173,11 +1274,13 @@ export default function RunnerPanel() {
           onStopped() {
             const run = captureRun();
             lastRunRef.current = run;
+            setShownRun(run);
             dispatch({ type: 'ADD_RECENT_RUN', payload: run });
           },
           onDone() {
             const run = captureRun();
             lastRunRef.current = run;
+            setShownRun(run);
             dispatch({ type: 'ADD_RECENT_RUN', payload: run });
           },
         },
@@ -1192,6 +1295,19 @@ export default function RunnerPanel() {
 
   // Summary stats
   const summary = results ? buildRunSummary(results) : null;
+
+  // "Re-run failed": what the button would run, or why it cannot
+  const rerunInfo = useMemo(() => {
+    if (!results || results.length === 0 || !selectedCollection) return null;
+    const plan = planRerun(results, selectedCollection.item, executionOrder);
+    const failedCount = plan.only.length + plan.unmapped.length;
+    if (failedCount === 0) return null;
+    return {
+      count: plan.only.length,
+      reason: shownRun ? rerunUnavailableReason(plan, failedCount) : 'Re-run is available once the run has finished',
+      description: describeRerun(plan),
+    };
+  }, [results, selectedCollection, executionOrder, shownRun]);
 
   // ── Save Run helper ────────────────────────────────────────────────────────
   function commitSave(mode: 'update' | 'new') {
@@ -1741,6 +1857,17 @@ export default function RunnerPanel() {
           {/* Save Run button */}
           {!isRunning && results.length > 0 && (
             <div className="flex items-center justify-end gap-2 shrink-0">
+              {rerunInfo && (
+                <button
+                  disabled={!!rerunInfo.reason}
+                  onClick={() => { if (shownRun && selectedCollection) void handleRerunFailed(shownRun, selectedCollection); }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 disabled:hover:bg-slate-700 disabled:text-slate-500 border border-orange-500 disabled:border-slate-600 text-white text-xs rounded font-medium transition-colors disabled:cursor-not-allowed"
+                  title={rerunInfo.reason ?? rerunInfo.description}
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                  Re-run failed{rerunInfo.count > 0 ? ` (${rerunInfo.count})` : ''}
+                </button>
+              )}
               <button
                 disabled={!hasBaseRunToSave}
                 onClick={() => {

@@ -55,6 +55,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Saving a Run Manually](#saving-a-run-manually)
     - [Browsing Runs in the Sidebar](#browsing-runs-in-the-sidebar)
     - [Loading a Past Run](#loading-a-past-run)
+    - [Re-running Only the Failed Requests](#re-running-only-the-failed-requests)
     - [Persistence and Limits](#persistence-and-limits)
   - [Common Patterns](#common-patterns)
     - [Pattern 1 — Login Once, Use Token Everywhere](#pattern-1--login-once-use-token-everywhere)
@@ -920,6 +921,19 @@ From this state you can:
 - **Click Run** to re-execute with the same configuration. The notice disappears and new live results replace the historical ones. The new run is automatically added to Recent.
 - **Modify any config** before re-running (e.g. change the iteration count or target environment).
 - **Dismiss the notice** by clicking **×** without triggering a run.
+
+### Re-running Only the Failed Requests
+
+When a run has failures, click **Re-run failed (N)** in the results toolbar, or the circular-arrow icon on the run's row in the sidebar. Only the requests that failed run again, and only in the iterations where they failed.
+
+- A request counts as failed when it has an error or at least one failed test.
+- Each re-run iteration keeps the **data row** and the **iteration number** of the original run, so you can compare it with the first run. Iterations with no failure are skipped. A CSV or JSON data file does not need to be selected again.
+- The new run is listed in Recent like any other run. Its configuration records which run it re-ran (`rerunOf`) and the environment that was active.
+- If the active environment is not the one the original run used, a warning appears before the run starts. The run is not blocked.
+- The button is disabled, with the reason in its tooltip, when the failed requests no longer exist in the collection. Runs recorded before request ids existed are matched by name, method and URL, and the tooltip says the match may be inexact.
+- Conditional execution is off for a re-run, and a `setNextRequest()` that points to a request that is not re-run behaves as an unknown target.
+
+> **Limit:** every iteration starts with empty variables. A request that depended on a value set by an earlier request of the same iteration (a login token, for example) can fail when it runs alone. Re-run the whole collection in that case. The CLI has the same feature: see `--rerun-failed` in [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli).
 
 ### Persistence and Limits
 
