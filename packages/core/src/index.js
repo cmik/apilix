@@ -18,6 +18,7 @@ const docs = require('./docs');
 const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
+const runDiff = require('./run-diff');
 
 module.exports = {
   // request engine
@@ -43,6 +44,7 @@ module.exports = {
   executePreparedCollectionRun: collectionRunner.executePreparedCollectionRun,
   isResultFailed: collectionRunner.isResultFailed,
   collectFailedPairs: collectionRunner.collectFailedPairs,
+  diffRuns: runDiff.diffRuns,
 
   // oauth
   generatePKCEVerifier: oauth.generatePKCEVerifier,

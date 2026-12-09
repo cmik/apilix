@@ -37,6 +37,10 @@
       "require": "./src/variable-resolver.js",
       "default": "./src/variable-resolver.js"
     },
+    "./run-diff": {
+      "require": "./src/run-diff.js",
+      "default": "./src/run-diff.js"
+    },
     "./rerun-select": {
       "require": "./src/rerun-select.js",
       "default": "./src/rerun-select.js"
