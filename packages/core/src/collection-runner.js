@@ -12,6 +12,7 @@ try {
 const { executeRequest, flattenItemsWithScripts } = require('./request-engine');
 const { createScriptContext } = require('./script-runtime');
 const { validateWithTimeout } = require('./schema-guard');
+const { applyInheritedAuth } = require('./inherit-auth');
 
 const SCHEMA_MODES = ['off', 'warn', 'strict'];
 
@@ -178,6 +179,13 @@ function prepareCollectionRun(payload, options = {}) {
   }
 
   const dataRows = parseRunDataRows(payload, { csvText: options.csvText, jsonRows: options.jsonRows });
+  // inherited authentication, also for requests a script starts (allCollectionItems)
+  const inherit = (items) => applyInheritedAuth(items, payload.collection.auth);
+  payload = {
+    ...payload,
+    collection: { ...payload.collection, item: inherit(payload.collection.item) },
+    ...(Array.isArray(payload.allCollectionItems) ? { allCollectionItems: inherit(payload.allCollectionItems) } : {}),
+  };
   const baseItems = Array.isArray(payload.allCollectionItems) && payload.allCollectionItems.length > 0
     ? payload.allCollectionItems
     : payload.collection.item;
