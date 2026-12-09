@@ -20,6 +20,7 @@ async function fakeApp(onApply) {
       if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
       if (method === 'agent.log') { (state.logs ||= []).push(p); return { ok: true }; }
       if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
+      if (method === 'mock.start' || method === 'mock.stop') { state.mock = [...(state.mock || []), [method, p]]; return method === 'mock.start' ? { ok: true, running: true, port: p.port || 3002, routes: 2 } : { ok: true, running: false }; }
       if (method === 'workspace.list') return [{ id: 'w1', name: (state.names && state.names.w1) || 'Main', active: true }, ...state.others];
       if (['workspace.create', 'workspace.rename', 'workspace.duplicate', 'workspace.delete'].includes(method)) {
         state.ops.push([method, p]);
@@ -247,6 +248,27 @@ test('--app: the server tells the app its rights, and list_history returns the a
     await denied.initialize();
     const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
     assert.ok(!names.includes('list_history'));
+  } finally { await denied.close(); await app2.close(); }
+});
+
+test('--app: the mock server starts on the open workspace with mocks:execute only', async () => {
+  const app = await fakeApp();
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'mocks:execute']);
+  try {
+    await s.initialize();
+    const r = ok(await s.call('start_mock_server', { port: 4010 }));
+    assert.deepEqual([r.url, r.enabledRoutes], ['http://127.0.0.1:4010', 2]);
+    assert.deepEqual(app.state.mock[0], ['mock.start', { workspaceId: 'w1', port: 4010 }]);
+    assert.equal(ok(await s.call('stop_mock_server', {})).running, false);
+    assert.equal((await s.call('start_mock_server', { port: 80 })).isError, true); // below 1024: refused before reaching the app
+    assert.equal(app.state.mock.length, 2);
+  } finally { await s.close(); await app.close(); }
+  const app2 = await fakeApp();
+  const denied = startServer(['--app', '--app-dir', app2.dir, '--allow', 'workspaces:read', '--allow', 'mocks:read']);
+  try {
+    await denied.initialize();
+    const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
+    assert.ok(!names.includes('start_mock_server') && !names.includes('stop_mock_server'));
   } finally { await denied.close(); await app2.close(); }
 });
 

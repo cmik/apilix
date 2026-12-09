@@ -4,6 +4,8 @@ import * as StorageDriver from '../utils/storageDriver';
 import { allowLog, appendJournal, backupManifest, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
+import { getEffectiveRoutes } from '../utils/mockRoutes';
+import { startMockServer, stopMockServer } from '../api';
 import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 import type { SensitiveChange } from '../utils/mcpBridge';
@@ -202,6 +204,22 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     }
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
     if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p);
+    if (method === 'mock.start' || method === 'mock.stop') {
+      // the one mock server of the app serves the open workspace: local only, no network access, never a port below 1024
+      if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) throw new BridgeError('ENOTACTIVE', 'The mock server serves the workspace open in the app: switch to it first.');
+      if (method === 'mock.stop') {
+        await stopMockServer();
+        dispatch({ type: 'SET_MOCK_SERVER_RUNNING', payload: false });
+        return { ok: true, running: false };
+      }
+      const port = p.port === undefined ? (Number.isInteger(s.mockPort) ? s.mockPort : 3002) : p.port;
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new BridgeError('EBADREQUEST', 'The port must be between 1024 and 65535.');
+      const routes = getEffectiveRoutes(s.mockRoutes, s.mockCollections);
+      try { await startMockServer(port, routes, false); } catch (e: any) { throw new BridgeError('EFAILED', String(e?.response?.data?.error ?? e?.message ?? 'The mock server did not start').slice(0, 300)); }
+      dispatch({ type: 'SET_MOCK_PORT', payload: port });
+      dispatch({ type: 'SET_MOCK_SERVER_RUNNING', payload: true });
+      return { ok: true, running: true, port, routes: routes.filter((r) => r.enabled !== false).length };
+    }
     if (method !== 'workspace.read' && method !== 'workspace.apply' && method !== 'workspace.secrets') throw new BridgeError('EBADREQUEST', `Unknown method ${method}`);
     if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) {
       throw new BridgeError('ENOTACTIVE', 'Only the workspace open in the app can be read or changed through the app: switch to it first.');

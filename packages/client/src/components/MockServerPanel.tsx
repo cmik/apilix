@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingRouteScripts } from '../utils/scriptQuarantine';
+import { getEffectiveRoutes } from '../utils/mockRoutes';
 import { useApp, generateId } from '../store';
 import type { MockRoute, MockCollection, AppCollection, CollectionItem, MockLogEntry, MockRouteRule, MockRouteChaos, WsOnConnectEvent, WsMessageHandler } from '../types';
 import { startMockServer, stopMockServer, syncMockRoutes, getMockStatus, getMockLog, clearMockLog, getMockDb, clearMockDb } from '../api';
@@ -74,16 +75,6 @@ function emptyRoute(collectionId?: string): MockRoute {
     wsOnConnect: [],
     wsMessageHandlers: [],
   };
-}
-
-function getEffectiveRoutes(routes: MockRoute[], collections: MockCollection[]): MockRoute[] {
-  const colMap = new Map(collections.map(c => [c.id, c]));
-  return routes.map(r => {
-    if (!r.collectionId) return r;
-    const col = colMap.get(r.collectionId);
-    if (!col || !col.enabled) return { ...r, enabled: false };
-    return r;
-  });
 }
 
 function methodColor(method: string) {
