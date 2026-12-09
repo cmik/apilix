@@ -953,3 +953,38 @@ test('executePreparedCollectionRun - collection-level test script runs after req
       'collection-level test script must have run');
   });
 });
+
+test('executePreparedCollectionRun - results carry the requestId, so duplicate names can be told apart', async () => {
+  await withServer((req, res) => { res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const payload = makePayload({
+      collection: {
+        info: { name: 'Ids' },
+        item: [
+          { id: 'a1', name: 'Same name', request: { method: 'GET', url: `${baseUrl}/one` } },
+          { id: 'b2', name: 'Same name', request: { method: 'GET', url: `${baseUrl}/two` } },
+          { name: 'No id', request: { method: 'GET', url: `${baseUrl}/three` } },
+        ],
+      },
+    });
+    const run = await executePreparedCollectionRun(prepareCollectionRun(payload));
+    const results = run.iterations[0].results;
+    assert.deepEqual(results.map(r => r.requestId), ['a1', 'b2', undefined]);
+    assert.deepEqual(results.map(r => r.name), ['Same name', 'Same name', 'No id']);
+  });
+});
+
+test('requestId survives into the JSON report, so a CLI report can be matched later', async () => {
+  const { buildJsonReport } = require('../src/runner-reporters');
+  await withServer((req, res) => { res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const payload = makePayload({
+      collection: { info: { name: 'R' }, item: [{ id: 'r9', name: 'One', request: { method: 'GET', url: `${baseUrl}/` } }] },
+    });
+    const run = await executePreparedCollectionRun(prepareCollectionRun(payload));
+    const report = buildJsonReport({
+      version: 'x', runId: run.runId, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+      collectionName: 'R', environmentName: '', summary: {}, iterations: run.iterations, errors: run.errors, stopped: run.stopped, config: {},
+    });
+    const roundTripped = JSON.parse(JSON.stringify(report));
+    assert.equal(roundTripped.iterations[0].results[0].requestId, 'r9');
+  });
+});
