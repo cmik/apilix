@@ -455,6 +455,8 @@ export interface RequestResponse {
 }
 
 export interface RunnerIterationResult {
+  /** Id of the request that produced this result. Absent in runs recorded before it existed. */
+  requestId?: string;
   name: string;
   method: string;
   protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb';

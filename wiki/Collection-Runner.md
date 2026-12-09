@@ -144,6 +144,7 @@ Output rules:
 - `--reporter junit` writes JUnit XML to standard output unless `--out` or `--out-dir` is set.
 - `--reporter both` requires `--out-dir` and writes `apilix-run.json` plus `apilix-run.junit.xml`.
 - Invalid collection files, unreadable files, malformed JSON, and malformed CSV input fail immediately with exit code `2`.
+- In the JSON report, each request result carries a `requestId` (the id of the request in the collection) in addition to its `name`. Names are not unique, so tools that match results between two runs should use `requestId`. Requests without an id, and reports produced before this field existed, do not have it.
 
 ### CLI Examples
 

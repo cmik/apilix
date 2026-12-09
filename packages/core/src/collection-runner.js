@@ -226,6 +226,9 @@ function toResultData(item, result, iteration) {
       : (item.request?.method || 'GET');
   return {
     iteration,
+    // Stable identity of the request (names are not unique). Absent for items without an id,
+    // and in runs recorded before this field existed.
+    requestId: item.id || undefined,
     name: item.name,
     method: methodLabel,
     protocol: isMongo ? 'mongodb' : isSql ? 'sql' : 'http',
