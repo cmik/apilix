@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import PendingScriptsNotice from './PendingScriptsNotice';
+import { pendingRouteScripts } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import type { MockRoute, MockCollection, AppCollection, CollectionItem, MockLogEntry, MockRouteRule, MockRouteChaos, WsOnConnectEvent, WsMessageHandler } from '../types';
 import { startMockServer, stopMockServer, syncMockRoutes, getMockStatus, getMockLog, clearMockLog, getMockDb, clearMockDb } from '../api';
@@ -1382,6 +1384,7 @@ export default function MockServerPanel() {
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-slate-950 text-slate-100">
+      <PendingScriptsNotice scripts={pendingRouteScripts(state.mockRoutes)} onEnable={() => dispatch({ type: 'APPROVE_MOCK_SCRIPTS' })} />
       {/* Header */}
       <div className="px-5 py-4 border-b border-slate-800 shrink-0">
         <div className="flex items-center justify-between mb-3">

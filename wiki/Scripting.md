@@ -67,6 +67,8 @@ Both share the same variable stores (`apx.environment`, `apx.globals`, etc.).
 
 ---
 
+> Scripts that come from an imported file stay disabled until you review them. See [Import and Export](Import-and-Export#imported-scripts-are-disabled-until-you-review-them).
+
 ## Script Execution Order
 
 Scripts execute in the following order for every request send:

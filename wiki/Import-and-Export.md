@@ -48,6 +48,16 @@ Apilix can exchange data with other tools through a variety of formats — both 
 
 ---
 
+## Imported scripts are disabled until you review them
+
+A script is a program that runs on your computer with your rights. When you import a Postman, Insomnia or HURL file, or a workspace file, its scripts (pre-request, test, MongoDB and mock route scripts) are set aside and **do not run**: not on Send, in the Collection Runner, in the mock server or through an agent.
+
+An amber **scripts off** badge appears on the collection, with a notice in the request editor and the runner (in the mock server panel for route scripts). Choose **Review** to read all the scripts, then **Enable** them if you trust where the file came from. Exporting a collection keeps its scripts; whoever imports it reviews them again.
+
+Not covered: collections received by synchronisation, backup restores, and files run directly with the CLI.
+
+---
+
 ## Opening the Import Dialog
 
 Click **Import** in the Sidebar toolbar (or use the keyboard shortcut) to open the Import modal. Six tabs are available across the top of the modal:

@@ -13,6 +13,7 @@ import {
   parseWorkspaceExportPackage,
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
+import { quarantineWorkspaceData } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import {
@@ -735,8 +736,9 @@ function ImportPanel({ droppedFile, onDropConsumed }: ImportPanelProps) {
       createdAt: new Date().toISOString(),
       type: 'local',
     };
-    await StorageDriver.writeWorkspace(newWorkspace.id, pkg.data);
-    dispatch({ type: 'DUPLICATE_WORKSPACE', payload: { workspace: newWorkspace, data: pkg.data } });
+    const data = quarantineWorkspaceData(pkg.data); // its scripts wait for review
+    await StorageDriver.writeWorkspace(newWorkspace.id, data);
+    dispatch({ type: 'DUPLICATE_WORKSPACE', payload: { workspace: newWorkspace, data } });
     await StorageDriver.writeManifest({ workspaces: [...state.workspaces, newWorkspace], activeWorkspaceId: state.activeWorkspaceId });
     const colCount = pkg.data.collections.length;
     const envCount = pkg.data.environments.length;

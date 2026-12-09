@@ -11,6 +11,7 @@ import { parseHarFile } from './harUtils';
 import { parseWsdlToCollection, isWsdlContent } from './wsdlUtils';
 import { tryParseInsomniaText } from './insomniaUtils';
 import { mergeImportedSchemas } from './responseSchemas';
+import { quarantineCollection, quarantineItems, pendingScripts, countScripts } from './scriptQuarantine';
 import { useToast } from '../components/Toast';
 
 /**
@@ -24,6 +25,9 @@ import { useToast } from '../components/Toast';
 export function useImportFile() {
   const { state, dispatch } = useApp();
   const toast = useToast();
+  const warnPending = (n: number) => {
+    if (n > 0) toast.warning(`${n} imported script(s) are disabled until you review them (see "scripts off" on the collection).`, 8000);
+  };
 
   return async function importFile(
     text: string,
@@ -37,8 +41,10 @@ export function useImportFile() {
     const insomniaResult = tryParseInsomniaText(text);
     if (insomniaResult) {
       try {
-        const { collections, environments } = insomniaResult;
+        const { environments } = insomniaResult;
+        const collections = insomniaResult.collections.map(quarantineCollection);
         collections.forEach(col => dispatch({ type: 'ADD_COLLECTION', payload: col }));
+        warnPending(countScripts(collections));
         environments.forEach(env => dispatch({ type: 'ADD_ENVIRONMENT', payload: env }));
         toast.success(
           `Insomnia import: ${collections.length} collection(s), ${environments.length} environment(s).`
@@ -164,7 +170,7 @@ export function useImportFile() {
       const col = targetCollectionId
         ? state.collections.find(c => c._id === targetCollectionId)
         : undefined;
-      const items = parseHurlFile(text);
+      const items = quarantineItems(parseHurlFile(text));
       if (items.length === 0) {
         if (isHurlFile) {
           toast.error('No valid HURL requests found in file.');
@@ -172,6 +178,7 @@ export function useImportFile() {
         }
         // Not a HURL file and heuristic matched but produced nothing → fall through to JSON
       } else {
+        warnPending(pendingScripts({ item: items }, '').length);
         if (col) {
           dispatch({ type: 'UPDATE_COLLECTION', payload: { ...col, item: [...col.item, ...items] } });
           toast.success(`${items.length} request(s) from HURL file added to "${col.info.name}".`);
@@ -201,6 +208,7 @@ export function useImportFile() {
       if (json.info && json.item) {
         const { collection: col, schemas: importedSchemas, version, validationWarnings } = await parseCollectionFile(json);
         dispatch({ type: 'ADD_COLLECTION', payload: col });
+        warnPending(countScripts([col]));
         if (importedSchemas.length > 0) {
           const merged = mergeImportedSchemas(state.responseSchemas, importedSchemas);
           if (merged.added > 0) dispatch({ type: 'SCHEMA_SET_ALL', payload: merged.schemas });

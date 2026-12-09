@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import PendingScriptsNotice from './PendingScriptsNotice';
+import { pendingScripts } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import { marked } from 'marked';
 import type { CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
@@ -932,13 +934,14 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   const activeTab = state.tabs.find(t => t.id === state.activeTabId) ?? null;
   const activeTabId = state.activeTabId;
   const activeTabItemKey = activeTab
-    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}:${activeTab.agentRev ?? 0}`
+    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}`
     : '';
 
   // Per-tab edit state lives in a ref (no store round-trips on every keystroke)
   const cacheRef = useRef<Map<string, TabCache>>(new Map());
   // Last agent revision each tab's editor was built from (see agentRev): a clean editor is rebuilt when it moves.
   const seenAgentRevRef = useRef<Map<string, number>>(new Map());
+  const seenScriptsRevRef = useRef(new Map<string, number>());
   const previewSourceRef = useRef<{ tabId: string; itemKey: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const _sendRef = useRef<() => void>(() => {});
@@ -1013,6 +1016,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       previewSourceRef.current?.tabId !== activeTab.id ||
       previewSourceRef.current.itemKey !== activeTabItemKey
     );
+    const scriptsRev = activeTab.scriptsRev ?? 0;
+    if (scriptsRev !== (seenScriptsRevRef.current.get(activeTab.id) ?? 0)) {
+      seenScriptsRevRef.current.set(activeTab.id, scriptsRev);
+      if (cached) {
+        // unsaved edits stay; the enabled scripts join them, or saving would drop them
+        const enabled = itemToEditState(activeTab.item);
+        const join = (mine: string, theirs: string) => (!cached.dirty || !mine.trim() ? theirs : !theirs.trim() || theirs.includes(mine) ? theirs : `${theirs}\n${mine}`);
+        cached.edit = { ...cached.edit, testScript: join(cached.edit.testScript, enabled.testScript), preRequestScript: join(cached.edit.preRequestScript, enabled.preRequestScript) };
+      }
+    }
     const agentRev = activeTab.agentRev ?? 0;
     const staleByAgent = !!cached && !cached.dirty && agentRev !== (seenAgentRevRef.current.get(activeTab.id) ?? 0);
     seenAgentRevRef.current.set(activeTab.id, agentRev);
@@ -2333,6 +2346,10 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
       {urlBarPortalTarget ? createPortal(urlBarSection, urlBarPortalTarget) : urlBarSection}
+      {(() => {
+        const owner = state.collections.find(c => c._id === activeTab?.collectionId);
+        return owner && <PendingScriptsNotice scripts={pendingScripts(owner, owner.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: owner._id } })} />;
+      })()}
 
       {/* MongoDB dedicated panel */}
       {edit.method === 'MONGO' && (
