@@ -83,6 +83,33 @@ export function quarantineWorkspaceData(data: WorkspaceData): WorkspaceData {
   };
 }
 
+type EditorScripts = { method: string; testScript: string; preRequestScript: string; bodyRaw: string };
+
+/** The MongoDB editor holds its whole configuration as text: enable the script inside it. */
+function approveMongoText(text: string): string {
+  try {
+    const mongodb = JSON.parse(text);
+    if (mongodb?.apilixPendingScript === undefined) return text;
+    return JSON.stringify(approveItem({ name: '', request: { mongodb } } as unknown as CollectionItem).request!.mongodb, null, 2);
+  } catch {
+    return text; // being edited: not valid JSON yet
+  }
+}
+
+/**
+ * Bring scripts just enabled into an editor that is already open, or saving it would drop them. `enabled` is the
+ * editor state of the enabled item; unsaved edits (`dirty`) are kept.
+ */
+export function enableInEditor<T extends EditorScripts>(edit: T, enabled: EditorScripts, dirty: boolean): T {
+  const join = (mine: string, theirs: string) => (!dirty || !mine.trim() ? theirs : !theirs.trim() || theirs.includes(mine) ? theirs : `${theirs}\n${mine}`);
+  return {
+    ...edit,
+    testScript: join(edit.testScript, enabled.testScript),
+    preRequestScript: join(edit.preRequestScript, enabled.preRequestScript),
+    ...(edit.method === 'MONGO' ? { bodyRaw: approveMongoText(edit.bodyRaw) } : {}),
+  };
+}
+
 const KINDS: Record<string, string> = { prerequest: 'pre-request', test: 'test' };
 
 /** Everything set aside in a collection (or a list of items), for the review window. */

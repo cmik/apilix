@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
-import { pendingScripts } from '../utils/scriptQuarantine';
+import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import { marked } from 'marked';
 import type { CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
@@ -1021,9 +1021,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       seenScriptsRevRef.current.set(activeTab.id, scriptsRev);
       if (cached) {
         // unsaved edits stay; the enabled scripts join them, or saving would drop them
-        const enabled = itemToEditState(activeTab.item);
-        const join = (mine: string, theirs: string) => (!cached.dirty || !mine.trim() ? theirs : !theirs.trim() || theirs.includes(mine) ? theirs : `${theirs}\n${mine}`);
-        cached.edit = { ...cached.edit, testScript: join(cached.edit.testScript, enabled.testScript), preRequestScript: join(cached.edit.preRequestScript, enabled.preRequestScript) };
+        cached.edit = enableInEditor(cached.edit, itemToEditState(activeTab.item), cached.dirty);
       }
     }
     const agentRev = activeTab.agentRev ?? 0;

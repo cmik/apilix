@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { parseCollectionFile, appReducer } from '../store';
-import { quarantineWorkspaceData, approveCollection, approveRoutes, pendingScripts, pendingRouteScripts, quarantineItems } from './scriptQuarantine';
+import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems } from './scriptQuarantine';
 import { buildPostmanExport } from './postmanExport';
 import { parseHurlFile } from './hurlUtils';
 import PendingScriptsNotice from '../components/PendingScriptsNotice';
@@ -71,6 +71,16 @@ describe('imported scripts', () => {
     expect(runnable(next.tabs[0].item)).toEqual(['one()', 'two()']);
     expect(next.tabs[0].scriptsRev).toBe(1);
     expect(runnable(next.activeRequest!.item)).toEqual(['one()', 'two()']);
+  });
+
+  it('brings enabled scripts into an editor already open, MongoDB included, keeping unsaved edits', () => {
+    const pending = JSON.stringify({ operation: 'script', collection: 'edited', apilixPendingScript: 'db.x.find()' }, null, 2);
+    const open = { method: 'MONGO', testScript: 'mine()', preRequestScript: '', bodyRaw: pending };
+    const next = enableInEditor(open, { method: 'MONGO', testScript: 'theirs()', preRequestScript: 'pre()', bodyRaw: '' }, true);
+    expect(JSON.parse(next.bodyRaw)).toEqual({ operation: 'script', collection: 'edited', script: 'db.x.find()' });
+    expect(next.testScript).toBe('theirs()\nmine()');
+    expect(next.preRequestScript).toBe('pre()');
+    expect(enableInEditor({ ...open, bodyRaw: '{ half typed' }, open, true).bodyRaw).toBe('{ half typed');
   });
 
   it('shows the code before offering to enable it, as text', () => {
