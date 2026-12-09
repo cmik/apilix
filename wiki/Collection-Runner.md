@@ -57,6 +57,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Browsing Runs in the Sidebar](#browsing-runs-in-the-sidebar)
     - [Loading a Past Run](#loading-a-past-run)
     - [Re-running Only the Failed Requests](#re-running-only-the-failed-requests)
+    - [Comparing Two Runs](#comparing-two-runs)
     - [Persistence and Limits](#persistence-and-limits)
   - [Common Patterns](#common-patterns)
     - [Pattern 1 — Login Once, Use Token Everywhere](#pattern-1--login-once-use-token-everywhere)
@@ -958,6 +959,16 @@ When a run has failures, click **Re-run failed (N)** in the results toolbar, or 
 - Conditional execution is off for a re-run, and a `setNextRequest()` that points to a request that is not re-run behaves as an unknown target.
 
 > **Limit:** every iteration starts with empty variables. A request that depended on a value set by an earlier request of the same iteration (a login token, for example) can fail when it runs alone. Re-run the whole collection in that case. The CLI has the same feature: see `--rerun-failed` in [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli).
+
+### Comparing Two Runs
+
+With results on screen (a finished run, or one loaded from the sidebar), pick another run of the same collection in the **Compare with…** list of the results toolbar. The list holds the recent and saved runs. A **Comparison** panel opens above the summary:
+
+- Counters for **Regressions** (passed before, fails now, or a test that newly fails), **Fixed**, **Still failing**, **Slower** and **Faster**, and the average response time of both runs.
+- One line per request that differs, with the status change, the response times, the error, and the tests that now fail, now pass, were added or removed. **Only differences** (on by default) hides the unchanged requests.
+- Requests are matched inside the same iteration number, by request id; runs recorded before ids existed are matched by name, method and URL, and the panel says so. A request counts as slower or faster only when its response time changed by at least 100 ms and 25 %.
+
+The on-screen results are the newer run and the one you pick is the reference. The comparison closes when you start another run. The same logic is available in a pipeline: see [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli).
 
 ### Persistence and Limits
 

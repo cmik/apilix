@@ -8,6 +8,7 @@ export default defineConfig({
       { find: '@apilix/core/variable-resolver', replacement: resolve(__dirname, '../core/src/variable-resolver.js') },
       { find: '@apilix/core/schema-rules', replacement: resolve(__dirname, '../core/src/schema-rules.js') },
       { find: '@apilix/core/rerun-select', replacement: resolve(__dirname, '../core/src/rerun-select.js') },
+      { find: '@apilix/core/run-diff', replacement: resolve(__dirname, '../core/src/run-diff.js') },
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
       { find: '@apilix/core', replacement: resolve(__dirname, '../core/src/index.js') },
     ],
