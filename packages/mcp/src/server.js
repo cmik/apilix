@@ -124,6 +124,7 @@ function createMcpServer(cfg) {
     const report = (outcome, code) => {
       if (cfg.app && !call.journaled && cfg.app.current) cfg.app.log({ tool: tool.name, workspaceId: cfg.app.current.id, outcome, error: code, runs: call.runs || undefined });
     };
+    await syncRights(); // rights managed in the app apply from the next call
     if (!access.toolVisible(tool.name)) { report('refused', 'EDENIED'); return failResult(`Tool ${tool.name} is not allowed by the server policy`); }
     try {
       if (cfg.app) await cfg.app.refresh();
@@ -144,9 +145,15 @@ function createMcpServer(cfg) {
 
   const RESOURCE_RE = /^apilix:\/\/(collection|environment)\/(.+)$/;
 
+  /** Rights managed in the app: read them again; when they changed, tell the client its tool list did. */
+  const syncRights = async () => {
+    if (!cfg.syncRights) return;
+    if (await cfg.syncRights().catch(() => false)) rpc.notify('notifications/tools/list_changed');
+  };
   const methods = {
-    'tools/list': (params) => {
+    'tools/list': async (params) => {
       if (params && params.cursor !== undefined && params.cursor !== '') throw new RpcError(CODES.INVALID_PARAMS, 'Invalid cursor');
+      await syncRights(); // rights managed in the app: always the current ones
       return {
         tools: visible().map((t) => ({
           name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations,
@@ -155,6 +162,7 @@ function createMcpServer(cfg) {
     },
     'tools/call': (params, extra) => callTool(params, extra),
     'resources/list': async (params) => {
+      await syncRights(); // a revoked right must not be read through a resource either
       let start = 0;
       if (params && params.cursor !== undefined && params.cursor !== '') {
         if (typeof params.cursor !== 'string' || !/^\d{1,6}$/.test(params.cursor)) throw new RpcError(CODES.INVALID_PARAMS, 'Invalid cursor');
@@ -174,6 +182,7 @@ function createMcpServer(cfg) {
     },
     'resources/templates/list': () => ({ resourceTemplates: [] }),
     'resources/read': async (params) => {
+      await syncRights();
       if (!params || typeof params.uri !== 'string') throw new RpcError(CODES.INVALID_PARAMS, 'resources/read requires params.uri (string)');
       const m = RESOURCE_RE.exec(params.uri);
       if (!m || params.uri.length > 700) throw new RpcError(CODES.INVALID_PARAMS, 'Unknown resource URI');
@@ -221,14 +230,16 @@ function createMcpServer(cfg) {
   const rpc = createRpcServer({
     serverInfo: { name: 'apilix', version },
     instructions: INSTRUCTIONS,
-    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
+    capabilities: { tools: { listChanged: !!cfg.syncRights }, resources: { subscribe: false, listChanged: false } },
     methods,
     maxLineBytes: opts.maxLineBytes,
     scrub: scrubOutgoing,
     log: (m) => log(redactor.scrub(m)),
   });
 
-  return { rpc, ctx, redactor, tools: all, serve: rpc.serve };
+  /** Tell the client its tool list changed (rights managed in the app were edited). */
+  const notifyToolsChanged = () => rpc.notify('notifications/tools/list_changed');
+  return { rpc, ctx, redactor, tools: all, serve: rpc.serve, notifyToolsChanged };
 }
 
 module.exports = { createMcpServer, INSTRUCTIONS };

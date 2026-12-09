@@ -260,7 +260,9 @@ function createRpcServer(opts) {
 
   /** Stop serving: abort long operations and resolve serve() once they wound down (signals, broken pipe). */
   const stop = () => (stopFn ? stopFn() : Promise.resolve());
-  return { serve, handleLine, stop, CODES };
+  /** A notification to the client (no id, no answer expected). */
+  const notify = (method, params) => send({ jsonrpc: '2.0', method, ...(params ? { params } : {}) });
+  return { serve, handleLine, stop, notify, CODES };
 }
 
 module.exports = { createRpcServer, RpcError, CODES, SUPPORTED_PROTOCOLS, DEFAULT_MAX_LINE_BYTES };

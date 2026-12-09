@@ -148,6 +148,32 @@ function parsePolicyFile(doc) {
   return finish({ global, overrides, created, allowHosts: g.hosts, allowAnyHost: g.anyHost, approval: parseApproval(doc.approval), source: 'file' });
 }
 
+/**
+ * The policy as a document `parsePolicyFile` accepts (so the app can show it and edit it). Approval is left out: with
+ * --app it is decided in the app.
+ */
+function toDoc(p) {
+  const block = (b) => Object.fromEntries(Object.entries(b).map(([f, s]) => [f, [...s].sort()]));
+  const global = block(p.global);
+  if (global.runner || p.allowHosts.length || p.allowAnyHost) {
+    global.runner = { rights: [...(p.global.runner || [])].sort(), ...(p.allowHosts.length ? { allowHosts: p.allowHosts.slice() } : {}), ...(p.allowAnyHost ? { allowAnyHost: true } : {}) };
+  }
+  const doc = { version: 1, global };
+  if (p.overrides.length) doc.workspaces = Object.fromEntries(p.overrides.map((o) => [o.key, block(o.rights)]));
+  if (p.created) doc.created = block(p.created);
+  return doc;
+}
+
+/** Nothing granted at all: what an unreadable policy from the app falls back to. */
+const denyAll = () => parsePolicyFile({ global: { requests: [], environments: [], docs: [], runner: [] } });
+
+/** Replace what a policy holds without changing the object: whoever kept a reference sees the new rights. */
+function replaceInPlace(target, next) {
+  for (const k of Object.keys(target)) delete target[k];
+  Object.assign(target, next);
+  return target;
+}
+
 /** `feature:right,right` as given to --allow / --allow-in. */
 function parseGrant(text, flag) {
   const m = /^([a-z]+):([a-z]+(?:,[a-z]+)*)$/.exec(String(text));
@@ -376,7 +402,7 @@ function describe(policy) {
   return scopes(policy).map((s) => `${s.label}: ${fmt(s.rights)}`);
 }
 
-module.exports = {
+module.exports = { toDoc, denyAll, replaceInPlace,
   FEATURES, DEFAULT_RIGHTS, PolicyError,
   parsePolicyFile, parseGrant, policyFromFlags, validate,
   rightsFor, approvalFor, can, grantsAnywhere, toolVisible, describe,

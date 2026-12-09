@@ -114,11 +114,18 @@ const MAX_DENIED_KEPT = 100;
  * @returns {{ uninstall: () => void, denied: string[] }} `denied` keeps the first 100 labels only
  */
 function installHostGuard(hostPatterns, { onDeny } = {}) {
-  const patterns = hostPatterns.map(parsePattern);
+  // a function gives the list each time (rights managed in the app change while the server runs): { hosts, any }
+  const current = typeof hostPatterns === 'function' ? hostPatterns : () => ({ hosts: hostPatterns, any: false });
+  let key = null;
+  let patterns = [];
   const denied = [];
   const remove = addHook((socket, args) => {
     const t = extractTarget(args);
     if (t.ipc && t.path && ipcWindow === t.path) return undefined; // the app channel of --app, only while its client connects
+    const now = current();
+    if (now.any) return undefined;
+    const k = JSON.stringify(now.hosts);
+    if (k !== key) { key = k; patterns = now.hosts.map(parsePattern); }
     if (!t.ipc && isAllowed(patterns, t.host, t.port)) return undefined;
     const label = t.ipc ? 'local socket' : normalizeHost(t.host).slice(0, 120);
     if (denied.length < MAX_DENIED_KEPT) denied.push(label);

@@ -8,6 +8,7 @@ import apilixLogo from '../assets/apilix1.svg';
 import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtils';
 import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsFormParts';
 import AiSettingsTab from './AiSettingsTab';
+import AgentRightsEditor from './AgentRightsEditor';
 
 export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'about';
 
@@ -90,7 +91,7 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
     <div className="space-y-4">
       <Section title="Agent access (MCP)">
         <label className="flex items-center gap-2 text-xs text-slate-200">
-          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }} />
+          <input type="checkbox" checked={enabled} disabled={!available} onChange={e => { void setEnabled(e.target.checked); if (!e.target.checked) u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false, agentRightsManaged: false }); }} />
           Let <code className="font-mono">apilix mcp --app</code> read and change the open workspace
         </label>
         <p className="text-xs text-slate-500">
@@ -106,8 +107,11 @@ function AgentTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
             <ul className="text-xs font-mono text-slate-300 space-y-0.5">{hello.rights.map((r, i) => <li key={i}>{r}</li>)}</ul>
           </>
         ) : <p className="text-xs text-slate-500">No server has connected since the app started.</p>}
-        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false }); }}
+        <button disabled={!available || !enabled} onClick={() => { void setEnabled(false); setHello(null); u({ agentShareSecrets: false, agentSkipApproval: false, agentSkipApprovalFor: [], agentSkipDeleteConfirm: false, agentRightsManaged: false }); }}
           className="mt-2 rounded bg-red-900/60 px-3 py-1 text-xs text-red-200 hover:bg-red-800/70 disabled:opacity-40">Revoke all agent access</button>
+      </Section>
+      <Section title="Rights">
+        <AgentRightsEditor s={s} u={u} disabled={!available || !enabled} hello={hello} workspaces={state.workspaces} />
       </Section>
       <Section title="Approval">
         <label className="flex items-center gap-2 text-xs text-slate-200">

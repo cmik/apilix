@@ -66,14 +66,62 @@ async function runMcp(argv, io = {}, hooks = {}) {
     return 2;
   }
 
+  // Rights managed in the app (Settings > Agent): when the user turns that on there, the app is the only source and the
+  // command-line rights are ignored. They replace the policy IN PLACE (every part of the server holds the same object)
+  // and are read again before each call, so a change applies from the next call. Nothing granted if they are unreadable.
+  const baseline = { ...policy };
+  const baseOpts = { allowHosts: opts.allowHosts.slice(), allowAnyHost: opts.allowAnyHost, allowWrite: opts.allowWrite, noRun: opts.noRun };
+  let managedOn = false;
+  let lastRights = null;
+  const setOpts = (src) => {
+    opts.allowHosts.length = 0;
+    opts.allowHosts.push(...src.allowHosts);
+    opts.allowAnyHost = src.allowAnyHost === true;
+    opts.allowWrite = src.allowWrite;
+    opts.noRun = src.noRun;
+  };
+  /** @returns {Promise<boolean>} true when the rights changed */
+  async function syncRights() {
+    if (!app) return false;
+    let res;
+    try { res = await app.act('agent.rights', {}); } catch { return false; } // the calls need the app anyway
+    const managed = !!res && res.managed === true;
+    const key = JSON.stringify(managed ? res.doc : null);
+    if (key === lastRights) return false;
+    lastRights = key;
+    if (!managed) {
+      if (!managedOn) return false;
+      managedOn = false;
+      policyLib.replaceInPlace(policy, baseline);
+      setOpts(baseOpts);
+      log('rights: managed in the app is off, the command-line rights apply again');
+      return true;
+    }
+    let next;
+    try {
+      next = policyLib.parsePolicyFile(res.doc);
+      policyLib.validate(next, { appData: false, unsafeAllowWriteAndRun: false });
+    } catch (e) {
+      log(`rights from the app refused (${e.message}): nothing is granted until they are fixed there`);
+      next = policyLib.denyAll();
+    }
+    next.source = 'app';
+    managedOn = true;
+    policyLib.replaceInPlace(policy, next);
+    setOpts({ allowHosts: next.allowHosts, allowAnyHost: next.allowAnyHost, allowWrite: policyLib.grantsAnywhere(next, 'requests', 'write'), noRun: false });
+    for (const line of policyLib.describe(policy)) log(`rights (app) ${line}`);
+    return true;
+  }
+
   let workspaces;
   let secrets = null;
   let app = null;
   try {
     if (opts.app) {
       // the mirror tells the app which rights this server runs with, for its Settings > Agent screen (best effort)
-      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), pid: process.pid } });
+      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), policy: policyLib.toDoc(policy), pid: process.pid } });
       await app.refresh();
+      await syncRights();
     }
     const provider = app ? app.provider : opts.appData
       ? await createAppDataWorkspaces({ dir: opts.appDataDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, only: opts.appDataWorkspaces, activeOnly: opts.appDataActiveOnly })
@@ -94,7 +142,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
 
   const server = createMcpServer({
     opts, policy, workspaces, version: pkg.version, log,
-    extraTools: hooks.extraTools, session: hooks.session, app,
+    extraTools: hooks.extraTools, session: hooks.session, app, syncRights: app ? syncRights : null,
     secretValues: secrets ? secrets.allValues : [],
   });
 
@@ -133,7 +181,10 @@ async function runMcp(argv, io = {}, hooks = {}) {
   log(`ready (workspaces: ${workspaces.labels.join(', ')}; write ${opts.allowWrite ? 'ENABLED' : 'disabled'}; run ${mode === 'disabled' || mode === 'off' ? 'disabled' : 'enabled'})`);
 
   let guard = null;
-  if (runEnabled(opts) && opts.allowHosts.length > 0) {
+  if (app) {
+    // the allowed hosts may change while the server runs (rights managed in the app): the guard reads them each time
+    guard = installHostGuard(() => ({ hosts: opts.allowHosts, any: opts.allowAnyHost === true }), { onDeny: (h) => log(`blocked outgoing connection to "${h}" (not in the allowed hosts)`) });
+  } else if (runEnabled(opts) && opts.allowHosts.length > 0) {
     guard = installHostGuard(opts.allowHosts, { onDeny: (h) => log(`blocked outgoing connection to "${h}" (not in --allow-host)`) });
   }
   // SIGTERM / SIGINT: abort the runs, remove temp files, then end cleanly (only when we own the process streams).
@@ -147,9 +198,16 @@ async function runMcp(argv, io = {}, hooks = {}) {
   if (stdout === realStdout && !io.noSignals) {
     for (const sig of ['SIGTERM', 'SIGINT']) { const h = () => onSignal(sig); process.on(sig, h); signalHandlers.push([sig, h]); }
   }
+  let poll = null;
+  if (app) {
+    // the user may edit the rights while the agent is idle: tell the client the tool list changed
+    poll = setInterval(() => { syncRights().then((changed) => { if (changed) server.notifyToolsChanged(); }).catch(() => {}); }, 5000); // a change seen by a call was announced by that call
+    poll.unref();
+  }
   try {
     await server.serve(stdin, stdout);
   } finally {
+    if (poll) clearInterval(poll);
     for (const [sig, h] of signalHandlers) process.removeListener(sig, h);
     workspaces.cleanupTmpSync();
     if (app) app.cleanupTmpSync();
