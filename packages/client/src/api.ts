@@ -106,6 +106,17 @@ export async function openDatabasePool(config: DatabaseConnection, runtimeVars?:
   return response.data;
 }
 
+/** One read-only query on its own connection (agent): rows are capped by the server. */
+export async function readOnlyDatabaseQuery(
+  config: DatabaseConnection,
+  runtimeVars: Record<string, string>,
+  sql: string,
+  limits: { maxRows?: number; timeoutMs?: number } = {},
+): Promise<{ columns: string[]; rows: Record<string, unknown>[]; truncated: boolean }> {
+  const response = await api.post<{ ok: boolean; columns: string[]; rows: Record<string, unknown>[]; truncated: boolean }>('/databases/query-readonly', { ...config, variables: runtimeVars, sql, ...limits });
+  return response.data;
+}
+
 export async function closeDatabasePool(poolId: string): Promise<{ ok: boolean; error?: string }> {
   const response = await api.post<{ ok: boolean; error?: string }>('/databases/pool/close', { poolId });
   return response.data;

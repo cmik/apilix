@@ -125,8 +125,7 @@ test('approval is on by default and can be turned off or given a timeout', () =>
 
 test('rights with no tool yet are reported, not silently accepted', () => {
   const { warnings } = P.validate(P.parsePolicyFile({ global: { databases: ['read', 'execute'], mocks: ['read'] } }));
-  assert.ok(warnings.some((w) => /databases:execute is accepted but no tool uses it yet/.test(w)));
-  assert.ok(warnings.some((w) => /databases:execute is accepted/.test(w)) && !warnings.some((w) => /mocks:read|databases:read/.test(w)), 'read has tools now');
+  assert.ok(!warnings.some((w) => /no tool uses it yet/.test(w)), 'databases:execute has a tool now');
   assert.ok(!P.validate(P.parsePolicyFile({ global: { mocks: ['read', 'execute'] } })).warnings.some((w) => /mocks:execute is accepted/.test(w)), 'mocks:execute has tools now');
   // workspaces, requests and environments now have tools
   assert.deepEqual(P.validate(P.parsePolicyFile({ global: { workspaces: ['read', 'create', 'write', 'delete'], requests: ['read', 'write', 'delete'], environments: ['read', 'write', 'delete'] } })).warnings, []);

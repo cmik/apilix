@@ -5,7 +5,8 @@ import { allowLog, appendJournal, backupManifest, parseAgentLog, parseHello, set
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
-import { startMockServer, stopMockServer } from '../api';
+import { startMockServer, stopMockServer, readOnlyDatabaseQuery } from '../api';
+import { AGENT_QUERY_ENGINES, connectionFingerprint, describeConnection, databaseVariables } from '../utils/mcpDatabase';
 import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 import type { SensitiveChange } from '../utils/mcpBridge';
@@ -16,7 +17,7 @@ import type { SensitiveChange } from '../utils/mcpBridge';
  * approval when the change is sensitive, and after a snapshot.
  */
 
-type Ask = (request: { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; timeoutMs?: unknown }) => Promise<boolean>;
+type Ask = (request: { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; query?: { connection: string; sql: string }; timeoutMs?: unknown }) => Promise<boolean>;
 
 interface AgentAPI {
   mcpGetAccess: () => Promise<{ enabled: boolean }>;
@@ -125,7 +126,7 @@ const dataOf = (s: AppState): WorkspaceData => ({
   cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
 });
 
-interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; decide: (ok: boolean) => void; deadline: number }
+interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; query?: { connection: string; sql: string }; decide: (ok: boolean) => void; deadline: number }
 interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
 interface Trashed { workspace: Workspace; data: WorkspaceData }
 
@@ -146,9 +147,10 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
   const [trashed, setTrashed] = useState<Trashed | null>(null);
   const [left, setLeft] = useState(0);
 
+  const approvedQueries = useRef(new Set<string>()); // connections the user accepted a query on, until the app is closed
   const asking = useRef(false);
   /** Opens the approval window and waits for the answer; refused after the timeout, or while another one is open. */
-  const ask = useCallback<Ask>(async ({ tool, changes, sensitive, removed, timeoutMs }) => {
+  const ask = useCallback<Ask>(async ({ tool, changes, sensitive, removed, query, timeoutMs }) => {
     if (asking.current) throw new BridgeError('ECONFLICT', 'Another change is already waiting for the user: retry once it is answered.');
     asking.current = true;
     const timeout = Math.min(Math.max(Number(timeoutMs) || 120000, 5000), 120000);
@@ -156,7 +158,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       return await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => { setPending(null); resolve(false); }, timeout);
         setLeft(Math.round(timeout / 1000));
-        setPending({ tool, changes, sensitive, removed, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
+        setPending({ tool, changes, sensitive, removed, query, deadline: Date.now() + timeout, decide: (v) => { clearTimeout(timer); setPending(null); resolve(v); } });
       });
     } finally { asking.current = false; }
   }, []);
@@ -204,6 +206,30 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     }
     if (method === 'workspace.list') return s.workspaces.map((w) => ({ id: w.id, name: w.name, active: w.id === s.activeWorkspaceId }));
     if (method.startsWith('workspace.') && ['create', 'rename', 'duplicate', 'delete'].includes(method.slice(10))) return handleWorkspaceOp(method.slice(10), p);
+    if (method === 'database.query') {
+      if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) throw new BridgeError('ENOTACTIVE', 'Queries run on the workspace open in the app: switch to it first.');
+      const find = (st: AppState) => (st.databases ?? []).find((c) => c._id === p.connectionId);
+      const conn = find(s);
+      if (!conn) throw new BridgeError('EBADREQUEST', 'No such database connection in this workspace.');
+      if (!AGENT_QUERY_ENGINES.includes(conn.type)) throw new BridgeError('EBADREQUEST', `Queries are limited to ${AGENT_QUERY_ENGINES.join(', ')} connections: read-only cannot be enforced on ${conn.type}.`);
+      if (typeof p.sql !== 'string' || !p.sql.trim() || p.sql.length > 100000) throw new BridgeError('EBADREQUEST', 'sql must be a non-empty string.');
+      const keyOf = (c: typeof conn) => `${s.activeWorkspaceId}|${c._id}|${connectionFingerprint(c)}`;
+      const skip = s.settings.agentSkipApproval === true || (s.settings.agentSkipApprovalFor ?? []).includes(s.activeWorkspaceId);
+      if (!skip && !approvedQueries.current.has(keyOf(conn))) {
+        const accepted = await ask({ tool: 'run_database_query', changes: [], sensitive: [], removed: [], query: { connection: describeConnection(conn), sql: p.sql }, timeoutMs: p.approvalTimeoutMs });
+        if (!accepted) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the first query on this connection. Nothing was run.');
+        approvedQueries.current.add(keyOf(conn));
+      }
+      const now = stateRef.current;
+      const latest = find(now);
+      // the connection may have been edited while the window was open: it is the approved one or nothing runs
+      if (!latest || now.activeWorkspaceId !== s.activeWorkspaceId || (!skip && !approvedQueries.current.has(keyOf(latest)))) throw new BridgeError('ECONFLICT', 'The connection changed while waiting: ask again.');
+      try {
+        return await readOnlyDatabaseQuery(latest, databaseVariables(now), p.sql, { maxRows: p.maxRows, timeoutMs: p.timeoutMs });
+      } catch (e: any) {
+        throw new BridgeError('EFAILED', String(e?.response?.data?.error ?? e?.message ?? 'The query failed').slice(0, 500));
+      }
+    }
     if (method === 'mock.start' || method === 'mock.stop') {
       // the one mock server of the app serves the open workspace: local only, no network access, never a port below 1024
       if (typeof p.workspaceId !== 'string' || p.workspaceId !== s.activeWorkspaceId) throw new BridgeError('ENOTACTIVE', 'The mock server serves the workspace open in the app: switch to it first.');
@@ -353,8 +379,16 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       {pending && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">
           <div role="dialog" aria-label="Agent approval" className="w-[520px] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3">
-            <h3 className="text-sm font-semibold text-slate-200">{pending.removed.length > 0 ? 'An agent wants to delete' : 'An agent wants to change scripts, URLs, authentication or variables'}</h3>
-            <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>
+            <h3 className="text-sm font-semibold text-slate-200">{pending.query ? 'An agent wants to query a database' : pending.removed.length > 0 ? 'An agent wants to delete' : 'An agent wants to change scripts, URLs, authentication or variables'}</h3>
+            {pending.query ? (
+              <>
+                <p className="text-xs text-slate-400">First query of this session on <span className="font-mono text-slate-200">{pending.query.connection}</span>. Accepting also covers its next queries until you close the app, unless the connection is edited. The query only reads, but the account of the connection should itself be read-only.</p>
+                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded border border-slate-700 bg-slate-950/60 p-2 text-[11px] text-slate-100">{pending.query.sql}</pre>
+                <p className="text-[11px] text-slate-500">{pending.query.sql.length.toLocaleString()} characters: the whole query is shown, scroll to read it all.</p>
+              </>
+            ) : (
+              <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>
+            )}
             {pending.removed.length > 0 && (
               <ul className="max-h-48 overflow-auto rounded border border-red-500/40 bg-red-950/20 p-2 space-y-1 text-xs text-red-200">
                 {pending.removed.map((r, i) => <li key={i} className="break-all">{r}</li>)}

@@ -395,6 +395,49 @@ const tools = [
     },
   },
 
+  // ── database queries (the app only) ──────────────────────────────────────
+  {
+    name: 'run_database_query',
+    title: 'Run a read-only database query',
+    enabled: (opts) => !!opts.app,
+    disabledMessage: 'Database queries go through the app: start the server with --app.',
+    description: 'Run one read-only SQL query on a connection of the open workspace (`id` from list_databases): PostgreSQL, MySQL or SQLite only. The database is asked to refuse any write, but the account of the connection should itself be read-only. The first query on a connection needs the user in the app, who sees the SQL. Rows are capped (default 100, at most 1000) and so is the time. Credentials come from the app and are never shown to you. Rows are real data and may hold personal information: ask for what you need only.' + UNTRUSTED,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['connection', 'sql'],
+      properties: {
+        connection: { type: 'string', minLength: 1, maxLength: 200, description: 'Connection id from list_databases.' },
+        sql: { type: 'string', minLength: 1, maxLength: 100000, description: 'One statement that returns rows (SELECT, WITH ... SELECT, EXPLAIN...).' },
+        maxRows: { type: 'integer', minimum: 1, maximum: 1000, description: 'Default 100.' },
+        timeoutMs: { type: 'integer', minimum: 1000, maximum: 60000, description: 'Default 15000.' },
+      },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    async handler(args, ctx) {
+      if (!ctx.app) throw new WorkspaceError('Database queries go through the app: start the server with --app.', 'EUNSUPPORTED');
+      const r = await ctx.app.act('database.query', { workspaceId: ctx.app.current && ctx.app.current.id, connectionId: args.connection, sql: args.sql, maxRows: args.maxRows, timeoutMs: args.timeoutMs });
+      let left = 100000; // characters of cell text returned in all
+      const cellOf = (key, v) => {
+        if (v === null || v === undefined) return null;
+        if (typeof v === 'number' || typeof v === 'boolean') { const m = ctx.redactor.byName(key, String(v)); left -= m.length; return m === String(v) ? v : m; }
+        const shown = ctx.redactor.byName(key, ctx.redactor.text(typeof v === 'string' ? v : JSON.stringify(v), 2000));
+        left -= shown.length;
+        return shown;
+      };
+      const rows = [];
+      let cut = false;
+      for (const row of Array.isArray(r && r.rows) ? r.rows : []) {
+        if (left <= 0) { cut = true; break; }
+        const out = {};
+        for (const [k, v] of Object.entries(row || {}).slice(0, 200)) {
+          if (left <= 0) { cut = true; break; } // a wide row stops at the budget too
+          out[ctx.redactor.text(String(k), 200)] = cellOf(k, v);
+        }
+        rows.push(out);
+      }
+      return { untrustedContent: true, columns: (r.columns || []).slice(0, 200).map((c) => ctx.redactor.text(String(c), 200)), rowCount: rows.length, rows, truncated: !!(r.truncated || cut) };
+    },
+  },
+
   // ── mock server (the app only) ───────────────────────────────────────────
   {
     name: 'start_mock_server',
