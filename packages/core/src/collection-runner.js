@@ -173,12 +173,115 @@ function collectOrderedRequestIds(items) {
   return ids;
 }
 
+/**
+ * Validate the optional "re-run" fields of a run payload:
+ *  - `only`: [{ iteration, requestId }] — run only those requests, in those iterations
+ *  - `iterationNumbers`: the original iteration number of each data row (same length as the rows)
+ */
+function validateRerunSelection(payload, dataRows) {
+  const { only, iterationNumbers } = payload || {};
+  if (only !== undefined) {
+    if (!Array.isArray(only)) throw new InputError('"only" must be an array of { iteration, requestId }');
+    for (const entry of only) {
+      if (!entry || !Number.isInteger(entry.iteration) || entry.iteration < 1 || typeof entry.requestId !== 'string' || !entry.requestId) {
+        throw new InputError('Each "only" entry needs an integer iteration (>= 1) and a requestId');
+      }
+    }
+  }
+  if (iterationNumbers !== undefined) {
+    if (!Array.isArray(iterationNumbers) || iterationNumbers.length !== dataRows.length
+      || iterationNumbers.some(n => !Number.isInteger(n) || n < 1)) {
+      throw new InputError('"iterationNumbers" must hold one positive integer per data row');
+    }
+  }
+}
+
+/** True when a request result counts as failed: an error, or at least one failed test. */
+function isResultFailed(result) {
+  if (!result) return false;
+  return !!result.error
+    || (Array.isArray(result.testResults) && result.testResults.some(test => test && test.passed === false));
+}
+
+function requestUrlOf(item) {
+  const url = item && item.request && item.request.url;
+  return typeof url === 'string' ? url : (url && url.raw) || '';
+}
+
+function legacyKey(name, method, url) {
+  return `${name}\u0000${method}\u0000${url}`;
+}
+
+/**
+ * Find which requests failed in a finished run so they can be run again.
+ *
+ * `iterations` is the `iterations` array of a run (live run, saved run or JSON report).
+ * `requests` are the current requests of the collection (items with id, name and request).
+ *
+ * Results that carry a `requestId` are matched by id. Results from runs recorded before
+ * `requestId` existed are matched by name + method + URL (and the n-th occurrence of that
+ * combination inside the iteration); those are reported as `legacy`. A failed result that
+ * cannot be matched to a current request (deleted or renamed) goes to `unmapped`.
+ *
+ * Returns { pairs, dataRows, iterationNumbers, unmapped, legacy } where the three arrays
+ * `pairs`, `dataRows` and `iterationNumbers` are ready to be put in a run payload.
+ */
+function collectFailedPairs(iterations, requests) {
+  const byId = new Map();
+  const byLegacy = new Map();
+  for (const item of (requests || [])) {
+    if (item && item.id) byId.set(item.id, item);
+    if (item && item.request) {
+      const key = legacyKey(item.name, item.request.method || 'GET', requestUrlOf(item));
+      if (!byLegacy.has(key)) byLegacy.set(key, []);
+      byLegacy.get(key).push(item);
+    }
+  }
+
+  const pairs = [];
+  const dataRows = [];
+  const iterationNumbers = [];
+  const unmapped = [];
+  let legacy = false;
+
+  for (const iteration of (iterations || [])) {
+    const seen = new Map();
+    let hasPair = false;
+    for (const result of (iteration.results || [])) {
+      let requestId = result.requestId;
+      let legacyMatch = false;
+      if (!requestId) {
+        const key = legacyKey(result.name, result.method, result.url);
+        const occurrence = seen.get(key) || 0;
+        seen.set(key, occurrence + 1);
+        const candidate = (byLegacy.get(key) || [])[occurrence];
+        requestId = candidate && candidate.id;
+        legacyMatch = true;
+      }
+      if (!isResultFailed(result)) continue;
+      if (requestId && byId.has(requestId)) {
+        pairs.push({ iteration: iteration.iteration, requestId });
+        hasPair = true;
+        if (legacyMatch) legacy = true;
+      } else {
+        unmapped.push({ iteration: iteration.iteration, name: result.name });
+      }
+    }
+    if (hasPair) {
+      dataRows.push(iteration.dataRow || {});
+      iterationNumbers.push(iteration.iteration);
+    }
+  }
+  return { pairs, dataRows, iterationNumbers, unmapped, legacy };
+}
+
 function prepareCollectionRun(payload, options = {}) {
   if (!payload?.collection || !payload.collection.item) {
     throw new InputError('Missing collection in body');
   }
 
   const dataRows = parseRunDataRows(payload, { csvText: options.csvText, jsonRows: options.jsonRows });
+  validateRerunSelection(payload, dataRows);
   // inherited authentication, also for requests a script starts (allCollectionItems)
   const inherit = (items) => applyInheritedAuth(items, payload.collection.auth);
   payload = {
@@ -308,7 +411,15 @@ async function executePreparedCollectionRun(prepared, options = {}) {
   const iterations = [];
   const errors = [];
   const delayMs = Math.min(parseInt(delay, 10) || 0, 5000);
-  const requestIdToIndex = new Map(requests.map((request, index) => [request.id, index]));
+  // "Re-run" runs: only the listed (iteration, request) pairs are executed. The original
+  // iteration numbers are kept so results can still be compared with the first run.
+  const onlyByIteration = Array.isArray(payload.only)
+    ? payload.only.reduce((map, entry) => {
+        if (!map.has(entry.iteration)) map.set(entry.iteration, new Set());
+        map.get(entry.iteration).add(entry.requestId);
+        return map;
+      }, new Map())
+    : null;
 
   let stopped = false;
   outer: for (let i = 0; i < dataRows.length; i++) {
@@ -319,23 +430,31 @@ async function executePreparedCollectionRun(prepared, options = {}) {
       break;
     }
     const dataRow = dataRows[i];
+    const iterNo = Array.isArray(payload.iterationNumbers) ? payload.iterationNumbers[i] : i + 1;
+    // Requests of this iteration. Jumps (setNextRequest) stay inside this list: a target
+    // that was filtered out behaves like a target that does not exist.
+    const reqs = onlyByIteration
+      ? requests.filter(request => request.id && onlyByIteration.get(iterNo)?.has(request.id))
+      : requests;
+    if (onlyByIteration && reqs.length === 0) continue;
+    const requestIdToIndex = new Map(reqs.map((request, index) => [request.id, index]));
     let currentEnv = { ...(environment || {}) };
     let currentCollVars = { ...(collectionVariables || {}) };
     let currentGlobals = { ...(globals || {}) };
     let currentCookies = { ...(cookies || {}) };
     const vmContext = createScriptContext();
     const iterationRecord = collectIterations
-      ? { iteration: i + 1, dataRow, results: [] }
+      ? { iteration: iterNo, dataRow, results: [] }
       : null;
     if (iterationRecord) iterations.push(iterationRecord);
 
-    sendEvent('iteration-start', { iteration: i + 1, dataRow });
+    sendEvent('iteration-start', { iteration: iterNo, dataRow });
 
     let reqIdx = 0;
-    const perRequestCount = new Array(requests.length).fill(0);
-    const maxPerRequest = requests.length + 1;
+    const perRequestCount = new Array(reqs.length).fill(0);
+    const maxPerRequest = reqs.length + 1;
 
-    while (reqIdx < requests.length) {
+    while (reqIdx < reqs.length) {
       if (Date.now() - runStart > MAX_RUN_RUNTIME_MS) {
         errors.push(`Run timed out after ${MAX_RUN_RUNTIME_MS}ms`);
         sendEvent('error', { error: `Run timed out after ${MAX_RUN_RUNTIME_MS}ms` });
@@ -344,14 +463,14 @@ async function executePreparedCollectionRun(prepared, options = {}) {
       }
       perRequestCount[reqIdx]++;
       if (perRequestCount[reqIdx] > maxPerRequest) {
-        const loopName = requests[reqIdx].name;
-        const error = `Iteration ${i + 1} aborted: "${loopName}" was reached ${perRequestCount[reqIdx]} times — circular conditional execution detected (setNextRequest() or setNextRequestById()).`;
+        const loopName = reqs[reqIdx].name;
+        const error = `Iteration ${iterNo} aborted: "${loopName}" was reached ${perRequestCount[reqIdx]} times — circular conditional execution detected (setNextRequest() or setNextRequestById()).`;
         errors.push(error);
         sendEvent('error', { error });
         break;
       }
 
-      const item = requests[reqIdx];
+      const item = reqs[reqIdx];
       if ((await waitForResume(runState)) === 'stopped') {
         stopped = true;
         break outer;
@@ -367,7 +486,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         collectionItems: executeChildRequests ? (allCollectionItems || collection.item || []) : [],
         conditionalExecution: conditionalExecution !== false,
         mockBase: mockBase || null,
-        iteration: i + 1,
+        iteration: iterNo,
         requestId: item.id || '',
         vmContext,
         mongoConnections: mongoConnections || {},
@@ -413,7 +532,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             collectionItems: executeChildRequests ? (allCollectionItems || collection.item || []) : [],
             conditionalExecution: conditionalExecution !== false,
             mockBase: mockBase || null,
-            iteration: i + 1,
+            iteration: iterNo,
             requestId: item.id || '',
             vmContext,
             mongoConnections: mongoConnections || {},
@@ -440,7 +559,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         if (schemaTest) result.testResults = [...(result.testResults || []), schemaTest];
       }
 
-      const resultData = toResultData(item, result, i + 1);
+      const resultData = toResultData(item, result, iterNo);
       if (collectResults && iterationRecord) iterationRecord.results.push(resultData);
       sendEvent('result', resultData);
 
@@ -457,7 +576,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         if (result.nextRequestById !== null) {
           const targetIdx = requestIdToIndex.has(result.nextRequestById) ? requestIdToIndex.get(result.nextRequestById) : -1;
           if (targetIdx >= 0) {
-            const targetName = requests[targetIdx].name;
+            const targetName = reqs[targetIdx].name;
             if (iterationRecord) {
               iterationRecord.jumps = [
                 ...(iterationRecord.jumps || []),
@@ -496,10 +615,10 @@ async function executePreparedCollectionRun(prepared, options = {}) {
 
       if (conditionalExecution !== false && result.nextRequest !== undefined) {
         if (result.nextRequest !== null) {
-          const forwardIdx = requests.findIndex((request, index) => index > reqIdx && request.name === result.nextRequest);
+          const forwardIdx = reqs.findIndex((request, index) => index > reqIdx && request.name === result.nextRequest);
           const targetIdx = forwardIdx >= 0
             ? forwardIdx
-            : requests.findIndex(request => request.name === result.nextRequest);
+            : reqs.findIndex(request => request.name === result.nextRequest);
           if (targetIdx >= 0) {
             if (iterationRecord) {
               iterationRecord.jumps = [
@@ -544,7 +663,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
       reqIdx++;
     }
 
-    sendEvent('iteration-end', { iteration: i + 1 });
+    sendEvent('iteration-end', { iteration: iterNo });
   }
 
   if (stopped) sendEvent('stopped', {});
@@ -557,6 +676,8 @@ module.exports = {
   InputError,
   prepareCollectionRun,
   executePreparedCollectionRun,
+  isResultFailed,
+  collectFailedPairs,
   resolveSchemaLink,
   buildSchemaTest,
   effectiveSchemaMode,

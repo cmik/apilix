@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { InputError, prepareCollectionRun, executePreparedCollectionRun } = require('../src/collection-runner');
+const { InputError, prepareCollectionRun, executePreparedCollectionRun, isResultFailed, collectFailedPairs } = require('../src/collection-runner');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -987,4 +987,146 @@ test('requestId survives into the JSON report, so a CLI report can be matched la
     const roundTripped = JSON.parse(JSON.stringify(report));
     assert.equal(roundTripped.iterations[0].results[0].requestId, 'r9');
   });
+});
+
+// ─── Re-run failed ────────────────────────────────────────────────────────────
+
+function rerunCollection(baseUrl, extraItems = []) {
+  return {
+    info: { name: 'Rerun' },
+    item: [
+      { id: 'a', name: 'A', request: { method: 'GET', url: `${baseUrl}/a` } },
+      { id: 'b', name: 'B', request: { method: 'GET', url: `${baseUrl}/b` } },
+      { id: 'c', name: 'C', request: { method: 'GET', url: `${baseUrl}/c` } },
+      ...extraItems,
+    ],
+  };
+}
+
+test('re-run - runs only the listed requests, keeps the original iteration numbers and skips iterations without work', async () => {
+  const hits = [];
+  await withServer((req, res) => { hits.push(req.url); res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const payload = makePayload({
+      collection: rerunCollection(baseUrl),
+      only: [{ iteration: 2, requestId: 'b' }, { iteration: 4, requestId: 'a' }, { iteration: 4, requestId: 'c' }],
+      iterationNumbers: [2, 4],
+    });
+    const prepared = prepareCollectionRun(payload, { jsonRows: [{ n: 'two' }, { n: 'four' }] });
+    const events = [];
+    const run = await executePreparedCollectionRun(prepared, { onEvent: (e, d) => events.push([e, d.iteration]) });
+
+    assert.deepEqual(hits, ['/b', '/a', '/c']);
+    assert.deepEqual(run.iterations.map(it => it.iteration), [2, 4]);
+    assert.deepEqual(run.iterations[0].dataRow, { n: 'two' });
+    assert.deepEqual(run.iterations[1].results.map(r => r.requestId), ['a', 'c']);
+    assert.deepEqual(events.filter(([e]) => e === 'iteration-start').map(([, n]) => n), [2, 4]);
+  });
+});
+
+test('re-run - an iteration with no requested request is skipped entirely', async () => {
+  const hits = [];
+  await withServer((req, res) => { hits.push(req.url); res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const payload = makePayload({
+      collection: rerunCollection(baseUrl),
+      only: [{ iteration: 2, requestId: 'a' }],
+      iterationNumbers: [1, 2],
+    });
+    const run = await executePreparedCollectionRun(prepareCollectionRun(payload, { jsonRows: [{}, {}] }));
+    assert.deepEqual(hits, ['/a']);
+    assert.deepEqual(run.iterations.map(it => it.iteration), [2]);
+  });
+});
+
+test('re-run - a setNextRequest target that was not selected behaves like a missing target', async () => {
+  const hits = [];
+  await withServer((req, res) => { hits.push(req.url); res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const collection = rerunCollection(baseUrl);
+    collection.item[0].event = [{ listen: 'test', script: { exec: ["apx.execution.setNextRequest('C');"] } }];
+    const payload = makePayload({ collection, only: [{ iteration: 1, requestId: 'a' }, { iteration: 1, requestId: 'b' }], iterationNumbers: [1] });
+    const events = [];
+    await executePreparedCollectionRun(prepareCollectionRun(payload), { onEvent: (e, d) => events.push([e, d.reason]) });
+    assert.deepEqual(hits, ['/a']);
+    assert.ok(events.some(([e, reason]) => e === 'conditional-flow' && reason === 'target-not-found'));
+  });
+});
+
+test('re-run - invalid selection is an InputError', () => {
+  const base = makePayload();
+  const bad = (extra) => () => prepareCollectionRun({ ...base, ...extra });
+  const isInput = (e) => e instanceof InputError;
+  assert.throws(bad({ only: 'x' }), isInput);
+  assert.throws(bad({ only: [{ iteration: 0, requestId: 'a' }] }), isInput);
+  assert.throws(bad({ only: [{ iteration: 1 }] }), isInput);
+  assert.throws(bad({ iterationNumbers: [1, 2] }), isInput);
+  assert.throws(bad({ iterationNumbers: [0] }), isInput);
+  assert.doesNotThrow(bad({ only: [{ iteration: 1, requestId: 'r1' }], iterationNumbers: [1] }));
+});
+
+test('re-run - a run without "only" is unchanged and numbers iterations from 1', async () => {
+  const hits = [];
+  await withServer((req, res) => { hits.push(req.url); res.writeHead(200); res.end('ok'); }, async (baseUrl) => {
+    const run = await executePreparedCollectionRun(prepareCollectionRun(makePayload({ collection: rerunCollection(baseUrl), iterations: 2 })));
+    assert.equal(hits.length, 6);
+    assert.deepEqual(run.iterations.map(it => it.iteration), [1, 2]);
+  });
+});
+
+test('isResultFailed - error or failed test', () => {
+  assert.equal(isResultFailed({ testResults: [{ passed: true }] }), false);
+  assert.equal(isResultFailed({ testResults: [{ passed: true }, { passed: false }] }), true);
+  assert.equal(isResultFailed({ error: 'boom', testResults: [] }), true);
+  assert.equal(isResultFailed({}), false);
+  assert.equal(isResultFailed(null), false);
+});
+
+test('collectFailedPairs - maps failures by requestId and returns the data rows and original numbers', () => {
+  const requests = [{ id: 'a', name: 'A', request: { method: 'GET', url: 'u/a' } }, { id: 'b', name: 'B', request: { method: 'GET', url: 'u/b' } }];
+  const iterations = [
+    { iteration: 1, dataRow: { x: '1' }, results: [{ requestId: 'a', name: 'A', testResults: [{ passed: true }] }, { requestId: 'b', name: 'B', testResults: [] }] },
+    { iteration: 2, dataRow: { x: '2' }, results: [{ requestId: 'a', name: 'A', testResults: [{ passed: false }] }, { requestId: 'b', name: 'B', error: 'timeout', testResults: [] }] },
+    { iteration: 3, dataRow: { x: '3' }, results: [{ requestId: 'a', name: 'A', testResults: [] }] },
+  ];
+  const r = collectFailedPairs(iterations, requests);
+  assert.deepEqual(r.pairs, [{ iteration: 2, requestId: 'a' }, { iteration: 2, requestId: 'b' }]);
+  assert.deepEqual(r.dataRows, [{ x: '2' }]);
+  assert.deepEqual(r.iterationNumbers, [2]);
+  assert.deepEqual(r.unmapped, []);
+  assert.equal(r.legacy, false);
+});
+
+test('collectFailedPairs - legacy results (no requestId) match by name, method, url and occurrence', () => {
+  const requests = [
+    { id: 'a1', name: 'Same', request: { method: 'GET', url: 'u/x' } },
+    { id: 'a2', name: 'Same', request: { method: 'GET', url: 'u/x' } },
+    { id: 'z', name: 'Other', request: { method: 'POST', url: { raw: 'u/z' } } },
+  ];
+  const iterations = [{
+    iteration: 1, dataRow: {}, results: [
+      { name: 'Same', method: 'GET', url: 'u/x', testResults: [{ passed: true }] },
+      { name: 'Same', method: 'GET', url: 'u/x', testResults: [{ passed: false }] },
+      { name: 'Other', method: 'POST', url: 'u/z', testResults: [{ passed: false }] },
+    ],
+  }];
+  const r = collectFailedPairs(iterations, requests);
+  assert.deepEqual(r.pairs, [{ iteration: 1, requestId: 'a2' }, { iteration: 1, requestId: 'z' }]);
+  assert.equal(r.legacy, true);
+});
+
+test('collectFailedPairs - a failure that no longer maps to a request is reported, not guessed', () => {
+  const requests = [{ id: 'a', name: 'A', request: { method: 'GET', url: 'u/a' } }];
+  const iterations = [{
+    iteration: 1, dataRow: {}, results: [
+      { requestId: 'gone', name: 'Deleted', testResults: [{ passed: false }] },
+      { name: 'Renamed', method: 'GET', url: 'u/a', testResults: [{ passed: false }] },
+    ],
+  }];
+  const r = collectFailedPairs(iterations, requests);
+  assert.deepEqual(r.pairs, []);
+  assert.deepEqual(r.unmapped, [{ iteration: 1, name: 'Deleted' }, { iteration: 1, name: 'Renamed' }]);
+  assert.deepEqual(r.dataRows, []);
+});
+
+test('collectFailedPairs - empty input', () => {
+  assert.deepEqual(collectFailedPairs([], []), { pairs: [], dataRows: [], iterationNumbers: [], unmapped: [], legacy: false });
+  assert.deepEqual(collectFailedPairs(undefined, undefined).pairs, []);
 });
