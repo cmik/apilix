@@ -122,7 +122,7 @@ async function appWorkspaceOp(ctx, args, op) {
   return { workspace, ...(revision ? { revision } : {}), changes, ...(op === 'delete' ? { deleted: true, note: 'A copy was kept in the app data folder (workspaces-trash).' } : {}) };
 }
 
-const AUTH_SPEC = { type: 'object', description: '{ type: "none"|"inherit" } or bearer { token }, basic { username, password }, apikey { key, value, in: "header"|"query" } — values should be {{variables}}.' };
+const AUTH_SPEC = { type: 'object', description: '{ type: "none"|"inherit" } or bearer { token }, basic { username, password }, apikey { key, value, in: "header"|"query" }, or oauth2 { tokenUrl, clientId, clientSecret: "{{variable}}" (required form), scopes? } for client credentials — values should be {{variables}}.' };
 const SCRIPTS_SPEC = { type: 'object', additionalProperties: false, properties: { prerequest: { type: 'string', maxLength: 200000 }, test: { type: 'string', maxLength: 200000 } }, description: 'Empty string removes a script.' };
 const REQUEST_SPEC = {
   type: 'object', additionalProperties: false,
@@ -131,7 +131,7 @@ const REQUEST_SPEC = {
     method: { type: 'string', maxLength: 15 },
     url: { type: 'string', maxLength: 8000, description: 'Use {{baseUrl}}-style variables for the host.' },
     headers: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['key'], properties: { key: { type: 'string', maxLength: 200 }, value: { type: 'string', maxLength: 20000 }, disabled: { type: 'boolean' } } } },
-    body: { type: ['object', 'null'], description: '{ mode: "raw", raw, language? } or { mode: "urlencoded", fields: [{ key, value }] }; null removes it.' },
+    body: { type: ['object', 'null'], description: '{ mode: "raw", raw, language? }, { mode: "urlencoded", fields: [{ key, value }] }, { mode: "formdata", fields: [{ key, value }] } (text fields only) { mode: "graphql", query, variables? (JSON string) } or { mode: "file", base64 } (content up to 1 MB, never a path); null removes it.' },
     auth: AUTH_SPEC,
     description: { type: 'string', maxLength: 20000 },
     scripts: SCRIPTS_SPEC,
