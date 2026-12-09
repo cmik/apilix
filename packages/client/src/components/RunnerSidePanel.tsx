@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef, type Dispatch } from 'react';
 import { useApp } from '../store';
-import type { AppAction, SavedRunnerRun } from '../types';
+import type { AppAction, AppCollection, SavedRunnerRun } from '../types';
+import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerunFailed';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -24,12 +25,21 @@ interface RunEntryRowProps {
   run: SavedRunnerRun;
   dispatch: Dispatch<AppAction>;
   isSaved?: boolean;
+  /** Current collection of the run, to know which failed requests still exist. */
+  collection?: AppCollection;
   onDelete?: (id: string) => void;
   onRename?: (id: string, newName: string) => void;
 }
 
-function RunEntryRow({ run, dispatch, isSaved, onDelete, onRename }: RunEntryRowProps) {
+function RunEntryRow({ run, dispatch, isSaved, collection, onDelete, onRename }: RunEntryRowProps) {
   const { summary } = run;
+  const hasFailures = summary.failed > 0 || summary.errors > 0;
+  const rerun = useMemo(() => {
+    if (!hasFailures) return null;
+    if (!collection) return { reason: 'The collection of this run no longer exists', description: '' };
+    const plan = planRerun(run.iterations, collection.item, run.config.executionOrder);
+    return { reason: rerunUnavailableReason(plan, plan.only.length + plan.unmapped.length), description: describeRerun(plan) };
+  }, [hasFailures, collection, run]);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -105,6 +115,19 @@ function RunEntryRow({ run, dispatch, isSaved, onDelete, onRename }: RunEntryRow
             {summary.failed > 0 && <span className="text-red-400"> ✗{summary.failed}</span>}
             {summary.errors > 0 && <span className="text-red-400"> !{summary.errors}</span>}
           </span>
+          {rerun && (
+            <button
+              disabled={!!rerun.reason}
+              onClick={e => { e.stopPropagation(); dispatch({ type: 'RERUN_FAILED_REQUESTS', payload: run }); }}
+              className="p-0.5 text-slate-500 hover:text-orange-400 disabled:text-slate-700 disabled:hover:text-slate-700 disabled:cursor-not-allowed transition-colors"
+              title={rerun.reason ?? rerun.description}
+              aria-label="Re-run failed requests"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+          )}
           {isSaved && (
             <div className="flex items-center gap-0.5">
               {onRename && (
@@ -200,7 +223,7 @@ export default function RunnerSidePanel() {
                   </button>
                 </div>
                 {sortedRecent.map(run => (
-                  <RunEntryRow key={run.id} run={run} dispatch={dispatch} />
+                  <RunEntryRow key={run.id} run={run} dispatch={dispatch} collection={state.collections.find(c => c._id === run.config.collectionId)} />
                 ))}
               </>
             )}
@@ -219,6 +242,7 @@ export default function RunnerSidePanel() {
                     run={run}
                     dispatch={dispatch}
                     isSaved
+                    collection={state.collections.find(c => c._id === run.config.collectionId)}
                     onRename={(id, newName) => dispatch({ type: 'UPDATE_SAVED_RUN', payload: { ...run, id, name: newName } })}
                     onDelete={id => dispatch({ type: 'DELETE_SAVED_RUN', payload: id })}
                   />

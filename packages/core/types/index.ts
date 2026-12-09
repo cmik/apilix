@@ -515,6 +515,11 @@ export interface RunnerRunConfig {
   retryDelay?: number;
   retryBackoff?: 'fixed' | 'exponential';
   retryOn?: 'failures' | 'errors' | 'both';
+  /** Environment active when the run started (to warn when a re-run uses another one). */
+  environmentId?: string | null;
+  environmentName?: string;
+  /** Set on a run that only re-ran the failed requests of another run. */
+  rerunOf?: { id: string; name: string };
 }
 
 /** Aggregate counts shown in the sidebar run rows. */
@@ -1267,6 +1272,8 @@ export interface AppState {
   recentRuns: SavedRunnerRun[];
   savedRuns: SavedRunnerRun[];
   runnerLoadedRun: SavedRunnerRun | null;
+  /** A run whose failed requests the Runner panel must run again (set from the side panel). */
+  runnerRerunRequest: SavedRunnerRun | null;
   terminalSession: TerminalSessionState;
   // ── AI ───────────────────────────────────────────────────────────────────
   ai: AiState;
@@ -1418,6 +1425,8 @@ export type AppAction =
   | { type: 'SET_SAVED_RUNS'; payload: SavedRunnerRun[] }
   | { type: 'LOAD_RUNNER_RUN'; payload: SavedRunnerRun }
   | { type: 'CLEAR_LOADED_RUNNER_RUN' }
+  | { type: 'RERUN_FAILED_REQUESTS'; payload: SavedRunnerRun }
+  | { type: 'CLEAR_RERUN_REQUEST' }
   // ── Tab session actions ──────────────────────────────────────────────────
   | { type: 'RESTORE_TAB_SESSION'; payload: { tabs: Array<{ id: string; collectionId: string; itemId: string }>; activeTabId: string | null } }
   // ── Terminal ──────────────────────────────────────────────────────────────

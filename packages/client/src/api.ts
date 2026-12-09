@@ -82,6 +82,10 @@ export interface RunPayload {
   /** Response-schema checks: off | warn (default) | strict. */
   schemaMode?: SchemaRunMode;
   schemas?: ResponseSchema[];
+  /** Re-run: run only these (iteration, request) pairs. Needs `iterationNumbers` when the rows are a subset. */
+  only?: Array<{ iteration: number; requestId: string }>;
+  /** Re-run: original iteration number of each data row. */
+  iterationNumbers?: number[];
 }
 
 export interface TestDatabaseConnectionResponse {

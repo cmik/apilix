@@ -129,6 +129,7 @@ export const initialState: AppState = {
   recentRuns: [],
   savedRuns: [],
   runnerLoadedRun: null,
+  runnerRerunRequest: null,
   terminalSession: {
     connected: false,
     sessionId: null,
@@ -877,6 +878,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         recentRuns: [],
         savedRuns: [],
         runnerLoadedRun: null,
+        runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
 
@@ -917,6 +919,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         recentRuns: [],
         savedRuns: [],
         runnerLoadedRun: null,
+        runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -981,6 +984,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         recentRuns: [],
         savedRuns: [],
         runnerLoadedRun: null,
+        runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1179,6 +1183,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case 'CLEAR_LOADED_RUNNER_RUN':
       return { ...state, runnerLoadedRun: null };
+
+    case 'RERUN_FAILED_REQUESTS':
+      return { ...state, runnerRerunRequest: action.payload, view: 'runner' };
+
+    case 'CLEAR_RERUN_REQUEST':
+      return { ...state, runnerRerunRequest: null };
 
     // ── Terminal ──────────────────────────────────────────────────────────────────
     case 'TERMINAL_SESSION_STARTED':
