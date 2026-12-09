@@ -471,6 +471,8 @@ const tools = [
   // ── request history (the app only) ───────────────────────────────────────
   {
     name: 'list_history',
+    enabled: (opts) => !!opts.app,
+    disabledMessage: 'The request history belongs to the app: start the server with --app.',
     title: 'List the request history of the app',
     description: 'List the latest requests sent from the open workspace of the app (method, URL, status, time): no headers, bodies or credentials. Only available with --app.' + UNTRUSTED,
     inputSchema: { type: 'object', additionalProperties: false, properties: { limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 25.' } } },
