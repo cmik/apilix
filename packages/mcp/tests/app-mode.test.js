@@ -252,6 +252,12 @@ test('--app: the server tells the app its rights, and list_history returns the a
     const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
     assert.ok(!names.includes('list_history'));
   } finally { await denied.close(); await app2.close(); }
+  // outside --app the tool is not offered at all, whatever the rights
+  const files = startServer(['--workspace', makeTmp('apilix-hist-'), '--allow', 'history:read']);
+  try {
+    await files.initialize();
+    assert.ok(!(await files.request('tools/list', {})).result.tools.some((t) => t.name === 'list_history'));
+  } finally { await files.close(); }
 });
 
 test('--app: the mock server starts on the open workspace with mocks:execute only', async () => {
