@@ -41,6 +41,8 @@ module.exports = {
   InputError: collectionRunner.InputError,
   prepareCollectionRun: collectionRunner.prepareCollectionRun,
   executePreparedCollectionRun: collectionRunner.executePreparedCollectionRun,
+  isResultFailed: collectionRunner.isResultFailed,
+  collectFailedPairs: collectionRunner.collectFailedPairs,
 
   // oauth
   generatePKCEVerifier: oauth.generatePKCEVerifier,

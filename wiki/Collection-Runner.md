@@ -17,6 +17,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [CLI Examples](#cli-examples)
     - [Standalone Binary Examples](#standalone-binary-examples)
     - [CLI Flags Reference](#cli-flags-reference)
+    - [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)
     - [TLS and Certificates](#tls-and-certificates)
     - [Exit Codes](#exit-codes)
   - [Opening the Runner](#opening-the-runner)
@@ -353,6 +354,7 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--csv <path>` | | CSV file for data-driven iterations (one row = one iteration) |
 | `--data <path>` | | JSON array file for data-driven iterations (one object = one iteration) |
 | `--iterations <n>` | | Number of iterations when no data file is supplied (default: `1`) |
+| `--rerun-failed <report.json>` | | Re-run only the requests that failed in a previous JSON report (see [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)) |
 | `--retry <n>` | | Max retries per request on failure (0–10, default: `0`) |
 | `--retry-delay <ms>` | | Base delay between retries in ms (default: `1000`) |
 | `--retry-backoff <type>` | | Backoff strategy: `fixed` (default) or `exponential` |
@@ -438,6 +440,24 @@ Use IDs from this file in:
 - `request.database.connectionId` (preferred for SQL-like, Redis, and DynamoDB requests)
 - `request.sql.connectionId` (legacy SQL compatibility)
 - `request.mongodb.connection.connectionId` (named MongoDB)
+
+### Re-run Failed Requests from the CLI
+
+Save the JSON report of a run, then run again only what failed:
+
+```bash
+node bin/apilix.js run ./collection.json -e ./env.json --reporter json --out run1.json
+node bin/apilix.js run ./collection.json -e ./env.json --rerun-failed run1.json --reporter json --out run2.json
+```
+
+- A request counts as failed when it has a request error or at least one failed test.
+- Only the iterations that had a failure are run again, with the **same data row** and the **same iteration number** as in the first run (so `run2.json` can be compared with `run1.json`). The new report records the first run in `config.rerunOf`.
+- You still pass the collection, environment and other options yourself: the report does not store them.
+- Do not combine it with `--csv`, `--data` or `--iterations` (exit code `2`).
+- If the report has no failure, nothing runs and the exit code is `0`.
+- Failures are matched by request id. A report made before ids were recorded is matched by name, method and URL, with a warning. A failed request that no longer exists in the collection is skipped with a warning; if none of them exists, the command stops with exit code `2`.
+- **Limit:** each iteration starts from a clean set of variables, so a request that relied on a value set by an earlier request of the same iteration (a token from a login request, for example) may fail when run alone. Re-run the whole iteration in that case.
+- If a script in a re-run jumps with `setNextRequest()` to a request that is not part of the re-run, the jump is treated as a missing target and the iteration ends.
 
 ### TLS and Certificates
 

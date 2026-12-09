@@ -22,6 +22,7 @@ const {
   getSchemaTimeoutWarning,
 } = require('@apilix/core');
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
+const { planRerun } = require('./rerun');
 
 let schemaTimeoutWarningShown = false;
 const DEFAULT_REQUEST_TIMEOUT = 30000;
@@ -52,6 +53,7 @@ function usage() {
     '  --collection-vars <file>     Collection variables JSON file or key/value map',
     '  --databases <file>           Database connections JSON file (array or { databases: [] })',
     '  --csv <file>                 CSV data file for per-row iterations',
+    '  --rerun-failed <report.json> Re-run only the requests that failed in a previous JSON report',
     '  --data <file>                JSON data file (array of objects) for per-row iterations',
     '  --iterations <n>             Iteration count when no data file is provided (max 100)',
     '  --delay <ms>                 Delay between requests (max 5000)',
@@ -567,6 +569,7 @@ function createProgram(io) {
     .option('--databases <file>', 'Database connections JSON file (array or { databases: [] })')
     .option('--csv <file>', 'CSV data file for per-row iterations')
     .option('--iterations <n>', 'Iteration count when CSV is not provided')
+    .option('--rerun-failed <report.json>', 'Re-run only the requests that failed in a previous JSON report (--reporter json)')
     .option('--delay <ms>', 'Delay between requests (max 5000)')
     .option('--execute-child-requests', 'Allow apx.sendRequest()/pm.sendRequest() child calls')
     .option('--no-conditional-execution', 'Disable setNextRequest() flow overrides')
@@ -606,6 +609,7 @@ function createProgram(io) {
       parsed.csvPath = opts.csv;
       parsed.dataPath = opts.data;
       parsed.iterations = opts.iterations;
+      parsed.rerunFailedPath = opts.rerunFailed;
       parsed.maxRetries = opts.retry;
       parsed.retryDelay = opts.retryDelay;
       parsed.retryBackoff = opts.retryBackoff;
@@ -1113,6 +1117,9 @@ async function runCli(argv, ioOverrides = {}) {
     if (args.csvPath && args.dataPath) {
       throw new Error('Use either --csv or --data, not both');
     }
+    if (args.rerunFailedPath && (args.csvPath || args.dataPath || args.iterations !== undefined)) {
+      throw new Error('--rerun-failed reuses the data of the previous run: do not combine it with --csv, --data or --iterations');
+    }
     const csvText = args.csvPath
       ? await readTextFile(io, args.csvPath, 'csv')
       : null;
@@ -1130,6 +1137,17 @@ async function runCli(argv, ioOverrides = {}) {
 
     const collection = normalizeCollection(collectionJson);
     const environment = normalizeEnvironment(environmentJson);
+
+    let rerun = null;
+    if (args.rerunFailedPath) {
+      rerun = planRerun(await readTextFile(io, args.rerunFailedPath, 'rerun-failed report'), collection);
+      for (const warning of rerun.warnings) io.stderr.write(`Warning: ${warning}\n`);
+      if (rerun.nothingToRerun) {
+        io.stderr.write('Nothing to re-run: the report has no failed request.\n');
+        return 0;
+      }
+      jsonRows = rerun.jsonRows;
+    }
     const globals = normalizeVariableMap(globalsJson, 'globals');
     const collectionVariables = normalizeVariableMap(collectionVarsJson, 'collection variables');
     const databases = normalizeDatabases(databasesJson);
@@ -1201,6 +1219,7 @@ async function runCli(argv, ioOverrides = {}) {
       retryBackoff: args.retryBackoff === 'exponential' ? 'exponential' : 'fixed',
       retryOn: ['failures', 'errors', 'both'].includes(args.retryOn) ? args.retryOn : 'both',
       allCollectionItems: collection.item,
+      ...(rerun ? { only: rerun.only, iterationNumbers: rerun.iterationNumbers } : {}),
       mockBase: null,
       mongoConnections: {},
       databases,
@@ -1275,6 +1294,7 @@ async function runCli(argv, ioOverrides = {}) {
         databasesPath: args.databasesPath ? path.relative(io.cwd, resolvePath(io, args.databasesPath)) : null,
         csvPath: args.csvPath ? path.relative(io.cwd, resolvePath(io, args.csvPath)) : null,
         dataPath: args.dataPath ? path.relative(io.cwd, resolvePath(io, args.dataPath)) : null,
+        ...(rerun ? { rerunOf: rerun.rerunOf || null, rerunFailedPath: path.relative(io.cwd, resolvePath(io, args.rerunFailedPath)) } : {}),
         maxRetries: payload.maxRetries,
         retryDelay: payload.retryDelay,
         retryBackoff: payload.retryBackoff,
