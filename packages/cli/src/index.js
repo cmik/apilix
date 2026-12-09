@@ -23,6 +23,7 @@ const {
 } = require('@apilix/core');
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
+const { compareReports } = require('./compare');
 
 let schemaTimeoutWarningShown = false;
 const DEFAULT_REQUEST_TIMEOUT = 30000;
@@ -45,6 +46,7 @@ function usage() {
     '  apilix run <collection-file> [options]',
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
+    '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
     '  apilix mcp [--workspace <dir>] [mcp options]   Start the MCP server on stdio (see: apilix mcp --help)',
     '',
     'Options:',
@@ -683,6 +685,25 @@ function createProgram(io) {
       };
     });
 
+  program
+    .command('compare <base> <head>')
+    .description('Compare two JSON reports of the same collection (apilix run --reporter json). Exit code 1 when a request that passed in the base report fails in the head report')
+    .option('--format <text|json>', 'Output format', 'text')
+    .option('--time-min-ms <ms>', 'Report a request as slower/faster only when it changed by at least this many ms (default 100)')
+    .option('--time-min-pct <pct>', 'and by at least this percentage (default 25)')
+    .option('--out <file>', 'Write the comparison to a file instead of stdout')
+    .action((base, head, opts) => {
+      parsed.command = 'compare';
+      parsed.compare = {
+        basePath: base,
+        headPath: head,
+        format: opts.format,
+        timeMinMs: opts.timeMinMs,
+        timeMinPct: opts.timeMinPct,
+        outPath: opts.out,
+      };
+    });
+
   return { program, parsed };
 }
 
@@ -1011,6 +1032,38 @@ async function runDocs(args, io) {
   return 0;
 }
 
+async function runCompare(args, io) {
+  const c = args.compare;
+  const num = (value, flag) => {
+    if (value === undefined) return undefined;
+    if (!/^\d+(\.\d+)?$/.test(String(value).trim())) throw new Error(`Invalid ${flag} "${value}": expected a positive number`);
+    return Number(value);
+  };
+  const timeMinMs = num(c.timeMinMs, '--time-min-ms');
+  const timeMinPct = num(c.timeMinPct, '--time-min-pct');
+  const baseText = await readTextFile(io, c.basePath, 'base report');
+  const headText = await readTextFile(io, c.headPath, 'head report');
+  const result = compareReports({
+    baseText,
+    headText,
+    baseLabel: c.basePath,
+    headLabel: c.headPath,
+    format: c.format,
+    timeMinMs,
+    timeMinPct,
+  });
+  if (c.outPath) {
+    const target = resolvePath(io, c.outPath);
+    await writeOutputFile(target, result.output);
+    io.stderr.write(`Comparison written to ${target}\n`);
+  } else {
+    io.stdout.write(result.output);
+  }
+  const s = result.diff.summary;
+  io.stderr.write(`Compared ${s.total} requests: ${s.regressions} regression(s), ${s.fixed} fixed.\n`);
+  return result.exitCode;
+}
+
 /**
  * `apilix mcp [flags]`: Model Context Protocol server over stdio (implemented in @apilix/mcp,
  * loaded lazily so a CLI build without it still works for run/docs).
@@ -1051,6 +1104,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'docs') {
       return await runDocs(args, io);
+    }
+
+    if (args.command === 'compare') {
+      return await runCompare(args, io);
     }
 
     if (args.command !== 'run') {

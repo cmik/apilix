@@ -2,6 +2,7 @@ export { resolveVariables } from './variable-resolver';
 export { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, buildBody, buildProxyOption, applyAuth, resolveHeaderPairs, resolveParamPairs } from './request-engine';
 export { runScript, createScriptContext } from './script-runtime';
 export { InputError, prepareCollectionRun, executePreparedCollectionRun, isResultFailed, collectFailedPairs } from './collection-runner';
+export { diffRuns } from './run-diff';
 export { generatePKCEVerifier, generatePKCEChallenge, verifyPKCEChallenge, refreshOAuth2Token, exchangeAuthorizationCodeForToken, validateOAuth2Config } from './oauth';
 export { getSystemCAs, makeHttpsAgent } from './tls-utils';
 export { summarizeRun, buildJsonReport, buildJUnitReport } from './runner-reporters';

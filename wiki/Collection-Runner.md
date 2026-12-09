@@ -18,6 +18,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Standalone Binary Examples](#standalone-binary-examples)
     - [CLI Flags Reference](#cli-flags-reference)
     - [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)
+    - [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli)
     - [TLS and Certificates](#tls-and-certificates)
     - [Exit Codes](#exit-codes)
   - [Opening the Runner](#opening-the-runner)
@@ -459,6 +460,29 @@ node bin/apilix.js run ./collection.json -e ./env.json --rerun-failed run1.json 
 - Failures are matched by request id. A report made before ids were recorded is matched by name, method and URL, with a warning. A failed request that no longer exists in the collection is skipped with a warning; if none of them exists, the command stops with exit code `2`.
 - **Limit:** each iteration starts from a clean set of variables, so a request that relied on a value set by an earlier request of the same iteration (a token from a login request, for example) may fail when run alone. Re-run the whole iteration in that case.
 - If a script in a re-run jumps with `setNextRequest()` to a request that is not part of the re-run, the jump is treated as a missing target and the iteration ends.
+
+### Compare Two Runs from the CLI
+
+Compare two JSON reports of the same collection, for example the last green run and the run of a pull request:
+
+```bash
+node bin/apilix.js compare baseline.json current.json
+node bin/apilix.js compare baseline.json current.json --format json --out diff.json
+```
+
+Requests are matched inside the same iteration number, by request id (by name, method and URL when a report has no ids). Each request is one of:
+
+| Label | Meaning |
+|---|---|
+| `REGRESSION` | Passed in the first report, fails in the second, **or** already failed and now has a test that newly fails |
+| `FIXED` | Failed in the first report, passes in the second |
+| `STILL FAILING` | Fails in both, with the same failing tests |
+| `CHANGED` | Same pass/fail state, but the status code or the list of tests differs |
+| `ADDED` / `REMOVED` | Only in the second / only in the first report |
+
+A request is also listed as `SLOWER` or `FASTER` when its response time changed by at least `--time-min-ms` (default 100) **and** `--time-min-pct` (default 25). Unchanged requests are not listed.
+
+Exit codes: `1` when there is at least one `REGRESSION`, `0` otherwise (slower requests and other changes are reported but do not fail the command), `2` for a usage error such as an unreadable file or a file that is not an Apilix JSON report. `--format json` writes a `kind: "comparison"` document with the summary and every entry.
 
 ### TLS and Certificates
 
