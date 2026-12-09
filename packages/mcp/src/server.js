@@ -162,6 +162,7 @@ function createMcpServer(cfg) {
     },
     'tools/call': (params, extra) => callTool(params, extra),
     'resources/list': async (params) => {
+      await syncRights(); // a revoked right must not be read through a resource either
       let start = 0;
       if (params && params.cursor !== undefined && params.cursor !== '') {
         if (typeof params.cursor !== 'string' || !/^\d{1,6}$/.test(params.cursor)) throw new RpcError(CODES.INVALID_PARAMS, 'Invalid cursor');
@@ -181,6 +182,7 @@ function createMcpServer(cfg) {
     },
     'resources/templates/list': () => ({ resourceTemplates: [] }),
     'resources/read': async (params) => {
+      await syncRights();
       if (!params || typeof params.uri !== 'string') throw new RpcError(CODES.INVALID_PARAMS, 'resources/read requires params.uri (string)');
       const m = RESOURCE_RE.exec(params.uri);
       if (!m || params.uri.length > 700) throw new RpcError(CODES.INVALID_PARAMS, 'Unknown resource URI');

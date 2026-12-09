@@ -335,6 +335,11 @@ test('--app: rights managed in the app replace the command line, apply from the 
     assert.ok(s.messages.some((m) => m.method === 'notifications/tools/list_changed'), 'the client is told the list changed');
     const refused = await s.call('upsert_request', { collection: 'x', revision: 'x'.repeat(8), request: { name: 'a' } });
     assert.equal(refused.isError, true);
+    // resources/list also reads the rights again (smoke test: the fake workspace holds no collection to hide)
+    app.state.rights = { managed: true, doc: { version: 1, global: { requests: [], environments: [], docs: [], runner: [] } } };
+    const listed = (await s.request('resources/list', {})).result;
+    assert.deepEqual(listed.resources, []);
+    app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [], databases: ['execute'] } } };
     // a right removed in the app is gone at the next call
     app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [] } } };
     assert.equal((await s.call('run_database_query', { connection: 'd1', sql: 'SELECT 1' })).isError, true);

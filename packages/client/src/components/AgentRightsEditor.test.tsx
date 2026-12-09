@@ -36,10 +36,17 @@ describe('AgentRightsEditor', () => {
     fireEvent.click(screen.getByLabelText('Database connections read'));
     expect(u).toHaveBeenCalledTimes(1);
     expect(u.mock.calls[0][0].agentRights.global.databases).toEqual(['read']);
-    // running requests without any host is refused
+    // running requests without any host is not applied yet, but kept...
     fireEvent.click(screen.getByLabelText('Running requests execute'));
     expect(screen.getByRole('alert')).toHaveTextContent(/hosts/);
     expect(u).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Running requests execute')).toBeChecked();
+    // ...and applied together with the hosts once consistent
+    fireEvent.change(screen.getByLabelText('Allowed hosts'), { target: { value: 'api.test' } });
+    expect(u).toHaveBeenCalledTimes(2);
+    const saved = u.mock.calls[1][0].agentRights.global.runner;
+    expect(saved).toEqual({ rights: ['read', 'execute'], allowHosts: ['api.test'] });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a workspace can have its own rights', () => {

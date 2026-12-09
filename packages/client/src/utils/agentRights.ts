@@ -19,6 +19,7 @@ export type RightsDoc = {
   version?: number;
   global?: Record<string, unknown>;
   workspaces?: Record<string, Record<string, unknown>>;
+  created?: Record<string, unknown>;
   [k: string]: unknown;
 };
 
@@ -60,6 +61,8 @@ export function startingDoc(fromServer?: RightsDoc): RightsDoc {
   const g = fromServer?.global;
   const doc: RightsDoc = { version: 1, global: fullBlock(g ?? undefined, fromServer) };
   if (fromServer?.workspaces && Object.keys(fromServer.workspaces).length) doc.workspaces = JSON.parse(JSON.stringify(fromServer.workspaces));
+  // the rights of workspaces the agent creates: dropping them would fall back to the server's broader default
+  if (fromServer?.created && typeof fromServer.created === 'object') doc.created = JSON.parse(JSON.stringify(fromServer.created));
   return doc;
 }
 
@@ -106,7 +109,8 @@ export function validateRights(doc: RightsDoc): string | null {
   const scopes: [string, Record<string, unknown>][] = [['all workspaces', doc.global ?? {}], ...Object.entries(doc.workspaces ?? {}).map(([id, b]) => [`workspace ${id}`, b] as [string, Record<string, unknown>])];
   let anyRun = false;
   for (const [label, block] of scopes) {
-    const g = (f: string) => new Set(rightsOf(block, f));
+    // a workspace block is partial: what it does not list comes from the global rights (as the server computes it)
+    const g = (f: string) => new Set(rightsOf(f in block ? block : (doc.global ?? {}), f));
     for (const { feature } of RIGHTS_FEATURES) {
       if (g(feature).has('write') && !g(feature).has('read')) return `${label}: "${feature}" has write without read.`;
     }

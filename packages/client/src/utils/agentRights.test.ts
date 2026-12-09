@@ -10,6 +10,8 @@ describe('agent rights managed in the app', () => {
     expect(hostsOf(doc)).toEqual({ hosts: ['api.test'], any: false });
     expect(doc.workspaces).toEqual({ w1: { requests: ['read'] } });
     expect(rightsOf(startingDoc().global, 'docs')).toEqual(['read']);
+    // the rights of workspaces the agent creates are kept, or the server would fall back to its broader default
+    expect(startingDoc({ version: 1, global: {}, created: { requests: ['read', 'write'] } }).created).toEqual({ requests: ['read', 'write'] });
   });
 
   it('removing read removes what needs it; a workspace gets its own complete block', () => {
@@ -35,6 +37,9 @@ describe('agent rights managed in the app', () => {
     expect(validateRights(setHosts(d, ['a.test'], true))).toMatch(/either/);
     expect(validateRights(setRight(d, 'global', 'requests', 'write', true))).toMatch(/writing requests together with running/);
     expect(validateRights(setRight(setHosts(base, ['a.test'], false), 'global', 'docs', 'read', true))).toMatch(/nothing grants running/);
+    // a workspace block is partial: what it omits is the global right, so running + writing is seen across them
+    const partial = { version: 1, global: { requests: ['read'], runner: { rights: ['read', 'execute'], allowHosts: ['a.test'] } }, workspaces: { w1: { requests: ['read', 'write'] } } };
+    expect(validateRights(partial)).toMatch(/workspace w1: writing requests together with running/);
     const noRead = JSON.parse(JSON.stringify(base)); noRead.global.mocks = ['write'];
     expect(validateRights(noRead)).toMatch(/write without read/);
   });

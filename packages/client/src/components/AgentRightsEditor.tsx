@@ -18,18 +18,24 @@ export default function AgentRightsEditor({ s, u, disabled, hello, workspaces }:
   const [scope, setScope] = useState('global');
   const [hostsText, setHostsText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const doc = (s.agentRights ?? { version: 1, global: {} }) as RightsDoc;
+  // edits that go together (running requests + hosts) pass through states the server would refuse: kept here until consistent
+  const [draft, setDraft] = useState<RightsDoc | null>(null);
+  const doc = draft ?? ((s.agentRights ?? { version: 1, global: {} }) as RightsDoc);
   const hostInfo = hostsOf(doc);
   const own = scope !== 'global' && !!doc.workspaces?.[scope];
 
   const save = (next: RightsDoc) => {
     const problem = validateRights(next);
     setError(problem);
-    if (!problem) u({ agentRights: next as Record<string, unknown> });
-    return problem === null;
+    if (problem) { setDraft(next); return false; }
+    setDraft(null);
+    u({ agentRights: next as Record<string, unknown> });
+    return true;
   };
 
   const turnOn = (on: boolean) => {
+    setDraft(null);
+    setError(null);
     if (!on) { u({ agentRightsManaged: false }); return; }
     // start from the rights the server runs with, so that nothing changes until you edit the grid
     u({ agentRightsManaged: true, agentRights: (s.agentRights as RightsDoc | undefined) ?? (startingDoc(hello?.policy as RightsDoc | undefined) as Record<string, unknown>) });
@@ -99,7 +105,7 @@ export default function AgentRightsEditor({ s, u, disabled, hello, workspaces }:
             {hostInfo.any && <p className="text-xs text-amber-400">Requests, and the secrets they carry, can then be sent to any host this computer can reach.</p>}
             <p className="text-xs text-slate-500">Needed as soon as running requests is allowed. A run that reaches another host is blocked.</p>
           </div>
-          {error && <p role="alert" className="text-xs text-red-400">Not saved: {error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400">Not applied yet: {error} The change is kept here and applied as soon as the grid is consistent.</p>}
         </>
       )}
     </div>
