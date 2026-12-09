@@ -7,6 +7,7 @@ import type { SchemaRunMode } from '../types';
 import { runCollectionStream, pauseRun, resumeRun, stopRun } from '../api';
 import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerunFailed';
 import type { RerunPlan } from '../utils/rerunFailed';
+import RunComparePanel from './RunComparePanel';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -778,6 +779,8 @@ export default function RunnerPanel() {
   const [isViewingLoadedRun, setIsViewingLoadedRun] = useState(false);
   /** The run whose results are on screen (finished live run, or one loaded from the side panel). */
   const [shownRun, setShownRun] = useState<SavedRunnerRun | null>(null);
+  /** Id of the run the results on screen are compared with (null = no comparison). */
+  const [compareWithId, setCompareWithId] = useState<string | null>(null);
   const lastRunRef = useRef<SavedRunnerRun | null>(null);
   const loadedSavedRunIdRef = useRef<string | null>(null);
   const loadedRunDataRef = useRef<SavedRunnerRun | null>(null);
@@ -835,6 +838,7 @@ export default function RunnerPanel() {
     setSaveRunName('');
     setIsViewingLoadedRun(false);
     setShownRun(null);
+    setCompareWithId(null);
     lastRunRef.current = null;
     loadedSavedRunIdRef.current = null;
     loadedRunDataRef.current = null;
@@ -867,6 +871,7 @@ export default function RunnerPanel() {
     setConditionalExecution(config.conditionalExecution);
     setResults(run.iterations);
     setShownRun(run);
+    setCompareWithId(null);
     setIsViewingLoadedRun(true);
     loadedSavedRunIdRef.current = state.savedRuns.some(r => r.id === run.id) ? run.id : null;
     loadedRunDataRef.current = loadedSavedRunIdRef.current ? run : null;
@@ -1059,6 +1064,7 @@ export default function RunnerPanel() {
       ? new File([JSON.stringify(rerun.plan.dataRows)], 'rerun-rows.json', { type: 'application/json' })
       : p.csvFile;
     setShownRun(null);
+    setCompareWithId(null);
     setIsRunning(true);
     setIsPaused(false);
     setRunId(null);
@@ -1295,6 +1301,16 @@ export default function RunnerPanel() {
 
   // Summary stats
   const summary = results ? buildRunSummary(results) : null;
+
+  // Runs of the same collection the results on screen can be compared with (recent and saved, newest first)
+  const compareCandidates = useMemo(() => {
+    const seen = new Set<string>();
+    return [...state.recentRuns, ...state.savedRuns]
+      .filter(r => r.config.collectionId === selectedCollectionId && r.id !== shownRun?.id)
+      .filter(r => (seen.has(r.id) ? false : (seen.add(r.id), true)))
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }, [state.recentRuns, state.savedRuns, selectedCollectionId, shownRun]);
+  const compareBase = compareWithId ? compareCandidates.find(r => r.id === compareWithId) ?? null : null;
 
   // "Re-run failed": what the button would run, or why it cannot
   const rerunInfo = useMemo(() => {
@@ -1857,6 +1873,20 @@ export default function RunnerPanel() {
           {/* Save Run button */}
           {!isRunning && results.length > 0 && (
             <div className="flex items-center justify-end gap-2 shrink-0">
+              {compareCandidates.length > 0 && (
+                <select
+                  value={compareWithId ?? ''}
+                  onChange={e => setCompareWithId(e.target.value || null)}
+                  className="px-2 py-1.5 bg-slate-700 border border-slate-600 text-slate-300 text-xs rounded max-w-[220px] focus:outline-none focus:border-orange-500"
+                  title="Compare these results with another run of this collection"
+                  aria-label="Compare with another run"
+                >
+                  <option value="">Compare with…</option>
+                  {compareCandidates.map(r => (
+                    <option key={r.id} value={r.id}>{r.name} ({r.summary.failed + r.summary.errors} failed)</option>
+                  ))}
+                </select>
+              )}
               {rerunInfo && (
                 <button
                   disabled={!!rerunInfo.reason}
@@ -1913,6 +1943,10 @@ export default function RunnerPanel() {
                 Export Workflow
               </button>
             </div>
+          )}
+
+          {compareBase && !isRunning && results.length > 0 && (
+            <RunComparePanel base={compareBase} head={results} onClose={() => setCompareWithId(null)} />
           )}
 
           {/* Summary */}
