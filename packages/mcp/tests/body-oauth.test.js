@@ -15,6 +15,7 @@ test('graphql and form-data bodies are stored in the app format', () => {
   const f = put(g.doc, { body: { mode: 'formdata', fields: [{ key: 'a', value: '1' }, { key: 'b', value: '{{x}}', disabled: true }] } });
   assert.deepEqual(f.doc.collections[0].item[0].request.body.formdata, [{ key: 'a', value: '1', type: 'text' }, { key: 'b', value: '{{x}}', type: 'text', disabled: true }]);
   assert.throws(() => put(start(), { body: { mode: 'graphql' } }), /body\.query/);
+  assert.throws(() => put(start(), { body: { mode: 'graphql', query: '{ a }', variables: '{ nope' } }), /not valid JSON/);
 });
 
 test('form-data file fields are refused', () => {
@@ -25,7 +26,9 @@ test('a file body carries its content, never a path', () => {
   const r = put(start(), { body: { mode: 'file', base64: Buffer.from('hello').toString('base64') } });
   assert.deepEqual(r.doc.collections[0].item[0].request.body, { mode: 'file', raw: 'aGVsbG8=' });
   assert.throws(() => put(start(), { body: { mode: 'file', base64: '/home/user/key.pem' } }), /base64/);
-  assert.throws(() => put(start(), { body: { mode: 'file', base64: 'A'.repeat(1400004) } }), /base64/);
+  assert.throws(() => put(start(), { body: { mode: 'file', base64: 'A' } }), /base64/); // does not decode to what it says
+  assert.throws(() => put(start(), { body: { mode: 'file', base64: Buffer.alloc(1048577).toString('base64') } }), /base64/);
+  assert.equal(put(start(), { body: { mode: 'file', base64: Buffer.alloc(1048576).toString('base64') } }).doc.collections[0].item[0].request.body.mode, 'file');
 });
 
 test('oauth2 client credentials: the secret must be a variable, and it is a sensitive change', () => {

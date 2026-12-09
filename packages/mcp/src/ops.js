@@ -199,11 +199,13 @@ function applyRequestSpec(item, spec) {
       const { query, variables } = spec.body;
       if (typeof query !== 'string' || query.length > 2000000) fail('body.query must be a string');
       if (variables !== undefined && (typeof variables !== 'string' || variables.length > 2000000)) fail('body.variables must be a JSON string');
+      if (variables) { try { JSON.parse(variables); } catch { fail('body.variables is not valid JSON (the run would drop it silently)'); } }
       req.body = { mode: 'graphql', graphql: { query, ...(variables ? { variables } : {}) } };
     } else if (isPlain(spec.body) && spec.body.mode === 'file') {
       // the content travels in the request, as the engine sends it: a path to a local file is never accepted
       const b64 = spec.body.base64;
-      if (typeof b64 !== 'string' || b64.length > 1400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) fail('body.base64 must be base64 text of at most 1 MB of content (a local file path is not accepted)');
+      const decoded = typeof b64 === 'string' && b64.length <= 1400000 ? Buffer.from(b64, 'base64') : null;
+      if (!decoded || decoded.length > 1048576 || decoded.toString('base64') !== b64) fail('body.base64 must be base64 text of at most 1 MB of content (a local file path is not accepted)');
       req.body = { mode: 'file', raw: b64 };
     } else fail('body must be null, { mode: "raw", raw }, { mode: "urlencoded", fields }, { mode: "formdata", fields }, { mode: "graphql", query, variables? } or { mode: "file", base64 }');
     touch('body');
