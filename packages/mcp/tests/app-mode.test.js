@@ -20,6 +20,7 @@ async function fakeApp(onApply) {
       if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
       if (method === 'agent.log') { (state.logs ||= []).push(p); return { ok: true }; }
       if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
+      if (method === 'agent.rights') return state.rights || { managed: false };
       if (method === 'database.query' && state.wide) return { columns: ['c'], rows: [Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, 'x'.repeat(1900)]))], truncated: false };
       if (method === 'database.query') { state.queries = [...(state.queries || []), p]; if (state.failQuery) { const e = new Error(state.failQuery); e.code = 'EFAILED'; throw e; } return { columns: ['id', 'email', 'password'], rows: [{ id: 1, email: 'a@x.test', password: 'hunter2hunter2' }, { id: 2, email: null, password: 'x' }], truncated: true }; }
       if (method === 'mock.start' || method === 'mock.stop') { state.mock = [...(state.mock || []), [method, p]]; return method === 'mock.start' ? { ok: true, running: true, port: p.port || 3002, routes: 2 } : { ok: true, running: false }; }
@@ -315,6 +316,38 @@ test('--app: run_database_query goes through the app, masks credential columns, 
       } finally { await other.close(); }
     }
   } finally { await app3.close(); }
+});
+
+test('--app: rights managed in the app replace the command line, apply from the next call, and fail closed', async () => {
+  const app = await fakeApp();
+  const toolNames = async (s) => (await s.request('tools/list', {})).result.tools.map((t) => t.name);
+  // the command line grants writing; the app does not manage rights yet
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read,write', '--allow', 'environments:read']);
+  try {
+    await s.initialize();
+    assert.ok((await toolNames(s)).includes('upsert_request'), 'command-line rights while the app does not manage them');
+    assert.ok(app.state.hello.policy && app.state.hello.policy.global.requests.includes('write'), 'the app gets the rights to prefill its grid');
+    // managed: the app is the only source, the command line is ignored
+    app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [], databases: ['execute'] } } };
+    let names = await toolNames(s);
+    assert.ok(!names.includes('upsert_request'), 'the command-line write right is ignored');
+    assert.ok(names.includes('run_database_query'), 'a right only the app grants works');
+    assert.ok(s.messages.some((m) => m.method === 'notifications/tools/list_changed'), 'the client is told the list changed');
+    const refused = await s.call('upsert_request', { collection: 'x', revision: 'x'.repeat(8), request: { name: 'a' } });
+    assert.equal(refused.isError, true);
+    // a right removed in the app is gone at the next call
+    app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [] } } };
+    assert.equal((await s.call('run_database_query', { connection: 'd1', sql: 'SELECT 1' })).isError, true);
+    assert.ok(!(await toolNames(s)).includes('run_database_query'));
+    // unreadable or inconsistent rights from the app grant nothing
+    app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['write'] } } };
+    names = await toolNames(s);
+    assert.ok(!names.includes('upsert_request') && !names.includes('list_requests'), 'write without read is refused: nothing granted');
+    assert.match(s.stderr, /rights from the app refused/);
+    // turned off in the app: the command-line rights are back
+    app.state.rights = { managed: false };
+    assert.ok((await toolNames(s)).includes('upsert_request'));
+  } finally { await s.close(); await app.close(); }
 });
 
 test('--app: reads and failures are reported to the app journal, applied changes are not reported twice', async () => {

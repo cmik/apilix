@@ -199,6 +199,10 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       }
       return { ok: true };
     }
+    if (method === 'agent.rights') {
+      // the rights of the server when the user manages them here (Settings > Agent); read again before each call
+      return { managed: s.settings.agentRightsManaged === true, doc: s.settings.agentRights ?? null };
+    }
     if (method === 'history.list') {
       // what was sent from the open workspace: no headers, bodies or snapshots of the request
       const limit = Math.min(Math.max(Number(p.limit) || 25, 1), 100);

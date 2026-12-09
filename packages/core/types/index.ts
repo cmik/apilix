@@ -621,6 +621,10 @@ export interface AppSettings {
   agentSkipApproval?: boolean;
   /** Same, only for these workspace ids. */
   agentSkipApprovalFor?: string[];
+  /** Agent access: the rights of the MCP server are set here (agentRights) and the command-line ones are ignored. Off by default. */
+  agentRightsManaged?: boolean;
+  /** The rights, as a policy document (`apilix mcp --policy` format, workspaces keyed by id). Only used when agentRightsManaged. */
+  agentRights?: Record<string, unknown>;
   /** Agent access: delete without asking the user in the app. Off by default, independent of agentSkipApproval. */
   agentSkipDeleteConfirm?: boolean;
   /** Font size in the terminal pane (px). Default 13. */

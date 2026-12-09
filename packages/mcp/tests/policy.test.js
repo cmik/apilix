@@ -156,3 +156,16 @@ test('flag syntax: --allow, --allow-in, --policy exclusivity', () => {
   assert.doesNotThrow(() => flags(['--policy', 'p.json', '--run-timeout', '30']));
   assert.doesNotThrow(() => flags(['--policy', 'p.json', '--secrets-file', 's.json']), 'secrets checks wait for the policy');
 });
+
+test('toDoc: a policy goes out as a document parsePolicyFile reads back to the same rights', () => {
+  const flags = P.policyFromFlags({ allowHosts: ['a.test'], allowAnyHost: false, allowWrite: false, grants: [{ feature: 'databases', rights: new Set(['read']) }], grantsIn: [{ workspace: 'W', feature: 'requests', rights: new Set(['read', 'write']) }] });
+  const doc = P.toDoc(flags);
+  assert.deepEqual(P.toDoc(P.parsePolicyFile(doc)), doc);
+  assert.deepEqual(doc.global.runner, { rights: ['execute', 'read'], allowHosts: ['a.test'] });
+  assert.deepEqual(doc.workspaces, { W: { requests: ['read', 'write'] } });
+  const nothing = P.denyAll();
+  assert.equal(P.grantsAnywhere(nothing, 'requests', 'read'), false);
+  const held = { policy: flags };
+  P.replaceInPlace(flags, nothing);
+  assert.equal(P.grantsAnywhere(held.policy, 'runner', 'execute'), false, 'whoever kept the object sees the new rights');
+});

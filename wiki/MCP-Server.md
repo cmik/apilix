@@ -255,6 +255,19 @@ For anything that **denies** or that differs per workspace, use a policy file (`
 - The effective rights are printed on stderr at start (`rights (flags) global: ...`).
 - `approval` decides what happens to changes of scripts, URLs, authentication and variables (see [Workspaces and content](#workspaces-and-content-files-mode)); `created` is accepted and reserved for the desktop app channel.
 
+### Rights managed in the app (`--app`)
+
+With `--app` the rights can be set in the app instead of on the command line: **Settings > Agent > Rights > "Manage the rights of the MCP server here"**. It is off by default.
+
+- **When it is on, the app is the only source of rights.** The `--allow*`, `--policy` and `--read-only` options of the server are ignored, including for rights they never granted: the grid can give more than the command line did.
+- **The grid starts from what the server runs with**, so turning it on changes nothing until you edit it. Each feature has its own rights (read, create, write, delete, execute), for all workspaces or for one workspace ("Own rights for this workspace").
+- **Hosts:** running requests needs the hosts they may reach (`example.com`, `*.example.com`, `host:port`), or "Any host" (warned). A request to another host is blocked.
+- **Applies from the next call.** The server reads the rights again before each call and tells the client when its tool list changed, so there is no restart. A right you remove is refused at the next call.
+- **Same rules as the command line:** write without read, requests:write together with running requests or database queries, and running without hosts are refused. The app does not save such a grid, and if one reaches the server anyway **nothing is granted** until it is fixed. The same happens if the rights cannot be read.
+- Turning the setting off, or "Revoke all agent access", gives the command-line rights back.
+- Approvals (scripts, URLs, authentication, variables, deletions, the first database query) stay separate settings of the same tab.
+- Rights are stored with the app's settings (in its data folder), out of reach of the agent's tools. Someone who can edit that folder can edit them, as they could edit the server's command line.
+
 ## Flags
 
 | Flag | Meaning |
