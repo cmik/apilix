@@ -304,14 +304,17 @@ test('--app: run_database_query goes through the app, masks credential columns, 
     assert.match(failed.text, /connection refused/);
     assert.equal((await s.call('run_database_query', { connection: 'd1', sql: 'SELECT 1', maxRows: 5000 })).isError, true);
   } finally { await s.close(); await app.close(); }
-  for (const args of [['--app', '--app-dir', (await fakeApp()).dir, '--allow', 'workspaces:read', '--allow', 'databases:read'], ['--workspace', makeTmp('apilix-db-'), '--allow', 'databases:execute']]) {
-    const other = startServer(args);
-    try {
-      await other.initialize();
-      const names = (await other.request('tools/list', {})).result.tools.map((t) => t.name);
-      assert.ok(!names.includes('run_database_query'));
-    } finally { await other.close(); }
-  }
+  const app3 = await fakeApp();
+  try {
+    for (const args of [['--app', '--app-dir', app3.dir, '--allow', 'workspaces:read', '--allow', 'databases:read'], ['--workspace', makeTmp('apilix-db-'), '--allow', 'databases:execute']]) {
+      const other = startServer(args);
+      try {
+        await other.initialize();
+        const names = (await other.request('tools/list', {})).result.tools.map((t) => t.name);
+        assert.ok(!names.includes('run_database_query'));
+      } finally { await other.close(); }
+    }
+  } finally { await app3.close(); }
 });
 
 test('--app: reads and failures are reported to the app journal, applied changes are not reported twice', async () => {
