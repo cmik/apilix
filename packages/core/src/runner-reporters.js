@@ -8,7 +8,9 @@ function summarizeRun(iterations) {
   let skipped = 0;
   let schemaWarnings = 0;
   let synthetic = 0;
+  let budgetFailed = 0;
   const tally = (test) => {
+    if (test.budget && test.passed === false) budgetFailed++;
     if (test.synthetic) synthetic++;
     if (test.schemaSeverity === 'warn' && test.error) schemaWarnings++;
   };
@@ -37,7 +39,7 @@ function summarizeRun(iterations) {
     }
   }
 
-  return { requests, passed, failed, errors, skipped, schemaWarnings, synthetic };
+  return { requests, passed, failed, errors, skipped, schemaWarnings, synthetic, budgetFailed };
 }
 
 function buildJsonReport({
@@ -52,6 +54,7 @@ function buildJsonReport({
   errors,
   stopped,
   config,
+  budgets,
 }) {
   return {
     schemaVersion: 1,
@@ -67,6 +70,7 @@ function buildJsonReport({
     summary,
     errors,
     config,
+    ...(budgets ? { budgets } : {}),
     iterations,
   };
 }

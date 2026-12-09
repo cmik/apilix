@@ -24,6 +24,7 @@ const {
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
 const { compareReports } = require('./compare');
+const { normalizeBudgets, evaluateBudgets } = require('@apilix/core');
 
 let schemaTimeoutWarningShown = false;
 const DEFAULT_REQUEST_TIMEOUT = 30000;
@@ -58,6 +59,8 @@ function usage() {
     '  --rerun-failed <report.json> Re-run only the requests that failed in a previous JSON report',
     '  --data <file>                JSON data file (array of objects) for per-row iterations',
     '  --iterations <n>             Iteration count when no data file is provided (max 100)',
+    '  --budget-max-ms <ms>         Fail any request slower than this (exit code 3 when it is the only kind of failure)',
+    '  --budget-p95-ms <ms>         Fail the run when the 95th percentile of the response times is above this (exit code 3)',
     '  --delay <ms>                 Delay between requests (max 5000)',
     '  --execute-child-requests     Allow apx.sendRequest()/pm.sendRequest() child calls',
     '  --no-conditional-execution   Disable setNextRequest() flow overrides',
@@ -572,6 +575,8 @@ function createProgram(io) {
     .option('--csv <file>', 'CSV data file for per-row iterations')
     .option('--iterations <n>', 'Iteration count when CSV is not provided')
     .option('--rerun-failed <report.json>', 'Re-run only the requests that failed in a previous JSON report (--reporter json)')
+    .option('--budget-max-ms <ms>', 'Performance budget: fail any request whose response time is above this (exit code 3 when it is the only failure)')
+    .option('--budget-p95-ms <ms>', 'Performance budget: fail the run when the 95th percentile of the response times is above this (exit code 3)')
     .option('--delay <ms>', 'Delay between requests (max 5000)')
     .option('--execute-child-requests', 'Allow apx.sendRequest()/pm.sendRequest() child calls')
     .option('--no-conditional-execution', 'Disable setNextRequest() flow overrides')
@@ -612,6 +617,8 @@ function createProgram(io) {
       parsed.dataPath = opts.data;
       parsed.iterations = opts.iterations;
       parsed.rerunFailedPath = opts.rerunFailed;
+      parsed.budgetMaxMs = opts.budgetMaxMs;
+      parsed.budgetP95Ms = opts.budgetP95Ms;
       parsed.maxRetries = opts.retry;
       parsed.retryDelay = opts.retryDelay;
       parsed.retryBackoff = opts.retryBackoff;
@@ -848,8 +855,14 @@ async function writeOutputFile(targetPath, content) {
   await fs.writeFile(targetPath, content, 'utf8');
 }
 
-function buildExitCode(summary, runErrors) {
-  if (summary.failed > 0 || summary.errors > 0 || (runErrors || []).length > 0) return 1;
+/**
+ * 0 success, 1 assertion failures or request errors, 3 when the only problem is a performance budget
+ * (so a pipeline can tell "slower" from "broken").
+ */
+function buildExitCode(summary, runErrors, p95Breached) {
+  const budgetFailed = summary.budgetFailed || 0;
+  if (summary.failed - budgetFailed > 0 || summary.errors > 0 || (runErrors || []).length > 0) return 1;
+  if (budgetFailed > 0 || p95Breached) return 3;
   return 0;
 }
 
@@ -1259,6 +1272,8 @@ async function runCli(argv, ioOverrides = {}) {
       }] : [],
     });
 
+    const budgets = normalizeBudgets({ maxMs: args.budgetMaxMs, p95Ms: args.budgetP95Ms });
+
     const payload = {
       collection,
       environment: environment.vars,
@@ -1277,6 +1292,7 @@ async function runCli(argv, ioOverrides = {}) {
       retryOn: ['failures', 'errors', 'both'].includes(args.retryOn) ? args.retryOn : 'both',
       allCollectionItems: collection.item,
       ...(rerun ? { only: rerun.only, iterationNumbers: rerun.iterationNumbers } : {}),
+      ...(budgets ? { budgets } : {}),
       mockBase: null,
       mongoConnections: {},
       databases,
@@ -1313,6 +1329,7 @@ async function runCli(argv, ioOverrides = {}) {
     const run = await executePreparedCollectionRun(prepared);
     const finishedAt = new Date().toISOString();
     const summary = summarizeRun(run.iterations);
+    const budgetResult = budgets ? evaluateBudgets(run.iterations, budgets) : undefined;
 
     const table = buildSummaryTable(run.iterations, args.color !== false, io.stderr);
     io.stderr.write(`${table}\n`);
@@ -1343,6 +1360,7 @@ async function runCli(argv, ioOverrides = {}) {
       iterations: run.iterations,
       errors: run.errors,
       stopped: run.stopped,
+      budgets: budgetResult,
       config: {
         collectionPath: path.relative(io.cwd, resolvePath(io, args.collectionPath)),
         environmentPath: args.environmentPath ? path.relative(io.cwd, resolvePath(io, args.environmentPath)) : null,
@@ -1403,7 +1421,14 @@ async function runCli(argv, ioOverrides = {}) {
       `Run complete: ${summary.requests} requests, ${summary.passed} passed, ${summary.failed} failed, ${summary.errors} request errors${run.errors.length ? `, ${run.errors.length} run errors` : ''}${summary.schemaWarnings ? `, ${summary.schemaWarnings} schema warning${summary.schemaWarnings === 1 ? '' : 's'}` : ''}.\n`
     );
 
-    return buildExitCode(summary, run.errors);
+    if (budgetResult) {
+      const parts = [];
+      if (budgetResult.maxMs !== undefined) parts.push(`${budgetResult.maxBreaches.length} request(s) above ${budgetResult.maxMs} ms`);
+      if (budgetResult.p95Ms !== undefined) parts.push(`p95 ${budgetResult.p95ValueMs === undefined ? 'n/a' : `${Math.round(budgetResult.p95ValueMs)} ms`} (budget ${budgetResult.p95Ms} ms${budgetResult.p95Breached ? ', exceeded' : ''})`);
+      io.stderr.write(`Budgets: ${parts.join(', ')}.\n`);
+    }
+
+    return buildExitCode(summary, run.errors, budgetResult ? budgetResult.p95Breached : false);
   } catch (error) {
     io.stderr.write(`Error: ${error.message}\n`);
     io.stderr.write(`${usage()}\n`);

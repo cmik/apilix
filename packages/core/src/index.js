@@ -19,6 +19,7 @@ const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
+const budgets = require('./budgets');
 
 module.exports = {
   // request engine
@@ -45,6 +46,9 @@ module.exports = {
   isResultFailed: collectionRunner.isResultFailed,
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
+  normalizeBudgets: budgets.normalizeBudgets,
+  evaluateBudgets: budgets.evaluateBudgets,
+  BudgetError: budgets.BudgetError,
 
   // oauth
   generatePKCEVerifier: oauth.generatePKCEVerifier,
