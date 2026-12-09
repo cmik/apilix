@@ -20,6 +20,7 @@ async function fakeApp(onApply) {
       if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
       if (method === 'agent.log') { (state.logs ||= []).push(p); return { ok: true }; }
       if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
+      if (method === 'database.query' && state.wide) return { columns: ['c'], rows: [Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, 'x'.repeat(1900)]))], truncated: false };
       if (method === 'database.query') { state.queries = [...(state.queries || []), p]; if (state.failQuery) { const e = new Error(state.failQuery); e.code = 'EFAILED'; throw e; } return { columns: ['id', 'email', 'password'], rows: [{ id: 1, email: 'a@x.test', password: 'hunter2hunter2' }, { id: 2, email: null, password: 'x' }], truncated: true }; }
       if (method === 'mock.start' || method === 'mock.stop') { state.mock = [...(state.mock || []), [method, p]]; return method === 'mock.start' ? { ok: true, running: true, port: p.port || 3002, routes: 2 } : { ok: true, running: false }; }
       if (method === 'workspace.list') return [{ id: 'w1', name: (state.names && state.names.w1) || 'Main', active: true }, ...state.others];
@@ -291,6 +292,12 @@ test('--app: run_database_query goes through the app, masks credential columns, 
     assert.equal(r.rows[0].id, 1);
     assert.ok(!JSON.stringify(r).includes('hunter2hunter2'), 'a credential column is masked');
     assert.deepEqual(app.state.queries[0], { workspaceId: 'w1', connectionId: 'd1', sql: 'SELECT * FROM users', maxRows: 2 });
+    // one wide row cannot exceed the cap either
+    app.state.wide = true;
+    const wide = ok(await s.call('run_database_query', { connection: 'd1', sql: 'SELECT * FROM wide' }));
+    assert.equal(wide.truncated, true);
+    assert.ok(JSON.stringify(wide).length < 130000, 'a wide row is cut at the budget');
+    app.state.wide = false;
     app.state.failQuery = 'connection refused';
     const failed = await s.call('run_database_query', { connection: 'd1', sql: 'SELECT 1' });
     assert.equal(failed.isError, true);

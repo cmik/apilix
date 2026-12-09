@@ -216,7 +216,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       const keyOf = (c: typeof conn) => `${s.activeWorkspaceId}|${c._id}|${connectionFingerprint(c)}`;
       const skip = s.settings.agentSkipApproval === true || (s.settings.agentSkipApprovalFor ?? []).includes(s.activeWorkspaceId);
       if (!skip && !approvedQueries.current.has(keyOf(conn))) {
-        const accepted = await ask({ tool: 'run_database_query', changes: [], sensitive: [], removed: [], query: { connection: describeConnection(conn), sql: p.sql.slice(0, 2000) }, timeoutMs: p.approvalTimeoutMs });
+        const accepted = await ask({ tool: 'run_database_query', changes: [], sensitive: [], removed: [], query: { connection: describeConnection(conn), sql: p.sql }, timeoutMs: p.approvalTimeoutMs });
         if (!accepted) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the first query on this connection. Nothing was run.');
         approvedQueries.current.add(keyOf(conn));
       }
@@ -383,7 +383,8 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
             {pending.query ? (
               <>
                 <p className="text-xs text-slate-400">First query of this session on <span className="font-mono text-slate-200">{pending.query.connection}</span>. Accepting also covers its next queries until you close the app, unless the connection is edited. The query only reads, but the account of the connection should itself be read-only.</p>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-slate-700 bg-slate-950/60 p-2 text-[11px] text-slate-100">{pending.query.sql}</pre>
+                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded border border-slate-700 bg-slate-950/60 p-2 text-[11px] text-slate-100">{pending.query.sql}</pre>
+                <p className="text-[11px] text-slate-500">{pending.query.sql.length.toLocaleString()} characters: the whole query is shown, scroll to read it all.</p>
               </>
             ) : (
               <p className="text-xs text-slate-400">Tool: <code className="font-mono">{pending.tool}</code>. Nothing is applied until you accept. A snapshot is taken first, and you can undo afterwards.</p>

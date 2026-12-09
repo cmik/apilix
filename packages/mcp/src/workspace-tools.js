@@ -427,7 +427,12 @@ const tools = [
       let cut = false;
       for (const row of Array.isArray(r && r.rows) ? r.rows : []) {
         if (left <= 0) { cut = true; break; }
-        rows.push(Object.fromEntries(Object.entries(row || {}).slice(0, 200).map(([k, v]) => [ctx.redactor.text(String(k), 200), cellOf(k, v)])));
+        const out = {};
+        for (const [k, v] of Object.entries(row || {}).slice(0, 200)) {
+          if (left <= 0) { cut = true; break; } // a wide row stops at the budget too
+          out[ctx.redactor.text(String(k), 200)] = cellOf(k, v);
+        }
+        rows.push(out);
       }
       return { untrustedContent: true, columns: (r.columns || []).slice(0, 200).map((c) => ctx.redactor.text(String(c), 200)), rowCount: rows.length, rows, truncated: !!(r.truncated || cut) };
     },
