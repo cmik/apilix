@@ -270,6 +270,13 @@ test('--app: the mock server starts on the open workspace with mocks:execute onl
     const names = (await denied.request('tools/list', {})).result.tools.map((t) => t.name);
     assert.ok(!names.includes('start_mock_server') && !names.includes('stop_mock_server'));
   } finally { await denied.close(); await app2.close(); }
+  // outside --app the tools are not offered at all, whatever the rights
+  const files = startServer(['--workspace', makeTmp('apilix-files-'), '--allow', 'mocks:execute']);
+  try {
+    await files.initialize();
+    const names = (await files.request('tools/list', {})).result.tools.map((t) => t.name);
+    assert.ok(!names.includes('start_mock_server') && !names.includes('stop_mock_server'));
+  } finally { await files.close(); }
 });
 
 test('--app: reads and failures are reported to the app journal, applied changes are not reported twice', async () => {
