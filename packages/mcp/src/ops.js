@@ -129,10 +129,25 @@ const AUTH_PARTS = {
   apikey: (a) => [{ key: 'key', value: a.key == null ? '' : String(a.key), type: 'string' }, { key: 'value', value: a.value == null ? '' : String(a.value), type: 'string' }, { key: 'in', value: a.in === 'query' ? 'query' : 'header', type: 'string' }],
 };
 
+/** OAuth 2 client credentials: the token address and client are set here, the secret stays a {{variable}} the operator defines. */
+function oauth2Config(a) {
+  const text = (v, what, max = 2000) => {
+    if (typeof v !== 'string' || !v.trim() || v.length > max) fail(`auth.${what} must be a non-empty string`);
+    return v;
+  };
+  if (a.grantType !== undefined && a.grantType !== 'client_credentials') fail('auth.grantType must be client_credentials (other grants need the user to sign in: set them up in the app)');
+  const clientSecret = text(a.clientSecret, 'clientSecret', 400);
+  if (!VAR_REF.test(clientSecret)) fail('auth.clientSecret must be a {{variable}} reference: the operator types the secret in the app');
+  const scopes = a.scopes === undefined ? [] : a.scopes;
+  if (!Array.isArray(scopes) || scopes.length > 50 || scopes.some((s) => typeof s !== 'string' || !s || s.length > 200)) fail('auth.scopes must be a list of at most 50 strings');
+  return { grantType: 'client_credentials', tokenUrl: text(a.tokenUrl, 'tokenUrl'), clientId: text(a.clientId, 'clientId', 400), clientSecret, scopes };
+}
+
 function applyAuth(req, auth) {
   if (!isPlain(auth)) fail('auth must be an object');
+  if (auth.type === 'oauth2') { req.auth = { type: 'oauth2', oauth2: oauth2Config(auth) }; return; }
   if (auth.type === 'none' || auth.type === 'inherit') { if (auth.type === 'none') req.auth = { type: 'noauth' }; else delete req.auth; return; }
-  if (!AUTH_PARTS[auth.type]) fail('auth.type must be none, inherit, bearer, basic or apikey');
+  if (!AUTH_PARTS[auth.type]) fail('auth.type must be none, inherit, bearer, basic, apikey or oauth2');
   req.auth = { type: auth.type, [auth.type]: AUTH_PARTS[auth.type](auth) };
 }
 
@@ -175,7 +190,22 @@ function applyRequestSpec(item, spec) {
     } else if (isPlain(spec.body) && spec.body.mode === 'urlencoded') {
       if (!Array.isArray(spec.body.fields) || spec.body.fields.length > 200) fail('body.fields must be a list of {key, value}');
       req.body = { mode: 'urlencoded', urlencoded: spec.body.fields.map((f) => ({ key: String(f.key), value: f.value == null ? '' : String(f.value) })) };
-    } else fail('body must be null, { mode: "raw", raw } or { mode: "urlencoded", fields }');
+    } else if (isPlain(spec.body) && spec.body.mode === 'formdata') {
+      if (!Array.isArray(spec.body.fields) || spec.body.fields.length > 200) fail('body.fields must be a list of {key, value}');
+      if (spec.body.fields.some((f) => !isPlain(f) || typeof f.key !== 'string' || !f.key)) fail('every body field needs a non-empty key');
+      if (spec.body.fields.some((f) => f.type === 'file' || f.src !== undefined)) fail('file fields cannot be set through MCP: only text fields');
+      req.body = { mode: 'formdata', formdata: spec.body.fields.map((f) => ({ key: f.key, value: f.value == null ? '' : String(f.value), type: 'text', ...(f.disabled ? { disabled: true } : {}) })) };
+    } else if (isPlain(spec.body) && spec.body.mode === 'graphql') {
+      const { query, variables } = spec.body;
+      if (typeof query !== 'string' || query.length > 2000000) fail('body.query must be a string');
+      if (variables !== undefined && (typeof variables !== 'string' || variables.length > 2000000)) fail('body.variables must be a JSON string');
+      req.body = { mode: 'graphql', graphql: { query, ...(variables ? { variables } : {}) } };
+    } else if (isPlain(spec.body) && spec.body.mode === 'file') {
+      // the content travels in the request, as the engine sends it: a path to a local file is never accepted
+      const b64 = spec.body.base64;
+      if (typeof b64 !== 'string' || b64.length > 1400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) fail('body.base64 must be base64 text of at most 1 MB of content (a local file path is not accepted)');
+      req.body = { mode: 'file', raw: b64 };
+    } else fail('body must be null, { mode: "raw", raw }, { mode: "urlencoded", fields }, { mode: "formdata", fields }, { mode: "graphql", query, variables? } or { mode: "file", base64 }');
     touch('body');
   }
   if (spec.auth !== undefined) { applyAuth(req, spec.auth); touch('auth', true); }

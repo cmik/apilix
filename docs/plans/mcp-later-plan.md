@@ -45,6 +45,8 @@ C vient en premier : vous l'avez demandé, et il permet de contrôler ce que fon
 
 ## Lot E : types de requêtes
 
+**Fait** : GraphQL, form-data texte, corps fichier (contenu en base64, 1 Mo, jamais un chemin) et OAuth2 `client_credentials` (secret obligatoirement en `{{variable}}`). Les autres grants OAuth2 demandent une connexion de l'utilisateur : à faire dans l'application. Les champs fichier d'un form-data restent refusés.
+
 1. **GraphQL** (`query`, `variables`) : déjà exécuté par le moteur. Le plus simple.
 2. **form-data, champs texte** : déjà exécuté.
 3. **Fichiers** : le corps « fichier » contient les données en base64 dans la requête ; les champs fichier d'un form-data sont ignorés par le moteur. Proposition : l'agent fournit le contenu (taille bornée), jamais un chemin local. L'envoi de fichiers en form-data demande d'abord un changement du moteur, hors MCP.
