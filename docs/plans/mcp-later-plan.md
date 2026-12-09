@@ -66,7 +66,7 @@ C vient en premier : vous l'avez demandé, et il permet de contrôler ce que fon
 ## À vérifier à part
 
 - Essai sous Windows (canal par « named pipe ») : jamais fait.
-- Les exécutions de l'agent n'appliquent pas l'authentification héritée d'une collection ou d'un dossier, comme la CLI. À traiter avant ou avec le lot B du plan v2.
+- Authentification héritée dans les exécutions de l'agent et de la CLI : **fait** (appliquée par le moteur, `core/src/inherit-auth.js`).
 - Durcir l'accès au serveur local de l'application (hors MCP), avant le lot F.
 
 ## Décisions (2026-12-08)

@@ -40,3 +40,15 @@ describe('agent changes to the active environment, schemas and examples', () => 
     expect(deletions(doc(), doc((d) => { d.responseSchemas = []; }))).toEqual(['Response schema "User"']);
   });
 });
+
+describe('agent changes to a request that inherits authentication', () => {
+  const withFolder = (requestAuth?: { type: string }, url = '{{a}}') => ({
+    collections: [{ _id: 'c1', info: { name: 'API' }, item: [{ id: 'f', name: 'F', auth: { type: 'bearer' }, item: [{ id: 'r', name: 'Get', request: { method: 'GET', url: { raw: url }, ...(requestAuth ? { auth: requestAuth } : {}) } }] }] }],
+    environments: [], collectionVariables: {}, globalVariables: {},
+  }) as unknown as WorkspaceData;
+
+  it('says so next to a new address', () => {
+    expect(sensitiveChanges(withFolder(), withFolder(undefined, 'https://other.test')).map((c) => c.label)).toEqual(['API › F › Get: URL (sends the inherited bearer authentication)']);
+    expect(sensitiveChanges(withFolder({ type: 'noauth' }), withFolder({ type: 'noauth' }, 'https://other.test')).map((c) => c.label)).toEqual(['API › F › Get: URL']);
+  });
+});

@@ -137,7 +137,7 @@ const REQUEST_SPEC = {
     scripts: SCRIPTS_SPEC,
   },
 };
-const INHERITED_NOTE = ' Scripts and authentication set here apply to every request below. Runs started by the agent execute these scripts but do not apply inherited authentication. You cannot read the existing ones: sending a script or auth replaces it.';
+const INHERITED_NOTE = ' Scripts and authentication set here apply to every request below. Runs execute these scripts, and a request without its own authentication sends the inherited one to its address. You cannot read the existing ones: sending a script or auth replaces it.';
 
 const tools = [
   // ── workspaces ───────────────────────────────────────────────────────────

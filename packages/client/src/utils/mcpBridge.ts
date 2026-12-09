@@ -172,7 +172,10 @@ export function sensitiveChanges(
       cmp(`${here}: scripts${below}`, scriptsOf(was?.event), scriptsOf(item.event));
       if (Array.isArray(item.item)) cmp(`${here}: authentication${below}`, text(was?.auth), text(item.auth)); // folder
       if (item.request) {
-        cmp(`${here}: URL`, urlOf(was?.request), urlOf(item.request));
+        // a request without its own authentication sends the one above it, to whatever address it now has
+        const above = [col, ...folders].map((n) => n.auth).filter((a) => a && a.type !== 'inherit').pop();
+        const inherits = (!item.request.auth || item.request.auth.type === 'inherit') && above && above.type !== 'noauth';
+        cmp(`${here}: URL${inherits ? ` (sends the inherited ${above.type} authentication)` : ''}`, urlOf(was?.request), urlOf(item.request));
         cmp(`${here}: authentication`, text(was?.request?.auth), text(item.request.auth));
         cmp(`${here}: headers`, rowsText(was?.request?.header), rowsText(item.request.header));
         // adding a first check only adds a control; changing or removing one can weaken it

@@ -86,6 +86,8 @@ Key capabilities:
 
 ## Run Collections from the CLI
 
+> A request with no authentication of its own (or set to inherit) uses its folder's, or the collection's, as in the app. A folder set to no authentication stops this. Earlier versions of the CLI sent such requests without credentials.
+
 The same runner engine is also available from the command line for CI jobs, scheduled checks, and headless local validation. Use the CLI when you want Apilix to execute a collection, apply environments and data files, and emit machine-readable JSON or JUnit reports without opening the UI.
 
 Preferred syntax uses a positional collection file path (`apilix run ./collection.json`). For backward compatibility with older scripts, `--collection ./collection.json` is still supported.
