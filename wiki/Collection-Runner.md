@@ -18,6 +18,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Standalone Binary Examples](#standalone-binary-examples)
     - [CLI Flags Reference](#cli-flags-reference)
     - [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)
+    - [Performance Budgets from the CLI](#performance-budgets-from-the-cli)
     - [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli)
     - [TLS and Certificates](#tls-and-certificates)
     - [Exit Codes](#exit-codes)
@@ -358,6 +359,8 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--data <path>` | | JSON array file for data-driven iterations (one object = one iteration) |
 | `--iterations <n>` | | Number of iterations when no data file is supplied (default: `1`) |
 | `--rerun-failed <report.json>` | | Re-run only the requests that failed in a previous JSON report (see [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)) |
+| `--budget-max-ms <ms>` | | Performance budget: fail any request slower than this (see [Performance Budgets from the CLI](#performance-budgets-from-the-cli)) |
+| `--budget-p95-ms <ms>` | | Performance budget: fail the run when the p95 of the response times is above this |
 | `--retry <n>` | | Max retries per request on failure (0–10, default: `0`) |
 | `--retry-delay <ms>` | | Base delay between retries in ms (default: `1000`) |
 | `--retry-backoff <type>` | | Backoff strategy: `fixed` (default) or `exponential` |
@@ -462,6 +465,21 @@ node bin/apilix.js run ./collection.json -e ./env.json --rerun-failed run1.json 
 - **Limit:** each iteration starts from a clean set of variables, so a request that relied on a value set by an earlier request of the same iteration (a token from a login request, for example) may fail when run alone. Re-run the whole iteration in that case.
 - If a script in a re-run jumps with `setNextRequest()` to a request that is not part of the re-run, the jump is treated as a missing target and the iteration ends.
 
+### Performance Budgets from the CLI
+
+Fail a run when the API gets too slow, without mixing that up with a broken API:
+
+```bash
+node bin/apilix.js run ./collection.json --budget-max-ms 800 --budget-p95-ms 400
+```
+
+- `--budget-max-ms <ms>`: every request must answer within this time. Each request gets a synthetic test `Budget: response time <= N ms`, shown with the other tests and in the JUnit report. A slow request fails it with the measured time.
+- `--budget-p95-ms <ms>`: the 95th percentile (nearest rank) of the response times of the whole run must stay under this value. Requests that got no response are left out, and so are the child requests of scripts.
+- Both are optional and can be combined. Values are milliseconds between 1 and 3 600 000; anything else is a usage error (exit code `2`).
+- Exit code `3` means a budget was exceeded **and nothing else failed**. If an assertion fails or a request errors, the exit code stays `1`, so a pipeline can tell "slower" from "broken".
+- The JSON report gets a `budgets` section (`maxMs`, `p95Ms`, `p95ValueMs`, `maxBreaches`, `p95Breached`) and `summary.budgetFailed`. The run summary line on stderr adds a `Budgets:` line.
+- Budget tests count as failed tests, so `--rerun-failed` runs the slow requests again too.
+
 ### Compare Two Runs from the CLI
 
 Compare two JSON reports of the same collection, for example the last green run and the run of a pull request:
@@ -529,7 +547,8 @@ Use `--client-cert` and `--client-key` together to present a client certificate 
 |---|---|
 | `0` | Successful run — no failed assertions and no request errors |
 | `1` | One or more failed assertions, request errors, or runner flow errors (including `strict` response schema violations) |
-| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` |
+| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` / `--budget-*` value |
+| `3` | A [performance budget](#performance-budgets-from-the-cli) was exceeded and nothing else failed |
 
 Response schema violations in `warn` mode (the default) do not change the exit code; they are counted as `schemaWarnings` in the summary and shown at the end of the completion line.
 

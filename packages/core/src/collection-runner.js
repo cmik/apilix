@@ -14,6 +14,7 @@ const { createScriptContext } = require('./script-runtime');
 const { validateWithTimeout } = require('./schema-guard');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed, collectFailedPairs } = require('./rerun-select');
+const { BudgetError, normalizeBudgets, buildBudgetTest } = require('./budgets');
 
 const SCHEMA_MODES = ['off', 'warn', 'strict'];
 
@@ -204,6 +205,7 @@ function prepareCollectionRun(payload, options = {}) {
 
   const dataRows = parseRunDataRows(payload, { csvText: options.csvText, jsonRows: options.jsonRows });
   validateRerunSelection(payload, dataRows);
+  try { normalizeBudgets(payload.budgets); } catch (e) { if (e instanceof BudgetError) throw new InputError(e.message); throw e; }
   // inherited authentication, also for requests a script starts (allCollectionItems)
   const inherit = (items) => applyInheritedAuth(items, payload.collection.auth);
   payload = {
@@ -309,6 +311,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
     dbDynamoOperationFn,
   } = payload;
   const schemaMode = normalizeSchemaMode(payload.schemaMode);
+  const budgets = normalizeBudgets(payload.budgets);
   const schemas = Array.isArray(payload.schemas)
     ? payload.schemas
     : (Array.isArray(collection?.apilix?.schemas) ? collection.apilix.schemas : []);
@@ -480,6 +483,9 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         const schemaTest = buildSchemaTest(result, links, schemas, schemaMode, schemaCtx);
         if (schemaTest) result.testResults = [...(result.testResults || []), schemaTest];
       }
+
+      const budgetTest = buildBudgetTest(result, budgets && budgets.maxMs);
+      if (budgetTest) result.testResults = [...(result.testResults || []), budgetTest];
 
       const resultData = toResultData(item, result, iterNo);
       if (collectResults && iterationRecord) iterationRecord.results.push(resultData);
