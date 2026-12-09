@@ -8,6 +8,7 @@ import { runCollectionStream, pauseRun, resumeRun, stopRun } from '../api';
 import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerunFailed';
 import type { RerunPlan } from '../utils/rerunFailed';
 import RunComparePanel from './RunComparePanel';
+import RunBudgetPanel from './RunBudgetPanel';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -741,6 +742,8 @@ interface RunParams {
   retryDelay: number;
   retryBackoff: 'fixed' | 'exponential';
   retryOn: 'failures' | 'errors' | 'both';
+  budgetMaxMs: number;
+  budgetP95Ms: number;
   csvFile: File | null;
   chains: ChainEntry[][] | null;
   /** Set to run again only the failed requests of an earlier run. */
@@ -763,6 +766,8 @@ export default function RunnerPanel() {
   const [retryDelay, setRetryDelay] = useState(1000);
   const [retryBackoff, setRetryBackoff] = useState<'fixed' | 'exponential'>('fixed');
   const [retryOn, setRetryOn] = useState<'failures' | 'errors' | 'both'>('both');
+  const [budgetMaxMs, setBudgetMaxMs] = useState(0);
+  const [budgetP95Ms, setBudgetP95Ms] = useState(0);
   const [delay, setDelay] = useState(0);
   const [iterations, setIterations] = useState(1);
   const [executeChildRequests, setExecuteChildRequests] = useState(false);
@@ -827,6 +832,8 @@ export default function RunnerPanel() {
     setIterations(1);
     setExecuteChildRequests(false);
     setConditionalExecution(true);
+    setBudgetMaxMs(0);
+    setBudgetP95Ms(0);
     setResults(null);
     setIsRunning(false);
     setIsPaused(false);
@@ -869,6 +876,8 @@ export default function RunnerPanel() {
     setIterations(config.iterations);
     setExecuteChildRequests(config.executeChildRequests);
     setConditionalExecution(config.conditionalExecution);
+    setBudgetMaxMs(config.budgetMaxMs ?? 0);
+    setBudgetP95Ms(config.budgetP95Ms ?? 0);
     setResults(run.iterations);
     setShownRun(run);
     setCompareWithId(null);
@@ -1022,6 +1031,8 @@ export default function RunnerPanel() {
       retryDelay,
       retryBackoff,
       retryOn,
+      budgetMaxMs,
+      budgetP95Ms,
       csvFile,
       chains: conditionalChains,
     });
@@ -1048,6 +1059,8 @@ export default function RunnerPanel() {
       retryDelay: c.retryDelay ?? 1000,
       retryBackoff: c.retryBackoff ?? 'fixed',
       retryOn: c.retryOn ?? 'both',
+      budgetMaxMs: c.budgetMaxMs ?? 0,
+      budgetP95Ms: c.budgetP95Ms ?? 0,
       csvFile: null,
       chains: null,
       rerun: { plan, source: { id: source.id, name: source.name } },
@@ -1058,7 +1071,7 @@ export default function RunnerPanel() {
     const selectedCollection = p.collection;
     const selectedCollectionId = selectedCollection._id;
     const { selectedRequestIds, executionOrder, iterations, delay, executeChildRequests, conditionalExecution,
-      maxRetries, retryDelay, retryBackoff, retryOn, chains: conditionalChains, rerun } = p;
+      maxRetries, retryDelay, retryBackoff, retryOn, budgetMaxMs, budgetP95Ms, chains: conditionalChains, rerun } = p;
     // A re-run sends its data rows as a JSON file; they replace any data file and the iteration count.
     const csvFile: File | null = rerun
       ? new File([JSON.stringify(rerun.plan.dataRows)], 'rerun-rows.json', { type: 'application/json' })
@@ -1122,6 +1135,8 @@ export default function RunnerPanel() {
             retryDelay,
             retryBackoff,
             retryOn,
+            budgetMaxMs,
+            budgetP95Ms,
             environmentId: state.activeEnvironmentId ?? null,
             environmentName: state.environments.find(e => e.id === state.activeEnvironmentId)?.name,
             ...(rerun ? { rerunOf: rerun.source } : {}),
@@ -1148,6 +1163,9 @@ export default function RunnerPanel() {
           retryDelay: maxRetries > 0 ? retryDelay : undefined,
           retryBackoff: maxRetries > 0 ? retryBackoff : undefined,
           retryOn: maxRetries > 0 ? retryOn : undefined,
+          ...(budgetMaxMs > 0 || budgetP95Ms > 0
+            ? { budgets: { ...(budgetMaxMs > 0 ? { maxMs: budgetMaxMs } : {}), ...(budgetP95Ms > 0 ? { p95Ms: budgetP95Ms } : {}) } }
+            : {}),
           schemaMode: state.schemaRunMode,
           schemas: state.responseSchemas,
           ...(useMockServer && state.mockServerRunning
@@ -1347,6 +1365,8 @@ export default function RunnerPanel() {
           retryDelay,
           retryBackoff,
           retryOn,
+          budgetMaxMs,
+          budgetP95Ms,
         };
 
     const payload: SavedRunnerRun = { ...base, config: updatedConfig, name: saveRunName.trim(), timestamp: liveRun ? base.timestamp : Date.now() };
@@ -1672,6 +1692,37 @@ export default function RunnerPanel() {
             )}
           </div>
 
+          {/* Performance budgets */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-slate-400">Performance budgets</span>
+            <label htmlFor="budgetMaxMs" className="text-xs text-slate-500">Each request ≤</label>
+            <input
+              id="budgetMaxMs"
+              type="number"
+              min={0}
+              max={3600000}
+              value={budgetMaxMs || ''}
+              placeholder="off"
+              onChange={e => setBudgetMaxMs(Math.max(0, Math.min(3600000, parseInt(e.target.value, 10) || 0)))}
+              title="Each request that answers slower than this fails a 'Budget' test. Empty or 0 = off."
+              className="w-20 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500"
+            />
+            <span className="text-xs text-slate-500">ms</span>
+            <label htmlFor="budgetP95Ms" className="text-xs text-slate-500 ml-2">p95 ≤</label>
+            <input
+              id="budgetP95Ms"
+              type="number"
+              min={0}
+              max={3600000}
+              value={budgetP95Ms || ''}
+              placeholder="off"
+              onChange={e => setBudgetP95Ms(Math.max(0, Math.min(3600000, parseInt(e.target.value, 10) || 0)))}
+              title="The 95th percentile of the response times of the whole run must stay under this. Empty or 0 = off."
+              className="w-20 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500"
+            />
+            <span className="text-xs text-slate-500">ms</span>
+          </div>
+
           {/* Response schema checks */}
           <div className="flex items-center gap-2">
             <label htmlFor="schemaRunMode" className="text-xs text-slate-400">Response schemas (limit)</label>
@@ -1969,6 +2020,10 @@ export default function RunnerPanel() {
 
           {!isRunning && results.length > 0 && (
             <RunSummaryPanel results={results} />
+          )}
+
+          {!isRunning && results.length > 0 && shownRun && ((shownRun.config.budgetMaxMs ?? 0) > 0 || (shownRun.config.budgetP95Ms ?? 0) > 0) && (
+            <RunBudgetPanel results={results} maxMs={shownRun.config.budgetMaxMs} p95Ms={shownRun.config.budgetP95Ms} />
           )}
 
           {!isRunning && results.length > 0 && (
