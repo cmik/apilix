@@ -2,6 +2,7 @@ import { useState, useRef, useMemo } from 'react';
 import { useApp, generateId } from '../store';
 import { parseCurlCommand } from '../utils/curlUtils';
 import { parseHurlFile } from '../utils/hurlUtils';
+import { quarantineItems } from '../utils/scriptQuarantine';
 import {
   parseOpenApiSpec,
   parseOpenApiSpecWithPreview,
@@ -320,7 +321,7 @@ export default function ImportModal({ onClose }: ImportModalProps) {
     }
 
     if (pasteFormat === 'hurl') {
-      const items = parseHurlFile(pasteText);
+      const items = quarantineItems(parseHurlFile(pasteText));
       if (items.length === 0) {
         setPasteError('No valid HURL requests found. Make sure each entry starts with a method line like "GET https://…".');
         return;

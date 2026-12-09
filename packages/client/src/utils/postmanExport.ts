@@ -1,12 +1,15 @@
 import type { AppCollection, ResponseSchema } from '../types';
 import { schemasUsedByItems } from './responseSchemas';
+import { approveCollection } from './scriptQuarantine';
 
 /**
  * Postman Collection v2.1 export of an Apilix collection. Apilix-only data rides in `apilix`
  * extension fields (ignored by Postman): request links live in `item[].request.apilix`, the schemas
  * those links (transitively) use in the top-level `apilix.schemas`.
  */
-export function buildPostmanExport(col: AppCollection, schemas: ResponseSchema[] = []) {
+export function buildPostmanExport(source: AppCollection, schemas: ResponseSchema[] = []) {
+  // the file holds the scripts as they are; whoever imports it reviews them again
+  const col = approveCollection(source);
   const used = schemasUsedByItems(col.item, schemas, col.event);
   return {
     info: {

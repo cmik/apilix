@@ -8,6 +8,7 @@ import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
+import { quarantineCollection, approveCollection, approveItem, approveRoutes } from './utils/scriptQuarantine';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';
 
@@ -993,6 +994,22 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'BUMP_SYNC_CONFIG_VERSION':
       return { ...state, syncConfigVersion: state.syncConfigVersion + 1 };
 
+    case 'APPROVE_SCRIPTS': {
+      const collections = state.collections.map(c => (c._id === action.payload.collectionId ? approveCollection(c) : c));
+      // open tabs and the active request hold their own copy of the request
+      const enabled = (item: CollectionItem) => approveItem(item);
+      const tabs = state.tabs.map(t => (t.collectionId === action.payload.collectionId && (t.item.apilixPendingEvent || t.item.request?.mongodb?.apilixPendingScript)
+        ? { ...t, item: enabled(t.item), scriptsRev: (t.scriptsRev ?? 0) + 1 }
+        : t));
+      const activeRequest = state.activeRequest && state.activeRequest.collectionId === action.payload.collectionId
+        ? { ...state.activeRequest, item: enabled(state.activeRequest.item) }
+        : state.activeRequest;
+      return { ...state, collections, tabs, activeRequest };
+    }
+
+    case 'APPROVE_MOCK_SCRIPTS':
+      return { ...state, mockRoutes: approveRoutes(state.mockRoutes) };
+
     case 'ADD_WORKSPACE_ENTRY':
       // A workspace added to the list without switching to it (what an agent creates or duplicates).
       return { ...state, workspaces: [...state.workspaces, action.payload] };
@@ -1747,7 +1764,8 @@ export async function parseCollectionFile(json: unknown): Promise<CollectionPars
   const { apilix, ...rest } = col;
   const otherExt = apilix ? Object.fromEntries(Object.entries(apilix).filter(([k]) => k !== 'schemas')) : {};
   return {
-    collection: { ...rest, ...(Object.keys(otherExt).length > 0 ? { apilix: otherExt } : {}), _id: generateId() },
+    // the scripts of a file wait for the user's review before they can run
+    collection: quarantineCollection({ ...rest, ...(Object.keys(otherExt).length > 0 ? { apilix: otherExt } : {}), _id: generateId() }),
     schemas,
     version,
     validationWarnings: valid ? [] : errors,

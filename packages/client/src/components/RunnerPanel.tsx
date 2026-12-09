@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import PendingScriptsNotice from './PendingScriptsNotice';
+import { pendingScripts } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { saveSchemaRunMode } from '../utils/responseSchemas';
 import type { SchemaRunMode } from '../types';
@@ -1228,6 +1230,7 @@ export default function RunnerPanel() {
 
   return (
     <div className="flex-1 flex flex-col overflow-y-auto p-4 gap-4">
+      {selectedCollection && <PendingScriptsNotice scripts={pendingScripts(selectedCollection, selectedCollection.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: selectedCollection._id } })} />}
 
       {/* Config */}
       <div className="bg-slate-800 border border-slate-700 rounded-lg shrink-0">

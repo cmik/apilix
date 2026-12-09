@@ -114,6 +114,8 @@ export interface MongoRequestConfig {
   updateMode?: 'one' | 'many';
   distinctField?: string;
   script?: string;
+  /** Imported script not enabled yet. */
+  apilixPendingScript?: string;
   scriptContextCollection?: string;
   maxTimeMS?: number;
   useTransaction?: boolean;
@@ -189,6 +191,8 @@ export interface CollectionItem {
   item?: CollectionItem[];
   request?: CollectionRequest;
   event?: CollectionEvent[];
+  /** Scripts of an imported file, not run until the user enables them (utils/scriptQuarantine.ts). */
+  apilixPendingEvent?: CollectionEvent[];
   variable?: CollectionVariable[];
   auth?: CollectionAuth;
   description?: string;
@@ -252,6 +256,8 @@ export interface BaseCollection {
   };
   item: CollectionItem[];
   event?: CollectionEvent[];
+  /** Imported scripts not enabled yet (see CollectionItem.apilixPendingEvent). */
+  apilixPendingEvent?: CollectionEvent[];
   variable?: CollectionVariable[];
   auth?: CollectionAuth;
   /** Apilix extension (ignored by Postman): response schemas shared by the collection's requests. */
@@ -756,6 +762,8 @@ export interface MockRoute {
   description: string;
   rules?: MockRouteRule[];
   script?: string;
+  /** Imported script not enabled yet. */
+  apilixPendingScript?: string;
   chaos?: MockRouteChaos;
   wsOnConnect?: WsOnConnectEvent[];
   wsMessageHandlers?: WsMessageHandler[];
@@ -1269,6 +1277,8 @@ export interface RequestTab {
   fromHistory?: boolean;
   /** Bumped when an agent change rewrote this request: the editor drops its clean cached copy. */
   agentRev?: number;
+  /** Bumped when imported scripts of this request were enabled: the editor takes them over. */
+  scriptsRev?: number;
 }
 
 export interface ConsoleEntry {
@@ -1286,6 +1296,8 @@ export interface ConsoleEntry {
 
 export type AppAction =
   | { type: 'ADD_COLLECTION'; payload: AppCollection }
+  | { type: 'APPROVE_SCRIPTS'; payload: { collectionId: string } }
+  | { type: 'APPROVE_MOCK_SCRIPTS' }
   | { type: 'REMOVE_COLLECTION'; payload: string }
   | { type: 'CLEAR_WORKSPACE_COLLECTIONS' }
   | { type: 'ADD_ENVIRONMENT'; payload: AppEnvironment }

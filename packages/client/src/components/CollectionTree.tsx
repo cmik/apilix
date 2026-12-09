@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useMemo, createContext, useContext, lazy, Suspense } from 'react';
+import PendingScriptsNotice from './PendingScriptsNotice';
+import { pendingScripts } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import type { CollectionItem, AppCollection, MockCollection, MockRoute } from '../types';
 import { useApp, generateId } from '../store';
@@ -1427,6 +1429,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
             : <span className="truncate">{collection.info.name}</span>
           }
         </button>
+        <PendingScriptsNotice compact scripts={pendingScripts(collection, collection.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: collection._id } })} />
         <KebabBtn onClick={openMenu} />
       </div>
 
