@@ -71,7 +71,8 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - With `--app`, the **Agent** tab of the bottom panel (next to Console and Terminal, with a **New window** button) shows what the agent did: changes (applied or refused), reads and runs, with filters by workspace, tool and result. A run keeps the method, host, status, time and test counts, never the URL, headers or bodies. A `run_request` also appears in the request history, marked `agent`. The last 500 entries are kept; the files mode still journals changes only, in `.apilix-journal/`.
 - `move_item` and `copy_item` (requests:write) also work between two collections of the same workspace (`toCollection`). A move needs approval only when what the item inherits changes (authentication, scripts, collection variables); collection variables do not follow. A copy is new content and needs approval.
 - `list_databases` (databases:read), `upsert_database`, `delete_database` (databases:write): MySQL, PostgreSQL and MongoDB connections. **No credential is ever read or written**: a password is only a `{{variable}}` reference (a MongoDB URI may carry `user:{{variable}}@host`); a stored password shows as "(set, hidden)". A connection change always counts as sensitive. Running queries is not available (`databases:execute` opens nothing).
-- `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. Starting the mock server is not available (`mocks:execute` opens nothing).
+- `list_mocks` (mocks:read), `upsert_mock_collection`, `upsert_mock_route`, `delete_mock` (mocks:write): definitions only, a route script is a sensitive change. 
+- `start_mock_server`, `stop_mock_server` (mocks:execute, `--app` only): start or restart the mock server of the app for the open workspace, then stop it. It listens on `127.0.0.1` only (never the network), on a port from 1024 up. Routes are read when it starts, so restart it after changing them. Route scripts run in it; they were approved when written.
 - `list_history` (history:read, `--app` only): the latest requests sent from the open workspace, without headers, bodies or credentials. Requests run by the agent (`run_request`, `run_collection`) are sent by the MCP server, not by the app, so they are **not** in this history; use `get_last_results` for them.
 - `list_collections`, `list_requests`, `get_request`, `export_docs`, `run_request`, `run_collection` take an optional `workspace`; an id that belongs to another workspace is refused.
 - Every change in files mode is journaled in `<folder>/.apilix-journal/mcp-journal.jsonl` (when, tool, target, names, `basis`; no values); in `--app` mode the app keeps `mcp-journal.json` in its data folder.
@@ -216,7 +217,7 @@ What the agent may do is a set of **rights per feature**, chosen by you when the
 | `runner` | read, execute | `read`: `get_last_results`. `execute`: `run_request`, `run_collection` (needs hosts) |
 | `docs` | read | `export_docs` (also needs `requests:read`) |
 | `workspaces` | read, create, write, delete | the workspace tools below |
-| `databases`, `mocks`, `history` | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses them yet (a warning says so) |
+| `databases` (execute) | see the [plan](../docs/plans/mcp-authoring-plan.md) | accepted in a policy, no tool uses it yet (a warning says so) |
 
 **Default** (no flag): read on `requests`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
 

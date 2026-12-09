@@ -35,7 +35,6 @@ const MUTATING = new Set(['write', 'delete', 'create']);
 /** Rights with no tool yet: accepted in a policy, but they open nothing until a later phase. */
 const NO_TOOL_YET = {
   databases: ['execute'],
-  mocks: ['execute'],
 };
 
 /**
@@ -348,6 +347,8 @@ const TOOL_VISIBILITY = {
   upsert_mock_route: [[['mocks', 'write']]],
   delete_mock: [[['mocks', 'write']]],
   list_history: [[['history', 'read']]],
+  start_mock_server: [[['mocks', 'execute']]],
+  stop_mock_server: [[['mocks', 'execute']]],
   set_active_environment: [[['environments', 'write']]],
   list_examples: [[['requests', 'read']]],
   add_example: [[['requests', 'write']]],

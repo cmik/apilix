@@ -395,6 +395,36 @@ const tools = [
     },
   },
 
+  // ── mock server (the app only) ───────────────────────────────────────────
+  {
+    name: 'start_mock_server',
+    enabled: (opts) => !!opts.app,
+    disabledMessage: 'The mock server belongs to the app: start the server with --app.',
+    title: 'Start the mock server of the app',
+    description: 'Start (or restart, with the routes as they are now) the mock server of the app for the open workspace. It listens on 127.0.0.1 only, on a port from 1024 up (default: the workspace port). Restart it after changing routes. Route scripts run in it: they were approved when written. Only available with --app and mocks:execute.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { port: { type: 'integer', minimum: 1024, maximum: 65535 } } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    async handler(args, ctx) {
+      if (!ctx.app) throw new WorkspaceError('The mock server belongs to the app: start the server with --app.', 'EUNSUPPORTED');
+      const r = await ctx.app.act('mock.start', { workspaceId: ctx.app.current && ctx.app.current.id, ...(args.port !== undefined ? { port: args.port } : {}) });
+      return { running: true, url: `http://127.0.0.1:${r.port}`, port: r.port, enabledRoutes: r.routes };
+    },
+  },
+  {
+    name: 'stop_mock_server',
+    enabled: (opts) => !!opts.app,
+    disabledMessage: 'The mock server belongs to the app: start the server with --app.',
+    title: 'Stop the mock server of the app',
+    description: 'Stop the mock server of the app. Only available with --app and mocks:execute.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    async handler(args, ctx) {
+      if (!ctx.app) throw new WorkspaceError('The mock server belongs to the app: start the server with --app.', 'EUNSUPPORTED');
+      await ctx.app.act('mock.stop', { workspaceId: ctx.app.current && ctx.app.current.id });
+      return { running: false };
+    },
+  },
+
   // ── request history (the app only) ───────────────────────────────────────
   {
     name: 'list_history',
