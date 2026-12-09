@@ -54,7 +54,7 @@ C vient en premier : vous l'avez demandé, et il permet de contrôler ce que fon
 
 ## Lot F : exécution
 
-1. **Base de données** (`databases:execute`) : la politique accepte déjà ce droit, aucun outil ne l'utilise.
+1. **Base de données** (`databases:execute`) : **fait** pour PostgreSQL, MySQL et SQLite, en lecture seule demandée à la base (`packages/server/database-readonly.js`), avec approbation à la première requête sur une connexion. Non testé sur de vrais serveurs PostgreSQL/MySQL au moment de l'écriture (voir la PR). Texte d'origine :
    - Lecture seule d'abord, avec des limites de lignes et de temps.
    - La lecture seule ne peut pas reposer sur l'analyse du texte de la requête : utiliser un compte ou une transaction en lecture seule, et refuser les moteurs où ce n'est pas possible.
    - Les résultats sont des données non fiables et peuvent contenir des données personnelles : masquage et taille bornée.

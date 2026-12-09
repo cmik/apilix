@@ -33,9 +33,7 @@ const DEFAULT_RIGHTS = {
 const MUTATING = new Set(['write', 'delete', 'create']);
 
 /** Rights with no tool yet: accepted in a policy, but they open nothing until a later phase. */
-const NO_TOOL_YET = {
-  databases: ['execute'],
-};
+const NO_TOOL_YET = {};
 
 /**
  * Rights of a workspace the agent created itself: the `created` block of the policy (it replaces what it lists), or
@@ -347,6 +345,7 @@ const TOOL_VISIBILITY = {
   upsert_mock_route: [[['mocks', 'write']]],
   delete_mock: [[['mocks', 'write']]],
   list_history: [[['history', 'read']]],
+  run_database_query: [[['databases', 'execute']]],
   start_mock_server: [[['mocks', 'execute']]],
   stop_mock_server: [[['mocks', 'execute']]],
   set_active_environment: [[['environments', 'write']]],

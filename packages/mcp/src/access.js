@@ -235,6 +235,11 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         await need(ws, rights, 'mocks', tool === 'list_mocks' ? 'read' : 'write');
         return {};
       }
+      case 'run_database_query':
+        if (!app) throw new WorkspaceError('Database queries go through the app: start the server with --app.', 'EUNSUPPORTED');
+        await app.refresh();
+        if (!has(rightsOf(app.current ? appWs(app.entries().find((w) => w.id === app.current.id) || { id: app.current.id, name: app.current.name }) : null), 'databases', 'execute')) throw new WorkspaceError('Not allowed by the server policy: databases:execute', 'EDENIED');
+        return {};
       case 'start_mock_server':
       case 'stop_mock_server':
         if (!app) throw new WorkspaceError('The mock server belongs to the app: start the server with --app.', 'EUNSUPPORTED');

@@ -2859,6 +2859,28 @@ app.post('/api/databases/pool/open', async (req, res) => {
 });
 
 /**
+ * POST /api/databases/query-readonly
+ * One read-only query on its own connection (for the agent): see database-readonly.js.
+ * Body: DatabaseConnection config + { variables, sql, maxRows, timeoutMs }
+ */
+app.post('/api/databases/query-readonly', async (req, res) => {
+  const { variables, sql, maxRows, timeoutMs, ...rawConfig } = req.body || {};
+  const config = resolveDatabaseConfigTemplates(rawConfig, variables || {});
+  if (!config || !config.type) return res.status(400).json({ error: 'Missing required field: type' });
+  if (!require('./database-readonly').ENGINES.includes(config.type)) {
+    return res.status(400).json({ error: 'Read-only queries support postgres, mysql and sqlite only' });
+  }
+  const validationError = validateDatabaseConfig(config, false);
+  if (validationError) return res.status(400).json({ error: validationError });
+  try {
+    const result = await require('./database-readonly').readOnlyQuery(config, sql, { maxRows, timeoutMs });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+/**
  * POST /api/databases/pool/close
  * Close a persistent pool.
  * Body: { poolId: string }
