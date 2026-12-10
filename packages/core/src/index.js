@@ -20,6 +20,8 @@ const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
 const budgets = require('./budgets');
+const runPresets = require('./run-presets');
+const inheritAuth = require('./inherit-auth');
 
 module.exports = {
   // request engine
@@ -47,6 +49,10 @@ module.exports = {
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
   normalizeBudgets: budgets.normalizeBudgets,
+  applyInheritedAuth: inheritAuth.applyInheritedAuth,
+  readPresets: runPresets.readPresets,
+  sanitizePreset: runPresets.sanitizePreset,
+  findPreset: runPresets.findPreset,
   evaluateBudgets: budgets.evaluateBudgets,
   BudgetError: budgets.BudgetError,
 
