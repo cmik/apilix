@@ -83,6 +83,8 @@ export interface RunPayload {
   schemaMode?: SchemaRunMode;
   schemas?: ResponseSchema[];
   /** Re-run: run only these (iteration, request) pairs. Needs `iterationNumbers` when the rows are a subset. */
+  /** Performance budgets in ms: a request above maxMs fails a synthetic test; the p95 of the run is judged by the client. */
+  budgets?: { maxMs?: number; p95Ms?: number };
   only?: Array<{ iteration: number; requestId: string }>;
   /** Re-run: original iteration number of each data row. */
   iterationNumbers?: number[];

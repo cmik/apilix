@@ -59,6 +59,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Loading a Past Run](#loading-a-past-run)
     - [Re-running Only the Failed Requests](#re-running-only-the-failed-requests)
     - [Comparing Two Runs](#comparing-two-runs)
+    - [Performance Budgets in the Runner](#performance-budgets-in-the-runner)
     - [Persistence and Limits](#persistence-and-limits)
   - [Common Patterns](#common-patterns)
     - [Pattern 1 — Login Once, Use Token Everywhere](#pattern-1--login-once-use-token-everywhere)
@@ -988,6 +989,15 @@ With results on screen (a finished run, or one loaded from the sidebar), pick an
 - Requests are matched inside the same iteration number, by request id; runs recorded before ids existed are matched by name, method and URL, and the panel says so. A request counts as slower or faster only when its response time changed by at least 100 ms and 25 %.
 
 The on-screen results are the newer run and the one you pick is the reference. The comparison closes when you start another run. The same logic is available in a pipeline: see [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli).
+
+### Performance Budgets in the Runner
+
+The **Performance budgets** row of the Runner configuration sets two optional limits, in milliseconds (empty or `0` = off):
+
+- **Each request ≤**: every request that answers slower fails a synthetic `Budget: response time <= N ms` test, listed with its other tests and counted as a failed test.
+- **p95 ≤**: the 95th percentile of the response times of the whole run must stay under the limit.
+
+When a run finishes with budgets set, a **Performance budgets met / exceeded** panel above the metrics lists the slow requests and the measured p95. The limits are stored with the run, so loading a saved run restores them and **Re-run failed** keeps them. They behave like the CLI options described in [Performance Budgets from the CLI](#performance-budgets-from-the-cli); only the exit code `3` is specific to the CLI.
 
 ### Persistence and Limits
 

@@ -515,6 +515,9 @@ export interface RunnerRunConfig {
   retryDelay?: number;
   retryBackoff?: 'fixed' | 'exponential';
   retryOn?: 'failures' | 'errors' | 'both';
+  /** Performance budgets in ms (absent or 0 = off). */
+  budgetMaxMs?: number;
+  budgetP95Ms?: number;
   /** Environment active when the run started (to warn when a re-run uses another one). */
   environmentId?: string | null;
   environmentName?: string;
