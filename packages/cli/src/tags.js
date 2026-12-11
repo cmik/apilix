@@ -6,16 +6,7 @@
  */
 
 const { applyInheritedAuth, parseTagFilter, hasTagFilter, selectRequestsByTags } = require('@apilix/core');
-
-/** Copy of the tree where every request has an id (the runner orders and filters by id). */
-function withRequestIds(items, counter = { n: 0 }) {
-  return (items || []).map(item => {
-    if (!item || typeof item !== 'object') return item;
-    if (Array.isArray(item.item)) return { ...item, item: withRequestIds(item.item, counter) };
-    if (item.request && !item.id) return { ...item, id: `apilix-untagged-id-${++counter.n}` };
-    return item;
-  });
-}
+const { withRequestIds } = require('./request-ids');
 
 /**
  * @param {object} collection  the normalised collection
@@ -32,6 +23,7 @@ function planTags(collection, include, exclude, presetPlan) {
   }
   if (!hasTagFilter(filter)) return null;
 
+  // A preset's tree already has an id on every request (see ./request-ids).
   const allItems = presetPlan && presetPlan.allItems
     ? presetPlan.allItems
     : withRequestIds(applyInheritedAuth(collection.item, collection.auth));

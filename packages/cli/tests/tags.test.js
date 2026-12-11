@@ -111,3 +111,16 @@ test('usage errors exit 2: invalid tag, no match, combined with --rerun-failed',
     assert.deepEqual(hits, []);
   }));
 });
+
+test('with a preset, a request without an id outside the selection does not run', async () => {
+  await withServer(async (base, hits) => withDir(async (dir) => {
+    await fs.writeFile(path.join(dir, 'c.json'), JSON.stringify({
+      info: { name: 'Tags' },
+      item: [req('a', base, ['smoke']), req('b', base, ['smoke']), req('noid', base, ['smoke'], false)],
+      apilix: { presets: [{ id: 'p1', name: 'P', requestIds: ['b', 'a'] }] },
+    }));
+    const { code } = await run(dir, ['--preset', 'P', '--tag', 'smoke']);
+    assert.equal(code, 0);
+    assert.deepEqual(hits, ['/b', '/a']);
+  }));
+});

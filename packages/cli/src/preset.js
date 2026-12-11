@@ -6,6 +6,7 @@
  */
 
 const { flattenItems, applyInheritedAuth, readPresets, findPreset } = require('@apilix/core');
+const { withRequestIds } = require('./request-ids');
 
 // preset field -> [CLI option key as commander names it, args property, how to write it]
 const OPTION_MAP = [
@@ -49,7 +50,7 @@ function planPreset(collection, ref, cliSet) {
   let items = null;
   let allItems = null;
   if (Array.isArray(preset.requestIds)) {
-    allItems = applyInheritedAuth(collection.item, collection.auth);
+    allItems = withRequestIds(applyInheritedAuth(collection.item, collection.auth));
     const byId = new Map(flattenItems(allItems).filter(i => i.id).map(i => [i.id, i]));
     const missing = preset.requestIds.filter(id => !byId.has(id));
     items = preset.requestIds.filter(id => byId.has(id)).map(id => byId.get(id));
