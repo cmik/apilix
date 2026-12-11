@@ -27,6 +27,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
   - [Selecting Requests](#selecting-requests)
     - [Reordering Requests](#reordering-requests)
   - [Configuring the Run](#configuring-the-run)
+    - [Run Presets](#run-presets)
     - [Iterations](#iterations)
     - [Delay](#delay)
     - [Retry on Failure](#retry-on-failure)
@@ -652,6 +653,21 @@ The **Execution Order** list below the selection tree shows the selected request
 ---
 
 ## Configuring the Run
+
+### Run Presets
+
+A preset saves the request selection (with its order) and the run options under a name, so you can replay the same run in one click. Presets are stored in the collection (`apilix.presets`): they travel with the exported collection file and the CLI runs them with `apilix run --preset <name>` (see [Run Presets from the CLI](#run-presets-from-the-cli)).
+
+The **Preset** row sits under the collection selector:
+
+| Action | What it does |
+|---|---|
+| **Choose a preset** | Selects the preset's requests in its order and sets its options. Options the preset does not hold go back to their defaults. Requests deleted since the preset was saved are left out, with a warning. |
+| **Save as…** | Saves the current selection and options as a new preset. Names are unique in a collection (case ignored). |
+| **Update** | Replaces the chosen preset with the current selection and options. |
+| **Rename** / **Delete** | Renames or deletes the chosen preset (deleting asks for a confirmation). |
+
+A preset holds: the selected requests (left out when every request runs in tree order, so requests added later run too), iterations, delay, retry settings, conditional execution, child requests and performance budgets. It never holds the data file, the environment or any secret. A collection holds at most 50 presets.
 
 ### Iterations
 > When a data file (CSV or JSON) is uploaded, the iteration count is ignored — the runner runs one iteration per data row instead.
