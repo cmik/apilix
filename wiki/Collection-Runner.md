@@ -19,6 +19,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [CLI Flags Reference](#cli-flags-reference)
     - [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)
     - [Performance Budgets from the CLI](#performance-budgets-from-the-cli)
+    - [Run Presets from the CLI](#run-presets-from-the-cli)
     - [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli)
     - [TLS and Certificates](#tls-and-certificates)
     - [Exit Codes](#exit-codes)
@@ -359,6 +360,7 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--csv <path>` | | CSV file for data-driven iterations (one row = one iteration) |
 | `--data <path>` | | JSON array file for data-driven iterations (one object = one iteration) |
 | `--iterations <n>` | | Number of iterations when no data file is supplied (default: `1`) |
+| `--preset <name\|id>` | | Run a preset stored in the collection (see [Run Presets from the CLI](#run-presets-from-the-cli)); options typed on the command line win |
 | `--rerun-failed <report.json>` | | Re-run only the requests that failed in a previous JSON report (see [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)) |
 | `--budget-max-ms <ms>` | | Performance budget: fail any request slower than this (see [Performance Budgets from the CLI](#performance-budgets-from-the-cli)) |
 | `--budget-p95-ms <ms>` | | Performance budget: fail the run when the p95 of the response times is above this |
@@ -480,6 +482,33 @@ node bin/apilix.js run ./collection.json --budget-max-ms 800 --budget-p95-ms 400
 - Exit code `3` means a budget was exceeded **and nothing else failed**. If an assertion fails or a request errors, the exit code stays `1`, so a pipeline can tell "slower" from "broken".
 - The JSON report gets a `budgets` section (`maxMs`, `p95Ms`, `p95ValueMs`, `maxBreaches`, `p95Breached`) and `summary.budgetFailed`. The run summary line on stderr adds a `Budgets:` line.
 - Budget tests count as failed tests, so `--rerun-failed` runs the slow requests again too.
+
+### Run Presets from the CLI
+
+A preset is a named run configuration stored in the collection file, under `apilix.presets`:
+
+```json
+{
+  "info": { "name": "Shop API" },
+  "item": [ ... ],
+  "apilix": {
+    "presets": [
+      { "id": "p-smoke", "name": "Smoke", "requestIds": ["req-login", "req-health"], "iterations": 1, "bail": true, "budgetMaxMs": 800 }
+    ]
+  }
+}
+```
+
+```bash
+node bin/apilix.js run ./collection.json -e ./env.json --preset Smoke
+```
+
+- `--preset` takes the name (case-insensitive) or the id. `requestIds` is the list of requests to run, **in that order**; leave it out to run the whole collection.
+- Supported options: `iterations`, `delay`, `executeChildRequests`, `conditionalExecution`, `bail`, `maxRetries`, `retryDelay`, `retryBackoff`, `retryOn`, `budgetMaxMs`, `budgetP95Ms`. Invalid values are dropped.
+- **Options typed on the command line win** over the preset (`--preset Smoke --iterations 3` runs 3 iterations).
+- A preset never holds a data file, an environment or a secret: pass `-e`, `--csv`, `--data` yourself.
+- Requests of the preset that no longer exist are skipped with a warning. If none exists, or the preset is unknown, the command exits with `2`. `--preset` cannot be combined with `--rerun-failed`.
+- The JSON report records the preset in `config.preset`.
 
 ### Compare Two Runs from the CLI
 

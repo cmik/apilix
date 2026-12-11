@@ -395,8 +395,28 @@ export interface RequestApilixExtension {
   schemaLinks?: ResponseSchemaLink[];
 }
 
+/** A named run configuration stored in the collection (`apilix.presets`). Never holds a data file, an environment or a secret. */
+export interface RunPreset {
+  id: string;
+  name: string;
+  /** Requests to run, in order. Absent = every request of the collection. */
+  requestIds?: string[];
+  iterations?: number;
+  delay?: number;
+  executeChildRequests?: boolean;
+  conditionalExecution?: boolean;
+  bail?: boolean;
+  maxRetries?: number;
+  retryDelay?: number;
+  retryBackoff?: 'fixed' | 'exponential';
+  retryOn?: 'failures' | 'errors' | 'both';
+  budgetMaxMs?: number;
+  budgetP95Ms?: number;
+}
+
 export interface CollectionApilixExtension {
   schemas?: ResponseSchema[];
+  presets?: RunPreset[];
 }
 
 export interface RedirectHop {

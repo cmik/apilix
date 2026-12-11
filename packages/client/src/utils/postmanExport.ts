@@ -11,6 +11,11 @@ export function buildPostmanExport(source: AppCollection, schemas: ResponseSchem
   // the file holds the scripts as they are; whoever imports it reviews them again
   const col = approveCollection(source);
   const used = schemasUsedByItems(col.item, schemas, col.event);
+  // the other extension fields (run presets...) travel too; `schemas` holds only the ones this collection uses
+  const { schemas: _registry, ...otherExt } = col.apilix ?? {};
+  const apilix = used.length > 0 || Object.keys(otherExt).length > 0
+    ? { ...otherExt, ...(used.length > 0 ? { schemas: used } : {}) }
+    : undefined;
   return {
     info: {
       name: col.info.name,
@@ -22,6 +27,6 @@ export function buildPostmanExport(source: AppCollection, schemas: ResponseSchem
     auth: col.auth,
     event: col.event,
     variable: col.variable,
-    ...(used.length > 0 ? { apilix: { ...(col.apilix ?? {}), schemas: used } } : {}),
+    ...(apilix ? { apilix } : {}),
   };
 }
