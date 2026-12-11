@@ -20,6 +20,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)
     - [Performance Budgets from the CLI](#performance-budgets-from-the-cli)
     - [Run Presets from the CLI](#run-presets-from-the-cli)
+    - [Run by Tags from the CLI](#run-by-tags-from-the-cli)
     - [Compare Two Runs from the CLI](#compare-two-runs-from-the-cli)
     - [TLS and Certificates](#tls-and-certificates)
     - [Exit Codes](#exit-codes)
@@ -361,6 +362,8 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--csv <path>` | | CSV file for data-driven iterations (one row = one iteration) |
 | `--data <path>` | | JSON array file for data-driven iterations (one object = one iteration) |
 | `--iterations <n>` | | Number of iterations when no data file is supplied (default: `1`) |
+| `--tag <tags>` | | Run only the requests with one of these tags, folder tags included (comma-separated, repeatable; see [Run by Tags from the CLI](#run-by-tags-from-the-cli)) |
+| `--exclude-tag <tags>` | | Skip the requests with any of these tags (comma-separated, repeatable) |
 | `--preset <name\|id>` | | Run a preset stored in the collection (see [Run Presets from the CLI](#run-presets-from-the-cli)); options typed on the command line win |
 | `--rerun-failed <report.json>` | | Re-run only the requests that failed in a previous JSON report (see [Re-run Failed Requests from the CLI](#re-run-failed-requests-from-the-cli)) |
 | `--budget-max-ms <ms>` | | Performance budget: fail any request slower than this (see [Performance Budgets from the CLI](#performance-budgets-from-the-cli)) |
@@ -510,6 +513,38 @@ node bin/apilix.js run ./collection.json -e ./env.json --preset Smoke
 - A preset never holds a data file, an environment or a secret: pass `-e`, `--csv`, `--data` yourself.
 - Requests of the preset that no longer exist are skipped with a warning. If none exists, or the preset is unknown, the command exits with `2`. `--preset` cannot be combined with `--rerun-failed`.
 - The JSON report records the preset in `config.preset`.
+
+### Run by Tags from the CLI
+
+Requests and folders can carry tags, stored in the collection file under `apilix.tags` of each item. A request has its own tags plus those of every folder above it:
+
+```json
+{
+  "item": [
+    { "id": "req-login", "name": "Login", "apilix": { "tags": ["smoke", "auth"] }, "request": { ... } },
+    { "name": "Reports", "apilix": { "tags": ["slow"] }, "item": [ ... ] }
+  ]
+}
+```
+
+Tags are case-insensitive (stored in lower case) and made of letters, digits and `. _ : / -`, up to 40 characters, 20 per item.
+
+```bash
+# requests tagged smoke OR auth
+apilix run ./collection.json --tag smoke,auth
+
+# everything except the slow requests
+apilix run ./collection.json --exclude-tag slow
+
+# a preset, restricted to its smoke requests (the preset order is kept)
+apilix run ./collection.json --preset Nightly --tag smoke
+```
+
+- `--tag` keeps a request when it has **at least one** of the tags; `--exclude-tag` drops it when it has **any** of them. Both flags can be repeated and take comma-separated lists.
+- Without `--preset`, the kept requests run in tree order.
+- Requests that a kept request starts with `setNextRequest()` still run when conditional execution is on.
+- An invalid tag, a filter that keeps no request, or tags combined with `--rerun-failed` is a usage error (exit code `2`).
+- The JSON report records the filter in `config.tags` and `config.excludeTags`.
 
 ### Compare Two Runs from the CLI
 

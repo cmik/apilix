@@ -41,6 +41,10 @@
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
     },
+    "./run-tags": {
+      "require": "./src/run-tags.js",
+      "default": "./src/run-tags.js"
+    },
     "./budgets": {
       "require": "./src/budgets.js",
       "default": "./src/budgets.js"

@@ -21,6 +21,7 @@ const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
+const runTags = require('./run-tags');
 const inheritAuth = require('./inherit-auth');
 
 module.exports = {
@@ -53,6 +54,10 @@ module.exports = {
   readPresets: runPresets.readPresets,
   sanitizePreset: runPresets.sanitizePreset,
   findPreset: runPresets.findPreset,
+  parseTagFilter: runTags.parseTagFilter,
+  hasTagFilter: runTags.hasTagFilter,
+  selectRequestsByTags: runTags.selectRequestsByTags,
+  listTags: runTags.listTags,
   evaluateBudgets: budgets.evaluateBudgets,
   BudgetError: budgets.BudgetError,
 

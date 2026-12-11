@@ -198,6 +198,13 @@ export interface CollectionItem {
   description?: string;
   /** Postman saved examples (item.response[]). Preserved on import; rendered by docs export. */
   response?: CollectionExample[];
+  /** Apilix extension of a request or folder (ignored by Postman). */
+  apilix?: ItemApilixExtension;
+}
+
+export interface ItemApilixExtension {
+  /** Tags of this request or folder; a request also carries the tags of its folders. Lower case, [a-z0-9._:/-], max 40 chars. */
+  tags?: string[];
 }
 
 /** Postman-compatible saved example response (item.response[] entry). */
