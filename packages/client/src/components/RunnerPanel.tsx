@@ -9,6 +9,9 @@ import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerun
 import type { RerunPlan } from '../utils/rerunFailed';
 import RunComparePanel from './RunComparePanel';
 import RunBudgetPanel from './RunBudgetPanel';
+import RunPresetBar from './RunPresetBar';
+import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/runPresets';
+import type { PresetRunOptions } from '../utils/runPresets';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -786,6 +789,8 @@ export default function RunnerPanel() {
   const [shownRun, setShownRun] = useState<SavedRunnerRun | null>(null);
   /** Id of the run the results on screen are compared with (null = no comparison). */
   const [compareWithId, setCompareWithId] = useState<string | null>(null);
+  /** Run preset last applied or saved in this collection (null = none). */
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const lastRunRef = useRef<SavedRunnerRun | null>(null);
   const loadedSavedRunIdRef = useRef<string | null>(null);
   const loadedRunDataRef = useRef<SavedRunnerRun | null>(null);
@@ -795,6 +800,7 @@ export default function RunnerPanel() {
 
   const selectedCollection = state.collections.find(c => c._id === selectedCollectionId);
   const hasBaseRunToSave = !!lastRunRef.current;
+  const presets = useMemo(() => presetsOf(selectedCollection), [selectedCollection]);
 
   // When conditional execution is on, resolve one chain per selected request
   // (primary order) by following setNextRequest() targets (secondary chains).
@@ -834,6 +840,7 @@ export default function RunnerPanel() {
     setConditionalExecution(true);
     setBudgetMaxMs(0);
     setBudgetP95Ms(0);
+    setActivePresetId(null);
     setResults(null);
     setIsRunning(false);
     setIsPaused(false);
@@ -909,6 +916,7 @@ export default function RunnerPanel() {
 
   // Auto-select all requests when collection changes
   useEffect(() => {
+    setActivePresetId(null);
     if (skipAutoSelectRef.current) {
       skipAutoSelectRef.current = false;
       return;
@@ -963,6 +971,66 @@ export default function RunnerPanel() {
   function deselectAll() {
     setSelectedRequestIds(new Set());
     setExecutionOrder([]);
+  }
+
+  function currentPresetOptions(): PresetRunOptions {
+    return { iterations, delay, executeChildRequests, conditionalExecution, maxRetries, retryDelay, retryBackoff, retryOn, budgetMaxMs, budgetP95Ms };
+  }
+
+  function savePresets(collection: AppCollection, next: typeof presets) {
+    dispatch({ type: 'UPDATE_COLLECTION', payload: withPresets(collection, next) });
+  }
+
+  function applyPreset(id: string) {
+    const preset = presets.find(p => p.id === id);
+    if (!preset || !selectedCollection) return;
+    const { order, missing, options } = resolvePreset(preset, selectedCollection);
+    setSelectedRequestIds(new Set(order));
+    setExecutionOrder(order);
+    setIterations(options.iterations);
+    setDelay(options.delay);
+    setExecuteChildRequests(options.executeChildRequests);
+    setConditionalExecution(options.conditionalExecution);
+    setMaxRetries(options.maxRetries);
+    setRetryDelay(options.retryDelay);
+    setRetryBackoff(options.retryBackoff);
+    setRetryOn(options.retryOn);
+    setBudgetMaxMs(options.budgetMaxMs);
+    setBudgetP95Ms(options.budgetP95Ms);
+    setActivePresetId(id);
+    if (order.length === 0) toast.warning(`None of the requests of the preset "${preset.name}" exist any more.`, 6000);
+    else if (missing > 0) toast.warning(`${missing} request${missing !== 1 ? 's' : ''} of the preset "${preset.name}" no longer exist${missing !== 1 ? '' : 's'} and ${missing !== 1 ? 'were' : 'was'} left out.`, 6000);
+  }
+
+  function saveNewPreset(name: string) {
+    if (!selectedCollection) return;
+    if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
+    const preset = buildPreset(generateId(), name, selectedCollection, executionOrder, currentPresetOptions());
+    if (!preset) return;
+    savePresets(selectedCollection, [...presets, preset]);
+    setActivePresetId(preset.id);
+    toast.success(`Preset "${preset.name}" saved in the collection`);
+  }
+
+  function updatePreset(id: string) {
+    const existing = presets.find(p => p.id === id);
+    if (!existing || !selectedCollection) return;
+    if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
+    const preset = buildPreset(id, existing.name, selectedCollection, executionOrder, currentPresetOptions(), existing);
+    if (!preset) return;
+    savePresets(selectedCollection, presets.map(p => p.id === id ? preset : p));
+    toast.success(`Preset "${preset.name}" updated`);
+  }
+
+  function renamePreset(id: string, name: string) {
+    if (!selectedCollection) return;
+    savePresets(selectedCollection, presets.map(p => p.id === id ? { ...p, name } : p));
+  }
+
+  function deletePreset(id: string) {
+    if (!selectedCollection) return;
+    savePresets(selectedCollection, presets.filter(p => p.id !== id));
+    if (activePresetId === id) setActivePresetId(null);
   }
 
   function handleDragEnd() {
@@ -1417,6 +1485,19 @@ export default function RunnerPanel() {
             </p>
           )}
         </div>
+
+        {/* Run presets */}
+        {selectedCollection && (
+          <RunPresetBar
+            presets={presets}
+            activeId={activePresetId}
+            onApply={applyPreset}
+            onSaveNew={saveNewPreset}
+            onUpdate={updatePreset}
+            onRename={renamePreset}
+            onDelete={deletePreset}
+          />
+        )}
 
         {/* Request selection */}
         {selectedCollection && (
