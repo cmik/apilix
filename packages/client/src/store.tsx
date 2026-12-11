@@ -9,6 +9,7 @@ import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { quarantineCollection, approveCollection, approveItem, approveRoutes } from './utils/scriptQuarantine';
+import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';
 
@@ -749,6 +750,23 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         activeRequest: state.activeRequest && state.activeRequest.item.id === requestId && state.activeRequest.collectionId === collectionId
           ? { ...state.activeRequest, item: activeTab && activeTab.item.id === requestId ? activeTab.item : withSchemaLinks(state.activeRequest.item, links) }
           : state.activeRequest,
+      };
+    }
+
+    case 'SET_ITEM_TAGS': {
+      const { collectionId, itemId, tags } = action.payload;
+      const col = state.collections.find(c => c._id === collectionId);
+      if (!col) return state;
+      const item = setItemTagsInTree(col.item, itemId, tags);
+      if (item === col.item) return state;
+      // Open tabs get the new tags too, so saving a tab later does not bring the old ones back.
+      const retag = <T extends { collectionId: string; item: CollectionItem }>(t: T): T =>
+        t.collectionId === collectionId && t.item.id === itemId ? { ...t, item: withItemTags(t.item, tags) } : t;
+      return {
+        ...state,
+        collections: state.collections.map(c => (c._id === collectionId ? { ...c, item } : c)),
+        tabs: state.tabs.map(retag),
+        activeRequest: state.activeRequest ? retag(state.activeRequest) : state.activeRequest,
       };
     }
 

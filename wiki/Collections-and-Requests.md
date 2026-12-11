@@ -24,6 +24,7 @@ Collections are the primary way to organise your API work in Apilix. A collectio
     - [Authentication](#authentication)
     - [Pre-request \& Test Scripts](#pre-request--test-scripts)
     - [Response Schemas](#response-schemas)
+    - [Tags](#tags)
     - [Request Description](#request-description)
       - [MongoDB Requests](#mongodb-requests)
       - [SQL, Redis, and DynamoDB Requests](#sql-redis-and-dynamodb-requests)
@@ -259,6 +260,14 @@ A **Script Snippets Library** button opens a panel of reusable code snippets (HM
 ### Response Schemas
 
 Open the **Schema** tab to link a JSON Schema from the workspace schema library to each response status of the request (`200`, `4xx`, `default`), create a schema from the last response with **Infer from last response**, and choose a per-link mode (**Run mode**, **Off**, **Warn**, **Strict**). After you send the request, the response status bar shows a badge with the result of the check. The Collection Runner and the CLI use the same links. See [Response Schemas](Response-Schemas).
+
+### Tags
+
+Right-click a request or a folder in the sidebar and choose **Tags…** to label it, for example `smoke`, `auth` or `slow`. Type a tag and press **Enter** or **,**. **Backspace** in the empty field removes the last tag. Tags are lower case and made of letters, digits and `. _ : / -` (up to 40 characters, 20 per item).
+
+A request also carries the tags of every folder above it; the dialog shows them dashed, and you edit them on the folder. Tags are saved in the collection (`apilix.tags` of the item) and exported with it.
+
+Use them to pick requests in the [Collection Runner](Collection-Runner#selecting-by-tag) or with `apilix run --tag smoke` (see [Run by Tags from the CLI](Collection-Runner#run-by-tags-from-the-cli)).
 
 ### Request Description
 

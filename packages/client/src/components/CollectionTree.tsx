@@ -25,6 +25,7 @@ import {
   IconAddRequest,
   IconAddFolder,
   IconSort,
+  IconTag,
   IconRunner,
   IconMock,
   IconRename,
@@ -42,6 +43,8 @@ import {
 
 const ItemSettingsModal = lazy(() => import('./ItemSettingsModal'));
 const ExportDocsModal = lazy(() => import('./ExportDocsModal'));
+const ItemTagsModal = lazy(() => import('./ItemTagsModal'));
+import { itemTags, inheritedTags, collectionTags } from '../utils/itemTags';
 const AiCommandBar = lazy(() => import('./AiCommandBar'));
 import type { AiDestination } from './AiCommandBar';
 
@@ -579,6 +582,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(!!startRenaming);
   const [renameVal, setRenameVal] = useState(item.name);
+  const [showTags, setShowTags] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
   const [showAiGenerate, setShowAiGenerate] = useState(false);
@@ -804,6 +808,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
       }
       return [];
     })(),
+    ...(item.id ? [{ label: 'Tags…', icon: IconTag, onClick: () => setShowTags(true) }] : []),
     {
       label: 'Rename',
       icon: IconRename,
@@ -874,6 +879,19 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
         )}
 
         {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
+        {showTags && item.id && (
+          <Suspense fallback={null}>
+            <ItemTagsModal
+              kind={isFolder ? 'folder' : 'request'}
+              name={item.name}
+              tags={itemTags(item)}
+              inherited={inheritedTags(collection.item, item.id)}
+              suggestions={collectionTags(collection.item).map(t => t.tag)}
+              onSave={tags => dispatch({ type: 'SET_ITEM_TAGS', payload: { collectionId, itemId: item.id!, tags } })}
+              onClose={() => setShowTags(false)}
+            />
+          </Suspense>
+        )}
 
         {showDocs && item.id && (
           <Suspense fallback={null}>
@@ -1013,6 +1031,19 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
         )}
         <KebabBtn onClick={openMenu} />
         {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
+        {showTags && item.id && (
+          <Suspense fallback={null}>
+            <ItemTagsModal
+              kind={isFolder ? 'folder' : 'request'}
+              name={item.name}
+              tags={itemTags(item)}
+              inherited={inheritedTags(collection.item, item.id)}
+              suggestions={collectionTags(collection.item).map(t => t.tag)}
+              onSave={tags => dispatch({ type: 'SET_ITEM_TAGS', payload: { collectionId, itemId: item.id!, tags } })}
+              onClose={() => setShowTags(false)}
+            />
+          </Suspense>
+        )}
       </div>
       {dropPos === 'after' && (
         <div className="absolute bottom-0 left-2 right-0 h-0.5 bg-orange-500 rounded-full z-10 pointer-events-none" />
