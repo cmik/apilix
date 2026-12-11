@@ -55,6 +55,23 @@ describe('ItemTagsModal', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('Save keeps the dialog open while the field holds an invalid tag, then saves once it is fixed', async () => {
+    const onSave = vi.fn(); const onClose = vi.fn();
+    render(<ItemTagsModal kind="request" name="Login" tags={['auth']} inherited={[]} suggestions={[]} onSave={onSave} onClose={onClose} />);
+    const input = screen.getByLabelText('Tags');
+    await userEvent.type(input, 'two words');
+    await userEvent.click(screen.getByText('Save'));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/"two words" is not a valid tag/)).toBeInTheDocument();
+    expect(input).toHaveValue('two words');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'two-words');
+    await userEvent.click(screen.getByText('Save'));
+    expect(onSave).toHaveBeenCalledWith(['auth', 'two-words']);
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it('Cancel does not save', async () => {
     const onSave = vi.fn(); const onClose = vi.fn();
     render(<ItemTagsModal kind="request" name="Login" tags={[]} inherited={['auth']} suggestions={['smoke']} onSave={onSave} onClose={onClose} />);

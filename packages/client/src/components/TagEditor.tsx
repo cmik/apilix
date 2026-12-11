@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { forwardRef, useId, useImperativeHandle, useState } from 'react';
 import { normalizeTag, MAX_TAG, MAX_TAGS_PER_ITEM } from '../utils/itemTags';
 
 interface Props {
@@ -11,36 +11,49 @@ interface Props {
   label?: string;
 }
 
+export interface TagEditorHandle {
+  /**
+   * Add what is typed in the field. Returns the final tags, or null when the text is not a valid tag
+   * (the error is shown and the text stays, so nothing typed is lost silently).
+   */
+  flush: () => string[] | null;
+}
+
 /** Edit a list of tags as chips: Enter, comma or Tab adds, Backspace on an empty field removes the last one. */
-export default function TagEditor({ tags, onChange, suggestions = [], inherited = [], label = 'Tags' }: Props) {
+const TagEditor = forwardRef<TagEditorHandle, Props>(function TagEditor({ tags, onChange, suggestions = [], inherited = [], label = 'Tags' }, ref) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
   const listId = useId();
   const full = tags.length >= MAX_TAGS_PER_ITEM;
 
-  function add(raw: string): boolean {
+  /** The tags with `raw` added, or null (error shown) when `raw` holds an invalid tag. */
+  function withDraft(raw: string): string[] | null {
     const parts = raw.split(',').map(p => p.trim()).filter(Boolean);
-    if (parts.length === 0) return true;
     const next = [...tags];
     for (const part of parts) {
       const tag = normalizeTag(part);
       if (!tag) {
         setError(`"${part}" is not a valid tag: letters, digits and . _ : / - only, up to ${MAX_TAG} characters.`);
-        return false;
+        return null;
       }
       if (!next.includes(tag)) {
         if (next.length >= MAX_TAGS_PER_ITEM) { setError(`At most ${MAX_TAGS_PER_ITEM} tags.`); break; }
         next.push(tag);
       }
     }
-    if (next.length !== tags.length) onChange(next);
-    return true;
+    return next;
   }
 
-  function commit() {
-    if (add(draft)) { setDraft(''); }
+  function commit(): string[] | null {
+    const next = withDraft(draft);
+    if (!next) return null;
+    if (next.length !== tags.length) onChange(next);
+    setDraft('');
+    return next;
   }
+
+  useImperativeHandle(ref, () => ({ flush: commit }));
 
   const offered = suggestions.filter(s => !tags.includes(s) && !inherited.includes(s));
 
@@ -87,4 +100,6 @@ export default function TagEditor({ tags, onChange, suggestions = [], inherited 
       {error && <p className="text-xs text-red-400">{error}</p>}
     </div>
   );
-}
+});
+
+export default TagEditor;
