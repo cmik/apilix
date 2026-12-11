@@ -26,6 +26,7 @@ The Collection Runner executes multiple requests from a collection in sequence, 
     - [Exit Codes](#exit-codes)
   - [Opening the Runner](#opening-the-runner)
   - [Selecting Requests](#selecting-requests)
+    - [Selecting by Tag](#selecting-by-tag)
     - [Reordering Requests](#reordering-requests)
   - [Configuring the Run](#configuring-the-run)
     - [Run Presets](#run-presets)
@@ -678,6 +679,13 @@ The **Request Selection Tree** mirrors the collection's folder structure. Each r
 |---|---|
 | `next` (amber) | This request's script calls `setNextRequest()` — it will influence execution order |
 | `child` (violet) | This request's script calls `apx.executeRequest()` — it spawns child requests at run time |
+| tag (grey) | A tag of the request, its own or one of its folders' (the first three; hover `+N` for the rest) |
+
+### Selecting by Tag
+
+When requests of the collection carry [tags](Collections-and-Requests#tags), a **Select by tag** row lists every tag with its number of requests. Click a tag to select exactly the requests carrying it (folder tags included), in tree order. You can then adjust the selection by hand, or save it as a [preset](#run-presets).
+
+From the CLI, use `--tag` and `--exclude-tag` (see [Run by Tags from the CLI](#run-by-tags-from-the-cli)).
 
 ### Reordering Requests
 

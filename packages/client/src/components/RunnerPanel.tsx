@@ -12,6 +12,7 @@ import RunBudgetPanel from './RunBudgetPanel';
 import RunPresetBar from './RunPresetBar';
 import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/runPresets';
 import type { PresetRunOptions } from '../utils/runPresets';
+import { collectionTags, tagsByRequestId, requestIdsWithTag } from '../utils/itemTags';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -142,9 +143,11 @@ interface SelectionNodeProps {
   selectedIds: Set<string>;
   onToggleRequest: (id: string) => void;
   onToggleFolder: (ids: string[], checked: boolean) => void;
+  /** Effective tags (own + folders) of each request. */
+  tagsById?: Map<string, string[]>;
 }
 
-function SelectionNode({ item, depth, selectedIds, onToggleRequest, onToggleFolder }: SelectionNodeProps) {
+function SelectionNode({ item, depth, selectedIds, onToggleRequest, onToggleFolder, tagsById }: SelectionNodeProps) {
   const [open, setOpen] = useState(true);
   const isFolder = Array.isArray(item.item);
   const indentPx = depth * 16 + 4;
@@ -188,11 +191,13 @@ function SelectionNode({ item, depth, selectedIds, onToggleRequest, onToggleFold
             selectedIds={selectedIds}
             onToggleRequest={onToggleRequest}
             onToggleFolder={onToggleFolder}
+            tagsById={tagsById}
           />
         ))}
       </div>
     );
   }
+  const tags = (item.id && tagsById?.get(item.id)) || [];
 
   const method = item.request?.method ?? 'GET';
   const methodColor = METHOD_COLORS[method] ?? 'text-slate-400';
@@ -222,6 +227,12 @@ function SelectionNode({ item, depth, selectedIds, onToggleRequest, onToggleFold
       <span className={`text-xs font-bold w-20 shrink-0 truncate ${methodColor}`}>{method}</span>
       <span className="text-sm text-slate-300 truncate">{item.name}</span>
       <span className="ml-auto flex items-center gap-1 shrink-0">
+        {tags.slice(0, 3).map(tag => (
+          <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded bg-slate-600/50 text-slate-300">{tag}</span>
+        ))}
+        {tags.length > 3 && (
+          <span title={tags.slice(3).join(', ')} className="text-[10px] text-slate-500">+{tags.length - 3}</span>
+        )}
         {usesChildRequests && (
           <span title="This request executes child requests via apx.executeRequest()" className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-violet-800/60 text-violet-300 border border-violet-600/50">child</span>
         )}
@@ -801,6 +812,8 @@ export default function RunnerPanel() {
   const selectedCollection = state.collections.find(c => c._id === selectedCollectionId);
   const hasBaseRunToSave = !!lastRunRef.current;
   const presets = useMemo(() => presetsOf(selectedCollection), [selectedCollection]);
+  const runnerTags = useMemo(() => (selectedCollection ? collectionTags(selectedCollection.item) : []), [selectedCollection]);
+  const requestTags = useMemo(() => (selectedCollection ? tagsByRequestId(selectedCollection.item) : new Map<string, string[]>()), [selectedCollection]);
 
   // When conditional execution is on, resolve one chain per selected request
   // (primary order) by following setNextRequest() targets (secondary chains).
@@ -966,6 +979,14 @@ export default function RunnerPanel() {
       setSelectedRequestIds(new Set(allIds));
       setExecutionOrder(allIds);
     }
+  }
+
+  /** Select only the requests carrying this tag (folder tags included), in tree order. */
+  function selectByTag(tag: string) {
+    if (!selectedCollection) return;
+    const ids = requestIdsWithTag(selectedCollection.item, tag);
+    setSelectedRequestIds(new Set(ids));
+    setExecutionOrder(ids);
   }
 
   function deselectAll() {
@@ -1524,6 +1545,21 @@ export default function RunnerPanel() {
                 </button>
               </div>
             </div>
+            {runnerTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500">Select by tag</span>
+                {runnerTags.map(({ tag, count }) => (
+                  <button
+                    key={tag}
+                    onClick={() => selectByTag(tag)}
+                    title={`Select only the ${count} request${count !== 1 ? 's' : ''} tagged "${tag}" (folder tags included)`}
+                    className="text-xs px-2 py-0.5 rounded-full bg-slate-700 border border-slate-600 text-slate-300 hover:border-orange-500 hover:text-orange-300 transition-colors"
+                  >
+                    {tag} <span className="text-slate-500">{count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="bg-slate-700/40 border border-slate-600 rounded px-2 py-1 max-h-52 overflow-y-auto">
               {selectedCollection.item.length === 0 ? (
                 <p className="text-xs text-slate-500 py-2 text-center">Collection is empty</p>
@@ -1536,6 +1572,7 @@ export default function RunnerPanel() {
                     selectedIds={selectedRequestIds}
                     onToggleRequest={toggleRequest}
                     onToggleFolder={toggleFolder}
+                    tagsById={requestTags}
                   />
                 ))
               )}

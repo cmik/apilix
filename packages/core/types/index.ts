@@ -1399,6 +1399,8 @@ export type AppAction =
   | { type: 'SCHEMA_DELETE'; payload: string }
   | { type: 'SCHEMA_SET_ALL'; payload: ResponseSchema[] }
   | { type: 'REQUEST_SET_SCHEMA_LINKS'; payload: { collectionId: string; requestId: string; links: ResponseSchemaLink[] } }
+  /** Replace the tags of a request or folder (`item.apilix.tags`), in the collection and in open tabs. */
+  | { type: 'SET_ITEM_TAGS'; payload: { collectionId: string; itemId: string; tags: string[] } }
   | { type: 'SET_SCHEMA_RUN_MODE'; payload: SchemaRunMode }
   | { type: 'ADD_MOCK_COLLECTION'; payload: MockCollection }
   | { type: 'UPDATE_MOCK_COLLECTION'; payload: MockCollection }
