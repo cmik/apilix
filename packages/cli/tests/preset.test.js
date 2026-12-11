@@ -108,3 +108,16 @@ test('usage errors exit 2: unknown preset, nothing selectable, --rerun-failed', 
     assert.deepEqual(hits, []);
   }));
 });
+
+test('a request without an id outside the preset does not run', async () => {
+  await withServer(async (base, hits) => withDir(async (dir) => {
+    await fs.writeFile(path.join(dir, 'c.json'), JSON.stringify({
+      info: { name: 'Presets' },
+      item: [req('a', base), { name: 'NoId', request: { method: 'GET', url: { raw: `${base}/noid` } } }],
+      apilix: { presets: [{ id: 'p1', name: 'P', requestIds: ['a'] }] },
+    }));
+    const { code } = await run(dir, ['--preset', 'P']);
+    assert.equal(code, 0);
+    assert.deepEqual(hits, ['/a']);
+  }));
+});

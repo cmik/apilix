@@ -25,7 +25,14 @@ const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
 const { compareReports } = require('./compare');
 const { planPreset } = require('./preset');
+const { planTags } = require('./tags');
+
 const { normalizeBudgets, evaluateBudgets } = require('@apilix/core');
+
+/** commander parser for a repeatable option: collect every value. */
+function collectOption(value, previous) {
+  return [...(previous || []), value];
+}
 
 let schemaTimeoutWarningShown = false;
 const DEFAULT_REQUEST_TIMEOUT = 30000;
@@ -58,6 +65,8 @@ function usage() {
     '  --databases <file>           Database connections JSON file (array or { databases: [] })',
     '  --csv <file>                 CSV data file for per-row iterations',
     '  --preset <name|id>           Run a preset stored in the collection (requests and options); options typed here win',
+    '  --tag <tags>                 Run only the requests with one of these tags (comma-separated, repeatable)',
+    '  --exclude-tag <tags>         Skip the requests with any of these tags (comma-separated, repeatable)',
     '  --rerun-failed <report.json> Re-run only the requests that failed in a previous JSON report',
     '  --data <file>                JSON data file (array of objects) for per-row iterations',
     '  --iterations <n>             Iteration count when no data file is provided (max 100)',
@@ -577,6 +586,8 @@ function createProgram(io) {
     .option('--csv <file>', 'CSV data file for per-row iterations')
     .option('--iterations <n>', 'Iteration count when CSV is not provided')
     .option('--preset <name|id>', 'Run a preset stored in the collection (selected requests and run options). Options typed on the command line win over the preset')
+    .option('--tag <tags>', 'Run only the requests with one of these tags (comma-separated, repeatable; folder tags apply to their requests)', collectOption)
+    .option('--exclude-tag <tags>', 'Skip the requests with any of these tags (comma-separated, repeatable)', collectOption)
     .option('--rerun-failed <report.json>', 'Re-run only the requests that failed in a previous JSON report (--reporter json)')
     .option('--budget-max-ms <ms>', 'Performance budget: fail any request whose response time is above this (exit code 3 when it is the only failure)')
     .option('--budget-p95-ms <ms>', 'Performance budget: fail the run when the 95th percentile of the response times is above this (exit code 3)')
@@ -612,6 +623,8 @@ function createProgram(io) {
       parsed.command = 'run';
       parsed.cliSet = new Set(Object.keys(opts).filter(key => cmd.getOptionValueSource(key) === 'cli'));
       parsed.presetRef = opts.preset;
+      parsed.tags = opts.tag;
+      parsed.excludeTags = opts.excludeTag;
       parsed.collectionPath = collectionPath || opts.collection;
       parsed.usedLegacyCollectionFlag = !collectionPath && !!opts.collection;
       parsed.environmentPath = opts.environment;
@@ -1221,6 +1234,13 @@ async function runCli(argv, ioOverrides = {}) {
       for (const warning of presetPlan.warnings) io.stderr.write(`Warning: ${warning}\n`);
     }
 
+    let tagPlan = null;
+    if (args.tags !== undefined || args.excludeTags !== undefined) {
+      if (args.rerunFailedPath) throw new Error('--tag/--exclude-tag and --rerun-failed cannot be combined');
+      tagPlan = planTags(collection, args.tags, args.excludeTags, presetPlan);
+    }
+    const selection = tagPlan || (presetPlan && presetPlan.items ? presetPlan : null);
+
     let rerun = null;
     if (args.rerunFailedPath) {
       rerun = planRerun(await readTextFile(io, args.rerunFailedPath, 'rerun-failed report'), collection);
@@ -1288,7 +1308,7 @@ async function runCli(argv, ioOverrides = {}) {
     const budgets = normalizeBudgets({ maxMs: args.budgetMaxMs, p95Ms: args.budgetP95Ms });
 
     const payload = {
-      collection: presetPlan && presetPlan.items ? { ...collection, item: presetPlan.items } : collection,
+      collection: selection ? { ...collection, item: selection.items } : collection,
       environment: environment.vars,
       collectionVariables,
       globals,
@@ -1303,7 +1323,7 @@ async function runCli(argv, ioOverrides = {}) {
       retryDelay: (() => { const d = parseInt(args.retryDelay, 10); return Math.max(0, Number.isNaN(d) ? 1000 : d); })(),
       retryBackoff: args.retryBackoff === 'exponential' ? 'exponential' : 'fixed',
       retryOn: ['failures', 'errors', 'both'].includes(args.retryOn) ? args.retryOn : 'both',
-      allCollectionItems: presetPlan && presetPlan.allItems ? presetPlan.allItems : collection.item,
+      allCollectionItems: selection ? selection.allItems : collection.item,
       ...(rerun ? { only: rerun.only, iterationNumbers: rerun.iterationNumbers } : {}),
       ...(budgets ? { budgets } : {}),
       mockBase: null,
@@ -1383,6 +1403,7 @@ async function runCli(argv, ioOverrides = {}) {
         csvPath: args.csvPath ? path.relative(io.cwd, resolvePath(io, args.csvPath)) : null,
         dataPath: args.dataPath ? path.relative(io.cwd, resolvePath(io, args.dataPath)) : null,
         ...(presetPlan ? { preset: presetPlan.preset.name } : {}),
+        ...(tagPlan ? { tags: tagPlan.filter.include, excludeTags: tagPlan.filter.exclude } : {}),
         ...(rerun ? { rerunOf: rerun.rerunOf || null, rerunFailedPath: path.relative(io.cwd, resolvePath(io, args.rerunFailedPath)) } : {}),
         maxRetries: payload.maxRetries,
         retryDelay: payload.retryDelay,
