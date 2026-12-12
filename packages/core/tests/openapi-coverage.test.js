@@ -179,3 +179,26 @@ test('server variables use their default', () => {
   const s = { openapi: '3.0.0', servers: [{ url: 'https://x/{ver}', variables: { ver: { default: 'v2' } } }], paths: { '/a': { get: { responses: { 200: {} } } } } };
   assert.equal(analyzeCoverage(s, { item: [req('a', 'GET', '{{u}}/v2/a')] }).summary.covered, 1);
 });
+
+test('path-level and operation-level servers replace the root servers for their operations', () => {
+  const s = {
+    openapi: '3.0.3',
+    servers: [{ url: 'https://api.test/v1' }],
+    paths: {
+      '/a': { get: { responses: { 200: {} } } },
+      '/b': { servers: [{ url: 'https://files.test/files' }], get: { responses: { 200: {} } } },
+      '/c': {
+        servers: [{ url: 'https://files.test/files' }],
+        get: { servers: [{ url: 'https://x.test/special' }], responses: { 200: {} } },
+      },
+    },
+  };
+  const col = { item: [req('1', 'GET', '{{baseUrl}}/files/b'), req('2', 'GET', '{{baseUrl}}/v1/c'), req('3', 'GET', '{{baseUrl}}/special/c')] };
+  const out = analyzeCoverage(s, col);
+  const byPath = Object.fromEntries(out.operations.map(o => [o.path, o]));
+  assert.equal(byPath['/b'].covered, true, 'path-level override prefix matches');
+  assert.equal(byPath['/c'].covered, true, 'operation-level override prefix matches');
+  assert.deepEqual(byPath['/c'].requests.map(r => r.id), ['3']);
+  assert.deepEqual(out.unmatchedRequests.map(r => r.id), ['2'], 'the root prefix no longer covers an overridden operation');
+  assert.equal(Object.prototype.propertyIsEnumerable.call(byPath['/b'], 'bases'), false);
+});

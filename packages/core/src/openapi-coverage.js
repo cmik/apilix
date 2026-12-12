@@ -85,6 +85,16 @@ function basePathsOf(spec) {
   return [...bases];
 }
 
+/** The base paths of an operation: its own `servers`, else its path item's, else the specification's. */
+function effectiveBases(spec, item, op) {
+  for (const owner of [op, item]) {
+    if (Array.isArray(owner.servers) && owner.servers.length > 0) {
+      return [...new Set(owner.servers.map(serverBasePath))];
+    }
+  }
+  return basePathsOf(spec);
+}
+
 function statusKeys(responses) {
   return isObject(responses) ? Object.keys(responses).filter(k => !k.startsWith('x-')).map(k => String(k).toUpperCase()) : [];
 }
@@ -98,7 +108,7 @@ function listOperations(spec) {
     for (const method of HTTP_METHODS) {
       const op = item[method];
       if (!isObject(op)) continue;
-      ops.push({
+      const entry = {
         method: method.toUpperCase(),
         path,
         operationId: typeof op.operationId === 'string' ? op.operationId : undefined,
@@ -106,7 +116,10 @@ function listOperations(spec) {
         tags: Array.isArray(op.tags) ? op.tags.filter(t => typeof t === 'string') : [],
         deprecated: op.deprecated === true,
         documentedStatuses: statusKeys(op.responses),
-      });
+      };
+      // Internal (not enumerable, so not in the result): where the operation is served.
+      Object.defineProperty(entry, 'bases', { value: effectiveBases(spec, item, op) });
+      ops.push(entry);
       if (ops.length > MAX_OPERATIONS) throw new Error(`The specification has more than ${MAX_OPERATIONS} operations`);
     }
   }
@@ -261,11 +274,10 @@ function observedStatuses(report) {
  */
 function analyzeCoverage(spec, collection, options = {}) {
   const operations = listOperations(spec);
-  const bases = basePathsOf(spec);
   const requests = collectRequests(collection && collection.item);
   const observed = options.report ? observedStatuses(options.report) : null;
 
-  const templates = operations.map(op => bases.map(b => `${b}${op.path}`.split('/').filter(Boolean)));
+  const templates = operations.map(op => op.bases.map(b => `${b}${op.path}`.split('/').filter(Boolean)));
   const matchedBy = operations.map(() => []);
   const unmatchedRequests = [];
 

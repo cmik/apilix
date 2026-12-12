@@ -94,6 +94,8 @@ test('--min-coverage turns coverage into a pass/fail check', async () => {
     assert.equal(await ignoring('66'), 0);
     assert.equal(await ignoring('66.6'), 0);
     assert.equal(await ignoring('67'), 1);
+    // 2 of 3 is displayed as 66.7 but is below 66.7: the exit code uses the exact ratio
+    assert.equal(await ignoring('66.7'), 1);
   });
 });
 

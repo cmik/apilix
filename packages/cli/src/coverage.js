@@ -57,6 +57,12 @@ function formatText(result, opts = {}) {
   return `${lines.join('\n')}\n`;
 }
 
+/** Compares the exact ratio: coveragePct is rounded for display (2 of 3 shows 66.7, which is below 66.7). */
+function belowThreshold(summary, min) {
+  if (summary.operations === 0) return summary.coveragePct < min;
+  return summary.covered * 100 < min * summary.operations;
+}
+
 /**
  * @param {{ collection: object, specText: string, specLabel: string, reportText?: string, format: string, minCoverage?: string|number, ignoreDeprecated?: boolean }} input
  * @returns {{ output: string, exitCode: number, result: object }}
@@ -78,7 +84,7 @@ function runCoverageAnalysis(input) {
     ? `${JSON.stringify({ schemaVersion: 1, tool: 'apilix', kind: 'coverage', ...result }, null, 2)}\n`
     : formatText(result, { ignoreDeprecated: input.ignoreDeprecated === true });
   // Only a threshold makes coverage a pass/fail question; without one the command reports.
-  const exitCode = min !== undefined && result.summary.coveragePct < min ? 1 : 0;
+  const exitCode = min !== undefined && belowThreshold(result.summary, min) ? 1 : 0;
   return { output, exitCode, result, min };
 }
 
