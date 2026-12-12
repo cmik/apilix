@@ -25,6 +25,7 @@ const {
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
 const { compareReports, parseReport } = require('./compare');
+const { analyzeReports } = require('./flaky');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 
@@ -57,6 +58,7 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
+    '  apilix flaky <report.json|dir>... [--min-runs <n>] [--format text|json] [--out <file>] [--fail-on-flaky]   Find the unstable requests across several JSON reports',
     '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
     '  apilix mcp [--workspace <dir>] [mcp options]   Start the MCP server on stdio (see: apilix mcp --help)',
     '',
@@ -741,6 +743,24 @@ function createProgram(io) {
     });
 
   program
+    .command('flaky <reports...>')
+    .description('Find the unstable (flaky) requests and tests across several JSON reports of the same collection (apilix run --reporter json). Arguments are report files or directories of reports')
+    .option('--min-runs <n>', 'Observations needed before a request is judged (default 3)')
+    .option('--format <text|json>', 'Output format', 'text')
+    .option('--out <file>', 'Write the analysis to a file instead of stdout')
+    .option('--fail-on-flaky', 'Exit with code 1 when a request is flaky')
+    .action((reports, opts) => {
+      parsed.command = 'flaky';
+      parsed.flaky = {
+        paths: reports,
+        minRuns: opts.minRuns,
+        format: opts.format,
+        outPath: opts.out,
+        failOnFlaky: opts.failOnFlaky === true,
+      };
+    });
+
+  program
     .command('report <report>')
     .description('Build the HTML report of a run from its JSON report (apilix run --reporter json). Credentials are masked unless --include-credentials')
     .option('--theme <dark|light|auto>', 'Report theme', 'dark')
@@ -1122,6 +1142,38 @@ async function runCompare(args, io) {
   return result.exitCode;
 }
 
+async function runFlaky(args, io) {
+  const f = args.flaky;
+  const entries = [];
+  for (const p of f.paths) {
+    const absolute = resolvePath(io, p);
+    let stat;
+    try { stat = await fs.stat(absolute); } catch { throw new Error(`Unable to read report file: ${absolute}`); }
+    if (stat.isDirectory()) {
+      const names = (await fs.readdir(absolute)).filter(n => n.toLowerCase().endsWith('.json')).sort();
+      for (const name of names) {
+        const file = path.join(absolute, name);
+        entries.push({ label: path.relative(io.cwd, file) || name, text: await fs.readFile(file, 'utf8'), explicit: false });
+      }
+    } else {
+      entries.push({ label: p, text: await readTextFile(io, p, 'report'), explicit: true });
+    }
+  }
+  const out = analyzeReports({ entries, format: f.format, minRuns: f.minRuns, failOnFlaky: f.failOnFlaky });
+  for (const w of out.warnings) io.stderr.write(`Warning: ${w}\n`);
+  if (out.skipped.length) io.stderr.write(`Skipped ${out.skipped.length} file(s) that are not Apilix JSON reports: ${out.skipped.join(', ')}\n`);
+  if (f.outPath) {
+    const target = resolvePath(io, f.outPath);
+    await writeOutputFile(target, out.output);
+    io.stderr.write(`Analysis written to ${target}\n`);
+  } else {
+    io.stdout.write(out.output);
+  }
+  const s = out.result.summary;
+  io.stderr.write(`Analysed ${out.result.runs} run(s): ${s.flaky} flaky, ${s.regressed} regressed, ${s.fixed} fixed.\n`);
+  return out.exitCode;
+}
+
 async function runReport(args, io) {
   const r = args.report;
   if (!['dark', 'light', 'auto'].includes(r.theme)) throw new Error(`Invalid --theme "${r.theme}": expected dark, light or auto`);
@@ -1183,6 +1235,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'compare') {
       return await runCompare(args, io);
+    }
+
+    if (args.command === 'flaky') {
+      return await runFlaky(args, io);
     }
 
     if (args.command === 'report') {

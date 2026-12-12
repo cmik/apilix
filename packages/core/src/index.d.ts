@@ -3,6 +3,7 @@ export { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfi
 export { runScript, createScriptContext } from './script-runtime';
 export { InputError, prepareCollectionRun, executePreparedCollectionRun, isResultFailed, collectFailedPairs } from './collection-runner';
 export { diffRuns } from './run-diff';
+export { analyzeFlakiness, compactRun } from './run-flaky';
 export { readPresets, sanitizePreset, findPreset } from './run-presets';
 export { parseTagFilter, hasTagFilter, selectRequestsByTags, listTags } from './run-tags';
 export { applyInheritedAuth } from './inherit-auth';

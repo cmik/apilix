@@ -41,6 +41,10 @@
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
     },
+    "./run-flaky": {
+      "require": "./src/run-flaky.js",
+      "default": "./src/run-flaky.js"
+    },
     "./run-report-html": {
       "require": "./src/run-report-html.js",
       "default": "./src/run-report-html.js"
