@@ -164,6 +164,8 @@ Options: `--min-coverage <pct>` (exit code `1` below it, `0` otherwise: without 
 apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --min-coverage 80
 ```
 
+In the app, **right-click a collection → OpenAPI coverage…** does the same: choose or paste the specification (it is read in the window and not stored), and the window shows the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
+
 ### Finding flaky tests
 
 `apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run (a request run several times in one iteration, with `setNextRequest()`, counts once and is failed if any execution failed); skipped requests are ignored. Requests are matched by id; when any report lacks ids (reports from older versions), all reports are matched by name, method and URL instead.
