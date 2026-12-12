@@ -193,7 +193,18 @@ targets:
 - A target is **pass** (exit code 0), **fail** (failed tests or errors, or a budget exceeded) or **error** (the run could not be done: unreadable collection, bad preset). A fail that turns into an error is the same incident.
 - An alert whose webhook could not be reached is sent again at the next run, to that webhook only. The webhook URL is never printed.
 - What is sent: the target, the number of failed requests, and for up to 10 of them the method, the URL **without its query string**, the status and the names of the failed tests. Credentials found in messages are masked. Webhook URLs must be `https` (`http` only for localhost), and redirects are refused.
-- Email (SMTP) alerts and the in-app Schedules tab are not part of this command yet.
+- Email (SMTP) alerts are not part of this command yet. For schedules inside the app, see the next section.
+
+#### Schedules tab (in the app)
+
+The **Schedules** tab runs a collection of the workspace on an interval, with the same alert rules as `apilix monitor` (one alert when it starts failing, one when it recovers, and only the webhooks that missed an alert are tried again).
+
+- **New schedule**: a name, the collection, optionally one of its run presets (which requests, iterations, retries, budgets) and an environment, the interval (`10s` to `7d`), and the alerts: after how many failed runs, a reminder interval, a recovery message, and up to 5 webhooks (generic, Slack or Teams).
+- Each schedule shows its state (pass, fail, error, running), the next and last run, since when it fails, and a history of its last 20 runs with the failed requests. **Run now** runs it immediately without moving the next scheduled run; **Pause** stops the timer.
+- **It runs while Apilix is open.** The local server runs the schedules and keeps their state in memory only: after a restart the app sends the list again, and a schedule that was already failing may announce its failure once more. For monitoring around the clock, use `apilix monitor`.
+- The collection, environment and variables are sent to the server as they are, a moment after you change them; cookies are not (a scheduled run does not carry your cookie jar). A schedule whose collection, preset or environment was deleted does not run, and says why.
+- **Webhook URLs stay on this computer**, in this app's storage for the workspace: they are not in the collection, its exports, snapshots or sync. The server never sends a URL back to the app, only its host. Alerts carry what the CLI's carry: failed requests with the query string removed and credentials masked.
+- A request counts as failed when it errors or one of its tests or assertions fails. A response with a bad status code and no assertion on it passes, as in a normal run: give the requests of a scheduled collection a **status** assertion (Assertions tab).
 
 ### Finding flaky tests
 

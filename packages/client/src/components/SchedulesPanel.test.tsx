@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent, within, act } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+
+const state = {
+  collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
+  environments: [{ id: 'e1', name: 'Prod', values: [] }],
+};
+vi.mock('../store', () => ({ useApp: () => ({ state, dispatch: vi.fn() }), generateId: () => 'abc123' }));
+const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
+vi.mock('./Toast', () => ({ useToast: () => toast }));
+const runScheduleNow = vi.fn();
+vi.mock('../api', () => ({ runScheduleNow: (id: string) => runScheduleNow(id) }));
+
+import SchedulesPanel from './SchedulesPanel';
+import { loadSchedulesFor, resetScheduleStore, getScheduleSnapshot, setServerState } from '../utils/scheduleStore';
+
+const stored = () => JSON.parse(localStorage.getItem('apilix_schedules_w1') ?? '[]');
+
+beforeEach(() => { localStorage.clear(); resetScheduleStore(); loadSchedulesFor('w1'); runScheduleNow.mockReset(); Object.values(toast).forEach(f => f.mockReset()); });
+afterEach(() => cleanup());
+
+function fillValid() {
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Shop health' } });
+  fireEvent.change(screen.getByLabelText('Collection'), { target: { value: 'c1' } });
+}
+
+describe('SchedulesPanel', () => {
+  it('says so when there is nothing, and creates a schedule that is kept on this machine', () => {
+    render(<SchedulesPanel />);
+    expect(screen.getByText('No schedule yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('+ New schedule'));
+    expect(screen.getByText('Create')).toBeDisabled();           // no name yet
+    fillValid();
+    fireEvent.change(screen.getByLabelText('Every'), { target: { value: '30m' } });
+    fireEvent.change(screen.getByLabelText('Run preset'), { target: { value: 'p1' } });
+    fireEvent.change(screen.getByLabelText('Environment'), { target: { value: 'e1' } });
+    fireEvent.click(screen.getByText('Create'));
+    expect(screen.getByText('Shop health')).toBeInTheDocument();
+    expect(stored()).toEqual([expect.objectContaining({ name: 'Shop health', collectionId: 'c1', presetId: 'p1', environmentId: 'e1', every: '30m', enabled: true, alertAfter: 1, onRecovery: true })]);
+  });
+
+  it('explains what is wrong and does not save while it is', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.change(screen.getByLabelText('Every'), { target: { value: '5s' } });
+    expect(screen.getByText(/Between 10s and 7d/)).toBeInTheDocument();
+    expect(screen.getByText('Create')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Every'), { target: { value: '15m' } });
+    fireEvent.click(screen.getByText('+ Add a webhook'));
+    fireEvent.change(screen.getByLabelText('Webhook 1 URL'), { target: { value: 'http://evil.example/x' } });
+    expect(screen.getByText(/must be https/)).toBeInTheDocument();
+    expect(screen.getByText('Create')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Webhook 1 URL'), { target: { value: 'https://hooks.example/x' } });
+    expect(screen.getByText('Create')).toBeEnabled();
+  });
+
+  it('hides the webhook URL unless asked, and never prints it in the list', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('+ Add a webhook'));
+    fireEvent.change(screen.getByLabelText('Webhook 1 URL'), { target: { value: 'https://hooks.example/SECRETPATH' } });
+    expect(screen.getByLabelText('Webhook 1 URL')).toHaveAttribute('type', 'password');
+    fireEvent.click(screen.getByLabelText('Show URLs'));
+    expect(screen.getByLabelText('Webhook 1 URL')).toHaveAttribute('type', 'text');
+    fireEvent.click(screen.getByText('Create'));
+    expect(document.body.textContent).not.toContain('SECRETPATH');
+  });
+
+  function withOne() {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('Create'));
+    return getScheduleSnapshot().schedules[0];
+  }
+
+  it('shows what the server reports: status, next run, failing since, the history with failures', () => {
+    const s = withOne();
+    const now = Date.now();
+    act(() => setServerState({ statuses: [{
+      id: s.id, name: s.name, enabled: true, everyMs: 900000, running: false, nextRunAt: now + 240_000,
+      webhooks: [{ format: 'slack', host: 'hooks.slack.com' }],
+      alertState: { status: 'fail', consecutive: 3, since: now - 3_600_000, alerting: true, undelivered: true },
+      history: [{ at: now - 60_000, durationMs: 120, manual: false, status: 'fail', requests: 2, failedRequests: 1, alert: 'failing', failures: [{ request: 'A', method: 'GET', url: 'https://x/a', status: 500, failedTests: ['is 200'] }] }],
+    }] }));
+    expect(screen.getByText('fail')).toBeInTheDocument();
+    expect(screen.getByText(/every 15m/)).toBeInTheDocument();
+    expect(screen.getByText(/next run in 4m/)).toBeInTheDocument();
+    expect(screen.getByText(/alerts to hooks.slack.com/)).toBeInTheDocument();
+    expect(screen.getByText(/Failing since 1h ago \(3 runs\)/)).toBeInTheDocument();
+    expect(screen.getByText(/could not be delivered to every webhook/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Show history'));
+    expect(screen.getByText(/GET https:\/\/x\/a → 500 · is 200/)).toBeInTheDocument();
+  });
+
+  it('shows why a schedule is not running, and a server problem', () => {
+    const s = withOne();
+    act(() => setServerState({ skipped: { [s.id]: 'The collection no longer exists' }, error: 'boom' }));
+    expect(screen.getByText(/Not running: The collection no longer exists/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be sent to the local server: boom');
+    expect(screen.getByText('Run now')).toBeDisabled();
+  });
+
+  it('runs now through the server and reports the refusals', async () => {
+    const s = withOne();
+    act(() => setServerState({ statuses: [{ id: s.id, name: s.name, enabled: true, everyMs: 900000, running: false, nextRunAt: Date.now() + 1000, webhooks: [], alertState: { status: 'unknown', consecutive: 0, since: null, alerting: false, undelivered: false }, history: [] }] }));
+    runScheduleNow.mockResolvedValueOnce(undefined);
+    await act(async () => { fireEvent.click(screen.getByText('Run now')); });
+    expect(runScheduleNow).toHaveBeenCalledWith(s.id);
+    expect(toast.success).toHaveBeenCalled();
+    runScheduleNow.mockRejectedValueOnce({ response: { status: 429 } });
+    await act(async () => { fireEvent.click(screen.getByText('Run now')); });
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/Too many runs/));
+  });
+
+  it('pauses, resumes and deletes after a confirmation', () => {
+    withOne();
+    fireEvent.click(screen.getByText('Pause'));
+    expect(stored()[0].enabled).toBe(false);
+    expect(screen.getByText('paused')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Resume'));
+    expect(stored()[0].enabled).toBe(true);
+    fireEvent.click(screen.getByText('Delete'));
+    expect(stored()).toHaveLength(1);                                 // not yet
+    fireEvent.click(within(screen.getByText('Delete this schedule?').closest('div')!.parentElement!).getByText('Delete'));
+    expect(stored()).toEqual([]);
+  });
+
+  it('keeps each workspace\'s schedules apart', () => {
+    withOne();
+    cleanup();
+    loadSchedulesFor('w2');
+    render(<SchedulesPanel />);
+    expect(screen.getByText('No schedule yet.')).toBeInTheDocument();
+    loadSchedulesFor('w1');
+  });
+});

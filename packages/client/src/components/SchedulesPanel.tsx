@@ -1,0 +1,242 @@
+import { useState, useSyncExternalStore } from 'react';
+import { useApp, generateId } from '../store';
+import { runScheduleNow } from '../api';
+import { presetsOf } from '../utils/runPresets';
+import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, untilLabel } from '../utils/schedules';
+import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
+import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
+import ConfirmModal from './ConfirmModal';
+import { useToast } from './Toast';
+
+const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
+const btnPrimary = 'px-2 py-1 bg-orange-600 hover:bg-orange-500 text-white text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
+const input = 'w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-orange-500';
+const label = 'block text-[11px] uppercase tracking-wide text-slate-500 mb-0.5';
+
+const BADGE: Record<string, string> = {
+  pass: 'bg-emerald-900/50 text-emerald-300 border-emerald-700',
+  fail: 'bg-red-900/50 text-red-300 border-red-700',
+  error: 'bg-amber-900/50 text-amber-300 border-amber-700',
+  unknown: 'bg-slate-800 text-slate-400 border-slate-700',
+};
+
+function blank(collectionId: string): Schedule {
+  return { id: generateId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'schedule', name: '', collectionId, every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
+}
+
+function ago(ms: number, now: number): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 172800) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew: boolean; onSave: (s: Schedule) => void; onCancel: () => void }) {
+  const { state } = useApp();
+  const [s, setS] = useState<Schedule>(initial);
+  const [reveal, setReveal] = useState(false);
+  const problems = scheduleProblems(s, state.collections);
+  const collection = state.collections.find(c => c._id === s.collectionId);
+  const presets = collection ? presetsOf(collection) : [];
+  const set = (patch: Partial<Schedule>) => setS(prev => ({ ...prev, ...patch }));
+  const hasProblems = Object.keys(problems).length > 0;
+  const err = (m?: string) => (m ? <p className="text-[11px] text-red-400 mt-0.5">{m}</p> : null);
+
+  return (
+    <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className={label} htmlFor="sch-name">Name</label>
+          <input id="sch-name" className={input} value={s.name} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Shop health check" />
+          {err(problems.name)}
+        </div>
+        <div>
+          <label className={label} htmlFor="sch-every">Every</label>
+          <input id="sch-every" className={input} list="sch-every-choices" value={s.every} onChange={e => set({ every: e.target.value.trim() })} />
+          <datalist id="sch-every-choices">{EVERY_CHOICES.map(c => <option key={c} value={c} />)}</datalist>
+          {err(problems.every)}
+        </div>
+        <div>
+          <label className={label} htmlFor="sch-collection">Collection</label>
+          <select id="sch-collection" className={input} value={s.collectionId} onChange={e => set({ collectionId: e.target.value, presetId: undefined })}>
+            <option value="">Select a collection…</option>
+            {state.collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
+          </select>
+          {err(problems.collectionId)}
+        </div>
+        <div>
+          <label className={label} htmlFor="sch-preset">Run preset</label>
+          <select id="sch-preset" className={input} value={s.presetId ?? ''} onChange={e => set({ presetId: e.target.value || undefined })} disabled={presets.length === 0}>
+            <option value="">{presets.length === 0 ? 'No preset (every request)' : 'Every request'}</option>
+            {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className={label} htmlFor="sch-env">Environment</label>
+          <select id="sch-env" className={input} value={s.environmentId ?? ''} onChange={e => set({ environmentId: e.target.value || undefined })}>
+            <option value="">No environment</option>
+            {state.environments.map(env => <option key={env.id} value={env.id}>{env.name}</option>)}
+          </select>
+        </div>
+        <div className="flex items-end">
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={s.enabled} onChange={e => set({ enabled: e.target.checked })} /> Enabled
+          </label>
+        </div>
+      </div>
+
+      <fieldset className="border border-slate-800 rounded p-3 space-y-2">
+        <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">Alerts</legend>
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <label className={label} htmlFor="sch-after">Alert after N failed runs</label>
+            <input id="sch-after" type="number" min={1} max={100} className={input} value={s.alertAfter} onChange={e => set({ alertAfter: Number(e.target.value) })} />
+            {err(problems.alertAfter)}
+          </div>
+          <div>
+            <label className={label} htmlFor="sch-repeat">Remind every (optional)</label>
+            <input id="sch-repeat" className={input} value={s.repeatEvery ?? ''} placeholder="6h" onChange={e => set({ repeatEvery: e.target.value.trim() || undefined })} />
+            {err(problems.repeatEvery)}
+          </div>
+          <div className="flex items-end">
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={s.onRecovery} onChange={e => set({ onRecovery: e.target.checked })} /> Tell me when it recovers
+            </label>
+          </div>
+        </div>
+        {s.webhooks.map((h, i) => (
+          <div key={i} className="flex gap-2 items-center">
+            <select aria-label={`Webhook ${i + 1} format`} className={`${input} !w-28`} value={h.format} onChange={e => set({ webhooks: s.webhooks.map((x, k) => (k === i ? { ...x, format: e.target.value as WebhookFormat } : x)) })}>
+              <option value="generic">Generic</option><option value="slack">Slack</option><option value="teams">Teams</option>
+            </select>
+            <input aria-label={`Webhook ${i + 1} URL`} type={reveal ? 'text' : 'password'} autoComplete="off" className={input} value={h.url} placeholder="https://hooks.example.com/…"
+              onChange={e => set({ webhooks: s.webhooks.map((x, k) => (k === i ? { ...x, url: e.target.value.trim() } : x)) })} />
+            <button type="button" className={btn} onClick={() => set({ webhooks: s.webhooks.filter((_, k) => k !== i) })} aria-label={`Remove webhook ${i + 1}`}>✕</button>
+          </div>
+        ))}
+        {err(problems.webhooks)}
+        <div className="flex items-center gap-3">
+          <button type="button" className={btn} disabled={s.webhooks.length >= MAX_WEBHOOKS} onClick={() => set({ webhooks: [...s.webhooks, { url: '', format: 'generic' }] })}>+ Add a webhook</button>
+          {s.webhooks.length > 0 && <label className="text-[11px] text-slate-400 flex items-center gap-1"><input type="checkbox" checked={reveal} onChange={e => setReveal(e.target.checked)} /> Show URLs</label>}
+        </div>
+        <p className="text-[11px] text-slate-500">A webhook URL is a secret: it stays on this computer, out of your collections and exports. Alerts carry the failed requests with credentials masked and query strings removed.</p>
+      </fieldset>
+
+      <div className="flex justify-end gap-2">
+        <button type="button" className={btn} onClick={onCancel}>Cancel</button>
+        <button type="button" className={btnPrimary} disabled={hasProblems} onClick={() => onSave({ ...s, name: s.name.trim() })}>{isNew ? 'Create' : 'Save'}</button>
+      </div>
+    </div>
+  );
+}
+
+function History({ status, now }: { status: ScheduleStatus; now: number }) {
+  if (status.history.length === 0) return <p className="text-xs text-slate-500 mt-2">No run yet.</p>;
+  return (
+    <ul className="mt-2 space-y-1">
+      {status.history.map(h => (
+        <li key={h.at} className="text-xs text-slate-300">
+          <span className={`inline-block w-12 mr-2 px-1 rounded border text-center ${BADGE[h.status]}`}>{h.status}</span>
+          {ago(h.at, now)} · {h.requests} request{h.requests === 1 ? '' : 's'}{h.failedRequests ? `, ${h.failedRequests} failed` : ''} · {Math.round(h.durationMs)} ms{h.manual ? ' · manual' : ''}{h.alert ? ` · alert: ${h.alert}` : ''}
+          {h.message && <div className="text-slate-400 ml-14">{h.message}</div>}
+          {h.failures?.map((f, i) => (
+            <div key={i} className="text-slate-400 ml-14">{f.method} {f.url}{f.status ? ` → ${f.status}` : ''}{f.error ? ` · ${f.error}` : ''}{f.failedTests?.length ? ` · ${f.failedTests.join(', ')}` : ''}</div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Schedules: collections the local server runs on an interval while Apilix is open, with webhook alerts. */
+export default function SchedulesPanel() {
+  const { state } = useApp();
+  const toast = useToast();
+  const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
+  const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<Schedule | null>(null);
+  const now = Date.now();
+
+  const statusOf = (id: string) => snap.statuses.find(s => s.id === id);
+  const collectionName = (id: string) => state.collections.find(c => c._id === id)?.info.name;
+
+  function save(next: Schedule) {
+    const exists = snap.schedules.some(s => s.id === next.id);
+    setSchedules(exists ? snap.schedules.map(s => (s.id === next.id ? next : s)) : [...snap.schedules, next]);
+    setEditing(null);
+  }
+
+  async function runNow(s: Schedule) {
+    try {
+      await runScheduleNow(s.id);
+      toast.success(`"${s.name}" is running.`);
+    } catch (e) {
+      const status = (e as { response?: { status?: number } }).response?.status;
+      toast.warning(status === 409 ? 'This schedule is already running.' : status === 429 ? 'Too many runs at once, try again in a few seconds.' : status === 404 ? 'The server does not know this schedule yet, give it a moment.' : 'The server could not be reached.');
+    }
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto p-6 max-w-4xl w-full mx-auto">
+      <div className="flex items-center justify-between mb-1">
+        <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>
+        <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length === 0 || !!editing}
+          onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
+      </div>
+      <p className="text-xs text-slate-500 mb-4">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open; for around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
+
+      {snap.error && <div role="alert" className="mb-3 px-3 py-2 rounded border border-red-800 bg-red-950/40 text-xs text-red-300">The schedules could not be sent to the local server: {snap.error}</div>}
+
+      {editing && <div className="mb-4"><Editor initial={editing.schedule} isNew={editing.isNew} onSave={save} onCancel={() => setEditing(null)} /></div>}
+
+      {snap.schedules.length === 0 && !editing && (
+        <div className="text-center text-sm text-slate-500 border border-dashed border-slate-700 rounded-lg py-10">
+          {state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}
+        </div>
+      )}
+
+      <ul className="space-y-3">
+        {snap.schedules.map(s => {
+          const st = statusOf(s.id);
+          const last = st?.history[0];
+          const badge = st?.running ? 'running' : (st?.alertState.status ?? 'unknown');
+          const skipped = snap.skipped[s.id];
+          const missing = !collectionName(s.collectionId);
+          return (
+            <li key={s.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3">
+              <div className="flex items-center gap-2">
+                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`}>{badge}</span>
+                <span className="text-sm font-medium text-slate-100">{s.name}</span>
+                {!s.enabled && <span className="text-[11px] text-slate-500">paused</span>}
+                <div className="ml-auto flex gap-2">
+                  <button type="button" className={btn} disabled={!!skipped || missing || !st} onClick={() => runNow(s)}>Run now</button>
+                  <button type="button" className={btn} disabled={!!editing} onClick={() => setEditing({ schedule: s, isNew: false })}>Edit</button>
+                  <button type="button" className={btn} onClick={() => setSchedules(snap.schedules.map(x => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)))}>{s.enabled ? 'Pause' : 'Resume'}</button>
+                  <button type="button" className={btn} onClick={() => setToDelete(s)}>Delete</button>
+                </div>
+              </div>
+              <div className="text-xs text-slate-400 mt-1">
+                {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
+                {s.enabled && st ? ` · next run ${untilLabel(st.nextRunAt, now)}` : ''}
+                {last ? ` · last run ${ago(last.at, now)}` : ''}
+                {st && st.webhooks.length > 0 ? ` · alerts to ${st.webhooks.map(w => w.host).join(', ')}` : ' · no webhook'}
+              </div>
+              {skipped && <p className="text-xs text-amber-400 mt-1">Not running: {skipped}.</p>}
+              {st?.alertState.undelivered && <p className="text-xs text-amber-400 mt-1">An alert could not be delivered to every webhook; it will be tried again at the next run.</p>}
+              {st?.alertState.alerting && <p className="text-xs text-red-400 mt-1">Failing since {ago(st.alertState.since ?? now, now)} ({st.alertState.consecutive} run{st.alertState.consecutive === 1 ? '' : 's'}).</p>}
+              <button type="button" className="text-xs text-orange-400 hover:text-orange-300 mt-1" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? 'Hide history' : 'Show history'}</button>
+              {open === s.id && (st ? <History status={st} now={now} /> : <p className="text-xs text-slate-500 mt-2">Waiting for the server…</p>)}
+            </li>
+          );
+        })}
+      </ul>
+
+      {toDelete && (
+        <ConfirmModal title="Delete this schedule?" message={<>"{toDelete.name}" will stop running and its history is lost.</>} confirmLabel="Delete"
+          onConfirm={() => { setSchedules(snap.schedules.filter(x => x.id !== toDelete.id)); setToDelete(null); }} onCancel={() => setToDelete(null)} />
+      )}
+    </div>
+  );
+}
