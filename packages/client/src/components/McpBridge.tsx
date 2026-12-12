@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
-import { allowLog, appendJournal, backupManifest, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
+import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
@@ -172,7 +172,9 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       const entry = parseAgentLog(p);
       if (!entry || !allowLog()) return { ok: false };
       const workspaceId = s.workspaces.find((w) => w.id === p.workspaceId)?.id;
-      void appendJournal({ ...entry, workspaceId });
+      void appendJournal({ ...entry, workspaceId }); // the journal keeps no URL, header, body or log line
+      // the console shows the runs of the workspace open now (it is cleared when another one opens): newest on top
+      if (workspaceId && workspaceId === s.activeWorkspaceId) for (const c of parseAgentConsole(p).reverse()) dispatch({ type: 'ADD_CONSOLE_LOG', payload: c });
       // a single request the agent sent also shows in the history; the URL comes from our own copy, not from the log
       const run = entry.tool === 'run_request' && workspaceId === s.activeWorkspaceId ? entry.runs?.[0] : undefined;
       const items = run?.collectionId ? s.collections.find((c) => c._id === run.collectionId)?.item : undefined;

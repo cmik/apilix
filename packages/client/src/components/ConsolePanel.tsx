@@ -1269,6 +1269,10 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
                   {entry.method}
                 </span>
 
+                {entry.source === 'agent' && (
+                  <span title="Run by an agent: no headers or body are kept" className="shrink-0 rounded border border-orange-500/40 bg-orange-500/10 px-1 text-[10px] font-semibold uppercase text-orange-300">agent</span>
+                )}
+
                 {entry.response && (
                   <span className={`font-mono font-semibold text-[11px] px-1.5 py-0.5 rounded shrink-0 ${statusBadge(entry.response.status)}`}>
                     {entry.response.status}

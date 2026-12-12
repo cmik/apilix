@@ -120,9 +120,9 @@ function createMcpServer(cfg) {
       return failResult(`Invalid arguments: ${where} ${e.message}${extraProp}`);
     }
     // --app: the app journals the changes it applies or refuses itself; reads and runs are only known here
-    const call = { journaled: false, runs: null };
+    const call = { journaled: false, runs: null, console: null };
     const report = (outcome, code) => {
-      if (cfg.app && !call.journaled && cfg.app.current) cfg.app.log({ tool: tool.name, workspaceId: cfg.app.current.id, outcome, error: code, runs: call.runs || undefined });
+      if (cfg.app && !call.journaled && cfg.app.current) cfg.app.log({ tool: tool.name, workspaceId: cfg.app.current.id, outcome, error: code, runs: call.runs || undefined, console: call.console || undefined });
     };
     await syncRights(); // rights managed in the app apply from the next call
     if (!access.toolVisible(tool.name)) { report('refused', 'EDENIED'); return failResult(`Tool ${tool.name} is not allowed by the server policy`); }
