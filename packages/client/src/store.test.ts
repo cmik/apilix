@@ -342,6 +342,14 @@ describe('workspace transitions reset requestHistory', () => {
     expect(next.requestHistory).toEqual([]);
   });
 
+  it('SWITCH_WORKSPACE clears the console, agent runs included: they do not show in another workspace', () => {
+    const entry = { id: 'a1', timestamp: 1, method: 'GET', url: 'https://api.test/a', requestHeaders: [], response: null, source: 'agent' as const };
+    const opened = appReducer({ ...initialState, consoleLogs: [entry] }, { type: 'ADD_CONSOLE_LOG', payload: { ...entry, id: 'a2' } });
+    expect(opened.consoleLogs).toHaveLength(2);
+    const next = appReducer(opened, { type: 'SWITCH_WORKSPACE', payload: { workspace, data: emptyWorkspaceData } });
+    expect(next.consoleLogs).toEqual([]);
+  });
+
   it('DUPLICATE_WORKSPACE resets requestHistory to []', () => {
     const next = appReducer(stateWithHistory(), {
       type: 'DUPLICATE_WORKSPACE',
