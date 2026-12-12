@@ -3,6 +3,8 @@
  * backup of the workspace list before it is changed, and what the connected MCP server said about its rights.
  */
 
+import type { ConsoleEntry } from '../types';
+
 interface FileAPI {
   getDataDir: () => Promise<string>;
   readJsonFile: (filePath: string) => Promise<unknown>;
@@ -145,4 +147,45 @@ export function parseHello(p: Record<string, unknown>): AgentHello {
   const rights = Array.isArray(p.rights) ? p.rights.filter((x): x is string => typeof x === 'string').slice(0, 40).map((x) => x.slice(0, 400)) : [];
   const policy = p.policy && typeof p.policy === 'object' && !Array.isArray(p.policy) && JSON.stringify(p.policy).length < 20000 ? JSON.parse(JSON.stringify(p.policy)) as Record<string, unknown> : undefined;
   return { at: Date.now(), rights, ...(policy ? { policy } : {}) };
+}
+
+// ── what an agent run shows in the console (--app) ─────────────────────────────────────────────────────────────
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/**
+ * The runs an agent made, as console entries. The server already masked them; each field is checked again here, and
+ * headers and bodies are never part of it.
+ */
+export function parseAgentConsole(p: Record<string, unknown>, now = Date.now()): ConsoleEntry[] {
+  if (!Array.isArray(p.console)) return [];
+  const lines = p.console.slice(0, 50).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r));
+  return lines.map((r, i): ConsoleEntry => {
+    const status = typeof r.status === 'number' && Number.isInteger(r.status) && r.status >= 0 && r.status < 1000 ? r.status : null;
+    const tests = (Array.isArray(r.tests) ? r.tests.slice(0, 100) : [])
+      .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+      .map((t) => ({ name: text(t.name, 300), passed: t.passed === true ? true : t.passed === false ? false : null, error: typeof t.error === 'string' ? t.error.slice(0, 500) : null, ...(t.passed === null ? { skipped: true } : {}) }));
+    const scriptLogs = (Array.isArray(r.logs) ? r.logs.slice(0, 50) : [])
+      .filter((l): l is Record<string, unknown> => !!l && typeof l === 'object')
+      .map((l) => ({ level: (['log', 'warn', 'error', 'info'].includes(String(l.level)) ? l.level : 'log') as 'log' | 'warn' | 'error' | 'info', args: [text(l.message, 1000)] }));
+    const error = typeof r.error === 'string' && r.error ? r.error.slice(0, 500) : null;
+    return {
+      id: `${now.toString(36)}-${i}-${Math.random().toString(36).slice(2)}`,
+      timestamp: now + i,
+      method: typeof r.method === 'string' && /^[A-Z]{1,15}$/.test(r.method) ? r.method : '?',
+      url: text(r.url, 2000),
+      requestHeaders: [],
+      scriptLogs,
+      source: 'agent',
+      response: {
+        status: status ?? 0,
+        statusText: text(r.statusText, 100),
+        responseTime: count(r.durationMs, 3600000),
+        size: count(r.size, 1e12),
+        headers: {},
+        body: '',
+        testResults: tests,
+        error,
+      },
+    };
+  });
 }

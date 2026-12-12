@@ -144,6 +144,32 @@ test('--app: import_collection is not offered; a run uses the secrets the app sh
   } finally { await s.close(); await app.close(); await api.close(); }
 });
 
+test('--app: a run is reported to the app console (request line, tests, console.log), masked, without headers or bodies', async () => {
+  const api = await startFakeApi();
+  const app = await fakeApp();
+  const doc = runDoc(api);
+  doc.collections[0].item[0].event = [{ listen: 'test', script: { exec: ['console.log("token is " + apx.environment.get("tok"));', 'console.warn("careful");', 'apx.test("ok", function () { apx.expect(apx.response.code).to.equal(200); });'] } }];
+  app.state.doc = doc;
+  app.state.shared = { shared: true, environments: { e1: { tok: REAL } }, collections: {}, globals: {} };
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'environments:read', '--allow', 'runner:execute', '--allow-host', '127.0.0.1']);
+  try {
+    await s.initialize();
+    const r = await s.call('run_request', { collection: 'Main.workspace.json#0', request: 'Echo', environment: 'Main.workspace.json#0' });
+    assert.equal(r.isError, false, r.text);
+    for (let i = 0; i < 100 && !(app.state.logs || []).length; i += 1) await new Promise((res) => setTimeout(res, 20));
+    const log = app.state.logs.find((l) => l.tool === 'run_request');
+    assert.ok(log && Array.isArray(log.console) && log.console.length === 1, 'the run is reported to the console');
+    const line = log.console[0];
+    assert.deepEqual([line.method, line.status, line.tests.map((t) => [t.name, t.passed])], ['GET', 200, [['ok', true]]]);
+    assert.ok(line.url.startsWith(api.base));
+    assert.deepEqual(line.logs.map((l) => l.level), ['log', 'warn']);
+    assert.match(line.logs[0].message, /withheld: contains a secret/); // the line that printed the secret is held back whole
+    assert.equal(line.logs[1].message, 'careful');
+    assert.ok(!JSON.stringify(log).includes(REAL), 'a secret reached the console report');
+    assert.ok(!('requestHeaders' in line) && !('body' in line) && !('headers' in line), 'no header or body is sent');
+  } finally { await s.close(); await app.close(); await api.close(); }
+});
+
 test('--app: a run takes the secrets of the environment named by its app id, not by the Postman one', async () => {
   const api = await startFakeApi();
   const app = await fakeApp();

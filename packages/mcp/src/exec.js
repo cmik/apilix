@@ -324,12 +324,49 @@ function runLog(results, redactor, ids = {}) {
   }));
 }
 
+/**
+ * What the app's console shows of a run (--app only), masked like what the agent gets back: the request line, the
+ * tests and the console.log of the scripts. No header and no body. Bounded: a run cannot flood the channel.
+ */
+const CONSOLE_CHARS = 200000;
+function consoleLines(results, redactor) {
+  let left = CONSOLE_CHARS;
+  const take = (s) => { left -= s.length; return s; };
+  const out = [];
+  for (const r of results.slice(0, MAX_RUN_LOG)) {
+    if (left <= 0) break;
+    const logs = [];
+    for (const l of (r.scriptLogs || []).slice(0, 50)) {
+      if (left <= 0) break;
+      const level = ['log', 'warn', 'error', 'info'].includes(l && l.level) ? l.level : 'log';
+      logs.push({ level, message: take(redactor.scriptText((Array.isArray(l && l.args) ? l.args : []).join(' '), 1000)) });
+    }
+    out.push({
+      method: String(r.method || '').slice(0, 15),
+      url: take(redactor.url(String(r.resolvedUrl || r.url || '')).slice(0, 2000)),
+      name: take(redactor.text(String(r.name || ''), 200)),
+      status: Number.isInteger(r.status) ? r.status : null,
+      statusText: redactor.text(String(r.statusText || ''), 100),
+      durationMs: Math.max(0, Math.round(Number(r.responseTime) || 0)),
+      size: Math.max(0, Math.round(Number(r.size) || 0)),
+      error: r.error ? take(redactor.scriptText(String(r.error), 500)) : null,
+      tests: (r.testResults || []).slice(0, 100).map((t) => ({
+        name: take(redactor.scriptText(String(t.name), 300)),
+        passed: t.skipped ? null : t.passed === true,
+        error: t.error ? take(redactor.scriptText(String(t.error), 500)) : null,
+      })),
+      logs,
+    });
+  }
+  return out;
+}
+
 function recordHistory(session, entry) {
   session.history.unshift(entry);
   if (session.history.length > MAX_RUN_HISTORY) session.history.length = MAX_RUN_HISTORY;
 }
 
 module.exports = {
-  runTree, runLog, shapeResult, allUnresolvedNames, ignoredVariables, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
+  runTree, runLog, consoleLines, shapeResult, allUnresolvedNames, ignoredVariables, isFailure, toIterations, recordHistory, createSession, valuesToMap, stringMap,
   ExpectedError, MAX_REQUESTS_PER_CALL,
 };

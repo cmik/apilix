@@ -1389,6 +1389,8 @@ export interface ConsoleEntry {
   requestBody?: string;
   scriptLogs?: ScriptLog[];
   response: RequestResponse | null;
+  /** Run by an agent through the MCP server (--app): masked, without headers or body. */
+  source?: 'agent';
 }
 
 export type AppAction =
