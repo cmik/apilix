@@ -1037,13 +1037,17 @@ export default function RunnerPanel() {
     setBudgetMaxMs(options.budgetMaxMs);
     setBudgetP95Ms(options.budgetP95Ms);
     setActivePresetId(id);
-    if (order.length === 0) toast.warning(`None of the requests of the preset "${preset.name}" exist any more.`, 6000);
-    else if (missing > 0) toast.warning(`${missing} request${missing !== 1 ? 's' : ''} of the preset "${preset.name}" no longer exist${missing !== 1 ? '' : 's'} and ${missing !== 1 ? 'were' : 'was'} left out.`, 6000);
+    if (order.length === 0) {
+      toast.warning(hasTagFilter(presetFilter)
+        ? `No request has the tags of the preset "${preset.name}" yet.`
+        : `None of the requests of the preset "${preset.name}" exist any more.`, 6000);
+    } else if (missing > 0) toast.warning(`${missing} request${missing !== 1 ? 's' : ''} of the preset "${preset.name}" no longer exist${missing !== 1 ? '' : 's'} and ${missing !== 1 ? 'were' : 'was'} left out.`, 6000);
   }
 
   function saveNewPreset(name: string) {
     if (!selectedCollection) return;
-    if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
+    // A tag filter may match nothing today and still be worth saving: it applies to requests tagged later.
+    if (executionOrder.length === 0 && !hasTagFilter(activeTagFilter)) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
     const preset = buildPreset(generateId(), name, selectedCollection, executionOrder, currentPresetOptions(), undefined, activeTagFilter);
     if (!preset) return;
     savePresets(selectedCollection, [...presets, preset]);
@@ -1054,7 +1058,8 @@ export default function RunnerPanel() {
   function updatePreset(id: string) {
     const existing = presets.find(p => p.id === id);
     if (!existing || !selectedCollection) return;
-    if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
+    // A tag filter may match nothing today and still be worth saving: it applies to requests tagged later.
+    if (executionOrder.length === 0 && !hasTagFilter(activeTagFilter)) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
     const preset = buildPreset(id, existing.name, selectedCollection, executionOrder, currentPresetOptions(), existing, activeTagFilter);
     if (!preset) return;
     savePresets(selectedCollection, presets.map(p => p.id === id ? preset : p));

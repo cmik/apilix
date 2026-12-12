@@ -89,4 +89,13 @@ describe('runPresets', () => {
     expect(narrowed.missing).toBe(1);
     expect(narrowed.tagFilter).toEqual({ include: [], exclude: [] });
   });
+
+  it('builds a filter-only preset even when the filter matches no request today', () => {
+    const p = buildPreset('p1', 'Later', collection(), [], DEFAULT_PRESET_OPTIONS, undefined, { include: ['nightly'], exclude: [] })!;
+    expect(p.tags).toEqual(['nightly']);
+    expect(p.requestIds).toBeUndefined();
+    const r = resolvePreset(p, collection());
+    expect(r.order).toEqual([]);
+    expect(r.tagFilter).toEqual({ include: ['nightly'], exclude: [] });
+  });
 });
