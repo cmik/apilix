@@ -7,6 +7,8 @@ import { normalizeBaseUrl } from './utils/aiDefaults';
 // When loaded via file:// (packaged Electron app), relative /api won't work.
 // The preload script exposes the dynamic server port via window.electronAPI.
 const electronPort = (window as any).electronAPI?.serverPort;
+import type { ScheduleStatus } from './utils/schedules';
+
 export const API_BASE = window.location.protocol === 'file:'
   ? `http://localhost:${electronPort ?? 3001}/api`
   : '/api';
@@ -789,4 +791,20 @@ export async function validateSchema(
 ): Promise<SchemaValidationResult> {
   const response = await api.post<SchemaValidationResult>('/schemas/validate', input);
   return response.data;
+}
+
+// ─── Schedules (run by the local server while the app is open) ────────────────
+
+export async function putSchedules(schedules: unknown[]): Promise<ScheduleStatus[]> {
+  const response = await api.put<{ schedules: ScheduleStatus[] }>('/schedules', { schedules });
+  return response.data.schedules;
+}
+
+export async function getScheduleStatuses(): Promise<ScheduleStatus[]> {
+  const response = await api.get<{ schedules: ScheduleStatus[] }>('/schedules');
+  return response.data.schedules;
+}
+
+export async function runScheduleNow(id: string): Promise<void> {
+  await api.post(`/schedules/${encodeURIComponent(id)}/run`);
 }

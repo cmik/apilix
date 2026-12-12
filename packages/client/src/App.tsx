@@ -7,6 +7,7 @@ import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMet
 import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
 import Sidebar from './components/Sidebar';
 import ActivityBar from './components/ActivityBar';
+import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
 const EnvironmentPanel = lazy(() => import('./components/EnvironmentPanel'));
@@ -23,6 +24,7 @@ const MockServerPanel = lazy(() => import('./components/MockServerPanel'));
 const BrowserCapturePanel = lazy(() => import('./components/BrowserCapturePanel'));
 const DatabasePanel = lazy(() => import('./components/DatabasePanel'));
 const SchemaLibraryPanel = lazy(() => import('./components/SchemaLibraryPanel'));
+const SchedulesPanel = lazy(() => import('./components/SchedulesPanel'));
 const CookieManagerModal = lazy(() => import('./components/CookieManagerModal'));
 const ConflictMergeModal = lazy(() => import('./components/ConflictMergeModal'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
@@ -1189,6 +1191,7 @@ export default function App() {
     <div className="flex flex-col h-screen bg-slate-950 text-slate-100 overflow-hidden">
       <div className="flex flex-1 min-h-0 overflow-hidden">
       {/* Activity bar – vertical main menu */}
+      <SchedulesSync />
       <ActivityBar
         settingsTheme={settingsTheme}
         cookieManagerOpen={cookieManagerOpen}
@@ -1354,6 +1357,13 @@ export default function App() {
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
               <SchemaLibraryPanel />
+            </Suspense>
+          </div>
+        )}
+        {state.view === 'schedules' && (
+          <div className="flex-1 flex flex-col overflow-hidden">
+            <Suspense fallback={null}>
+              <SchedulesPanel />
             </Suspense>
           </div>
         )}
