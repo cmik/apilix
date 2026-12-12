@@ -19,6 +19,7 @@ const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
+const runFlaky = require('./run-flaky');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const runTags = require('./run-tags');
@@ -50,6 +51,8 @@ module.exports = {
   isResultFailed: collectionRunner.isResultFailed,
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
+  analyzeFlakiness: runFlaky.analyzeFlakiness,
+  compactRun: runFlaky.compactRun,
   normalizeBudgets: budgets.normalizeBudgets,
   applyInheritedAuth: inheritAuth.applyInheritedAuth,
   readPresets: runPresets.readPresets,

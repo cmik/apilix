@@ -147,6 +147,25 @@ By default, the CLI writes a terminal summary table and prints a short completio
 | `junit` | JUnit XML with request, test, child-request, and run-error cases | CI systems that ingest test reports |
 | `both` | Writes both formats together | Pipelines that want machine-readable artifacts plus test dashboards |
 
+### Finding flaky tests
+
+`apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run (a request run several times in one iteration, with `setNextRequest()`, counts once and is failed if any execution failed); skipped requests are ignored. Requests are matched by id; when any report lacks ids (reports from older versions), all reports are matched by name, method and URL instead.
+
+| Status | Meaning |
+|---|---|
+| `FLAKY` | The result changes back and forth, or the request is green only because of a retry |
+| `REGRESSED` | It passed, then fails from some run on |
+| `FIXED` | It failed, then passes from some run on |
+| `ALWAYS FAILS` | It never passed |
+
+A request needs at least 3 observations (`--min-runs <n>` to change it) before it is judged. Inside an unstable request, the unstable tests are listed with their failure rate.
+
+Options: `--format text|json`, `--out <file>`, `--fail-on-flaky` (exit code `1` when a request is flaky, `0` otherwise: without it the command only reports).
+
+```bash
+apilix flaky artifacts/nightly/ --fail-on-flaky
+```
+
 ### HTML report
 
 `--reporter html` (or `all`) produces one HTML file with no script and no external resource, so it can be attached to a ticket or opened offline:
