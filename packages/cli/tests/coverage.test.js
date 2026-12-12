@@ -102,7 +102,7 @@ test('--min-coverage turns coverage into a pass/fail check', async () => {
 test('--report adds the statuses the run really returned and the undocumented ones', async () => {
   await withDir(async (dir) => {
     await setup(dir);
-    const result = (id, status) => ({ requestId: id, name: 'n', method: 'GET', url: 'u', status });
+    const result = (id, status) => ({ requestId: id, name: 'n', method: 'GET', url: id === 'l' ? 'https://api.test/users' : 'https://api.test/users/7', status });
     await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify({
       tool: 'apilix', iterations: [{ iteration: 1, results: [result('l', 200), result('l', 418), result('o', 404)] }],
     }));
