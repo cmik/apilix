@@ -56,7 +56,7 @@ const toAssertion = ({ key: _key, ...a }: Row): DeclarativeAssertion => a as Dec
 
 /** What a row needs before it can be saved, in words; null when it is fine. An empty expected value is not saved. */
 function problemOf(row: Row): string | null {
-  const emptyValue = !VALUELESS.has(row.op) && row.type !== 'status' && !(row.value ?? '').trim();
+  const emptyValue = !VALUELESS.has(row.op) && !(row.value ?? '').trim();
   if (sanitizeAssertion(toAssertion(row)) && !emptyValue) return null;
   if (row.type === 'header' && !row.name?.trim()) return 'Give the header name';
   if (row.type === 'json' && !row.path?.trim()) return 'Give the path, such as data.items[0].id';

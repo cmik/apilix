@@ -56,6 +56,17 @@ describe('AssertionsTab', () => {
     expect(lastSaved()).toEqual([{ type: 'json', op: 'equals', path: 'data.id', value: '{{id}}' }]);
   });
 
+  it('does not save a status check without its code when the condition changes', () => {
+    render(<AssertionsTab collectionId="c1" item={item([{ type: 'status', op: 'class', value: '2xx' }])} response={null} />);
+    fireEvent.change(screen.getByLabelText('Condition'), { target: { value: 'equals' } });
+    expect(lastSaved()).toEqual([]);
+    expect(screen.getByRole('alert')).toHaveTextContent(/expected value/);
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '404' } });
+    expect(lastSaved()).toEqual([{ type: 'status', op: 'equals', value: '404' }]);
+    fireEvent.change(screen.getByLabelText('Condition'), { target: { value: 'in' } });
+    expect(lastSaved()).toEqual([{ type: 'status', op: 'in', value: '404' }]); // the store cleans it into [404]
+  });
+
   it('uses a list for types, formats and status classes, and no value for exists', () => {
     render(<AssertionsTab collectionId="c1" item={item([{ type: 'json', op: 'exists', path: 'a' }])} response={null} />);
     expect(screen.queryByLabelText('Value')).not.toBeInTheDocument();
