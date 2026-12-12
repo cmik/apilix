@@ -15,6 +15,18 @@ const WEBHOOK_TIMEOUT_MS = 10000;
 
 function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
+/**
+ * A webhook URL is a secret and the app will call it from the user's machine: https only
+ * (http is accepted for localhost, to test). Returns an error message, or null when the URL is fine.
+ */
+function checkWebhookUrl(url) {
+  let parsed;
+  try { parsed = new URL(String(url)); } catch { return 'the URL is not valid'; }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) return 'the URL must be https (http is accepted for localhost only)';
+  return null;
+}
+
 const UNITS = { s: 1000, m: 60 * 1000, h: 3600 * 1000, d: 24 * 3600 * 1000 };
 
 /** "30s", "15m", "2h", "1d" -> milliseconds. */
@@ -225,6 +237,7 @@ module.exports = {
   MIN_INTERVAL_MS,
   MAX_INTERVAL_MS,
   parseInterval,
+  checkWebhookUrl,
   summarizeOutcome,
   decideAlert,
   buildPayload,

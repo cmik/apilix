@@ -7,7 +7,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { parseInterval, summarizeOutcome, decideAlert, buildPayload, sendWebhook, settleOutcome } = require('@apilix/core/monitor-alerts');
+const { parseInterval, checkWebhookUrl, summarizeOutcome, decideAlert, buildPayload, sendWebhook, settleOutcome } = require('@apilix/core/monitor-alerts');
 
 const MAX_TARGETS = 100;
 const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -36,12 +36,8 @@ function normalizeWebhook(raw, index, env) {
     if (!url) throw new Error(`alerts.webhooks[${index}].urlEnv: the environment variable ${urlEnv} is not set`);
   }
   if (!url) throw new Error(`alerts.webhooks[${index}] needs url or urlEnv`);
-  let parsed;
-  try { parsed = new URL(url); } catch { throw new Error(`alerts.webhooks[${index}]: the URL is not valid`); }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) {
-    throw new Error(`alerts.webhooks[${index}]: the URL must be https (http is accepted for localhost only)`);
-  }
+  const problem = checkWebhookUrl(url);
+  if (problem) throw new Error(`alerts.webhooks[${index}]: ${problem}`);
   return { url, format };
 }
 

@@ -2957,6 +2957,29 @@ app.post('/api/database/query', async (req, res) => {
   }
 });
 
+// ─── Schedules ─────────────────────────────────────────────────────────────────
+// Runs the schedules the client sends (see schedules.js), with the same engine as /api/run.
+const { createScheduler, createCoreExecutor, createScheduleRouter } = require('./schedules');
+const scheduler = createScheduler({
+  fetch: (url, init) => fetch(url, init),
+  log: (line) => console.warn(line),
+  execute: createCoreExecutor({
+    prepareCollectionRun,
+    executePreparedCollectionRun,
+    prepareDatabases: (payload) => {
+      payload.mongoConnections = payload.mongoConnections || {};
+      const dbList = Array.isArray(payload.databases) ? payload.databases : [];
+      const runtimeVars = { ...(payload.environment || {}), ...(payload.collectionVariables || {}), ...(payload.globals || {}) };
+      payload.databases = dbList;
+      payload.dbQueryFn = makeDatabaseQueryFn(dbList, runtimeVars);
+      payload.dbMongoQueryFn = makeDatabaseMongoQueryFn(dbList, runtimeVars);
+      payload.dbRedisCommandFn = makeDatabaseRedisCommandFn(dbList, runtimeVars);
+      payload.dbDynamoOperationFn = makeDatabaseDynamoOperationFn(dbList, runtimeVars);
+    },
+  }),
+});
+app.use('/api/schedules', createScheduleRouter(scheduler));
+
 // ─── Start ─────────────────────────────────────────────────────────────────────
 
 listenAll(() => http.createServer(app), PORT, bindAddresses(process.env.APILIX_HOST))
