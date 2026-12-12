@@ -36,6 +36,22 @@ describe('buildRunReport', () => {
     expect(r.config).toMatchObject({ maxRetries: 2, iterations: 1 });
   });
 
+  it('keeps the run-level errors and the stopped flag, and the html verdict follows', () => {
+    const clean = buildRunReport(run(), '1') as Record<string, any>;
+    expect(clean.errors).toEqual([]);
+    expect(clean.stopped).toBe(false);
+    const bad = run({ errors: ['Run timed out'], stopped: true });
+    const r = buildRunReport(bad, '1') as Record<string, any>;
+    expect(r.errors).toEqual(['Run timed out']);
+    expect(r.stopped).toBe(true);
+    const passing = run({ iterations: [{ iteration: 1, dataRow: {}, results: [result()] }] as any, errors: ['Run timed out'], stopped: true });
+    const html = exportRunReport(passing, 'html', { appVersion: '1' }).content;
+    expect(html).toContain('Run timed out');
+    expect(html).toContain('Stopped before the end');
+    expect(html).toContain('badge failed">failed');
+    expect(exportRunReport(passing, 'junit', { appVersion: '1' }).content).toContain('Run Errors');
+  });
+
   it('does not invent a start time or a duration', () => {
     const r = buildRunReport(run(), '1') as Record<string, unknown>;
     expect('durationMs' in r).toBe(false);

@@ -1226,6 +1226,8 @@ export default function RunnerPanel() {
       }
 
       const streamingResults: RunnerIteration[] = [];
+      const runErrors: string[] = [];
+      let wasStopped = false;
       let currentIteration: RunnerIteration | null = null;
       const collection = selectedCollection; // narrowed above, capture for nested fn
 
@@ -1256,6 +1258,9 @@ export default function RunnerPanel() {
             ...(rerun ? { rerunOf: rerun.source } : {}),
           },
           summary: buildRunSummary(streamingResults),
+          // Kept with the run so an exported report does not look like a clean, complete run.
+          ...(runErrors.length > 0 ? { errors: [...runErrors] } : {}),
+          ...(wasStopped ? { stopped: true } : {}),
         };
       }
 
@@ -1385,6 +1390,7 @@ export default function RunnerPanel() {
             });
           },
           onError(errorMsg) {
+            runErrors.push(errorMsg);
             setError(errorMsg);
           },
           onNextRequest(data) {
@@ -1410,6 +1416,7 @@ export default function RunnerPanel() {
             }
           },
           onStopped() {
+            wasStopped = true;
             const run = captureRun();
             lastRunRef.current = run;
             setShownRun(run);

@@ -42,8 +42,8 @@ export function buildRunReport(run: SavedRunnerRun, appVersion: string): Record<
     environmentName: c.environmentName ?? null,
     summary,
     iterations,
-    errors: [],
-    stopped: false,
+    errors: run.errors ?? [],
+    stopped: run.stopped === true,
     budgets,
     config: {
       ...(c.rerunOf ? { rerunOf: c.rerunOf.id } : {}),
@@ -72,7 +72,7 @@ export function exportRunReport(run: SavedRunnerRun, format: ReportFormat, opts:
   }
   if (format === 'junit') {
     return {
-      content: `${buildJUnitReport({ collectionName: run.collectionName, iterations: run.iterations, errors: [] })}\n`,
+      content: `${buildJUnitReport({ collectionName: run.collectionName, iterations: run.iterations, errors: run.errors ?? [] })}\n`,
       mime: 'application/xml',
       extension: 'junit.xml',
     };
