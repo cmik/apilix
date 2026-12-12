@@ -10,6 +10,7 @@ const { runScript } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
+const { readAssertions, evaluateAssertions } = require('./assertions');
 
 const MAX_RESULT_BYTES = 10 * 1024 * 1024;
 const MAX_RUNTIME_MS = 1800 * 1000;
@@ -1209,7 +1210,7 @@ function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = ex
 
 // ─── Main executor ───────────────────────────────────────────────────────────
 
-async function executeRequest(item, context) {
+async function executeRequestCore(item, context) {
   let environment = context.environment ?? {};
   let collectionVariables = context.collectionVariables ?? {};
   let globals = context.globals ?? {};
@@ -1965,6 +1966,28 @@ function flattenItemsWithScripts(items, collectionEvents) {
   }
 
   return walk(items, colPrereq ? [colPrereq] : [], colTest ? [colTest] : []);
+}
+
+/**
+ * Runs the request, then its declarative assertions (`item.apilix.assertions`): their results are appended to
+ * `testResults` like those of a script, so every caller (Runner, CLI, single send, MCP) gets them.
+ */
+async function executeRequest(item, context) {
+  const result = await executeRequestCore(item, context);
+  const assertions = readAssertions(item);
+  if (assertions.length === 0 || !result || result.error || result.skipped) return result;
+  if (result.protocol && result.protocol !== 'http') return result;
+  if (!Number.isInteger(result.status)) return result;
+  const c = context || {};
+  const vars = buildVariables(
+    result.updatedEnvironment ?? c.environment ?? {},
+    result.updatedCollectionVariables ?? c.collectionVariables ?? {},
+    result.updatedGlobals ?? c.globals ?? {},
+    c.dataRow || {},
+    c.collVars || [],
+  );
+  const tests = evaluateAssertions(assertions, result, { resolve: (t) => resolveVariables(t, vars) });
+  return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
 }
 
 module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi };

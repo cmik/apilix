@@ -4,6 +4,7 @@ export { runScript, createScriptContext } from './script-runtime';
 export { InputError, prepareCollectionRun, executePreparedCollectionRun, isResultFailed, collectFailedPairs } from './collection-runner';
 export { diffRuns } from './run-diff';
 export { analyzeFlakiness, compactRun } from './run-flaky';
+export { evaluateAssertions, sanitizeAssertions } from './assertions';
 export { analyzeCoverage } from './openapi-coverage';
 export { readPresets, sanitizePreset, findPreset } from './run-presets';
 export { parseTagFilter, hasTagFilter, selectRequestsByTags, listTags } from './run-tags';

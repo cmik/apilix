@@ -209,6 +209,31 @@ Key rules:
 - Multiple `apx.test()` blocks are **independent** — a failure in one does not stop the others.
 - Scripts support **top-level `async/await`**.
 
+### Declarative assertions (no script)
+
+A request can carry checks that are data, not code: `item.apilix.assertions` in the collection. They run after the request, in the Runner, the CLI, the MCP server and a single send, and their results are ordinary test results (they appear next to your script tests, count in the summary, trigger retries and `--bail`, and are tracked by flaky detection). A visual editor for them is planned; for now they are written in the collection file.
+
+```json
+"apilix": { "assertions": [
+  { "type": "status", "op": "class", "value": "2xx" },
+  { "type": "time",   "op": "lt", "value": "500" },
+  { "type": "header", "op": "contains", "name": "content-type", "value": "json" },
+  { "type": "json",   "op": "format", "path": "data.id", "value": "uuid" },
+  { "type": "json",   "op": "equals", "path": "data.owner", "value": "{{userName}}" },
+  { "type": "json",   "op": "length-gt", "path": "items", "value": "0" }
+] }
+```
+
+| `type` | `op` |
+|---|---|
+| `status` | `equals`, `not-equals`, `in` (a list of codes), `class` (`2xx`) |
+| `time` | `lt`, `lte` (milliseconds) |
+| `header` (`name`, case-insensitive) | `exists`, `not-exists`, `equals`, `not-equals`, `contains`, `starts-with` |
+| `body` (raw text) | `contains`, `not-contains`, `equals`, `is-json`, `is-empty`, `not-empty` |
+| `json` (`path`) | `exists`, `not-exists`, `equals`, `not-equals`, `contains`, `not-contains`, `gt`, `gte`, `lt`, `lte`, `type` (`string`, `number`, `boolean`, `object`, `array`, `null`), `length-equals`, `length-gt`, `length-lt`, `format` (`uuid`, `iso-date`, `email`, `url`) |
+
+A `path` is written `data.items[0].id`, `$.a["b c"]` or `[0].x`. `{{variables}}` work in `value`. `"enabled": false` turns an assertion off. At most 100 per request; a malformed assertion is ignored rather than failing the run. Test names are generated (`Status is 200`, `JSON data.id is uuid`) and stay the same from one run to the next.
+
 ### Suggest tests from a response
 
 After a request completes, the **Suggest tests** button in the response toolbar (the checkbox icon) proposes assertions inferred from that response. It works offline and uses no AI: the same response always gives the same suggestions.
