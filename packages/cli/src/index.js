@@ -26,6 +26,7 @@ const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
 const { compareReports, parseReport } = require('./compare');
 const { analyzeReports } = require('./flaky');
+const { loadMonitorConfig, runMonitor } = require('./monitor');
 const { runCoverageAnalysis } = require('./coverage');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
@@ -60,6 +61,7 @@ function usage() {
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
     '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
+    '  apilix monitor <config.json|yaml> [--once] [--out-dir <dir>]   Run collections on a schedule, keep their reports and alert (webhook) when one fails or recovers',
     '  apilix flaky <report.json|dir>... [--min-runs <n>] [--format text|json] [--out <file>] [--fail-on-flaky]   Find the unstable requests across several JSON reports',
     '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
     '  apilix mcp [--workspace <dir>] [mcp options]   Start the MCP server on stdio (see: apilix mcp --help)',
@@ -140,6 +142,8 @@ function createIo(overrides = {}) {
     stdin: overrides.stdin || process.stdin,
     env: overrides.env || process.env,
     loadMcp: overrides.loadMcp,
+    fetch: overrides.fetch,
+    monitor: overrides.monitor,
   };
 }
 
@@ -785,6 +789,16 @@ function createProgram(io) {
     });
 
   program
+    .command('monitor <config>')
+    .description('Run the collections of a configuration file on a schedule, keep their JSON reports, and send a webhook alert when a target starts failing and when it recovers')
+    .option('--once', 'Run every target once and exit (code 1 when one of them fails): for cron or a CI schedule')
+    .option('--out-dir <dir>', 'Where reports and the state are kept (default: monitor-reports next to the configuration, or "outDir")')
+    .action((config, opts) => {
+      parsed.command = 'monitor';
+      parsed.monitor = { configPath: config, once: opts.once === true, outDir: opts.outDir };
+    });
+
+  program
     .command('report <report>')
     .description('Build the HTML report of a run from its JSON report (apilix run --reporter json). Credentials are masked unless --include-credentials')
     .option('--theme <dark|light|auto>', 'Report theme', 'dark')
@@ -1218,6 +1232,45 @@ async function runFlaky(args, io) {
   return out.exitCode;
 }
 
+async function runMonitorCommand(args, io) {
+  const m = args.monitor;
+  const configFile = resolvePath(io, m.configPath);
+  const text = await readTextFile(io, m.configPath, 'monitor configuration');
+  const config = loadMonitorConfig(text, m.configPath, path.dirname(configFile), io.env || {});
+  if (m.outDir) config.outDir = resolvePath(io, m.outDir);
+
+  const hooks = io.monitor || {};
+  const fetchImpl = io.fetch || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new Error('This Node.js has no fetch: alerts cannot be sent');
+  let stopped = false;
+  const stop = () => { stopped = true; };
+  if (!hooks.shouldStop) { process.once('SIGINT', stop); process.once('SIGTERM', stop); }
+  const log = (line) => io.stderr.write(`[${new Date().toISOString()}] ${line}\n`);
+  const deps = {
+    now: hooks.now || Date.now,
+    sleep: hooks.sleep || ((ms) => new Promise(resolve => {
+      const done = () => { clearTimeout(timer); clearInterval(poll); resolve(); };
+      const timer = setTimeout(done, ms);
+      const poll = setInterval(() => { if (stopped) done(); }, 250);
+    })),
+    fetch: fetchImpl,
+    log,
+    runRun: async (argv) => {
+      const err = [];
+      const exitCode = await runCli(argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
+      return { exitCode, stderr: err.join('') };
+    },
+  };
+  log(`Monitoring ${config.targets.length} target(s), reports in ${config.outDir}${m.once ? '' : ' (Ctrl+C to stop)'}`);
+  try {
+    const { failing } = await runMonitor(config, deps, { once: m.once, shouldStop: hooks.shouldStop || (() => stopped) });
+    return m.once && failing.length > 0 ? 1 : 0;
+  } finally {
+    process.removeListener('SIGINT', stop);
+    process.removeListener('SIGTERM', stop);
+  }
+}
+
 async function runReport(args, io) {
   const r = args.report;
   if (!['dark', 'light', 'auto'].includes(r.theme)) throw new Error(`Invalid --theme "${r.theme}": expected dark, light or auto`);
@@ -1287,6 +1340,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'flaky') {
       return await runFlaky(args, io);
+    }
+
+    if (args.command === 'monitor') {
+      return await runMonitorCommand(args, io);
     }
 
     if (args.command === 'report') {

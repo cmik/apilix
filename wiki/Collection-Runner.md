@@ -166,6 +166,35 @@ apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --mi
 
 In the app, **right-click a collection → OpenAPI coverage…** does the same: choose or paste the specification (it is read in the window and not stored), and the window shows the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
 
+### Monitoring: scheduled runs and alerts
+
+`apilix monitor <config.json|yaml>` runs collections on a schedule, keeps every JSON report, and sends a **webhook alert** when a target starts failing and another when it is back. Nothing is sent while it keeps failing (unless you ask for a reminder), so a broken API does not flood a channel.
+
+```yaml
+# monitor.yaml
+outDir: monitor-reports        # reports and monitor-state.json (default: monitor-reports next to this file)
+keepReports: 20                # per target
+alerts:
+  alertAfter: 2                # failures in a row before the first alert (default 1)
+  onRecovery: true             # default
+  repeatEvery: 6h              # optional reminder while it keeps failing
+  webhooks:
+    - urlEnv: SLACK_WEBHOOK    # a webhook URL is a secret: read it from an environment variable
+      format: slack            # generic (default) | slack | teams
+targets:
+  - name: smoke                # letters, digits, . _ - (it names a folder)
+    collection: ./collection.json
+    environment: ./prod.json
+    preset: smoke              # a preset stored in the collection; or tags: [smoke]
+    every: 15m                 # 10s to 7d
+```
+
+- `apilix monitor monitor.yaml` keeps running (Ctrl+C stops it); `--once` runs every target once and exits with code `1` when one fails, which suits cron or a CI schedule. `--out-dir` overrides `outDir`.
+- A target is **pass** (exit code 0), **fail** (failed tests or errors, or a budget exceeded) or **error** (the run could not be done: unreadable collection, bad preset). A fail that turns into an error is the same incident.
+- An alert whose webhook could not be reached is sent again at the next run. The webhook URL is never printed.
+- What is sent: the target, the number of failed requests, and for up to 10 of them the method, the URL **without its query string**, the status and the names of the failed tests. Credentials found in messages are masked. Webhook URLs must be `https` (`http` only for localhost), and redirects are refused.
+- Email (SMTP) alerts and the in-app Schedules tab are not part of this command yet.
+
 ### Finding flaky tests
 
 `apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run (a request run several times in one iteration, with `setNextRequest()`, counts once and is failed if any execution failed); skipped requests are ignored. Requests are matched by id; when any report lacks ids (reports from older versions), all reports are matched by name, method and URL instead.
