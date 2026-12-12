@@ -21,6 +21,9 @@ const OPTION_MAP = [
   ['conditionalExecution', 'conditionalExecution', 'conditionalExecution', Boolean],
   ['budgetMaxMs', 'budgetMaxMs', 'budgetMaxMs', String],
   ['budgetP95Ms', 'budgetP95Ms', 'budgetP95Ms', String],
+  // tag filter: applied by planTags (./tags) once the preset's values are in `args`
+  ['tags', 'tag', 'tags', v => [...v]],
+  ['excludeTags', 'excludeTag', 'excludeTags', v => [...v]],
 ];
 
 /**

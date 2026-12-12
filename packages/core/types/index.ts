@@ -408,6 +408,10 @@ export interface RunPreset {
   name: string;
   /** Requests to run, in order. Absent = every request of the collection. */
   requestIds?: string[];
+  /** Keep the requests with any of these tags (folder tags included). Combined with `requestIds`, it narrows them. */
+  tags?: string[];
+  /** Drop the requests with any of these tags. */
+  excludeTags?: string[];
   iterations?: number;
   delay?: number;
   executeChildRequests?: boolean;

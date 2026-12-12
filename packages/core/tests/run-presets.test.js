@@ -45,3 +45,12 @@ test('findPreset matches by id first, then by name ignoring case', () => {
   assert.equal(findPreset(presets, 'nope'), undefined);
   assert.equal(findPreset(presets, ''), undefined);
 });
+
+test('presets keep a valid tag filter and drop invalid tags', () => {
+  const p = sanitizePreset({ id: 'p', name: 'Smoke', tags: ['Smoke', 'two words', 'smoke', 'auth'], excludeTags: ['#Slow'] });
+  assert.deepEqual(p.tags, ['smoke', 'auth']);
+  assert.deepEqual(p.excludeTags, ['slow']);
+  const none = sanitizePreset({ id: 'p', name: 'X', tags: ['bad tag'], excludeTags: 'slow' });
+  assert.equal('tags' in none, false);
+  assert.equal('excludeTags' in none, false);
+});
