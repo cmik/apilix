@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { AppCollection, SavedRunnerRun } from '../types';
 import {
   analyzeCollectionCoverage,
+  canCreateRequest,
   latestRunOf,
   parseSpecText,
   requestForOperation,
@@ -61,6 +62,11 @@ describe('openApiCoverage', () => {
     expect(collection.item).toHaveLength(1); // the original is not mutated
     const r = analyzeCollectionCoverage(yaml, updated);
     expect(r.operations.find(o => o.method === 'POST' && o.path === '/users')?.covered).toBe(true);
+  });
+
+  it('offers to create a request only for the methods the importer builds', () => {
+    expect(canCreateRequest('post')).toBe(true);
+    expect(canCreateRequest('TRACE')).toBe(false);
   });
 
   it('takes the most recent run of the collection', () => {

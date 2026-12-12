@@ -72,6 +72,10 @@ export function analyzeCollectionCoverage(
   return analyzeCoverage(spec, collection, { report, ignoreDeprecated: opts.ignoreDeprecated }) as CoverageResult;
 }
 
+/** Methods the OpenAPI importer builds a request for (it has no TRACE). */
+const CREATABLE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+export const canCreateRequest = (method: string): boolean => CREATABLE_METHODS.includes(method.toUpperCase());
+
 /**
  * The request the specification describes for an operation, as a ready-to-add item (fresh id).
  * Returns undefined when the importer does not produce one for this operation.

@@ -3,6 +3,7 @@ import { useApp } from '../store';
 import type { AppCollection } from '../types';
 import {
   analyzeCollectionCoverage,
+  canCreateRequest,
   latestRunOf,
   MAX_SPEC_CHARS,
   requestForOperation,
@@ -181,7 +182,7 @@ export default function CollectionCoverageModal({ collection, onClose }: Props) 
                           <span className="block text-slate-500">responses not tested: {op.untestedStatuses.join(', ')}</span>
                         )}
                       </span>
-                      {!op.covered && (
+                      {!op.covered && canCreateRequest(op.method) && (
                         <button
                           onClick={() => createRequest(op)}
                           className="shrink-0 px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-200 hover:bg-slate-700"

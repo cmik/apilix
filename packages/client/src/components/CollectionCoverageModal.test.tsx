@@ -66,6 +66,13 @@ describe('CollectionCoverageModal', () => {
     expect(toast.success).toHaveBeenCalled();
   });
 
+  it('does not offer to create a request for TRACE, which the importer cannot build', () => {
+    render(<CollectionCoverageModal collection={collection} onClose={() => {}} />);
+    paste('openapi: 3.0.3\npaths:\n  /ping:\n    trace: { responses: { "200": {} } }\n');
+    expect(screen.getByText('TRACE')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Create the request for TRACE/)).not.toBeInTheDocument();
+  });
+
   it('says so when everything is covered', () => {
     render(<CollectionCoverageModal collection={collection} onClose={() => {}} />);
     paste('openapi: 3.0.3\npaths:\n  /users:\n    get: { responses: { "200": {} } }\n');
