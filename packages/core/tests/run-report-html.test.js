@@ -41,6 +41,25 @@ test('masks credentials everywhere by default', () => {
   assert.match(html, /application\/json/);
 });
 
+test('masks structured script logs and iteration data rows', () => {
+  const r = report([result({ scriptLogs: [{ level: 'log', args: ['api_key=LOGARG', { password: 'OBJPASS', note: 'token=NESTED' }] }, { message: 'secret=MSG' }] })], {
+    iterations: [{ iteration: 1, dataRow: { user: 'alice', password: 'ROWPASS', note: 'token=ROWTOKEN' }, results: [result({ scriptLogs: [{ level: 'log', args: ['api_key=LOGARG', { password: 'OBJPASS', note: 'token=NESTED' }] }, { message: 'secret=MSG' }] })] }],
+  });
+  const html = buildHtmlReport(r);
+  for (const secret of ['LOGARG', 'OBJPASS', 'NESTED', 'MSG', 'ROWPASS', 'ROWTOKEN']) assert.ok(!html.includes(secret), `${secret} leaked`);
+  assert.match(html, /user=alice/);
+  assert.match(html, /\[log\] api_key=&lt;redacted&gt;/);
+  const clear = buildHtmlReport(r, { includeCredentials: true });
+  assert.ok(clear.includes('ROWPASS') && clear.includes('LOGARG'));
+});
+
+test('masking free text stays fast on adversarial input', () => {
+  const evil = `${'a-'.repeat(50000)}=${'"'.repeat(50000)}`;
+  const t = Date.now();
+  buildHtmlReport(report([result({ error: evil })]));
+  assert.ok(Date.now() - t < 2000, 'masking took too long');
+});
+
 test('includeCredentials keeps the literal values', () => {
   const html = buildHtmlReport(report([result()]), { includeCredentials: true });
   assert.ok(html.includes('TOPSECRET'));

@@ -53,7 +53,8 @@ function asText(value) {
 
 // `name=value` / `name: value` inside a sentence. Names that are common English words
 // ("code", "key"...) are left alone, or every "status code: 500" would be masked.
-const NAMED_VALUE = /([A-Za-z0-9_.-]+)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)/g;
+// Everything is bounded and a match can only start at the beginning of a name (lookbehind), so the scan is linear.
+const NAMED_VALUE = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,64})([ \t]{0,3}[=:][ \t]{0,3})("[^"\n]{0,500}"|'[^'\n]{0,500}'|[^\s,;&"']{1,500})/g;
 const NOISY_NAMES = new Set(['code', 'key', 'pin', 'sig', 'auth']);
 
 /** A text that may hold a credential (message, log line). */
@@ -80,6 +81,26 @@ function maskHeaders(headers, include) {
   return out;
 }
 
+/**
+ * Mask a structured value (script log arguments, data rows): a string goes through maskText, and the
+ * value of a key that names a credential is replaced whatever it holds.
+ */
+function maskDeep(value, include, depth = 0) {
+  if (include || value === null || value === undefined || depth > 8) return value;
+  if (typeof value === 'string') return maskText(value, false);
+  if (Array.isArray(value)) return value.map(v => maskDeep(v, false, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redact.isSensitiveKey(k) && !NOISY_NAMES.has(k.toLowerCase()) && v !== null && typeof v !== 'object'
+        ? redact.redactValue(v, false)
+        : maskDeep(v, false, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function maskTest(test, include) {
   if (!test || typeof test !== 'object') return test;
   return { ...test, error: test.error ? maskText(test.error, include) : test.error };
@@ -99,9 +120,7 @@ function maskResult(result, include) {
     body: typeof result.body === 'string' ? redact.redactBodyText(result.body, include) : result.body,
     error: result.error ? maskText(result.error, include) : result.error,
     testResults: Array.isArray(result.testResults) ? result.testResults.map(t => maskTest(t, include)) : result.testResults,
-    scriptLogs: Array.isArray(result.scriptLogs)
-      ? result.scriptLogs.map(l => (typeof l === 'string' ? maskText(l, include) : l && typeof l === 'object' && typeof l.message === 'string' ? { ...l, message: maskText(l.message, include) } : l))
-      : result.scriptLogs,
+    scriptLogs: Array.isArray(result.scriptLogs) ? result.scriptLogs.map(l => maskDeep(l, include)) : result.scriptLogs,
     warnings: Array.isArray(result.warnings) ? result.warnings.map(w => maskText(w, include)) : result.warnings,
     preChildRequests: Array.isArray(result.preChildRequests) ? result.preChildRequests.map(child) : result.preChildRequests,
     testChildRequests: Array.isArray(result.testChildRequests) ? result.testChildRequests.map(child) : result.testChildRequests,
@@ -115,7 +134,7 @@ function redactReport(report, includeCredentials) {
     ...report,
     errors: Array.isArray(report.errors) ? report.errors.map(e => maskText(e, false)) : report.errors,
     iterations: Array.isArray(report.iterations)
-      ? report.iterations.map(it => ({ ...it, results: Array.isArray(it.results) ? it.results.map(r => maskResult(r, false)) : it.results }))
+      ? report.iterations.map(it => ({ ...it, dataRow: maskDeep(it.dataRow, false), results: Array.isArray(it.results) ? it.results.map(r => maskResult(r, false)) : it.results }))
       : report.iterations,
   };
 }
@@ -161,6 +180,16 @@ function testsTable(tests) {
     return `<tr class="t-${state}"><td>${badge(state, state)}</td><td>${esc(t.name)} ${tags}</td><td>${esc(t.error || '')}</td></tr>`;
   });
   return `<table class="tests"><thead><tr><th>Result</th><th>Test</th><th>Message</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+
+/** One script log entry: a string, `{ level, args }` (what the runner stores), or `{ message }`. */
+function logLine(entry) {
+  if (typeof entry === 'string') return entry;
+  if (entry && typeof entry === 'object') {
+    if (Array.isArray(entry.args)) return `${entry.level ? `[${entry.level}] ` : ''}${entry.args.map(asText).join(' ')}`;
+    if (entry.message !== undefined) return asText(entry.message);
+  }
+  return asText(entry);
 }
 
 function renderChild(child) {
@@ -209,7 +238,7 @@ function renderResult(result, maxTime) {
     parts.push(`<section><h4>Warnings</h4><ul>${result.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></section>`);
   }
   if (Array.isArray(result.scriptLogs) && result.scriptLogs.length) {
-    parts.push(`<section><h4>Script logs</h4><pre>${esc(result.scriptLogs.map(l => (typeof l === 'string' ? l : l && l.message !== undefined ? l.message : asText(l))).join('\n'))}</pre></section>`);
+    parts.push(`<section><h4>Script logs</h4><pre>${esc(result.scriptLogs.map(logLine).join('\n'))}</pre></section>`);
   }
   if (children.length) {
     parts.push(`<section><h4>Child requests (${children.length})</h4><ul class="children">${children.map(([when, c]) => renderChild({ ...c, name: `${c.name || ''} (${when})` })).join('')}</ul></section>`);
