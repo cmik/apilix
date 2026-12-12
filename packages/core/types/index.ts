@@ -205,6 +205,22 @@ export interface CollectionItem {
 export interface ItemApilixExtension {
   /** Tags of this request or folder; a request also carries the tags of its folders. Lower case, [a-z0-9._:/-], max 40 chars. */
   tags?: string[];
+  /** Declarative checks run after the request, next to its script tests (see `@apilix/core/assertions`). */
+  assertions?: DeclarativeAssertion[];
+}
+
+/** One declarative check. `type` decides which of `op`, `name`, `path` and `value` apply. */
+export interface DeclarativeAssertion {
+  id?: string;
+  type: 'status' | 'header' | 'json' | 'body' | 'time';
+  op: string;
+  /** Header name (type `header`). */
+  name?: string;
+  /** Path in the JSON body, such as `data.items[0].id` (type `json`). */
+  path?: string;
+  /** Expected value; may contain `{{variables}}`. Absent for `exists`, `is-json`, `is-empty`… A list of codes for status `in`. */
+  value?: string | number[];
+  enabled?: boolean;
 }
 
 /** Postman-compatible saved example response (item.response[] entry). */

@@ -10,6 +10,7 @@ const { runScript } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
+const { readAssertions, evaluateAssertions } = require('./assertions');
 
 const MAX_RESULT_BYTES = 10 * 1024 * 1024;
 const MAX_RUNTIME_MS = 1800 * 1000;
@@ -1209,7 +1210,7 @@ function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = ex
 
 // ─── Main executor ───────────────────────────────────────────────────────────
 
-async function executeRequest(item, context) {
+async function executeRequestCore(item, context) {
   let environment = context.environment ?? {};
   let collectionVariables = context.collectionVariables ?? {};
   let globals = context.globals ?? {};
@@ -1708,6 +1709,7 @@ async function executeRequest(item, context) {
       ? axiosResponse.data
       : Buffer.from(axiosResponse.data ?? '');
     let bodyString = responseBytes.toString('utf8');
+    const wireText = bodyString; // before JSON is re-indented (assertions read the response as it was sent)
     const responseContentType = axiosResponse.headers?.['content-type'];
     const isText = isTextResponse(responseContentType);
     const contentDisposition = axiosResponse.headers?.['content-disposition'] || '';
@@ -1829,7 +1831,7 @@ async function executeRequest(item, context) {
       });
     }
 
-    return {
+    return withWireText({
       status: axiosResponse.status,
       statusText: axiosResponse.statusText,
       responseTime,
@@ -1855,7 +1857,7 @@ async function executeRequest(item, context) {
       nextRequestById: nextRequestByIdSignal,
       warnings: allWarnings,
       error: null,
-    };
+    }, wireText);
   } catch (err) {
     const errorResponseTime = Date.now() - startTime;
     return {
@@ -1965,6 +1967,38 @@ function flattenItemsWithScripts(items, collectionEvents) {
   }
 
   return walk(items, colPrereq ? [colPrereq] : [], colTest ? [colTest] : []);
+}
+
+const WIRE_TEXT = Symbol('wireText');
+
+/** Keeps the response text as received on the result, invisible to JSON and spreading (it would double every payload). */
+function withWireText(result, text) {
+  Object.defineProperty(result, WIRE_TEXT, { value: text, enumerable: false });
+  return result;
+}
+
+/**
+ * Runs the request, then its declarative assertions (`item.apilix.assertions`): their results are appended to
+ * `testResults` like those of a script, so every caller (Runner, CLI, single send, MCP) gets them.
+ */
+async function executeRequest(item, context) {
+  const result = await executeRequestCore(item, context);
+  const assertions = readAssertions(item);
+  if (assertions.length === 0 || !result || result.error || result.skipped) return result;
+  if (result.protocol && result.protocol !== 'http') return result;
+  if (!Number.isInteger(result.status)) return result;
+  const c = context || {};
+  const vars = buildVariables(
+    result.updatedEnvironment ?? c.environment ?? {},
+    result.updatedCollectionVariables ?? c.collectionVariables ?? {},
+    result.updatedGlobals ?? c.globals ?? {},
+    c.dataRow || {},
+    c.collVars || [],
+  );
+  const wire = result[WIRE_TEXT];
+  const response = { status: result.status, headers: result.headers, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
+  const tests = evaluateAssertions(assertions, response, { resolve: (t) => resolveVariables(t, vars) });
+  return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
 }
 
 module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi };
