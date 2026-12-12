@@ -22,6 +22,7 @@ import type { CodeLanguage } from './CodeEditor';
 import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
 import ScriptTab from './ScriptTab';
 import ResponseSchemaTab from './ResponseSchemaTab';
+import AssertionsTab from './AssertionsTab';
 import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
 import { useToast } from './Toast';
@@ -243,7 +244,7 @@ function buildEditStateForMethod(edit: ReturnType<typeof itemToEditState>, metho
   return { ...edit, method };
 }
 
-const TABS = ['Params', 'Auth', 'Headers', 'Body', 'Pre-request', 'Tests', 'Schema', 'Settings', 'Docs'] as const;
+const TABS = ['Params', 'Auth', 'Headers', 'Body', 'Pre-request', 'Tests', 'Assertions', 'Schema', 'Settings', 'Docs'] as const;
 type Tab = typeof TABS[number];
 type RawLanguage = NonNullable<NonNullable<NonNullable<CollectionBody['options']>['raw']>['language']>;
 
@@ -2930,6 +2931,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             requestItems={flattenRequestItems(col?.item ?? [])}
             aiFixRequest={aiFix && aiFix.tabId === activeTab?.id ? aiFix : null}
             onAiFixConsumed={onAiFixConsumed}
+          />
+        )}
+
+        {activeRequestTab === 'Assertions' && activeReq && (
+          <AssertionsTab
+            key={activeTab?.id ?? 'assertions'}
+            collectionId={activeReq.collectionId}
+            item={activeTab?.item ?? activeReq.item}
+            response={activeTab?.response ?? null}
           />
         )}
 

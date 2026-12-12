@@ -10,6 +10,7 @@ import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalV
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { quarantineCollection, approveCollection, approveItem, approveRoutes } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
+import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
 import { addToHistory, historyModeOf } from './utils/runHistory';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';
@@ -769,6 +770,23 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         collections: state.collections.map(c => (c._id === collectionId ? { ...c, item } : c)),
         tabs: state.tabs.map(retag),
         activeRequest: state.activeRequest ? retag(state.activeRequest) : state.activeRequest,
+      };
+    }
+
+    case 'SET_ITEM_ASSERTIONS': {
+      const { collectionId, itemId, assertions } = action.payload;
+      const col = state.collections.find(c => c._id === collectionId);
+      if (!col) return state;
+      const item = setItemAssertionsInTree(col.item, itemId, assertions);
+      if (item === col.item) return state;
+      // Open tabs get them too, so saving a tab later does not bring the old ones back.
+      const reassert = <T extends { collectionId: string; item: CollectionItem }>(t: T): T =>
+        t.collectionId === collectionId && t.item.id === itemId ? { ...t, item: withItemAssertions(t.item, assertions) } : t;
+      return {
+        ...state,
+        collections: state.collections.map(c => (c._id === collectionId ? { ...c, item } : c)),
+        tabs: state.tabs.map(reassert),
+        activeRequest: state.activeRequest ? reassert(state.activeRequest) : state.activeRequest,
       };
     }
 

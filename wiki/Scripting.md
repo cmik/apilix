@@ -211,7 +211,7 @@ Key rules:
 
 ### Declarative assertions (no script)
 
-A request can carry checks that are data, not code: `item.apilix.assertions` in the collection. They run after the request, in the Runner, the CLI, the MCP server and a single send, and their results are ordinary test results (they appear next to your script tests, count in the summary, trigger retries and `--bail`, and are tracked by flaky detection). A visual editor for them is planned; for now they are written in the collection file.
+A request can carry checks that are data, not code: `item.apilix.assertions` in the collection. They run after the request, in the Runner, the CLI, the MCP server and a single send, and their results are ordinary test results (they appear next to your script tests, count in the summary, trigger retries and `--bail`, and are tracked by flaky detection). You build them in the **Assertions** tab of the request (no script): pick the check, the condition and the value; a row is saved as soon as it is complete (an incomplete one says what is missing), can be switched off with its checkbox, and shows whether it passed on the last response. **Suggest from the last response** adds a starting set: the status, the content type, a time limit with room to spare, and the type (or format: UUID, e-mail, date) of each JSON field, without copying any value. They are stored in the collection file as below, so they can also be written by hand.
 
 ```json
 "apilix": { "assertions": [
