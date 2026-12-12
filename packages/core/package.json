@@ -41,6 +41,10 @@
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
     },
+    "./openapi-coverage": {
+      "require": "./src/openapi-coverage.js",
+      "default": "./src/openapi-coverage.js"
+    },
     "./run-flaky": {
       "require": "./src/run-flaky.js",
       "default": "./src/run-flaky.js"

@@ -20,6 +20,7 @@ const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
+const openapiCoverage = require('./openapi-coverage');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const runTags = require('./run-tags');
@@ -52,6 +53,7 @@ module.exports = {
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
   analyzeFlakiness: runFlaky.analyzeFlakiness,
+  analyzeCoverage: openapiCoverage.analyzeCoverage,
   compactRun: runFlaky.compactRun,
   normalizeBudgets: budgets.normalizeBudgets,
   applyInheritedAuth: inheritAuth.applyInheritedAuth,

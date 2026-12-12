@@ -147,6 +147,23 @@ By default, the CLI writes a terminal summary table and prints a short completio
 | `junit` | JUnit XML with request, test, child-request, and run-error cases | CI systems that ingest test reports |
 | `both` | Writes both formats together | Pipelines that want machine-readable artifacts plus test dashboards |
 
+### Coverage of an OpenAPI specification
+
+`apilix coverage <collection> --spec <openapi.json|yaml>` tells which operations of an OpenAPI 3.x or Swagger 2.0 specification (JSON or YAML) the collection exercises:
+
+- the **operations that no request covers**, with their tags (deprecated ones are marked);
+- for the covered operations, the **documented responses that no test checks**;
+- the **requests that match no operation** (a typo, a removed endpoint, a path the specification does not describe);
+- with `--report run.json` (the JSON report of a run), the **statuses really returned**, and the ones the specification **does not document**.
+
+A request covers an operation when the method is the same and its path fits the path template. The host, `{{baseUrl}}` and the base path of the specification (`servers`, `basePath`) are ignored; `{{variables}}`, `:params` and literal values fit a `{parameter}`; `/users/me` wins over `/users/{id}`. A response counts as tested when a test script of a matching request mentions its status code (a heuristic: it does not read the assertion), when a saved example has that code, or when the run returned it. `2XX`-style keys match the whole range, and `default` documents any status.
+
+Options: `--min-coverage <pct>` (exit code `1` below it, `0` otherwise: without it the command only reports), `--ignore-deprecated`, `--format text|json`, `--out <file>`.
+
+```bash
+apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --min-coverage 80
+```
+
 ### Finding flaky tests
 
 `apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run (a request run several times in one iteration, with `setNextRequest()`, counts once and is failed if any execution failed); skipped requests are ignored. Requests are matched by id; when any report lacks ids (reports from older versions), all reports are matched by name, method and URL instead.
