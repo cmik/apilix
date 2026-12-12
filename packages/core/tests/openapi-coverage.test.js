@@ -56,6 +56,23 @@ test('matching: literals, variables, :params, partial segments and specificity',
   assert.equal(matchScore(['orders', '1'], ['users', '{id}']), -1);
   assert.equal(matchScore(['files', 'a.json'], ['files', '{name}.json']), 1);
   assert.equal(matchScore(['files', 'a.txt'], ['files', '{name}.json']), -1);
+  assert.equal(matchScore(['files', '.json'], ['files', '{name}.json']), -1, 'a parameter is not empty');
+  assert.equal(matchScore(['v', 'a-b'], ['v', '{x}-{y}']), 1);
+  assert.equal(matchScore(['v', 'ab'], ['v', '{x}{y}']), 1);
+  assert.equal(matchScore(['v', 'a'], ['v', '{x}{y}']), -1);
+  assert.equal(matchScore(['v', 'pre-1-mid-2-end'], ['v', 'pre-{a}-mid-{b}-end']), 1);
+  assert.equal(matchScore(['v', 'pre-1-end'], ['v', 'pre-{a}-mid-{b}-end']), -1);
+});
+
+test('odd and hostile input stays fast and does not throw', () => {
+  const t = Date.now();
+  const evil = '{{'.repeat(50000);
+  assert.deepEqual(requestSegments(`${evil}/a`).length >= 0, true);
+  assert.equal(matchScore(['/'.repeat(10)], ['{a}'.repeat(5000)]) <= 1, true);
+  assert.deepEqual(requestSegments('/'.repeat(100000)), []);
+  const s = { openapi: '3.0.0', servers: [{ url: `https://x/${'{'.repeat(50000)}` }, { url: '{{{{' + 'x'.repeat(10) }], paths: { ['/' + '{a}'.repeat(2000)]: { get: { responses: { 200: {} } } } } };
+  assert.doesNotThrow(() => analyzeCoverage(s, { item: [req('a', 'GET', '{{u}}/' + 'a'.repeat(5000))] }));
+  assert.ok(Date.now() - t < 3000, 'took too long');
 });
 
 test('covers operations through the base path of the server, with or without it in the URL', () => {

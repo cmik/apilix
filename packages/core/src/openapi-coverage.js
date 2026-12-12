@@ -4,6 +4,7 @@
 // Pure functions, no Node API and no parser: the caller gives the specification already parsed (JSON or YAML),
 // so the CLI and the client share it.
 
+const HOST_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 const MAX_OPERATIONS = 5000;
 
@@ -13,19 +14,67 @@ function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+// The specification and the collection are untrusted text: everything below scans with indexOf and plain loops
+// (linear time) rather than with regular expressions that could backtrack.
+
+/** `{name}` groups of a string: [start, end] of each, end being the index of the closing brace. */
+function braceGroups(text, open = '{', close = '}') {
+  const groups = [];
+  let i = 0;
+  while (i < text.length) {
+    const start = text.indexOf(open, i);
+    if (start < 0) break;
+    const end = text.indexOf(close, start + open.length);
+    if (end < 0) break;
+    groups.push([start, end + close.length - 1]);
+    i = end + close.length;
+  }
+  return groups;
+}
+
+/** Replace each `{name}` by `fn(name, whole)`. */
+function replaceBraces(text, fn) {
+  let out = '';
+  let last = 0;
+  for (const [start, end] of braceGroups(text)) {
+    out += text.slice(last, start) + fn(text.slice(start + 1, end), text.slice(start, end + 1));
+    last = end + 1;
+  }
+  return out + text.slice(last);
+}
+
+const hasBraceGroup = (text) => braceGroups(text).length > 0;
+const hasVariable = (text) => braceGroups(text, '{{', '}}').length > 0;
+
+/** Remove `scheme://host[:port]` from the start of a URL. */
+function stripOrigin(url) {
+  const m = HOST_PREFIX.exec(url);
+  if (!m) return url;
+  const slash = url.indexOf('/', m[0].length);
+  return slash < 0 ? '' : url.slice(slash);
+}
+
 /** Path part of a server URL, `{variables}` replaced by their default ("/v1", "" for the root). */
 function serverBasePath(server) {
   if (!isObject(server) || typeof server.url !== 'string') return '';
-  let url = server.url;
   const vars = isObject(server.variables) ? server.variables : {};
-  url = url.replace(/\{([^}]+)\}/g, (m, name) => (isObject(vars[name]) && vars[name].default !== undefined ? String(vars[name].default) : m));
-  const withoutOrigin = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
-  return normalizeBase(withoutOrigin);
+  const url = replaceBraces(server.url, (name, whole) => (isObject(vars[name]) && vars[name].default !== undefined ? String(vars[name].default) : whole));
+  return normalizeBase(stripOrigin(url));
+}
+
+function cutAt(text, chars) {
+  let end = text.length;
+  for (const c of chars) {
+    const i = text.indexOf(c);
+    if (i >= 0 && i < end) end = i;
+  }
+  return text.slice(0, end);
 }
 
 function normalizeBase(p) {
-  const s = String(p || '').split(/[?#]/)[0].replace(/\/+$/, '');
-  return s && s !== '/' ? (s.startsWith('/') ? s : `/${s}`) : '';
+  let s = cutAt(String(p || ''), ['?', '#']);
+  while (s.endsWith('/')) s = s.slice(0, -1);
+  return s ? (s.startsWith('/') ? s : `/${s}`) : '';
 }
 
 /** The paths the API is served under: `servers` (OpenAPI 3) or `basePath` (Swagger 2). Always includes "". */
@@ -66,29 +115,67 @@ function listOperations(spec) {
 
 // ─── Matching a request URL to a path template ───────────────────────────────
 
-const HOST_PREFIX = /^[a-z][a-z0-9+.-]*:\/\/[^/]*/i;
-const VARIABLE = /\{\{[^}]*\}\}/;
+
+/** Index of the first `?` that is not inside a `{{variable}}`, or -1. */
+function queryStart(url) {
+  let i = 0;
+  while (i < url.length) {
+    if (url.startsWith('{{', i)) {
+      const end = url.indexOf('}}', i + 2);
+      if (end < 0) return url.indexOf('?', i);
+      i = end + 2;
+    } else if (url[i] === '?') {
+      return i;
+    } else {
+      i++;
+    }
+  }
+  return -1;
+}
 
 /** Segments of the path of a request URL; `null` when there is no URL. A leading `{{host}}` or scheme+host is dropped. */
 function requestSegments(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
-  let url = rawUrl.trim().split('#')[0];
-  // A "?" inside a variable name is not a query string
-  const q = url.replace(/\{\{[^}]*\}\}/g, m => m.replace(/\?/g, '\u0000')).indexOf('?');
+  let url = cutAt(rawUrl.trim(), ['#']);
+  const q = queryStart(url);
   if (q >= 0) url = url.slice(0, q);
-  if (HOST_PREFIX.test(url)) url = url.replace(HOST_PREFIX, '');
-  else if (/^\{\{[^}]*\}\}(\/|$)/.test(url)) url = url.replace(/^\{\{[^}]*\}\}/, '');
+  if (HOST_PREFIX.test(url)) {
+    url = stripOrigin(url);
+  } else if (url.startsWith('{{')) {
+    const end = url.indexOf('}}');
+    if (end >= 0 && (end + 2 === url.length || url[end + 2] === '/')) url = url.slice(end + 2);
+  }
   return url.split('/').filter(Boolean);
 }
 
-function templateSegmentRegex(segment) {
-  const parts = segment.split(/(\{[^}]*\})/).map(p => (/^\{[^}]*\}$/.test(p) ? '[^/]+' : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  return new RegExp(`^${parts.join('')}$`);
+/**
+ * Does a request segment fit a template segment such as `{name}.json`? Each `{...}` stands for one or more
+ * characters. No regular expression: the fixed parts are looked for in order, earliest first (which leaves the
+ * most room for what follows), so the cost stays proportional to the lengths.
+ */
+function segmentFits(template, text) {
+  const groups = braceGroups(template);
+  if (groups.length === 0) return template === text;
+  const lits = [];
+  let last = 0;
+  for (const [start, end] of groups) { lits.push(template.slice(last, start)); last = end + 1; }
+  lits.push(template.slice(last));
+
+  if (!text.startsWith(lits[0])) return false;
+  let pos = lits[0].length;
+  for (let k = 1; k < groups.length; k++) {
+    if (lits[k] === '') { pos += 1; continue; } // two parameters in a row: one character each at least
+    const at = text.indexOf(lits[k], pos + 1);
+    if (at < 0) return false;
+    pos = at + lits[k].length;
+  }
+  const tail = lits[groups.length];
+  return text.length - pos >= 1 + tail.length && text.endsWith(tail);
 }
 
 /** A request segment that stands for any value: a `{{variable}}` or a Postman `:param`. */
 function isWildcard(segment) {
-  return VARIABLE.test(segment) || /^:[A-Za-z_]/.test(segment);
+  return hasVariable(segment) || /^:[A-Za-z_]/.test(segment);
 }
 
 /**
@@ -100,12 +187,12 @@ function matchScore(reqSegs, templateSegs) {
   let score = 0;
   for (let i = 0; i < reqSegs.length; i++) {
     const t = templateSegs[i];
-    const isParam = /\{[^}]*\}/.test(t);
+    const isParam = hasBraceGroup(t);
     if (isWildcard(reqSegs[i])) continue;
     if (!isParam) {
       if (reqSegs[i] !== t) return -1;
       score++;
-    } else if (!templateSegmentRegex(t).test(reqSegs[i])) {
+    } else if (!segmentFits(t, reqSegs[i])) {
       return -1;
     }
   }
