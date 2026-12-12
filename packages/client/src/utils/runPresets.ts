@@ -1,6 +1,8 @@
 import { readPresets, sanitizePreset, MAX_PRESETS, MAX_NAME } from '@apilix/core/run-presets';
 import type { AppCollection, RunPreset } from '../types';
 import { getAllRequestIds } from './treeHelpers';
+import { hasTagFilter, requestIdsMatching, NO_TAG_FILTER } from './itemTags';
+import type { TagFilter } from './itemTags';
 
 export { MAX_PRESETS, MAX_NAME };
 
@@ -45,7 +47,8 @@ export function presetNameTaken(presets: RunPreset[], name: string, exceptId?: s
 /**
  * Build a preset from the Runner's current state. The selection is stored in run order; when it is
  * every request of the collection in tree order, `requestIds` is left out so that requests added
- * later are run too (same meaning as for the CLI). `base` keeps fields the Runner does not show (bail).
+ * later are run too (same meaning as for the CLI). With a tag filter, the filter is stored instead of
+ * the requests, so requests tagged later are run too. `base` keeps fields the Runner does not show (bail).
  */
 export function buildPreset(
   id: string,
@@ -54,6 +57,7 @@ export function buildPreset(
   executionOrder: string[],
   options: PresetRunOptions,
   base?: RunPreset,
+  tagFilter: TagFilter = NO_TAG_FILTER,
 ): RunPreset | null {
   const allIds = getAllRequestIds(collection.item);
   const everything = executionOrder.length === allIds.length && executionOrder.every((rid, i) => rid === allIds[i]);
@@ -61,7 +65,9 @@ export function buildPreset(
     ...(base ?? {}),
     id,
     name,
-    requestIds: everything ? undefined : executionOrder,
+    requestIds: everything || hasTagFilter(tagFilter) ? undefined : executionOrder,
+    tags: tagFilter.include.length > 0 ? tagFilter.include : undefined,
+    excludeTags: tagFilter.exclude.length > 0 ? tagFilter.exclude : undefined,
     iterations: options.iterations,
     delay: options.delay,
     executeChildRequests: options.executeChildRequests,
@@ -83,24 +89,32 @@ export interface ResolvedPreset {
   missing: number;
   /** Runner options: the preset's values, defaults for the rest. */
   options: PresetRunOptions;
+  /**
+   * Tag filter the selection comes from. Empty when the preset also lists requests: the Runner then
+   * shows the resulting selection, which a later update stores as a plain list.
+   */
+  tagFilter: TagFilter;
 }
 
 /** What applying a preset to the Runner means for this collection. */
 export function resolvePreset(preset: RunPreset, collection: AppCollection): ResolvedPreset {
   const allIds = getAllRequestIds(collection.item);
-  let order = allIds;
+  const filter: TagFilter = { include: preset.tags ?? [], exclude: preset.excludeTags ?? [] };
+  const matching = hasTagFilter(filter) ? new Set(requestIdsMatching(collection.item, filter)) : null;
+  let order = matching ? allIds.filter(rid => matching.has(rid)) : allIds;
   let missing = 0;
   if (preset.requestIds) {
     const existing = new Set(allIds);
-    order = preset.requestIds.filter(rid => existing.has(rid));
-    missing = preset.requestIds.length - order.length;
+    const known = preset.requestIds.filter(rid => existing.has(rid));
+    missing = preset.requestIds.length - known.length;
+    order = matching ? known.filter(rid => matching.has(rid)) : known;
   }
   const options: PresetRunOptions = { ...DEFAULT_PRESET_OPTIONS };
   for (const key of Object.keys(DEFAULT_PRESET_OPTIONS) as (keyof PresetRunOptions)[]) {
     const value = preset[key];
     if (value !== undefined) (options as unknown as Record<string, unknown>)[key] = value;
   }
-  return { order, missing, options };
+  return { order, missing, options, tagFilter: preset.requestIds ? NO_TAG_FILTER : filter };
 }
 
 /** The collection with its presets replaced (the `apilix` key is dropped when nothing is left in it). */

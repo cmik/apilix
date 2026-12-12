@@ -58,4 +58,35 @@ describe('runPresets', () => {
     expect(withPresets(col, []).apilix).toEqual({ schemas });
     expect('apilix' in withPresets(collection({ presets: [{ id: 'p1', name: 'A' }] }), [])).toBe(false);
   });
+
+  it('stores a tag filter instead of the requests, so later tagged requests run too', () => {
+    const col = collection();
+    const tagged = { ...col, item: [{ ...req('a'), apilix: { tags: ['smoke'] } }, ...col.item.slice(1)] } as AppCollection;
+    const p = buildPreset('p1', 'Smoke', tagged, ['a'], DEFAULT_PRESET_OPTIONS, { id: 'p1', name: 'Old', requestIds: ['x'], tags: ['old'] },
+      { include: ['smoke'], exclude: ['slow'] })!;
+    expect(p.requestIds).toBeUndefined();
+    expect(p.tags).toEqual(['smoke']);
+    expect(p.excludeTags).toEqual(['slow']);
+    // no filter: stale tags of the base preset are dropped
+    const plain = buildPreset('p1', 'Smoke', tagged, ['c'], DEFAULT_PRESET_OPTIONS, { id: 'p1', name: 'Old', tags: ['old'] })!;
+    expect(plain.tags).toBeUndefined();
+    expect(plain.requestIds).toEqual(['c']);
+  });
+
+  it('resolves a preset with tags: tree order, or the preset order narrowed by the tags', () => {
+    const col = {
+      ...collection(),
+      item: [
+        { ...req('a'), apilix: { tags: ['smoke'] } },
+        { id: 'f', name: 'F', apilix: { tags: ['slow'] }, item: [{ ...req('b'), apilix: { tags: ['smoke'] } }, req('c')] },
+      ],
+    } as unknown as AppCollection;
+    const byTags = resolvePreset({ id: 'p', name: 'P', tags: ['smoke'], excludeTags: ['slow'] }, col);
+    expect(byTags.order).toEqual(['a']);
+    expect(byTags.tagFilter).toEqual({ include: ['smoke'], exclude: ['slow'] });
+    const narrowed = resolvePreset({ id: 'p', name: 'P', requestIds: ['c', 'b', 'a', 'gone'], tags: ['smoke'] }, col);
+    expect(narrowed.order).toEqual(['b', 'a']);
+    expect(narrowed.missing).toBe(1);
+    expect(narrowed.tagFilter).toEqual({ include: [], exclude: [] });
+  });
 });

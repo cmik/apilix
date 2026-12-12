@@ -42,6 +42,32 @@ export function tagsByRequestId(items: CollectionItem[]): Map<string, string[]> 
   return requestTagsById(items) as Map<string, string[]>;
 }
 
+/** Tags to keep (any of `include`, when given) and to drop (any of `exclude`). */
+export interface TagFilter {
+  include: string[];
+  exclude: string[];
+}
+
+export const NO_TAG_FILTER: TagFilter = { include: [], exclude: [] };
+
+export function hasTagFilter(filter: TagFilter): boolean {
+  return filter.include.length > 0 || filter.exclude.length > 0;
+}
+
+/** Next state of a tag in the filter: not used -> included -> excluded -> not used. */
+export function cycleTagInFilter(filter: TagFilter, tag: string): TagFilter {
+  if (filter.include.includes(tag)) return { include: filter.include.filter(t => t !== tag), exclude: [...filter.exclude, tag] };
+  if (filter.exclude.includes(tag)) return { include: filter.include, exclude: filter.exclude.filter(t => t !== tag) };
+  return { include: [...filter.include, tag], exclude: filter.exclude };
+}
+
+/** Ids of the requests kept by the filter (folder tags included), in tree order. */
+export function requestIdsMatching(items: CollectionItem[], filter: TagFilter): string[] {
+  return (selectRequestsByTags(items, filter) as CollectionItem[])
+    .map(r => r.id)
+    .filter((id): id is string => !!id);
+}
+
 /** Ids of the requests carrying the tag (folder tags included), in tree order. */
 export function requestIdsWithTag(items: CollectionItem[], tag: string): string[] {
   return (selectRequestsByTags(items, { include: [tag], exclude: [] }) as CollectionItem[])

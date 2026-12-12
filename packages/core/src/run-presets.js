@@ -5,6 +5,9 @@
 // (`apilix run --preset <name>`). Pure functions, no Node API: the client shares them.
 //
 // A preset holds what describes WHAT to run and HOW; never a data file, an environment or a secret.
+// WHAT is a list of requests (`requestIds`, in order) and/or a tag filter (`tags`: any of, `excludeTags`: none of).
+
+const { sanitizeTags } = require('./run-tags');
 
 const MAX_PRESETS = 50;
 const MAX_NAME = 80;
@@ -32,6 +35,10 @@ function sanitizePreset(raw) {
     out.requestIds = raw.requestIds
       .filter(v => typeof v === 'string' && v && !seen.has(v) && (seen.add(v), true))
       .slice(0, MAX_REQUEST_IDS);
+  }
+  for (const key of ['tags', 'excludeTags']) {
+    const tags = sanitizeTags(raw[key]);
+    if (tags.length > 0) out[key] = tags;
   }
   const set = (key, value) => { if (value !== undefined) out[key] = value; };
   set('iterations', int(raw.iterations, 1, 100));

@@ -124,3 +124,53 @@ test('with a preset, a request without an id outside the selection does not run'
     assert.deepEqual(hits, ['/b', '/a']);
   }));
 });
+
+async function writePresetCollection(dir, base, presets) {
+  await fs.writeFile(path.join(dir, 'c.json'), JSON.stringify({
+    info: { name: 'Tags' },
+    item: [
+      req('a', base, ['smoke']),
+      { name: 'Orders', apilix: { tags: ['orders'] }, item: [req('b', base, ['smoke']), req('c', base, ['slow'])] },
+      req('d', base),
+    ],
+    apilix: { presets },
+  }));
+}
+
+test('a preset with tags runs the matching requests, without requestIds', async () => {
+  await withServer(async (base, hits) => withDir(async (dir) => {
+    await writePresetCollection(dir, base, [{ id: 'p1', name: 'Smoke', tags: ['smoke'], excludeTags: ['orders'] }]);
+    const { code, report } = await run(dir, ['--preset', 'smoke']);
+    assert.equal(code, 0);
+    assert.deepEqual(hits, ['/a']);
+    assert.equal(report.config.preset, 'Smoke');
+    assert.deepEqual(report.config.tags, ['smoke']);
+    assert.deepEqual(report.config.excludeTags, ['orders']);
+  }));
+});
+
+test('a preset with tags and requestIds keeps the requestIds order, narrowed by the tags', async () => {
+  await withServer(async (base, hits) => withDir(async (dir) => {
+    await writePresetCollection(dir, base, [{ id: 'p1', name: 'P', requestIds: ['d', 'b', 'a'], tags: ['smoke'] }]);
+    assert.equal((await run(dir, ['--preset', 'P'])).code, 0);
+    assert.deepEqual(hits, ['/b', '/a']);
+  }));
+});
+
+test('--tag and --exclude-tag typed on the command line win over the preset, each on its own', async () => {
+  await withServer(async (base, hits) => withDir(async (dir) => {
+    await writePresetCollection(dir, base, [{ id: 'p1', name: 'P', tags: ['smoke'], excludeTags: ['orders'] }]);
+    // --exclude-tag replaces the preset's exclusions, the preset's tags stay: smoke = a, b
+    assert.equal((await run(dir, ['--preset', 'P', '--exclude-tag', 'slow'])).code, 0);
+    assert.deepEqual(hits, ['/a', '/b']);
+    // --tag replaces the preset's tags, its exclusions stay: slow is only in the excluded Orders folder
+    hits.length = 0;
+    const r = await run(dir, ['--preset', 'P', '--tag', 'slow']);
+    assert.equal(r.code, 2);
+    assert.match(r.io.err(), /No request matches --tag slow --exclude-tag orders/);
+    assert.deepEqual(hits, []);
+    // both typed: the preset's filter is ignored
+    assert.equal((await run(dir, ['--preset', 'P', '--tag', 'slow', '--exclude-tag', 'smoke'])).code, 0);
+    assert.deepEqual(hits, ['/c']);
+  }));
+});

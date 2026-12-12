@@ -12,7 +12,8 @@ import RunBudgetPanel from './RunBudgetPanel';
 import RunPresetBar from './RunPresetBar';
 import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/runPresets';
 import type { PresetRunOptions } from '../utils/runPresets';
-import { collectionTags, tagsByRequestId, requestIdsWithTag } from '../utils/itemTags';
+import { collectionTags, tagsByRequestId, requestIdsMatching, cycleTagInFilter, hasTagFilter, NO_TAG_FILTER } from '../utils/itemTags';
+import type { TagFilter } from '../utils/itemTags';
 import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
@@ -802,6 +803,9 @@ export default function RunnerPanel() {
   const [compareWithId, setCompareWithId] = useState<string | null>(null);
   /** Run preset last applied or saved in this collection (null = none). */
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  /** Tag filter the selection was built from, and that selection's order: the filter only counts while the selection is untouched. */
+  const [tagFilter, setTagFilter] = useState<TagFilter>(NO_TAG_FILTER);
+  const [tagFilterOrder, setTagFilterOrder] = useState<string[]>([]);
   const lastRunRef = useRef<SavedRunnerRun | null>(null);
   const loadedSavedRunIdRef = useRef<string | null>(null);
   const loadedRunDataRef = useRef<SavedRunnerRun | null>(null);
@@ -813,6 +817,9 @@ export default function RunnerPanel() {
   const hasBaseRunToSave = !!lastRunRef.current;
   const presets = useMemo(() => presetsOf(selectedCollection), [selectedCollection]);
   const runnerTags = useMemo(() => (selectedCollection ? collectionTags(selectedCollection.item) : []), [selectedCollection]);
+  const activeTagFilter = hasTagFilter(tagFilter) && tagFilterOrder.length === executionOrder.length && tagFilterOrder.every((id, i) => id === executionOrder[i])
+    ? tagFilter
+    : NO_TAG_FILTER;
   const requestTags = useMemo(() => (selectedCollection ? tagsByRequestId(selectedCollection.item) : new Map<string, string[]>()), [selectedCollection]);
 
   // When conditional execution is on, resolve one chain per selected request
@@ -854,6 +861,7 @@ export default function RunnerPanel() {
     setBudgetMaxMs(0);
     setBudgetP95Ms(0);
     setActivePresetId(null);
+    setTagFilter(NO_TAG_FILTER);
     setResults(null);
     setIsRunning(false);
     setIsPaused(false);
@@ -930,6 +938,7 @@ export default function RunnerPanel() {
   // Auto-select all requests when collection changes
   useEffect(() => {
     setActivePresetId(null);
+    setTagFilter(NO_TAG_FILTER);
     if (skipAutoSelectRef.current) {
       skipAutoSelectRef.current = false;
       return;
@@ -981,12 +990,19 @@ export default function RunnerPanel() {
     }
   }
 
-  /** Select only the requests carrying this tag (folder tags included), in tree order. */
-  function selectByTag(tag: string) {
+  /**
+   * Click a tag to include it (requests with any included tag), click again to exclude it, again to clear it.
+   * The selection is rebuilt from the filter, in tree order; with no filter left, every request is selected.
+   */
+  function cycleTag(tag: string) {
     if (!selectedCollection) return;
-    const ids = requestIdsWithTag(selectedCollection.item, tag);
+    const next = cycleTagInFilter(activeTagFilter, tag);
+    if (!hasTagFilter(next)) { setTagFilter(NO_TAG_FILTER); selectAll(); return; }
+    const ids = requestIdsMatching(selectedCollection.item, next);
     setSelectedRequestIds(new Set(ids));
     setExecutionOrder(ids);
+    setTagFilter(next);
+    setTagFilterOrder(ids);
   }
 
   function deselectAll() {
@@ -1005,9 +1021,11 @@ export default function RunnerPanel() {
   function applyPreset(id: string) {
     const preset = presets.find(p => p.id === id);
     if (!preset || !selectedCollection) return;
-    const { order, missing, options } = resolvePreset(preset, selectedCollection);
+    const { order, missing, options, tagFilter: presetFilter } = resolvePreset(preset, selectedCollection);
     setSelectedRequestIds(new Set(order));
     setExecutionOrder(order);
+    setTagFilter(presetFilter);
+    setTagFilterOrder(order);
     setIterations(options.iterations);
     setDelay(options.delay);
     setExecuteChildRequests(options.executeChildRequests);
@@ -1026,7 +1044,7 @@ export default function RunnerPanel() {
   function saveNewPreset(name: string) {
     if (!selectedCollection) return;
     if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
-    const preset = buildPreset(generateId(), name, selectedCollection, executionOrder, currentPresetOptions());
+    const preset = buildPreset(generateId(), name, selectedCollection, executionOrder, currentPresetOptions(), undefined, activeTagFilter);
     if (!preset) return;
     savePresets(selectedCollection, [...presets, preset]);
     setActivePresetId(preset.id);
@@ -1037,7 +1055,7 @@ export default function RunnerPanel() {
     const existing = presets.find(p => p.id === id);
     if (!existing || !selectedCollection) return;
     if (executionOrder.length === 0) { toast.warning('Select at least one request before saving a preset.', 5000); return; }
-    const preset = buildPreset(id, existing.name, selectedCollection, executionOrder, currentPresetOptions(), existing);
+    const preset = buildPreset(id, existing.name, selectedCollection, executionOrder, currentPresetOptions(), existing, activeTagFilter);
     if (!preset) return;
     savePresets(selectedCollection, presets.map(p => p.id === id ? preset : p));
     toast.success(`Preset "${preset.name}" updated`);
@@ -1547,17 +1565,26 @@ export default function RunnerPanel() {
             </div>
             {runnerTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-slate-500">Select by tag</span>
-                {runnerTags.map(({ tag, count }) => (
-                  <button
-                    key={tag}
-                    onClick={() => selectByTag(tag)}
-                    title={`Select only the ${count} request${count !== 1 ? 's' : ''} tagged "${tag}" (folder tags included)`}
-                    className="text-xs px-2 py-0.5 rounded-full bg-slate-700 border border-slate-600 text-slate-300 hover:border-orange-500 hover:text-orange-300 transition-colors"
-                  >
-                    {tag} <span className="text-slate-500">{count}</span>
-                  </button>
-                ))}
+                <span className="text-xs text-slate-500">Filter by tag</span>
+                {runnerTags.map(({ tag, count }) => {
+                  const included = activeTagFilter.include.includes(tag);
+                  const excluded = activeTagFilter.exclude.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      onClick={() => cycleTag(tag)}
+                      aria-pressed={included || excluded}
+                      title={`${count} request${count !== 1 ? 's' : ''} tagged "${tag}" (folder tags included). Click: run only requests with this tag. Click again: leave them out. A third click clears it.`}
+                      className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
+                        included ? 'bg-orange-500/20 border-orange-500 text-orange-300'
+                        : excluded ? 'bg-red-500/10 border-red-500/60 text-red-300 line-through'
+                        : 'bg-slate-700 border-slate-600 text-slate-300 hover:border-orange-500 hover:text-orange-300'
+                      }`}
+                    >
+                      {included ? '+ ' : excluded ? '− ' : ''}{tag} <span className="text-slate-500 no-underline">{count}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
             <div className="bg-slate-700/40 border border-slate-600 rounded px-2 py-1 max-h-52 overflow-y-auto">

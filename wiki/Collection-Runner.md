@@ -498,7 +498,8 @@ A preset is a named run configuration stored in the collection file, under `apil
   "item": [ ... ],
   "apilix": {
     "presets": [
-      { "id": "p-smoke", "name": "Smoke", "requestIds": ["req-login", "req-health"], "iterations": 1, "bail": true, "budgetMaxMs": 800 }
+      { "id": "p-smoke", "name": "Smoke", "requestIds": ["req-login", "req-health"], "iterations": 1, "bail": true, "budgetMaxMs": 800 },
+      { "id": "p-fast", "name": "Fast checks", "tags": ["smoke"], "excludeTags": ["slow"] }
     ]
   }
 }
@@ -509,6 +510,8 @@ node bin/apilix.js run ./collection.json -e ./env.json --preset Smoke
 ```
 
 - `--preset` takes the name (case-insensitive) or the id. `requestIds` is the list of requests to run, **in that order**; leave it out to run the whole collection.
+- A preset selects requests with `requestIds` (run in that order), with a tag filter (`tags`: any of, `excludeTags`: none of; see [Run by Tags from the CLI](#run-by-tags-from-the-cli)), or both: the tags then narrow the listed requests, whose order is kept. With tags only, the requests run in tree order and requests tagged later are included.
+- **`--tag` and `--exclude-tag` typed on the command line win**, each on its own: `--preset "Fast checks" --exclude-tag flaky` keeps the preset's `tags` and replaces its `excludeTags`.
 - Supported options: `iterations`, `delay`, `executeChildRequests`, `conditionalExecution`, `bail`, `maxRetries`, `retryDelay`, `retryBackoff`, `retryOn`, `budgetMaxMs`, `budgetP95Ms`. Invalid values are dropped.
 - **Options typed on the command line win** over the preset (`--preset Smoke --iterations 3` runs 3 iterations).
 - A preset never holds a data file, an environment or a secret: pass `-e`, `--csv`, `--data` yourself.
@@ -683,7 +686,17 @@ The **Request Selection Tree** mirrors the collection's folder structure. Each r
 
 ### Selecting by Tag
 
-When requests of the collection carry [tags](Collections-and-Requests#tags), a **Select by tag** row lists every tag with its number of requests. Click a tag to select exactly the requests carrying it (folder tags included), in tree order. You can then adjust the selection by hand, or save it as a [preset](#run-presets).
+When requests of the collection carry [tags](Collections-and-Requests#tags), a **Filter by tag** row lists every tag with its number of requests. Each click on a tag moves it to the next state:
+
+| State | Look | Effect |
+|---|---|---|
+| Included (first click) | orange, `+` | Only requests with at least one included tag are selected |
+| Excluded (second click) | red, struck through, `−` | Requests with an excluded tag are left out |
+| Cleared (third click) | grey | The tag no longer filters; with no filter left, every request is selected again |
+
+Folder tags count for their requests, and the selection is rebuilt in tree order each time. As soon as you tick, untick or reorder a request by hand, the filter no longer applies and the chips go back to grey.
+
+Saving a [preset](#run-presets) while a filter is active stores the **filter** rather than the list of requests, so requests tagged later are run too.
 
 From the CLI, use `--tag` and `--exclude-tag` (see [Run by Tags from the CLI](#run-by-tags-from-the-cli)).
 
@@ -710,7 +723,7 @@ The **Preset** row sits under the collection selector:
 | **Update** | Replaces the chosen preset with the current selection and options. |
 | **Rename** / **Delete** | Renames or deletes the chosen preset (deleting asks for a confirmation). |
 
-A preset holds: the selected requests (left out when every request runs in tree order, so requests added later run too), iterations, delay, retry settings, conditional execution, child requests and performance budgets. It never holds the data file, the environment or any secret. A collection holds at most 50 presets.
+A preset holds: the selected requests (left out when every request runs in tree order or when a [tag filter](#selecting-by-tag) is active, so requests added or tagged later run too) or the tag filter, iterations, delay, retry settings, conditional execution, child requests and performance budgets. It never holds the data file, the environment or any secret. A collection holds at most 50 presets.
 
 ### Iterations
 > When a data file (CSV or JSON) is uploaded, the iteration count is ignored — the runner runs one iteration per data row instead.

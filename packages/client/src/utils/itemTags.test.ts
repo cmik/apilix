@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { itemTags, withItemTags, setItemTagsInTree, collectionTags, tagsByRequestId, requestIdsWithTag, inheritedTags } from './itemTags';
+import { cycleTagInFilter, requestIdsMatching, itemTags, withItemTags, setItemTagsInTree, collectionTags, tagsByRequestId, requestIdsWithTag, inheritedTags } from './itemTags';
 import type { CollectionItem } from '../types';
 
 const req = (id: string, tags?: string[]): CollectionItem =>
@@ -39,5 +39,18 @@ describe('itemTags', () => {
     expect(inheritedTags(tree, 'f')).toEqual([]);
     expect(inheritedTags(tree, 'a')).toEqual([]);
     expect(inheritedTags(tree, 'nope')).toEqual([]);
+  });
+
+  it('cycles a tag through included, excluded and cleared, and selects with the filter', () => {
+    let f = { include: [] as string[], exclude: [] as string[] };
+    f = cycleTagInFilter(f, 'smoke');
+    expect(f).toEqual({ include: ['smoke'], exclude: [] });
+    f = cycleTagInFilter(f, 'slow');
+    f = cycleTagInFilter(f, 'smoke');
+    expect(f).toEqual({ include: ['slow'], exclude: ['smoke'] });
+    f = cycleTagInFilter(f, 'smoke');
+    expect(f).toEqual({ include: ['slow'], exclude: [] });
+    expect(requestIdsMatching(tree, { include: ['smoke'], exclude: ['slow'] })).toEqual(['a']);
+    expect(requestIdsMatching(tree, { include: [], exclude: ['orders'] })).toEqual(['a']);
   });
 });
