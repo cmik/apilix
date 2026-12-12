@@ -275,6 +275,23 @@ function renderBudgets(budgets) {
   return `<section class="panel"><h2>Performance budgets</h2><ul>${lines.join('')}</ul></section>`;
 }
 
+/** Unstable requests over several runs (see run-flaky.js). Shown only when the analysis had enough runs. */
+function renderFlaky(flaky) {
+  if (!flaky || typeof flaky !== 'object' || !Array.isArray(flaky.items)) return '';
+  if (num(flaky.runs) === undefined || flaky.runs < (num(flaky.minRuns) || 0)) return '';
+  const unstable = flaky.items.filter(i => i && (i.status === 'flaky' || i.status === 'regressed' || i.status === 'stable-fail'));
+  const label = { flaky: 'flaky', regressed: 'regressed', 'stable-fail': 'always fails' };
+  const pct = (r) => `${Math.round((num(r) || 0) * 100)}%`;
+  const rows = unstable.map(i => {
+    const tests = (Array.isArray(i.tests) ? i.tests : []).map(t => `<li class="sub">${esc(t.name)}: failed ${esc(t.failures)}/${esc(t.observations)} (${pct(t.failRate)})</li>`).join('');
+    return `<li>${badge(label[i.status], i.status === 'flaky' ? 'warn' : 'failed')} <code>${esc(i.method || '')}</code> ${esc(i.name)} `
+      + `<span class="muted">failed ${esc(i.failures)}/${esc(i.observations)} (${pct(i.failRate)})${i.retriedPasses ? `, passed only after a retry ${esc(i.retriedPasses)}×` : ''}</span>${tests ? `<ul>${tests}</ul>` : ''}</li>`;
+  });
+  return `<section class="panel"><h2>Unstable requests over ${esc(flaky.runs)} runs</h2>`
+    + (rows.length ? `<ul>${rows.join('')}</ul>` : '<p class="muted">No unstable request.</p>')
+    + '</section>';
+}
+
 function renderConfig(config) {
   if (!config || typeof config !== 'object') return '';
   const rows = Object.entries(config)
@@ -314,7 +331,8 @@ details.panel>summary{cursor:pointer;list-style:none}footer{margin-top:32px;colo
 
 /**
  * Build the HTML report.
- * options: { theme: 'dark'|'light'|'auto' (default dark), includeCredentials: boolean (default false) }
+ * options: { theme: 'dark'|'light'|'auto' (default dark), includeCredentials: boolean (default false),
+ *   flaky: result of analyzeFlakiness() to add the unstable requests (optional) }
  */
 function buildHtmlReport(report, options = {}) {
   const include = options.includeCredentials === true;
@@ -386,6 +404,7 @@ function buildHtmlReport(report, options = {}) {
 <div class="cards">${cards}</div>
 ${errorsHtml}
 ${renderBudgets(r.budgets)}
+${renderFlaky(options.flaky)}
 ${renderConfig(r.config)}
 <section class="results">
 <input class="flt" type="radio" name="f" id="f-all" checked>

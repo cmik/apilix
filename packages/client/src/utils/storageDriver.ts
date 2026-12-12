@@ -10,7 +10,7 @@
  */
 
 import { aiDestination, normalizeBaseUrl } from './aiDefaults';
-import type { WorkspaceData, Workspace, SyncMetadata, SyncActivityEntry, AppSettings, HistoryRequest, SavedRunnerRun, SyncSharePolicy, AiSettings, AiKeyStatus } from '../types';
+import type { WorkspaceData, Workspace, SyncMetadata, SyncActivityEntry, AppSettings, HistoryRequest, SavedRunnerRun, RunHistoryEntry, SyncSharePolicy, AiSettings, AiKeyStatus } from '../types';
 
 // ─── Electron API shim ────────────────────────────────────────────────────────
 
@@ -138,6 +138,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
   lsDelete(LS_REQUEST_HISTORY(id));
   lsDelete(LS_RUNNER_RECENT(id));
   lsDelete(LS_RUNNER_SAVED(id));
+  lsDelete(LS_RUNNER_HISTORY(id));
   lsDelete(LS_TAB_SESSION(id));
 
   // Remove entry from sync-config store
@@ -653,6 +654,30 @@ export async function writeSavedRuns(workspaceId: string, runs: SavedRunnerRun[]
   if (api) {
     const dir = await api.getDataDir();
     await api.writeJsonFile(`${dir}/workspaces/${workspaceId}/runner-saved.json`, runs);
+  }
+}
+
+const LS_RUNNER_HISTORY = (id: string) => `apilix_runner_history_${id}`;
+
+/** Compact history of finished runs (complete mode of the unstable-request analysis). */
+export async function readRunHistory(workspaceId: string): Promise<RunHistoryEntry[] | null> {
+  const api = eAPI();
+  if (api) {
+    try {
+      const dir = await api.getDataDir();
+      const data = await api.readJsonFile(`${dir}/workspaces/${workspaceId}/runner-history.json`);
+      if (Array.isArray(data)) return data as RunHistoryEntry[];
+    } catch { /* fall through */ }
+  }
+  return lsRead<RunHistoryEntry[]>(LS_RUNNER_HISTORY(workspaceId));
+}
+
+export async function writeRunHistory(workspaceId: string, history: RunHistoryEntry[]): Promise<void> {
+  lsWrite(LS_RUNNER_HISTORY(workspaceId), history);
+  const api = eAPI();
+  if (api) {
+    const dir = await api.getDataDir();
+    await api.writeJsonFile(`${dir}/workspaces/${workspaceId}/runner-history.json`, history);
   }
 }
 

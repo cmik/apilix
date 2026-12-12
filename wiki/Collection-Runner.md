@@ -166,6 +166,17 @@ Options: `--format text|json`, `--out <file>`, `--fail-on-flaky` (exit code `1` 
 apilix flaky artifacts/nightly/ --fail-on-flaky
 ```
 
+#### Unstable requests in the Runner
+
+When a run has finished, the Runner shows **Unstable requests**: the requests (and tests) that do not give the same result from one run to the next, with the same statuses as `apilix flaky`. A request that is flaky or has regressed also gets a badge in the results. The panel needs at least 3 remembered runs; the HTML report you export from the Runner includes the same list.
+
+Which runs are remembered is set in **Settings → Appearance → Runner history**:
+
+- **Simple**: the last 5 runs and the runs you saved.
+- **Complete**: also a compact copy of every finished run (no response bodies or headers), up to 50 per collection and 300 overall. A run of more than 5,000 results is not kept.
+
+The default is **Complete on the desktop app** (the history is a file next to the other run files) and **Simple on the web** (browser storage is small). Switching to Complete starts the history from the next run.
+
 ### HTML report
 
 `--reporter html` (or `all`) produces one HTML file with no script and no external resource, so it can be attached to a ticket or opened offline:
