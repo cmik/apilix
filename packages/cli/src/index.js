@@ -26,6 +26,7 @@ const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
 const { compareReports, parseReport } = require('./compare');
 const { analyzeReports } = require('./flaky');
+const { runCoverageAnalysis } = require('./coverage');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 
@@ -58,6 +59,7 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
+    '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
     '  apilix flaky <report.json|dir>... [--min-runs <n>] [--format text|json] [--out <file>] [--fail-on-flaky]   Find the unstable requests across several JSON reports',
     '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
     '  apilix mcp [--workspace <dir>] [mcp options]   Start the MCP server on stdio (see: apilix mcp --help)',
@@ -743,6 +745,28 @@ function createProgram(io) {
     });
 
   program
+    .command('coverage <collection>')
+    .description('Which operations of an OpenAPI 3.x / Swagger 2.0 specification the collection exercises, and which documented responses it never tests. Exit code 1 when --min-coverage is not reached')
+    .requiredOption('--spec <file>', 'OpenAPI / Swagger specification (JSON or YAML)')
+    .option('--report <run.json>', 'JSON report of a run of the collection (apilix run --reporter json): adds the statuses really returned')
+    .option('--min-coverage <pct>', 'Exit with code 1 when less than this percentage of the operations is covered')
+    .option('--ignore-deprecated', 'Leave deprecated operations out of the percentage')
+    .option('--format <text|json>', 'Output format', 'text')
+    .option('--out <file>', 'Write the analysis to a file instead of stdout')
+    .action((collection, opts) => {
+      parsed.command = 'coverage';
+      parsed.coverage = {
+        collectionPath: collection,
+        specPath: opts.spec,
+        reportPath: opts.report,
+        minCoverage: opts.minCoverage,
+        ignoreDeprecated: opts.ignoreDeprecated === true,
+        format: opts.format,
+        outPath: opts.out,
+      };
+    });
+
+  program
     .command('flaky <reports...>')
     .description('Find the unstable (flaky) requests and tests across several JSON reports of the same collection (apilix run --reporter json). Arguments are report files or directories of reports')
     .option('--min-runs <n>', 'Observations needed before a request is judged (default 3)')
@@ -1142,6 +1166,26 @@ async function runCompare(args, io) {
   return result.exitCode;
 }
 
+async function runCoverage(args, io) {
+  const c = args.coverage;
+  const collection = normalizeCollection(await readJsonFile(io, c.collectionPath, 'collection'));
+  const specText = await readTextFile(io, c.specPath, 'specification');
+  const reportText = c.reportPath ? await readTextFile(io, c.reportPath, 'report') : undefined;
+  const out = runCoverageAnalysis({
+    collection, specText, specLabel: c.specPath, reportText, format: c.format, minCoverage: c.minCoverage, ignoreDeprecated: c.ignoreDeprecated,
+  });
+  if (c.outPath) {
+    const target = resolvePath(io, c.outPath);
+    await writeOutputFile(target, out.output);
+    io.stderr.write(`Analysis written to ${target}\n`);
+  } else {
+    io.stdout.write(out.output);
+  }
+  const s = out.result.summary;
+  io.stderr.write(`Coverage: ${s.covered}/${s.operations} operations (${s.coveragePct}%)${out.min !== undefined ? `, required ${out.min}%` : ''}.\n`);
+  return out.exitCode;
+}
+
 async function runFlaky(args, io) {
   const f = args.flaky;
   const entries = [];
@@ -1235,6 +1279,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'compare') {
       return await runCompare(args, io);
+    }
+
+    if (args.command === 'coverage') {
+      return await runCoverage(args, io);
     }
 
     if (args.command === 'flaky') {
