@@ -16,6 +16,7 @@ export default defineConfig({
       { find: '@apilix/core/run-report-html', replacement: resolve(__dirname, '../core/src/run-report-html.js') },
       { find: '@apilix/core/run-flaky', replacement: resolve(__dirname, '../core/src/run-flaky.js') },
       { find: '@apilix/core/openapi-coverage', replacement: resolve(__dirname, '../core/src/openapi-coverage.js') },
+      { find: '@apilix/core/assertions', replacement: resolve(__dirname, '../core/src/assertions.js') },
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
       { find: '@apilix/core', replacement: resolve(__dirname, '../core/src/index.js') },
     ],
