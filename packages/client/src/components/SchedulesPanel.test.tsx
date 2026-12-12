@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 
 const state = {
   collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
-  environments: [{ id: 'e1', name: 'Prod', values: [] }],
+  environments: [{ _id: 'e1', name: 'Prod', values: [] }],
 };
 vi.mock('../store', () => ({ useApp: () => ({ state, dispatch: vi.fn() }), generateId: () => 'abc123' }));
 const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };

@@ -119,7 +119,7 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
     const byId = requestMap(items);
     const ordered = order.map(id => byId.get(id)).filter((i): i is CollectionItem => !!i);
     if (ordered.length === 0) { skipped[s.id] = 'There is no request to run'; continue; }
-    const env = s.environmentId ? ctx.environments.find(e => e.id === s.environmentId) : undefined;
+    const env = s.environmentId ? ctx.environments.find(e => e._id === s.environmentId) : undefined;
     if (s.environmentId && !env) { skipped[s.id] = 'The environment no longer exists'; continue; }
     const environment: Record<string, string> = {};
     for (const v of env?.values ?? []) if (v.enabled) environment[v.key] = v.value;

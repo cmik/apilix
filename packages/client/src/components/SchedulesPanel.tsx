@@ -76,7 +76,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
           <label className={label} htmlFor="sch-env">Environment</label>
           <select id="sch-env" className={input} value={s.environmentId ?? ''} onChange={e => set({ environmentId: e.target.value || undefined })}>
             <option value="">No environment</option>
-            {state.environments.map(env => <option key={env.id} value={env.id}>{env.name}</option>)}
+            {state.environments.map(env => <option key={env._id} value={env._id}>{env.name}</option>)}
           </select>
         </div>
         <div className="flex items-end">

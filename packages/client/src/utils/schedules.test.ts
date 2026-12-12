@@ -16,7 +16,8 @@ const collection = (extra: Record<string, unknown> = {}): AppCollection => ({
 
 const ctx = (over: Partial<ScheduleContext> = {}): ScheduleContext => ({
   collections: [collection()],
-  environments: [{ id: 'e1', name: 'Prod', values: [{ key: 'host', value: 'x', enabled: true }, { key: 'off', value: 'no', enabled: false }] }] as never,
+  // an environment made in the app has `_id` and no `id`
+  environments: [{ _id: 'e1', name: 'Prod', values: [{ key: 'host', value: 'x', enabled: true }, { key: 'off', value: 'no', enabled: false }] }],
   globals: { g: '1' },
   collectionVariables: { c1: { v: '2' } },
   databases: [],
