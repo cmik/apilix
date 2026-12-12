@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runCli } = require('../src/index');
 const {
-  parseInterval, loadMonitorConfig, summarizeOutcome, decideAlert, undeliveredState, buildPayload, sendWebhook, runMonitor,
+  parseInterval, loadMonitorConfig, summarizeOutcome, decideAlert, buildPayload, sendWebhook, runMonitor,
 } = require('../src/monitor');
 
 async function withDir(fn) {
@@ -147,13 +147,6 @@ test('decideAlert: repeatEvery reminds, onRecovery:false stays quiet', () => {
   d = decideAlert(d.state, { status: 'pass' }, rules, 1100); assert.equal(d.kind, null);
 });
 
-test('an alert that could not be delivered is tried again on the next run', () => {
-  assert.deepEqual(undeliveredState('failing', false, {}), { alerted: false });
-  assert.deepEqual(undeliveredState('recovered', false, {}), { alerted: true, consecutive: 0 });
-  assert.equal(undeliveredState('failing', true, {}), null);
-  assert.equal(undeliveredState(null, false, {}), null);
-});
-
 // ─── payloads and delivery ───────────────────────────────────────────────────
 
 const event = (kind = 'failing') => ({
@@ -285,4 +278,54 @@ test('runMonitor loop: each target runs on its own interval until told to stop',
     assert.ok(ran.length >= 8 && ran.length <= 10, `ran ${ran.length} times`);
     assert.ok(sleeps > 0);
   });
+});
+
+test('with several webhooks, only the ones that missed an alert get it again', async () => {
+  await withApi(async (base, api) => withDir(async (dir) => {
+    await setup(dir, base, { alerts: { webhooks: [{ url: 'https://one.test/h' }, { url: 'https://two.test/h' }] } });
+    api.status = 500;
+    const calls = []; let twoUp = false;
+    const fetch = async (url, init) => {
+      const host = new URL(url).hostname;
+      calls.push(`${host} ${JSON.parse(init.body).event}`);
+      if (host === 'two.test' && !twoUp) throw new Error('down');
+      return { ok: true, status: 200 };
+    };
+    const once = () => runCli(['monitor', 'monitor.json', '--once'], makeIo(dir, { fetch }));
+    await once();
+    assert.deepEqual(calls, ['one.test failing', 'two.test failing']);
+    await once(); // still failing, one.test already has it
+    assert.deepEqual(calls.slice(2), ['two.test failing']);
+    twoUp = true;
+    await once();
+    assert.deepEqual(calls.slice(3), ['two.test failing']);
+    await once();
+    assert.equal(calls.length, 4, 'delivered everywhere: nothing more is sent');
+  }));
+});
+
+test('a new failure is announced even when the previous recovery was never delivered', async () => {
+  await withApi(async (base, api) => withDir(async (dir) => {
+    await setup(dir, base, { alerts: { webhooks: [{ url: 'https://hooks.test/h' }] } });
+    const events = []; let up = true;
+    const fetch = async (url, init) => { const e = JSON.parse(init.body).event; if (!up) throw new Error('down'); events.push(e); return { ok: true, status: 200 }; };
+    const once = () => runCli(['monitor', 'monitor.json', '--once'], makeIo(dir, { fetch }));
+    api.status = 500; await once();
+    assert.deepEqual(events, ['failing']);
+    api.status = 200; up = false; await once(); // recovery cannot be delivered
+    api.status = 500; up = true; await once();   // a new incident starts
+    assert.deepEqual(events, ['failing', 'failing'], 'the new incident is announced; the stale recovery is dropped');
+    api.status = 200; await once();
+    assert.deepEqual(events, ['failing', 'failing', 'recovered']);
+  }));
+});
+
+test('a damaged state file does not break the monitor', async () => {
+  await withApi(async (base) => withDir(async (dir) => {
+    await setup(dir, base, { alerts: { webhooks: [{ url: 'https://hooks.test/h' }] } });
+    await fs.mkdir(path.join(dir, 'out'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'out', 'monitor-state.json'), JSON.stringify({ targets: { health: { status: 'pass', pending: { event: { kind: 'nope' }, hooks: [0, 99, 'x'] } } } }));
+    const fetch = async () => { throw new Error('should not be called'); };
+    assert.equal(await runCli(['monitor', 'monitor.json', '--once'], makeIo(dir, { fetch })), 0);
+  }));
 });

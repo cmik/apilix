@@ -213,14 +213,6 @@ function decideAlert(prev, outcome, rules, now) {
   return { kind: null, state };
 }
 
-/** When delivery failed, keep the state that makes the next run try again. */
-function undeliveredState(kind, delivered, before) {
-  if (delivered || !kind) return null;
-  if (kind === 'failing') return { alerted: false };
-  if (kind === 'recovered') return { alerted: true, consecutive: 0 };
-  return { lastAlertAt: before.lastAlertAt };
-}
-
 // ─── Webhooks ────────────────────────────────────────────────────────────────
 
 const HEADLINE = {
@@ -268,6 +260,15 @@ function buildPayload(format, event) {
     ...(event.outcome.message ? { message: event.outcome.message } : {}),
     text,
   };
+}
+
+/** An undelivered alert read back from the state file (untrusted): the event and the webhooks that still need it. */
+function readPending(raw, hookCount) {
+  if (!isObject(raw) || !isObject(raw.event) || !HEADLINE[raw.event.kind] || !isObject(raw.event.outcome) || !Array.isArray(raw.hooks)) return undefined;
+  const e = raw.event;
+  if (typeof e.target !== 'string' || !Number.isFinite(e.at) || !Array.isArray(e.outcome.failures)) return undefined;
+  const hooks = [...new Set(raw.hooks.filter(i => Number.isInteger(i) && i >= 0 && i < hookCount))];
+  return hooks.length > 0 ? { event: e, hooks } : undefined;
 }
 
 /** @returns {Promise<{ ok: boolean, error?: string }>} never throws, never reports the URL (it is a secret) */
@@ -347,15 +348,31 @@ async function monitorTarget(config, target, state, deps) {
 
   const before = state.targets[target.name];
   const decision = decideAlert(before, outcome, config.alerts, now);
-  let next = decision.state;
-  if (decision.kind && config.alerts.webhooks.length > 0) {
-    const event = { kind: decision.kind, target: target.name, at: now, outcome, consecutive: next.consecutive, failingSince: before && before.since };
-    const results = await Promise.all(config.alerts.webhooks.map(h => sendWebhook(h, event, deps.fetch)));
-    results.forEach((r, i) => { if (!r.ok) deps.log(`Warning: alert for "${target.name}" not delivered to webhook ${i + 1} (${r.error})`); });
-    const delivered = results.every(r => r.ok);
-    const revert = undeliveredState(decision.kind, delivered, before || {});
-    if (revert) next = { ...next, ...revert };
+  const hooks = config.alerts.webhooks;
+  let pending = readPending(before && before.pending, hooks.length);
+  const deliver = async (event, indexes) => {
+    const results = await Promise.all(indexes.map(i => sendWebhook(hooks[i], event, deps.fetch)));
+    const failed = [];
+    results.forEach((r, k) => {
+      if (r.ok) return;
+      failed.push(indexes[k]);
+      deps.log(`Warning: alert for "${target.name}" not delivered to webhook ${indexes[k] + 1} (${r.error})`);
+    });
+    return failed;
+  };
+  if (decision.kind && hooks.length > 0) {
+    // A new alert supersedes an older one that was not delivered everywhere.
+    const event = { kind: decision.kind, target: target.name, at: now, outcome, consecutive: decision.state.consecutive, failingSince: before && before.since };
+    const failed = await deliver(event, hooks.map((h, i) => i));
+    pending = failed.length > 0 ? { event, hooks: failed } : undefined;
+  } else if (pending) {
+    // Only the destinations that missed it are tried again.
+    const failed = await deliver(pending.event, pending.hooks);
+    pending = failed.length > 0 ? { event: pending.event, hooks: failed } : undefined;
   }
+  const next = { ...decision.state };
+  delete next.pending;
+  if (pending) next.pending = pending;
   state.targets[target.name] = { ...next, lastReport: path.relative(config.outDir, reportFile) };
   deps.log(`${target.name}: ${outcome.status}${outcome.status === 'fail' ? ` (${outcome.failedRequests}/${outcome.requests} request(s) failed)` : ''}${decision.kind ? `, alert: ${decision.kind}` : ''}`);
   return outcome;
@@ -393,7 +410,6 @@ module.exports = {
   loadMonitorConfig,
   summarizeOutcome,
   decideAlert,
-  undeliveredState,
   buildPayload,
   sendWebhook,
   monitorTarget,
