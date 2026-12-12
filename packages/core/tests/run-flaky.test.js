@@ -123,3 +123,40 @@ test('compactRun keeps what the analysis and diffRuns need, and drops bodies, he
   assert.deepEqual(analyzeFlakiness(runs.map(compactRun)), analyzeFlakiness(runs));
   assert.equal(diffRuns(compactRun(runs[0]), compactRun(runs[1])).summary.regressions, 1);
 });
+
+test('mixing reports with and without requestId uses one strategy, so a request is not split in two', () => {
+  const legacy = (passed) => ({ name: 'A', method: 'GET', url: 'u', testResults: [{ name: 't', passed }] });
+  const withId = (passed) => ({ ...legacy(passed), requestId: 'a' });
+  const runs = [run(legacy(true)), run(legacy(false)), run(withId(true))];
+  const out = analyzeFlakiness(runs);
+  assert.equal(out.summary.insufficient, 0);
+  assert.equal(out.items.length, 1);
+  assert.equal(out.items[0].observations, 3);
+  assert.equal(out.items[0].status, 'flaky');
+});
+
+test('a request run several times in one iteration is one observation, failed if any execution failed', () => {
+  const loop = { iterations: [{ iteration: 1, results: [res('a', true), res('a', false), res('a', true)] }] };
+  const out = analyzeFlakiness([loop, run(res('a', false)), run(res('a', false))]);
+  const [item] = out.items;
+  assert.equal(item.observations, 3);
+  assert.equal(item.failures, 3);
+  assert.equal(item.status, 'stable-fail');
+  // a single iteration can no longer make a request look flaky or reach minRuns on its own
+  assert.equal(analyzeFlakiness([loop]).items.length, 0);
+  assert.equal(analyzeFlakiness([loop]).summary.insufficient, 1);
+});
+
+test('without ids, two distinct requests that look the same stay apart', () => {
+  const same = (passed) => ({ name: 'Same', method: 'GET', url: 'u', testResults: [{ name: 't', passed }] });
+  const runs = [1, 2, 3].map(() => run(same(true), same(false)));
+  const out = analyzeFlakiness(runs);
+  assert.deepEqual(out.items.map(i => [i.status, i.observations]).sort(), [['stable-fail', 3], ['stable-pass', 3]]);
+});
+
+test('a retry-only pass is still counted once per iteration', () => {
+  const r = { iterations: [{ iteration: 1, results: [res('a', true, { retryAttempts: 2 }), res('a', true, { retryAttempts: 1 })] }] };
+  const [item] = analyzeFlakiness([r, r, r]).items;
+  assert.equal(item.observations, 3);
+  assert.equal(item.retriedPasses, 3);
+});

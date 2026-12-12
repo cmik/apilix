@@ -149,7 +149,7 @@ By default, the CLI writes a terminal summary table and prints a short completio
 
 ### Finding flaky tests
 
-`apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run; skipped requests are ignored.
+`apilix flaky <report.json|dir>...` reads several JSON reports of the same collection (files, or directories of `.json` files) and tells which requests and tests are unstable. Reports are ordered by their date (the order of the arguments when a report has none). Each request is observed once per iteration of each run (a request run several times in one iteration, with `setNextRequest()`, counts once and is failed if any execution failed); skipped requests are ignored. Requests are matched by id; when any report lacks ids (reports from older versions), all reports are matched by name, method and URL instead.
 
 | Status | Meaning |
 |---|---|

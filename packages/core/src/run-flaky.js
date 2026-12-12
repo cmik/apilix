@@ -19,8 +19,9 @@ function legacyKey(result) {
   return `n:${result.name}\u0000${result.method}\u0000${result.url}`;
 }
 
-function keyOf(result) {
-  return result.requestId ? `i:${result.requestId}` : legacyKey(result);
+/** Same rule as `run-diff`: ids are used only when every result of every run has one. */
+function allHaveIds(runs) {
+  return runs.every(run => ((run && run.iterations) || []).every(it => (it.results || []).every(r => !r || !!r.requestId)));
 }
 
 /**
@@ -73,12 +74,41 @@ function analyzeFlakiness(runs, options = {}) {
     throw new Error(`"minRuns" must be an integer between 2 and ${MAX_RUNS}`);
   }
 
+  // One matching strategy for the whole input: mixing reports with and without ids would split a request in two.
+  const useIds = allHaveIds(runs);
   const requests = new Map(); // key -> { meta, series, tests: Map<name, series> }
   for (const run of runs) {
     for (const iteration of (run && run.iterations) || []) {
+      // What this iteration says about each request. A request run several times in an iteration
+      // (setNextRequest loops) is one observation, failed if any execution failed. Without ids, two
+      // results that look the same are told apart by their position, like `run-diff` does.
+      const seen = new Map();
+      const here = new Map(); // key -> { result, failed, retriedPass, tests: Map<name, failed> }
       for (const result of iteration.results || []) {
         if (!result || result.skipped === true) continue;
-        const key = keyOf(result);
+        let key;
+        if (useIds) {
+          key = `i:${result.requestId}`;
+        } else {
+          const base = legacyKey(result);
+          const occurrence = seen.get(base) || 0;
+          seen.set(base, occurrence + 1);
+          key = `${base}\u0001${occurrence}`;
+        }
+        let o = here.get(key);
+        if (!o) { o = { result, failed: false, retriedPass: false, tests: new Map() }; here.set(key, o); }
+        o.result = result;
+        if (isResultFailed(result)) o.failed = true;
+        else if ((Number(result.retryAttempts) || 0) > 0) o.retriedPass = true;
+        for (const test of Array.isArray(result.testResults) ? result.testResults : []) {
+          if (!test || typeof test.name !== 'string' || test.skipped === true) continue;
+          if (test.passed !== true && test.passed !== false) continue;
+          o.tests.set(test.name, o.tests.get(test.name) === true || test.passed === false);
+        }
+      }
+
+      for (const [key, o] of here) {
+        const result = o.result;
         let entry = requests.get(key);
         if (!entry) {
           entry = { requestId: result.requestId, name: result.name, method: result.method, url: result.url, series: emptySeries(), tests: new Map() };
@@ -89,16 +119,12 @@ function analyzeFlakiness(runs, options = {}) {
         entry.method = result.method;
         entry.url = result.url;
 
-        const failed = isResultFailed(result);
-        entry.series.outcomes.push(failed ? FAIL : PASS);
-        if (!failed && (Number(result.retryAttempts) || 0) > 0) entry.series.retriedPasses++;
-
-        for (const test of Array.isArray(result.testResults) ? result.testResults : []) {
-          if (!test || typeof test.name !== 'string' || test.skipped === true) continue;
-          if (test.passed !== true && test.passed !== false) continue;
-          let series = entry.tests.get(test.name);
-          if (!series) { series = emptySeries(); entry.tests.set(test.name, series); }
-          series.outcomes.push(test.passed ? PASS : FAIL);
+        entry.series.outcomes.push(o.failed ? FAIL : PASS);
+        if (!o.failed && o.retriedPass) entry.series.retriedPasses++;
+        for (const [name, failed] of o.tests) {
+          let series = entry.tests.get(name);
+          if (!series) { series = emptySeries(); entry.tests.set(name, series); }
+          series.outcomes.push(failed ? FAIL : PASS);
         }
       }
     }
