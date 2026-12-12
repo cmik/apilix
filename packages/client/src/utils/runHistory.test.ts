@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   addToHistory, analyzeCollection, defaultHistoryMode, historyModeOf, isDesktopApp, runsForAnalysis, unstableById,
-  HISTORY_PER_COLLECTION, HISTORY_TOTAL, HISTORY_MAX_RESULTS,
+  HISTORY_PER_COLLECTION, HISTORY_TOTAL, HISTORY_MAX_RESULTS, MAX_ANALYSED_RUNS,
 } from './runHistory';
 import type { SavedRunnerRun } from '../types';
 
@@ -84,6 +84,39 @@ describe('runsForAnalysis', () => {
 
   it('complete mode: adds the history, a run kept in several places counting once', () => {
     expect(runsForAnalysis('full', 'c1', src).map(r => r.id)).toEqual(['s1', 'h1', 'r1']);
+  });
+});
+
+describe('a run counted once and in order', () => {
+  const copyOf = (r: SavedRunnerRun, id: string, over: Partial<SavedRunnerRun> = {}): SavedRunnerRun => ({ ...r, id, ...over });
+
+  it('a saved copy of a recent run (new id, same sourceId) counts once, in the complete history too', () => {
+    const original = { ...run('a', 'c1', 10), sourceId: 'a', executedAt: 10 } as SavedRunnerRun;
+    const saved = copyOf(original, 'saved-copy', { name: 'My run' });
+    const history = addToHistory([], original);
+    const runs = runsForAnalysis('full', 'c1', { recentRuns: [original], savedRuns: [saved], runHistory: history });
+    expect(runs).toHaveLength(1);
+    expect(addToHistory(history, saved)).toBe(history);
+  });
+
+  it('editing a saved run does not move it in the chronology (executedAt wins over timestamp)', () => {
+    const old = { ...run('old', 'c1', 5), sourceId: 'old', executedAt: 5 } as SavedRunnerRun;
+    const edited = copyOf(old, 'old', { timestamp: 999 });
+    const newer = { ...run('new', 'c1', 50), sourceId: 'new', executedAt: 50 } as SavedRunnerRun;
+    expect(runsForAnalysis('simple', 'c1', { recentRuns: [newer], savedRuns: [edited], runHistory: [] }).map(r => [r.id, r.timestamp])).toEqual([['old', 5], ['new', 50]]);
+  });
+
+  it('runs recorded before these fields existed still work (id and timestamp)', () => {
+    expect(runsForAnalysis('simple', 'c1', { recentRuns: [run('x', 'c1', 3)], savedRuns: [], runHistory: [] }).map(r => [r.id, r.timestamp])).toEqual([['x', 3]]);
+  });
+
+  it('keeps the most recent runs only, so many saved runs cannot break the analysis', () => {
+    const many = Array.from({ length: 1200 }, (_, i) => run(`s${i}`, 'c1', i));
+    const runs = runsForAnalysis('simple', 'c1', { recentRuns: [], savedRuns: many, runHistory: [] });
+    expect(runs).toHaveLength(MAX_ANALYSED_RUNS);
+    expect(runs[runs.length - 1].id).toBe('s1199');
+    expect(() => analyzeCollection('simple', 'c1', { recentRuns: [], savedRuns: many, runHistory: [] })).not.toThrow();
+    expect(analyzeCollection('simple', 'c1', { recentRuns: [], savedRuns: many, runHistory: [] }).runs).toBe(MAX_ANALYSED_RUNS);
   });
 });
 

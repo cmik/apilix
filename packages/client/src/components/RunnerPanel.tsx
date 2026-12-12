@@ -1242,12 +1242,17 @@ export default function RunnerPanel() {
       const collection = selectedCollection; // narrowed above, capture for nested fn
 
       function captureRun(): SavedRunnerRun {
+        const id = generateId();
+        const executedAt = Date.now();
         return {
-          id: generateId(),
+          id,
+          // A saved copy gets another id but keeps these two, so the unstable-request analysis counts the execution once, in order.
+          sourceId: id,
+          executedAt,
           name: `${collection.info.name} – ${new Date().toLocaleTimeString()}`,
           collectionId: selectedCollectionId,
           collectionName: collection.info.name,
-          timestamp: Date.now(),
+          timestamp: executedAt,
           iterations: streamingResults,
           config: {
             collectionId: selectedCollectionId,

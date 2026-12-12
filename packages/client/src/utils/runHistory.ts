@@ -5,6 +5,18 @@ export const HISTORY_PER_COLLECTION = 50;
 export const HISTORY_TOTAL = 300;
 /** A run with more results than this is not kept in the history (it would weigh too much to store). */
 export const HISTORY_MAX_RESULTS = 5000;
+/** The analysis looks at the most recent runs only (saved runs are not limited in number). */
+export const MAX_ANALYSED_RUNS = 200;
+
+/** The execution a run comes from: a saved copy shares it with the run it was saved from. */
+export function executionId(run: Pick<SavedRunnerRun, 'id' | 'sourceId'>): string {
+  return run.sourceId ?? run.id;
+}
+
+/** When the execution happened; `timestamp` moves when a saved run is edited. */
+export function executionTime(run: Pick<SavedRunnerRun, 'timestamp' | 'executedAt'>): number {
+  return run.executedAt ?? run.timestamp;
+}
 
 export interface FlakyItem {
   requestId?: string;
@@ -53,11 +65,12 @@ function resultCount(run: SavedRunnerRun): number {
  */
 export function addToHistory(history: RunHistoryEntry[], run: SavedRunnerRun): RunHistoryEntry[] {
   const count = resultCount(run);
-  if (count === 0 || count > HISTORY_MAX_RESULTS || history.some(h => h.id === run.id)) return history;
+  const id = executionId(run);
+  if (count === 0 || count > HISTORY_MAX_RESULTS || history.some(h => h.id === id)) return history;
   const entry: RunHistoryEntry = {
-    id: run.id,
+    id,
     collectionId: run.collectionId,
-    timestamp: run.timestamp,
+    timestamp: executionTime(run),
     run: compactRun(run) as RunHistoryEntry['run'],
   };
   const next = [entry, ...history];
@@ -81,16 +94,21 @@ export interface RunSources {
 export function runsForAnalysis(mode: RunHistoryMode, collectionId: string, src: RunSources): Array<{ id: string; timestamp: number; iterations: unknown[] }> {
   const byId = new Map<string, { id: string; timestamp: number; iterations: unknown[] }>();
   const take = (id: string, timestamp: number, iterations: unknown[]) => { if (!byId.has(id)) byId.set(id, { id, timestamp, iterations }); };
-  for (const r of src.savedRuns) if (r.collectionId === collectionId) take(r.id, r.timestamp, r.iterations);
-  for (const r of src.recentRuns) if (r.collectionId === collectionId) take(r.id, r.timestamp, r.iterations);
+  for (const r of src.savedRuns) if (r.collectionId === collectionId) take(executionId(r), executionTime(r), r.iterations);
+  for (const r of src.recentRuns) if (r.collectionId === collectionId) take(executionId(r), executionTime(r), r.iterations);
   if (mode === 'full') {
     for (const h of src.runHistory) if (h.collectionId === collectionId) take(h.id, h.timestamp, h.run.iterations);
   }
-  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp);
+  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp).slice(-MAX_ANALYSED_RUNS);
 }
 
 export function analyzeCollection(mode: RunHistoryMode, collectionId: string, src: RunSources, minRuns?: number): FlakyAnalysis {
-  return analyzeFlakiness(runsForAnalysis(mode, collectionId, src), minRuns === undefined ? {} : { minRuns }) as FlakyAnalysis;
+  try {
+    return analyzeFlakiness(runsForAnalysis(mode, collectionId, src), minRuns === undefined ? {} : { minRuns }) as FlakyAnalysis;
+  } catch {
+    // Never break the Runner for a statistic.
+    return { runs: 0, minRuns: minRuns ?? 3, items: [], summary: { requests: 0, flaky: 0, regressed: 0, fixed: 0, stableFail: 0, stablePass: 0, insufficient: 0 } };
+  }
 }
 
 /** Requests worth a warning in the results: flaky or regressed, by request id. */

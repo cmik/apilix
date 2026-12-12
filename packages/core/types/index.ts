@@ -593,6 +593,13 @@ export interface SavedRunnerRun {
   iterations: RunnerIteration[];
   config: RunnerRunConfig;
   summary: RunnerRunSummary;
+  /**
+   * Id of the execution this run comes from: a saved copy of a recent run has its own `id` but keeps the
+   * `sourceId` of the original, so the same execution is counted once. Absent on runs recorded before it existed.
+   */
+  sourceId?: string;
+  /** When the run was executed. Unlike `timestamp`, it is not changed when a saved run is edited. */
+  executedAt?: number;
   /** Run-level errors (timeout, circular conditional flow...). Absent when there were none. */
   errors?: string[];
   /** The user stopped the run before the end. Absent on a run that finished. */
