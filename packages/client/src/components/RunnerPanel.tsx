@@ -9,6 +9,8 @@ import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerun
 import type { RerunPlan } from '../utils/rerunFailed';
 import RunComparePanel from './RunComparePanel';
 import RunBudgetPanel from './RunBudgetPanel';
+import RunReportMenu from './RunReportMenu';
+import { exportRunReport, reportFileName, type ReportFormat } from '../utils/runReportExport';
 import RunPresetBar from './RunPresetBar';
 import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/runPresets';
 import type { PresetRunOptions } from '../utils/runPresets';
@@ -1455,6 +1457,24 @@ export default function RunnerPanel() {
     };
   }, [results, selectedCollection, executionOrder, shownRun]);
 
+  /** Download the run on screen as an HTML, JSON or JUnit report. */
+  function handleExportReport(format: ReportFormat, includeCredentials: boolean) {
+    if (!shownRun) return;
+    try {
+      const file = exportRunReport(shownRun, format, { appVersion: __APP_VERSION__, includeCredentials });
+      const blob = new Blob([file.content], { type: `${file.mime};charset=utf-8` });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = reportFileName(shownRun, file.extension);
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Report exported${format !== 'junit' && !includeCredentials ? ' (credentials masked)' : ''}`);
+    } catch (e) {
+      toast.error(`Could not export the report: ${(e as Error).message}`);
+    }
+  }
+
   // ── Save Run helper ────────────────────────────────────────────────────────
   function commitSave(mode: 'update' | 'new') {
     if (!saveRunName.trim()) return;
@@ -2118,6 +2138,7 @@ export default function RunnerPanel() {
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" /></svg>
                 Save Run
               </button>
+              <RunReportMenu disabled={!shownRun} onExport={handleExportReport} />
               <button
                 onClick={() => {
                   if (!selectedCollection) return;

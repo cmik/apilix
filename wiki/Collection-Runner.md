@@ -158,6 +158,16 @@ By default, the CLI writes a terminal summary table and prints a short completio
 
 Credentials are **masked by default**: sensitive headers, URL query values, request and response bodies, script logs and error messages. Pass `--include-credentials` to keep them. Response bodies longer than 20,000 characters are cut in the HTML; the JSON report keeps them whole. The JSON report itself is not masked.
 
+#### Exporting a report from the Runner
+
+Once a run has finished (or when you view a saved run), **Export report** in the results bar downloads it as:
+
+- **HTML report**: the same page as `--reporter html`.
+- **JSON report**: the format of `apilix run --reporter json`, so the file works with `apilix run --rerun-failed` and `apilix compare`.
+- **JUnit XML**: for CI dashboards.
+
+**Mask credentials** is checked by default and applies to the HTML and JSON files (headers, URL parameters, bodies, script logs, data rows). Untick it to keep the literal values. The Runner does not time a run as a whole, so reports exported from it have no start time and no duration, and the run configuration only lists the settings the Runner records (retries, iterations, delay, child requests, conditional flow, budgets).
+
 To build the HTML later from a JSON report: `apilix report run.json --out report.html` (`--theme dark|light|auto`, `--include-credentials`).
 
 Output rules:
