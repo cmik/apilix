@@ -81,8 +81,21 @@ export function exportRunReport(run: SavedRunnerRun, format: ReportFormat, opts:
   return { content: `${JSON.stringify(redactReport(report, include), null, 2)}\n`, mime: 'application/json', extension: 'json' };
 }
 
-/** File name for an exported run: collection and run name, safe on every file system. */
+/**
+ * File name for an exported run: collection and run name, safe on every file system.
+ * A run name that starts with the collection name (the automatic "Shop – 21:33:42") is not repeated.
+ */
 export function reportFileName(run: SavedRunnerRun, extension: string): string {
   const safe = (s: string) => s.replace(/[^a-z0-9_\-. ]/gi, '_').trim().slice(0, 60) || 'run';
-  return `${safe(run.collectionName)} - ${safe(run.name)}.${extension}`;
+  const collection = (run.collectionName ?? '').trim();
+  let label = (run.name ?? '').trim();
+  const SEPARATORS = ' -\u2013\u2014:|';
+  if (collection && label.toLowerCase().startsWith(collection.toLowerCase())
+    && (label.length === collection.length || SEPARATORS.includes(label[collection.length]))) {
+    // what follows the collection name, without the separator the app puts between them
+    let i = collection.length;
+    while (i < label.length && SEPARATORS.includes(label[i])) i++;
+    label = label.slice(i);
+  }
+  return label ? `${safe(collection)} - ${safe(label)}.${extension}` : `${safe(collection)}.${extension}`;
 }
