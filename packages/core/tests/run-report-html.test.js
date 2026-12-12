@@ -138,3 +138,23 @@ test('theme option and determinism', () => {
   assert.match(buildHtmlReport(r, { theme: 'nope' }), /<body class="dark">/);
   assert.equal(buildHtmlReport(r), buildHtmlReport(r));
 });
+
+test('adds the unstable requests when an analysis is given, and only then', () => {
+  const r = report([result()]);
+  const flaky = {
+    runs: 6, minRuns: 3,
+    items: [
+      { name: 'Login <x>', method: 'POST', status: 'flaky', failures: 2, observations: 6, failRate: 1 / 3, retriedPasses: 1, tests: [{ name: 'is ok', failures: 2, observations: 6, failRate: 1 / 3 }] },
+      { name: 'Stable', method: 'GET', status: 'stable-pass', failures: 0, observations: 6, failRate: 0, retriedPasses: 0, tests: [] },
+    ],
+  };
+  const html = buildHtmlReport(r, { flaky });
+  assert.match(html, /Unstable requests over 6 runs/);
+  assert.match(html, /Login &lt;x&gt;/);
+  assert.match(html, /failed 2\/6 \(33%\)/);
+  assert.match(html, /passed only after a retry 1×/);
+  assert.ok(!html.includes('>Stable<'));
+  assert.ok(!buildHtmlReport(r).includes('Unstable requests'));
+  assert.ok(!buildHtmlReport(r, { flaky: { ...flaky, runs: 2 } }).includes('Unstable requests'), 'not enough runs');
+  assert.match(buildHtmlReport(r, { flaky: { ...flaky, items: [] } }), /No unstable request/);
+});

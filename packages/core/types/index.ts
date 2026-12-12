@@ -566,6 +566,22 @@ export interface RunnerRunSummary {
   schemaWarnings?: number;
 }
 
+/** How the Runner remembers runs to spot unstable requests. */
+export type RunHistoryMode = 'simple' | 'full';
+
+/** A run reduced to what the flaky analysis needs (no bodies, no headers): see `compactRun` in @apilix/core. */
+export interface CompactRun {
+  iterations: Array<{ iteration: number; results: Array<Record<string, unknown>> }>;
+}
+
+export interface RunHistoryEntry {
+  /** Same id as the run it comes from, so a run kept in several places counts once. */
+  id: string;
+  collectionId: string;
+  timestamp: number;
+  run: CompactRun;
+}
+
 /** A single completed run, either auto-saved (recent) or user-saved. */
 export interface SavedRunnerRun {
   id: string;
@@ -577,6 +593,13 @@ export interface SavedRunnerRun {
   iterations: RunnerIteration[];
   config: RunnerRunConfig;
   summary: RunnerRunSummary;
+  /**
+   * Id of the execution this run comes from: a saved copy of a recent run has its own `id` but keeps the
+   * `sourceId` of the original, so the same execution is counted once. Absent on runs recorded before it existed.
+   */
+  sourceId?: string;
+  /** When the run was executed. Unlike `timestamp`, it is not changed when a saved run is edited. */
+  executedAt?: number;
   /** Run-level errors (timeout, circular conditional flow...). Absent when there were none. */
   errors?: string[];
   /** The user stopped the run before the end. Absent on a run that finished. */
@@ -623,6 +646,11 @@ export interface AppSettings {
   requestTimeout?: number;
   followRedirects?: boolean;
   sslVerification?: boolean;
+  /**
+   * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
+   * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.
+   */
+  runHistoryMode?: RunHistoryMode;
   /** Time limit for one response-schema validation (ms, 100-10000, default 2000). Guards against ReDoS in `pattern`. */
   schemaValidationTimeoutMs?: number;
   /**
@@ -1309,6 +1337,8 @@ export interface AppState {
   requestHistory: HistoryRequest[];
   recentRuns: SavedRunnerRun[];
   savedRuns: SavedRunnerRun[];
+  /** Compact history of finished runs (mode `full` only), newest first. */
+  runHistory: RunHistoryEntry[];
   runnerLoadedRun: SavedRunnerRun | null;
   /** A run whose failed requests the Runner panel must run again (set from the side panel). */
   runnerRerunRequest: SavedRunnerRun | null;
@@ -1459,6 +1489,7 @@ export type AppAction =
   // ── Runner run history actions ───────────────────────────────────────────────
   | { type: 'ADD_RECENT_RUN'; payload: SavedRunnerRun }
   | { type: 'SET_RECENT_RUNS'; payload: SavedRunnerRun[] }
+  | { type: 'SET_RUN_HISTORY'; payload: RunHistoryEntry[] }
   | { type: 'SAVE_RUNNER_RUN'; payload: SavedRunnerRun }
   | { type: 'UPDATE_SAVED_RUN'; payload: SavedRunnerRun }
   | { type: 'DELETE_SAVED_RUN'; payload: string }

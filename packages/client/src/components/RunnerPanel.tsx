@@ -10,6 +10,8 @@ import type { RerunPlan } from '../utils/rerunFailed';
 import RunComparePanel from './RunComparePanel';
 import RunBudgetPanel from './RunBudgetPanel';
 import RunReportMenu from './RunReportMenu';
+import RunFlakyPanel from './RunFlakyPanel';
+import { analyzeCollection, historyModeOf, unstableById, type FlakyItem } from '../utils/runHistory';
 import { exportRunReport, reportFileName, type ReportFormat } from '../utils/runReportExport';
 import RunPresetBar from './RunPresetBar';
 import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/runPresets';
@@ -318,7 +320,7 @@ function ChildRow({ child, isLast }: { child: ChildEntry; isLast: boolean }) {
   );
 }
 
-function ResultRow({ result, collection }: { result: RunnerIterationResult; collection?: AppCollection }) {
+function ResultRow({ result, collection, unstable }: { result: RunnerIterationResult; collection?: AppCollection; unstable?: FlakyItem }) {
   const { state } = useApp();
   const [expanded, setExpanded] = useState(false);
   const explainable = !!state.ai?.settings?.enabled && runResultFailures(result).length > 0;
@@ -356,6 +358,14 @@ function ResultRow({ result, collection }: { result: RunnerIterationResult; coll
           <span className="text-xs text-slate-500 shrink-0">{children.length} child{children.length !== 1 ? 'ren' : ''}</span>
         )}
         <span className="text-slate-500 text-xs w-20 text-right shrink-0">{result.responseTime} ms</span>
+        {unstable && (
+          <span
+            className={`text-xs px-1.5 py-0.5 rounded font-medium shrink-0 ${unstable.status === 'flaky' ? 'bg-amber-800/60 text-amber-300' : 'bg-red-800/60 text-red-300'}`}
+            title={`Failed ${unstable.failures} of the last ${unstable.observations} times it ran`}
+          >
+            {unstable.status}
+          </span>
+        )}
         {(result.retryAttempts ?? 0) > 0 && (
           <span className="text-xs px-1.5 py-0.5 rounded font-medium shrink-0 bg-amber-800/60 text-amber-300">
             retried ×{result.retryAttempts}
@@ -418,7 +428,7 @@ function ResultRow({ result, collection }: { result: RunnerIterationResult; coll
   );
 }
 
-function IterationBlock({ iter, collection }: { iter: RunnerIteration; collection?: AppCollection }) {
+function IterationBlock({ iter, collection, unstableIds }: { iter: RunnerIteration; collection?: AppCollection; unstableIds?: Map<string, FlakyItem> }) {
   const [open, setOpen] = useState(true);
   const allChildren = iter.results.flatMap(r => [
     ...(r.preChildRequests ?? []),
@@ -488,7 +498,7 @@ function IterationBlock({ iter, collection }: { iter: RunnerIteration; collectio
             const flowRecord = (iter.conditionalFlowRecords ?? []).find(rec => rec.afterName === r.name);
             return (
               <div key={i}>
-                <ResultRow result={r} collection={collection} />
+                <ResultRow result={r} collection={collection} unstable={r.requestId ? unstableIds?.get(r.requestId) : undefined} />
                 {jump && (
                   <div className="flex items-center gap-2 px-4 py-1 bg-violet-900/20 border-y border-violet-700/30 text-xs text-violet-400 select-none">
                     <span>↪</span>
@@ -1232,12 +1242,17 @@ export default function RunnerPanel() {
       const collection = selectedCollection; // narrowed above, capture for nested fn
 
       function captureRun(): SavedRunnerRun {
+        const id = generateId();
+        const executedAt = Date.now();
         return {
-          id: generateId(),
+          id,
+          // A saved copy gets another id but keeps these two, so the unstable-request analysis counts the execution once, in order.
+          sourceId: id,
+          executedAt,
           name: `${collection.info.name} – ${new Date().toLocaleTimeString()}`,
           collectionId: selectedCollectionId,
           collectionName: collection.info.name,
-          timestamp: Date.now(),
+          timestamp: executedAt,
           iterations: streamingResults,
           config: {
             collectionId: selectedCollectionId,
@@ -1451,6 +1466,16 @@ export default function RunnerPanel() {
   }, [state.recentRuns, state.savedRuns, selectedCollectionId, shownRun]);
   const compareBase = compareWithId ? compareCandidates.find(r => r.id === compareWithId) ?? null : null;
 
+  // Requests that do not give the same result from one run to the next, over the runs the Runner remembers
+  const historyMode = historyModeOf(state.settings);
+  const flakyAnalysis = useMemo(
+    () => (selectedCollectionId
+      ? analyzeCollection(historyMode, selectedCollectionId, { recentRuns: state.recentRuns, savedRuns: state.savedRuns, runHistory: state.runHistory })
+      : null),
+    [historyMode, selectedCollectionId, state.recentRuns, state.savedRuns, state.runHistory],
+  );
+  const unstableIds = useMemo(() => (flakyAnalysis ? unstableById(flakyAnalysis) : new Map<string, FlakyItem>()), [flakyAnalysis]);
+
   // "Re-run failed": what the button would run, or why it cannot
   const rerunInfo = useMemo(() => {
     if (!results || results.length === 0 || !selectedCollection) return null;
@@ -1468,7 +1493,7 @@ export default function RunnerPanel() {
   function handleExportReport(format: ReportFormat, includeCredentials: boolean) {
     if (!shownRun) return;
     try {
-      const file = exportRunReport(shownRun, format, { appVersion: __APP_VERSION__, includeCredentials });
+      const file = exportRunReport(shownRun, format, { appVersion: __APP_VERSION__, includeCredentials, flaky: flakyAnalysis ?? undefined });
       const blob = new Blob([file.content], { type: `${file.mime};charset=utf-8` });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2204,6 +2229,10 @@ export default function RunnerPanel() {
             <RunBudgetPanel results={results} maxMs={shownRun.config.budgetMaxMs} p95Ms={shownRun.config.budgetP95Ms} />
           )}
 
+          {!isRunning && results.length > 0 && flakyAnalysis && (
+            <RunFlakyPanel analysis={flakyAnalysis} mode={historyMode} />
+          )}
+
           {!isRunning && results.length > 0 && (
             <PerformanceMetricsPanel results={results} />
           )}
@@ -2211,7 +2240,7 @@ export default function RunnerPanel() {
           {results.length === 0 ? (
             <p className="text-slate-500 text-sm">No results — collection may be empty.</p>
           ) : (
-            results.map(iter => <IterationBlock key={iter.iteration} iter={iter} collection={selectedCollection} />)
+            results.map(iter => <IterationBlock key={iter.iteration} iter={iter} collection={selectedCollection} unstableIds={unstableIds} />)
           )}
         </div>
       )}

@@ -2,6 +2,7 @@ import { summarizeRun, buildJsonReport, buildJUnitReport } from '@apilix/core/ru
 import { buildHtmlReport, redactReport } from '@apilix/core/run-report-html';
 import { evaluateBudgets } from '@apilix/core/budgets';
 import type { SavedRunnerRun } from '../types';
+import type { FlakyAnalysis } from './runHistory';
 
 export type ReportFormat = 'json' | 'junit' | 'html';
 
@@ -64,11 +65,11 @@ export function buildRunReport(run: SavedRunnerRun, appVersion: string): Record<
 }
 
 /** Render a run as a file. Credentials are masked in the JSON and HTML reports unless `includeCredentials`. */
-export function exportRunReport(run: SavedRunnerRun, format: ReportFormat, opts: { appVersion: string; includeCredentials?: boolean }): ExportedReport {
+export function exportRunReport(run: SavedRunnerRun, format: ReportFormat, opts: { appVersion: string; includeCredentials?: boolean; flaky?: FlakyAnalysis }): ExportedReport {
   const include = opts.includeCredentials === true;
   const report = buildRunReport(run, opts.appVersion);
   if (format === 'html') {
-    return { content: buildHtmlReport(report, { includeCredentials: include }), mime: 'text/html', extension: 'html' };
+    return { content: buildHtmlReport(report, { includeCredentials: include, flaky: opts.flaky }), mime: 'text/html', extension: 'html' };
   }
   if (format === 'junit') {
     return {

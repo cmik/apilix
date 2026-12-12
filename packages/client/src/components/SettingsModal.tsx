@@ -9,6 +9,7 @@ import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtil
 import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsFormParts';
 import AiSettingsTab from './AiSettingsTab';
 import AgentRightsEditor from './AgentRightsEditor';
+import { historyModeOf, defaultHistoryMode, isDesktopApp } from '../utils/runHistory';
 
 export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'about';
 
@@ -74,6 +75,23 @@ function AppearanceTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) 
         <Row label="Restore tabs on workspace switch / restart">
           <Toggle checked={s.restoreTabsOnSwitch === true} onChange={v => u({ restoreTabsOnSwitch: v })} />
         </Row>
+      </Section>
+
+      <Section title="Runner history">
+        <Row label="Runs used to find unstable requests">
+          <select
+            aria-label="Runs used to find unstable requests"
+            value={historyModeOf(s)}
+            onChange={e => u({ runHistoryMode: e.target.value as 'simple' | 'full' })}
+            className="bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500"
+          >
+            <option value="simple">Simple: recent and saved runs</option>
+            <option value="full">Complete: also a compact history</option>
+          </select>
+        </Row>
+        <p className="text-xs text-slate-500">
+          Simple looks at the last 5 runs and the runs you saved. Complete also keeps a compact copy of every finished run (no response bodies or headers), up to 50 per collection, so a request that fails now and then can be spotted over a longer period. The default is {defaultHistoryMode(isDesktopApp()) === 'full' ? 'Complete on the desktop app' : 'Simple on the web (browser storage is small)'}. Switching to Complete starts the history from the next run.
+        </p>
       </Section>
 
     </div>

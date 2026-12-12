@@ -10,6 +10,7 @@ import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalV
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { quarantineCollection, approveCollection, approveItem, approveRoutes } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
+import { addToHistory, historyModeOf } from './utils/runHistory';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';
 
@@ -129,6 +130,7 @@ export const initialState: AppState = {
   requestHistory: [],
   recentRuns: [],
   savedRuns: [],
+  runHistory: [],
   runnerLoadedRun: null,
   runnerRerunRequest: null,
   terminalSession: {
@@ -895,6 +897,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         requestHistory: [],
         recentRuns: [],
         savedRuns: [],
+        runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
@@ -936,6 +939,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         requestHistory: [],
         recentRuns: [],
         savedRuns: [],
+        runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
@@ -1001,6 +1005,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         requestHistory: [],
         recentRuns: [],
         savedRuns: [],
+        runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
@@ -1179,7 +1184,15 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'ADD_RECENT_RUN':
-      return { ...state, recentRuns: [action.payload, ...state.recentRuns].slice(0, 5) };
+      return {
+        ...state,
+        recentRuns: [action.payload, ...state.recentRuns].slice(0, 5),
+        // Complete mode keeps a compact copy, so the unstable-request analysis outlives the 5 recent runs.
+        runHistory: historyModeOf(state.settings) === 'full' ? addToHistory(state.runHistory, action.payload) : state.runHistory,
+      };
+
+    case 'SET_RUN_HISTORY':
+      return { ...state, runHistory: action.payload };
 
     case 'SET_RECENT_RUNS':
       return { ...state, recentRuns: action.payload };
@@ -1467,6 +1480,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const runnerRunsLoadedWorkspaceRef = useRef<string | null>(null);
   const skipNextRunnerRunsPersistRef = useRef(false);
   const savedRunsSkipRef = useRef(false);
+  const runHistorySkipRef = useRef(false);
   useEffect(() => {
     if (!state.storageReady || !state.activeWorkspaceId) return;
     const workspaceId = state.activeWorkspaceId;
@@ -1474,18 +1488,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     runnerRunsLoadedWorkspaceRef.current = null;
     skipNextRunnerRunsPersistRef.current = true;
     savedRunsSkipRef.current = true;
+    runHistorySkipRef.current = true;
     Promise.all([
       StorageDriver.readRecentRuns(workspaceId),
       StorageDriver.readSavedRuns(workspaceId),
-    ]).then(([recent, saved]) => {
+      StorageDriver.readRunHistory(workspaceId),
+    ]).then(([recent, saved, history]) => {
       if (cancelled || state.activeWorkspaceId !== workspaceId) return;
       dispatch({ type: 'SET_RECENT_RUNS', payload: recent ?? [] });
       dispatch({ type: 'SET_SAVED_RUNS', payload: saved ?? [] });
+      dispatch({ type: 'SET_RUN_HISTORY', payload: history ?? [] });
       runnerRunsLoadedWorkspaceRef.current = workspaceId;
     }).catch(() => {
       if (cancelled || state.activeWorkspaceId !== workspaceId) return;
       dispatch({ type: 'SET_RECENT_RUNS', payload: [] });
       dispatch({ type: 'SET_SAVED_RUNS', payload: [] });
+      dispatch({ type: 'SET_RUN_HISTORY', payload: [] });
       runnerRunsLoadedWorkspaceRef.current = workspaceId;
     });
     return () => { cancelled = true; };
@@ -1529,6 +1547,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.savedRuns, state.activeWorkspaceId, state.storageReady]);
+
+  // ── Runner run history (complete mode): debounced persistence ─────────────
+  const runHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!state.storageReady || !state.activeWorkspaceId) return;
+    if (runnerRunsLoadedWorkspaceRef.current !== state.activeWorkspaceId) return;
+    if (runHistorySkipRef.current) {
+      runHistorySkipRef.current = false;
+      return;
+    }
+    if (runHistoryTimerRef.current) clearTimeout(runHistoryTimerRef.current);
+    runHistoryTimerRef.current = setTimeout(() => {
+      void StorageDriver.writeRunHistory(state.activeWorkspaceId, state.runHistory).catch(() => {});
+    }, 500);
+    return () => {
+      if (runHistoryTimerRef.current) clearTimeout(runHistoryTimerRef.current);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.runHistory, state.activeWorkspaceId, state.storageReady]);
 
   // ── Tab session: restore on workspace change ──────────────────────────────
   const tabSessionLoadedWorkspaceRef = useRef<string | null>(null);

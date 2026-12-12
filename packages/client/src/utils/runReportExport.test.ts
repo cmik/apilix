@@ -105,6 +105,17 @@ describe('exportRunReport', () => {
   });
 });
 
+describe('exportRunReport with an unstable-requests analysis', () => {
+  it('adds the section to the html report only', () => {
+    const flaky = { runs: 5, minRuns: 3, summary: {}, items: [{ name: 'Wobbly', method: 'GET', url: 'u', status: 'flaky', failures: 2, observations: 5, failRate: 0.4, retriedPasses: 0, lastOutcome: 'pass', tests: [] }] } as never;
+    const html = exportRunReport(run(), 'html', { appVersion: '1', flaky }).content;
+    expect(html).toContain('Unstable requests over 5 runs');
+    expect(html).toContain('Wobbly');
+    expect(exportRunReport(run(), 'html', { appVersion: '1' }).content).not.toContain('Unstable requests');
+    expect(exportRunReport(run(), 'json', { appVersion: '1', flaky }).content).not.toContain('Wobbly');
+  });
+});
+
 describe('reportFileName', () => {
   it('is safe on every file system', () => {
     expect(reportFileName(run(), 'html')).toBe('My API - Nightly_ smoke_1.html');
