@@ -15,6 +15,7 @@ const {
   summarizeRun,
   buildJsonReport,
   buildJUnitReport,
+  buildHtmlReport,
   resolveVariables,
   generateDocs,
   buildDocModel,
@@ -23,7 +24,7 @@ const {
 } = require('@apilix/core');
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
-const { compareReports } = require('./compare');
+const { compareReports, parseReport } = require('./compare');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 
@@ -55,6 +56,7 @@ function usage() {
     '  apilix run <collection-file> [options]',
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
+    '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
     '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
     '  apilix mcp [--workspace <dir>] [mcp options]   Start the MCP server on stdio (see: apilix mcp --help)',
     '',
@@ -75,9 +77,11 @@ function usage() {
     '  --delay <ms>                 Delay between requests (max 5000)',
     '  --execute-child-requests     Allow apx.sendRequest()/pm.sendRequest() child calls',
     '  --no-conditional-execution   Disable setNextRequest() flow overrides',
-    '  --reporter <table|json|junit|both>  Output format (default: table)',
-    '  --out <file>                 Output file for a single json/junit reporter',
-    '  --out-dir <dir>              Output directory for json/junit artifacts',
+    '  --reporter <table|json|junit|html|all>  Output format (default: table; all = json + junit + html, needs --out-dir)',
+    '  --out <file>                 Output file for a single json/junit/html reporter',
+    '  --out-dir <dir>              Output directory for json/junit/html artifacts',
+    '  --report-theme <dark|light|auto>  Theme of the html report (default: dark)',
+    '  --include-credentials        html report: keep literal credentials (default: masked)',
     '  --timeout <ms>               Request timeout in milliseconds (default: 30000)',
     '  --http-proxy <url>           HTTP proxy URL (e.g., http://proxy.example.com:8080)',
     '  --https-proxy <url>          HTTPS proxy URL (e.g., http://proxy.example.com:8080)',
@@ -210,8 +214,11 @@ function normalizeEnvironment(input) {
 }
 
 function ensureReporter(value) {
-  if (!['table', 'json', 'junit', 'both'].includes(value)) {
-    throw new Error('Reporter must be one of: table, json, junit, both');
+  if (value === 'both') {
+    throw new Error("The 'both' reporter was removed. Use 'all' (json, junit and html) with --out-dir, or pick one of: table, json, junit, html");
+  }
+  if (!['table', 'json', 'junit', 'html', 'all'].includes(value)) {
+    throw new Error('Reporter must be one of: table, json, junit, html, all');
   }
   return value;
 }
@@ -594,9 +601,11 @@ function createProgram(io) {
     .option('--delay <ms>', 'Delay between requests (max 5000)')
     .option('--execute-child-requests', 'Allow apx.sendRequest()/pm.sendRequest() child calls')
     .option('--no-conditional-execution', 'Disable setNextRequest() flow overrides')
-    .option('--reporter <table|json|junit|both>', 'Output format', 'table')
-    .option('--out <file>', 'Output file for a single json/junit reporter')
-    .option('--out-dir <dir>', 'Output directory for json/junit artifacts')
+    .option('--reporter <table|json|junit|html|all>', 'Output format (all = json + junit + html, needs --out-dir)', 'table')
+    .option('--out <file>', 'Output file for a single json/junit/html reporter')
+    .option('--out-dir <dir>', 'Output directory for json/junit/html artifacts')
+    .option('--report-theme <dark|light|auto>', 'Theme of the html report', 'dark')
+    .option('--include-credentials', 'html report: keep literal credentials (default: masked)')
     .option('--timeout <ms>', 'Request timeout in milliseconds', String(DEFAULT_REQUEST_TIMEOUT))
     .option('--http-proxy <url>', 'HTTP proxy URL (e.g., http://proxy.example.com:8080)')
     .option('--https-proxy <url>', 'HTTPS proxy URL (e.g., http://proxy.example.com:8080)')
@@ -647,6 +656,8 @@ function createProgram(io) {
       parsed.reporter = opts.reporter;
       parsed.outPath = opts.out;
       parsed.outDir = opts.outDir;
+      parsed.reportTheme = opts.reportTheme;
+      parsed.includeCredentials = opts.includeCredentials === true;
       parsed.timeout = opts.timeout;
       parsed.httpProxy = opts.httpProxy || '';
       parsed.httpsProxy = opts.httpsProxy || '';
@@ -725,6 +736,22 @@ function createProgram(io) {
         format: opts.format,
         timeMinMs: opts.timeMinMs,
         timeMinPct: opts.timeMinPct,
+        outPath: opts.out,
+      };
+    });
+
+  program
+    .command('report <report>')
+    .description('Build the HTML report of a run from its JSON report (apilix run --reporter json). Credentials are masked unless --include-credentials')
+    .option('--theme <dark|light|auto>', 'Report theme', 'dark')
+    .option('--include-credentials', 'Keep literal credentials in the report')
+    .option('--out <file>', 'Write the report to a file instead of stdout')
+    .action((report, opts) => {
+      parsed.command = 'report';
+      parsed.report = {
+        reportPath: report,
+        theme: opts.theme,
+        includeCredentials: opts.includeCredentials === true,
         outPath: opts.out,
       };
     });
@@ -1095,6 +1122,23 @@ async function runCompare(args, io) {
   return result.exitCode;
 }
 
+async function runReport(args, io) {
+  const r = args.report;
+  if (!['dark', 'light', 'auto'].includes(r.theme)) throw new Error(`Invalid --theme "${r.theme}": expected dark, light or auto`);
+  const text = await readTextFile(io, r.reportPath, 'report');
+  const report = parseReport(text, 'run');
+  const html = buildHtmlReport(report, { theme: r.theme, includeCredentials: r.includeCredentials });
+  if (r.outPath) {
+    const target = resolvePath(io, r.outPath);
+    if (target === resolvePath(io, r.reportPath)) throw new Error('--out is the input report; refusing to overwrite it');
+    await writeOutputFile(target, html);
+    io.stderr.write(`HTML report written to ${target}\n`);
+  } else {
+    io.stdout.write(html);
+  }
+  return 0;
+}
+
 /**
  * `apilix mcp [flags]`: Model Context Protocol server over stdio (implemented in @apilix/mcp,
  * loaded lazily so a CLI build without it still works for run/docs).
@@ -1141,6 +1185,10 @@ async function runCli(argv, ioOverrides = {}) {
       return await runCompare(args, io);
     }
 
+    if (args.command === 'report') {
+      return await runReport(args, io);
+    }
+
     if (args.command !== 'run') {
       throw new Error(`Unknown command: ${args.command}`);
     }
@@ -1176,17 +1224,17 @@ async function runCli(argv, ioOverrides = {}) {
     }
 
     const reporter = ensureReporter(args.reporter);
-    if (reporter === 'both' && !args.outDir) {
-      throw new Error('The --out-dir option is required when --reporter both is used');
+    if (reporter === 'all' && !args.outDir) {
+      throw new Error('The --out-dir option is required when --reporter all is used');
     }
     if (args.outPath && args.outDir) {
       throw new Error('Use either --out or --out-dir, not both');
     }
-    if (args.outPath && reporter === 'both') {
-      throw new Error('The --out option only supports a single reporter; use --out-dir for reporter=both');
+    if (args.outPath && reporter === 'all') {
+      throw new Error('The --out option only supports a single reporter; use --out-dir for reporter=all');
     }
     if (reporter === 'table' && (args.outPath || args.outDir)) {
-      throw new Error('The table reporter writes to terminal only; remove --out/--out-dir or choose json/junit/both');
+      throw new Error('The table reporter writes to terminal only; remove --out/--out-dir or choose json, junit, html or all');
     }
 
     const collectionJson = await readJsonFile(io, args.collectionPath, 'collection');
@@ -1429,6 +1477,8 @@ async function runCli(argv, ioOverrides = {}) {
       errors: run.errors,
     });
 
+    const htmlOptions = { theme: args.reportTheme, includeCredentials: args.includeCredentials === true };
+
     if (reporter === 'json') {
       const content = `${JSON.stringify(jsonReport, null, 2)}\n`;
       if (args.outPath) {
@@ -1446,10 +1496,20 @@ async function runCli(argv, ioOverrides = {}) {
       } else {
         io.stdout.write(`${junitReport}\n`);
       }
-    } else if (reporter === 'both') {
+    } else if (reporter === 'html') {
+      const html = buildHtmlReport(jsonReport, htmlOptions);
+      if (args.outPath) {
+        await writeOutputFile(resolvePath(io, args.outPath), html);
+      } else if (args.outDir) {
+        await writeOutputFile(path.join(resolvePath(io, args.outDir), 'apilix-run.html'), html);
+      } else {
+        io.stdout.write(html);
+      }
+    } else if (reporter === 'all') {
       const outDir = resolvePath(io, args.outDir);
       await writeOutputFile(path.join(outDir, 'apilix-run.json'), `${JSON.stringify(jsonReport, null, 2)}\n`);
       await writeOutputFile(path.join(outDir, 'apilix-run.junit.xml'), `${junitReport}\n`);
+      await writeOutputFile(path.join(outDir, 'apilix-run.html'), buildHtmlReport(jsonReport, htmlOptions));
     }
 
     io.stderr.write(

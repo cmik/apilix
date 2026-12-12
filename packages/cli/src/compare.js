@@ -93,4 +93,4 @@ function compareReports(input) {
   return { output, exitCode: diff.summary.regressions > 0 ? 1 : 0, diff };
 }
 
-module.exports = { compareReports, formatText };
+module.exports = { compareReports, formatText, parseReport };

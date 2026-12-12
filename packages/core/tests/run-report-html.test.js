@@ -1,0 +1,121 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildHtmlReport, redactReport, MAX_BODY_CHARS } = require('../src/run-report-html');
+
+function result(over = {}) {
+  return {
+    requestId: 'r1', name: 'Login', method: 'POST', protocol: 'http',
+    url: 'http://x/login', resolvedUrl: 'http://x/login?api_key=SECRETKEY&page=2',
+    requestHeaders: { Authorization: 'Bearer TOPSECRET', Accept: 'application/json' },
+    requestBody: '{"username":"bob","password":"hunter2"}',
+    status: 200, statusText: 'OK', responseTime: 120, size: 2048,
+    headers: { 'set-cookie': 'sid=SESSIONVALUE', 'content-type': 'application/json' },
+    body: '{"token":"RESPTOKEN","name":"bob"}',
+    testResults: [{ name: 'is ok', passed: true }],
+    retryAttempts: 0, warnings: [], scriptLogs: [], preChildRequests: [], testChildRequests: [],
+    ...over,
+  };
+}
+
+function report(results, over = {}) {
+  return {
+    schemaVersion: 1, tool: 'apilix', version: '1.2.3', runId: 'run-1',
+    startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:01.000Z', durationMs: 1000,
+    collectionName: 'My API', environmentName: 'staging', stopped: false,
+    summary: { requests: results.length, passed: 1, failed: 0, errors: 0, skipped: 0, schemaWarnings: 0, synthetic: 0, budgetFailed: 0 },
+    errors: [], config: { iterations: 1, preset: 'smoke' },
+    iterations: [{ iteration: 1, dataRow: {}, results }],
+    ...over,
+  };
+}
+
+test('masks credentials everywhere by default', () => {
+  const html = buildHtmlReport(report([result({ scriptLogs: ['token=LOGSECRET'], error: 'failed with api_key=ERRSECRET' })]));
+  for (const secret of ['TOPSECRET', 'SECRETKEY', 'hunter2', 'SESSIONVALUE', 'RESPTOKEN', 'LOGSECRET', 'ERRSECRET']) {
+    assert.ok(!html.includes(secret), `${secret} leaked`);
+  }
+  assert.match(html, /&lt;redacted&gt;/);
+  assert.match(html, /Credentials are masked/);
+  assert.match(html, /application\/json/);
+});
+
+test('includeCredentials keeps the literal values', () => {
+  const html = buildHtmlReport(report([result()]), { includeCredentials: true });
+  assert.ok(html.includes('TOPSECRET'));
+  assert.ok(html.includes('hunter2'));
+  assert.ok(!html.includes('Credentials are masked'));
+});
+
+test('redactReport does not modify its input', () => {
+  const input = report([result()]);
+  const copy = JSON.stringify(input);
+  const out = redactReport(input, false);
+  assert.equal(JSON.stringify(input), copy);
+  assert.notEqual(JSON.stringify(out), copy);
+});
+
+test('escapes every dynamic string and never emits script', () => {
+  const evil = '<script>alert(1)</script>"\'&';
+  const html = buildHtmlReport(report([result({
+    name: evil, body: evil, error: evil, warnings: [evil],
+    testResults: [{ name: evil, passed: false, error: evil }],
+  })], { collectionName: evil, environmentName: evil, errors: [evil] }), { includeCredentials: true });
+  assert.ok(!/<script/i.test(html));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none'"/);
+});
+
+test('shows the verdict, the summary cards and the filter counts', () => {
+  const ok = buildHtmlReport(report([result()]));
+  assert.match(ok, /<h1>My API <span class="badge passed">passed/);
+
+  const failing = result({ name: 'Broken', status: 500, testResults: [{ name: 'is ok', passed: false, error: 'Status 500' }] });
+  const retried = result({ name: 'Flaky', retryAttempts: 2 });
+  const skipped = result({ name: 'Skipped', skipped: true, testResults: [] });
+  const budget = result({ name: 'Slow', responseTime: 5000, testResults: [{ name: 'Budget: response time <= 100 ms', passed: false, budget: true, synthetic: true, error: 'over' }] });
+  const html = buildHtmlReport(report([failing, retried, skipped, budget], { summary: { requests: 4, passed: 2, failed: 2, errors: 0, skipped: 1, budgetFailed: 1 } }));
+  assert.match(html, /<h1>My API <span class="badge failed">failed/);
+  assert.match(html, /Failed \(2\)/);
+  assert.match(html, /Retried \(1\)/);
+  assert.match(html, /Over budget \(1\)/);
+  assert.match(html, /Skipped \(1\)/);
+  assert.match(html, /retried ×2/);
+  assert.match(html, /class="req is-failed/);
+});
+
+test('renders budgets, run errors, data rows and child requests', () => {
+  const full = buildHtmlReport({
+    ...report([result({ testChildRequests: [{ name: 'Child', method: 'GET', result: { status: 201, responseTime: 10, testResults: [{ name: 'c', passed: true }] } }] })]),
+    errors: ['boom'],
+    budgets: { maxMs: 100, p95Ms: 200, p95ValueMs: 250, p95Breached: true, maxBreaches: [{ iteration: 1, name: 'Login', method: 'POST', responseTime: 300 }] },
+    iterations: [{ iteration: 2, dataRow: { name: 'Alice' }, results: [result({ testChildRequests: [{ name: 'Child', method: 'GET', result: { status: 201, responseTime: 10, testResults: [{ name: 'c', passed: true }] } }] })] }],
+  });
+  assert.match(full, /Run errors/);
+  assert.match(full, /boom/);
+  assert.match(full, /Performance budgets/);
+  assert.match(full, /p95 200 ms: measured 250 ms/);
+  assert.match(full, /Iteration 2 · data: name=Alice/);
+  assert.match(full, /Child requests \(1\)/);
+});
+
+test('cuts very long bodies and says so', () => {
+  const html = buildHtmlReport(report([result({ body: 'x'.repeat(MAX_BODY_CHARS + 500) })]), { includeCredentials: true });
+  assert.match(html, new RegExp(`Cut after ${MAX_BODY_CHARS} of ${MAX_BODY_CHARS + 500} characters`));
+  assert.ok(!html.includes('x'.repeat(MAX_BODY_CHARS + 1)));
+});
+
+test('handles an empty or malformed report without throwing', () => {
+  assert.match(buildHtmlReport(report([], { iterations: [] })), /No request was run/);
+  assert.match(buildHtmlReport({}), /<!DOCTYPE html>/);
+  assert.match(buildHtmlReport(null), /<!DOCTYPE html>/);
+});
+
+test('theme option and determinism', () => {
+  const r = report([result()]);
+  assert.match(buildHtmlReport(r, { theme: 'light' }), /<body class="light">/);
+  assert.match(buildHtmlReport(r, { theme: 'auto' }), /<body class="auto">/);
+  assert.match(buildHtmlReport(r, { theme: 'nope' }), /<body class="dark">/);
+  assert.equal(buildHtmlReport(r), buildHtmlReport(r));
+});

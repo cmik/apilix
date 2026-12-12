@@ -134,7 +134,7 @@ Use the CLI runner when you want to execute a collection in a pipeline without l
 npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
-  --reporter both \
+  --reporter all \
   --out-dir ./artifacts
 ```
 
@@ -170,7 +170,7 @@ npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
   --csv ./data.csv \
-  --reporter both \
+  --reporter all \
   --out-dir ./artifacts
 
 # Backward-compatible legacy syntax
@@ -278,8 +278,9 @@ Exit codes:
 Notes:
 
 - By default, the CLI prints a per-request summary table to the terminal.
-- `json` and `junit` reporters write to standard output unless you pass `--out` or `--out-dir`.
-- `--reporter both` always requires `--out-dir`.
+- `json`, `junit` and `html` reporters write to standard output unless you pass `--out` or `--out-dir`.
+- `--reporter all` (json + junit + html) always requires `--out-dir`. The former `both` reporter was removed.
+- `--reporter html` writes a self-contained HTML report; credentials are masked unless you pass `--include-credentials`. `apilix report <report.json>` builds the same report from an existing JSON report.
 - Malformed CSV input fails fast with exit code `2` instead of silently falling back to iteration-only execution.
 - Response schemas are read from the collection file itself (`apilix.schemas` and each request's `apilix.schemaLinks`, written by Postman JSON export). A schema violation in `warn` mode does not change the exit code; it is counted as `schemaWarnings` in the summary.
 

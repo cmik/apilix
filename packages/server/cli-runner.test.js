@@ -119,7 +119,7 @@ test('runCli writes JUnit XML and exits 1 when an assertion fails', async () => 
   });
 });
 
-test('runCli supports CSV-driven iterations and both reporters', async () => {
+test('runCli supports CSV-driven iterations and the all reporter', async () => {
   await withServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
@@ -139,7 +139,7 @@ test('runCli supports CSV-driven iterations and both reporters', async () => {
         'collection.json',
         '-e', 'environment.json',
         '--csv', 'data.csv',
-        '--reporter', 'both',
+        '--reporter', 'all',
         '--out-dir', 'reports',
       ], io);
 

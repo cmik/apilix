@@ -22,6 +22,7 @@ const runDiff = require('./run-diff');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const runTags = require('./run-tags');
+const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
 
 module.exports = {
@@ -77,6 +78,8 @@ module.exports = {
   summarizeRun: runnerReporters.summarizeRun,
   buildJsonReport: runnerReporters.buildJsonReport,
   buildJUnitReport: runnerReporters.buildJUnitReport,
+  buildHtmlReport: runReportHtml.buildHtmlReport,
+  redactReport: runReportHtml.redactReport,
 
   // variable resolver — single canonical export
   resolveVariables: variableResolver.resolveVariables,

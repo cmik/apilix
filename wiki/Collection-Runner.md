@@ -117,7 +117,7 @@ The same binary can turn a collection file into API documentation (HTML, Markdow
 1. Open a terminal in your Apilix project checkout.
 2. Run the CLI with the `run` command and pass a collection file.
 3. Optionally add `-e/--environment`, `--globals`, `--collection-vars`, `--csv`, or `--data`.
-4. Choose a reporter: `table`, `json`, `junit`, or `both`.
+4. Choose a reporter: `table`, `json`, `junit`, `html`, or `all`.
 5. Write the report to terminal, standard output, a single file, or an output directory.
 
 Basic example:
@@ -147,12 +147,26 @@ By default, the CLI writes a terminal summary table and prints a short completio
 | `junit` | JUnit XML with request, test, child-request, and run-error cases | CI systems that ingest test reports |
 | `both` | Writes both formats together | Pipelines that want machine-readable artifacts plus test dashboards |
 
+### HTML report
+
+`--reporter html` (or `all`) produces one HTML file with no script and no external resource, so it can be attached to a ticket or opened offline:
+
+- the verdict and the summary (requests, passed, failed, request errors, skipped, schema warnings, budget breaches, duration)
+- the performance budgets, with the requests above the limit and the measured p95
+- the run configuration (preset, tags, iterations, retries...)
+- every request of every iteration, with filters (all, failed, retried, over budget, skipped), a response-time bar, and a detail with the request, response, tests, script logs, warnings and child requests
+
+Credentials are **masked by default**: sensitive headers, URL query values, request and response bodies, script logs and error messages. Pass `--include-credentials` to keep them. Response bodies longer than 20,000 characters are cut in the HTML; the JSON report keeps them whole. The JSON report itself is not masked.
+
+To build the HTML later from a JSON report: `apilix report run.json --out report.html` (`--theme dark|light|auto`, `--include-credentials`).
+
 Output rules:
 
 - `--reporter table` prints to terminal only.
 - `--reporter json` writes JSON to standard output unless `--out` or `--out-dir` is set.
 - `--reporter junit` writes JUnit XML to standard output unless `--out` or `--out-dir` is set.
-- `--reporter both` requires `--out-dir` and writes `apilix-run.json` plus `apilix-run.junit.xml`.
+- `--reporter html` writes a self-contained HTML report to standard output unless `--out` or `--out-dir` is set (`apilix-run.html`). See [HTML report](#html-report).
+- `--reporter all` requires `--out-dir` and writes `apilix-run.json`, `apilix-run.junit.xml` and `apilix-run.html`. It replaces the former `both` reporter, which now fails with a message pointing to `all`.
 - Invalid collection files, unreadable files, malformed JSON, and malformed CSV input fail immediately with exit code `2`.
 - In the JSON report, each request result carries a `requestId` (the id of the request in the collection) in addition to its `name`. Names are not unique, so tools that match results between two runs should use `requestId`. Requests without an id, and reports produced before this field existed, do not have it.
 
@@ -184,7 +198,7 @@ npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
   --csv ./users.csv \
-  --reporter both \
+  --reporter all \
   --out-dir ./artifacts
 ```
 
@@ -334,7 +348,7 @@ Linux:
 Windows (PowerShell):
 
 ```powershell
-.\dist\cli\apilix-win.exe run .\collection.json -e .\environment.json --reporter both --out-dir .\artifacts
+.\dist\cli\apilix-win.exe run .\collection.json -e .\environment.json --reporter all --out-dir .\artifacts
 ```
 
 If you rename one binary to `apilix` and put it on your `PATH`, you can use shorter commands:
@@ -347,7 +361,7 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 > **Tips**
 >
 > - Use `--csv` or `--data` when each row/object should become a separate iteration; `--iterations` is only used when no data file is supplied. You cannot use both flags at once.
-> - Use `--reporter both --out-dir ...` when your CI system needs JUnit for test dashboards and JSON for later analysis.
+> - Use `--reporter all --out-dir ...` when your CI system needs JUnit for test dashboards, JSON for later analysis and HTML to share with people who do not read JSON.
 > - Use `--retry` for flaky tests or rate-limited endpoints. The `retryAttempts` count is included in the JSON report and annotated in the JUnit `classname` attribute.
 
 ### CLI Flags Reference
@@ -375,9 +389,11 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--retry-on <target>` | | What triggers a retry: `both` (default), `failures`, or `errors` |
 | `--mongo-uri <uri>` | | Override MongoDB connection URI for all MongoDB requests in the collection |
 | `--mongo-db <db>` | | Override MongoDB database name for all MongoDB requests |
-| `--reporter <type>` | | Output format: `table` (default), `json`, `junit`, or `both` |
-| `--out <path>` | | Write `json` or `junit` output to this file instead of stdout |
-| `--out-dir <path>` | | Write both report files here (required for `--reporter both`) |
+| `--reporter <type>` | | Output format: `table` (default), `json`, `junit`, `html`, or `all` |
+| `--out <path>` | | Write `json`, `junit` or `html` output to this file instead of stdout |
+| `--out-dir <path>` | | Write the report files here (required for `--reporter all`) |
+| `--report-theme <theme>` | | Theme of the HTML report: `dark` (default), `light` or `auto` |
+| `--include-credentials` | | HTML report: keep literal credentials (masked by default) |
 | `--timeout <ms>` | | Per-request timeout in milliseconds (default: `30000`) |
 | `--execute-child-requests` | | Execute HTTP calls made inside scripts via `apx.executeRequest()` |
 | `--no-conditional-execution` | | Ignore `setNextRequest()` calls; run requests in listed order |
