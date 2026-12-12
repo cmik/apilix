@@ -232,7 +232,7 @@ A request can carry checks that are data, not code: `item.apilix.assertions` in 
 | `body` (raw text) | `contains`, `not-contains`, `equals`, `is-json`, `is-empty`, `not-empty` |
 | `json` (`path`) | `exists`, `not-exists`, `equals`, `not-equals`, `contains`, `not-contains`, `gt`, `gte`, `lt`, `lte`, `type` (`string`, `number`, `boolean`, `object`, `array`, `null`), `length-equals`, `length-gt`, `length-lt`, `format` (`uuid`, `iso-date`, `email`, `url`) |
 
-A `path` is written `data.items[0].id`, `$.a["b c"]` or `[0].x`. `{{variables}}` work in `value`. `"enabled": false` turns an assertion off. At most 100 per request; a malformed assertion is ignored rather than failing the run. Test names are generated (`Status is 200`, `JSON data.id is uuid`) and stay the same from one run to the next.
+A `path` is written `data.items[0].id`, `$.a["b c"]` or `[0].x`. `{{variables}}` work in `value`. `body` and `json` checks read the response text as it was sent, not the re-indented version the response viewer shows. `"enabled": false` turns an assertion off. At most 100 per request; a malformed assertion is ignored rather than failing the run. Test names are generated (`Status is 200`, `JSON data.id is uuid`) and stay the same from one run to the next.
 
 ### Suggest tests from a response
 

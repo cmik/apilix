@@ -278,3 +278,29 @@ test('in a run, assertions count as failures, trigger retries and bail, and are 
     assert.equal(bailed.iterations[0].results.length, 1);
   });
 });
+
+test('assertions read the response as it was sent, not as the engine displays it', async () => {
+  const bodies = { '/str': '"hello"', '/obj': '{"id":7,"name":"Ada"}', '/bad': '{oops' };
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(bodies[req.url]);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = (p, assertions) => executeRequest({ id: p, name: p, request: { method: 'GET', url: `${base}${p}` }, apilix: { assertions } }, { environment: {} });
+  try {
+    // a JSON string scalar is shown unwrapped (hello) but is valid JSON on the wire
+    const str = await get('/str', [{ type: 'body', op: 'is-json' }, { type: 'json', path: '$', op: 'equals', value: 'hello' }, { type: 'body', op: 'equals', value: '"hello"' }]);
+    assert.deepEqual(str.testResults.map(t => t.passed), [true, true, true], JSON.stringify(str.testResults));
+    // the engine re-indents JSON for display; the text compared is the compact one that was sent
+    const obj = await get('/obj', [{ type: 'body', op: 'contains', value: '"id":7' }, { type: 'json', path: 'name', op: 'equals', value: 'Ada' }]);
+    assert.deepEqual(obj.testResults.map(t => t.passed), [true, true]);
+    assert.ok(obj.body.includes('  "id": 7'), 'the displayed body is still the indented one');
+    // invalid JSON is still invalid, whatever the content type says
+    const bad = await get('/bad', [{ type: 'body', op: 'is-json' }]);
+    assert.equal(bad.testResults[0].passed, false);
+    // the wire text is not part of the result a caller serialises or copies
+    assert.deepEqual(Object.keys(str).filter(k => /wire/i.test(k)), []);
+    assert.ok(!JSON.stringify(str).includes('wireText'));
+  } finally { await new Promise(r => server.close(r)); }
+});

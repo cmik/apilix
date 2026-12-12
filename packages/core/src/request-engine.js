@@ -1709,6 +1709,7 @@ async function executeRequestCore(item, context) {
       ? axiosResponse.data
       : Buffer.from(axiosResponse.data ?? '');
     let bodyString = responseBytes.toString('utf8');
+    const wireText = bodyString; // before JSON is re-indented (assertions read the response as it was sent)
     const responseContentType = axiosResponse.headers?.['content-type'];
     const isText = isTextResponse(responseContentType);
     const contentDisposition = axiosResponse.headers?.['content-disposition'] || '';
@@ -1830,7 +1831,7 @@ async function executeRequestCore(item, context) {
       });
     }
 
-    return {
+    return withWireText({
       status: axiosResponse.status,
       statusText: axiosResponse.statusText,
       responseTime,
@@ -1856,7 +1857,7 @@ async function executeRequestCore(item, context) {
       nextRequestById: nextRequestByIdSignal,
       warnings: allWarnings,
       error: null,
-    };
+    }, wireText);
   } catch (err) {
     const errorResponseTime = Date.now() - startTime;
     return {
@@ -1968,6 +1969,14 @@ function flattenItemsWithScripts(items, collectionEvents) {
   return walk(items, colPrereq ? [colPrereq] : [], colTest ? [colTest] : []);
 }
 
+const WIRE_TEXT = Symbol('wireText');
+
+/** Keeps the response text as received on the result, invisible to JSON and spreading (it would double every payload). */
+function withWireText(result, text) {
+  Object.defineProperty(result, WIRE_TEXT, { value: text, enumerable: false });
+  return result;
+}
+
 /**
  * Runs the request, then its declarative assertions (`item.apilix.assertions`): their results are appended to
  * `testResults` like those of a script, so every caller (Runner, CLI, single send, MCP) gets them.
@@ -1986,7 +1995,9 @@ async function executeRequest(item, context) {
     c.dataRow || {},
     c.collVars || [],
   );
-  const tests = evaluateAssertions(assertions, result, { resolve: (t) => resolveVariables(t, vars) });
+  const wire = result[WIRE_TEXT];
+  const response = { status: result.status, headers: result.headers, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
+  const tests = evaluateAssertions(assertions, response, { resolve: (t) => resolveVariables(t, vars) });
   return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
 }
 
