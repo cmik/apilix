@@ -577,6 +577,10 @@ export interface SavedRunnerRun {
   iterations: RunnerIteration[];
   config: RunnerRunConfig;
   summary: RunnerRunSummary;
+  /** Run-level errors (timeout, circular conditional flow...). Absent when there were none. */
+  errors?: string[];
+  /** The user stopped the run before the end. Absent on a run that finished. */
+  stopped?: boolean;
 }
 
 export interface HistoryRequest {
