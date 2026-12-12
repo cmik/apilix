@@ -251,19 +251,29 @@ function statusMatchesKey(status, key) {
 
 // ─── Analysis ────────────────────────────────────────────────────────────────
 
-/** Statuses of the results of a run report, per request id (or name + method + url when there is no id). */
+/** Results of a run report, per request id (or name + method + url when there is no id). */
 function observedStatuses(report) {
   const byKey = new Map();
   for (const it of (report && report.iterations) || []) {
     for (const r of it.results || []) {
       if (!r || typeof r.status !== 'number') continue;
       const key = r.requestId ? `i:${r.requestId}` : `n:${r.name}\u0000${String(r.method).toUpperCase()}\u0000${r.url}`;
-      const m = byKey.get(key) || new Map();
-      m.set(r.status, (m.get(r.status) || 0) + 1);
-      byKey.set(key, m);
+      const list = byKey.get(key) || [];
+      list.push({ status: r.status, method: String(r.method || '').toUpperCase(), url: typeof r.url === 'string' ? r.url : '' });
+      byKey.set(key, list);
     }
   }
   return byKey;
+}
+
+/**
+ * Whether a run result really hit the operation. A request keeps its id when its method or URL is edited,
+ * so a result found by id is only evidence if its method and URL still fit the operation.
+ */
+function resultHitsOperation(result, op, templates) {
+  if (result.method !== op.method) return false;
+  const segs = requestSegments(result.url);
+  return !!segs && templates.some(t => matchScore(segs, t) >= 0);
 }
 
 /**
@@ -307,11 +317,13 @@ function analyzeCoverage(spec, collection, options = {}) {
       for (const c of req.exampleCodes) tested.add(c);
       if (observed) {
         const key = req.id ? `i:${req.id}` : `n:${req.name}\u0000${req.method}\u0000${req.url}`;
-        for (const [status, count] of observed.get(key) || []) {
+        for (const hit of observed.get(key) || []) {
+          if (!resultHitsOperation(hit, op, templates[i])) continue;
+          const status = hit.status;
           exercised.add(status);
           if (!op.documentedStatuses.some(k => k === 'DEFAULT' || statusMatchesKey(status, k))) {
             const u = undocumented.get(`${op.method} ${op.path} ${status}`) || { method: op.method, path: op.path, status, count: 0, requests: new Set() };
-            u.count += count;
+            u.count += 1;
             u.requests.add(req.name);
             undocumented.set(`${op.method} ${op.path} ${status}`, u);
           }

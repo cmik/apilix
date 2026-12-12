@@ -43,6 +43,7 @@ import {
 
 const ItemSettingsModal = lazy(() => import('./ItemSettingsModal'));
 const ExportDocsModal = lazy(() => import('./ExportDocsModal'));
+const CollectionCoverageModal = lazy(() => import('./CollectionCoverageModal'));
 const ItemTagsModal = lazy(() => import('./ItemTagsModal'));
 import { itemTags, inheritedTags, collectionTags } from '../utils/itemTags';
 const AiCommandBar = lazy(() => import('./AiCommandBar'));
@@ -1208,6 +1209,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
   const [renameVal, setRenameVal] = useState(startRenaming ? '' : collection.info.name);
   const [showSettings, setShowSettings] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
+  const [showCoverage, setShowCoverage] = useState(false);
   const [newItemId, setNewItemId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -1382,6 +1384,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
     { label: 'Export', icon: IconDownload, onClick: handleExport },
     { label: 'Export as HURL', icon: IconDownload, onClick: handleExportHurl },
     { label: 'Export documentation…', icon: IconDownload, onClick: () => setShowDocs(true) },
+    { label: 'OpenAPI coverage…', icon: IconRunner, onClick: () => setShowCoverage(true) },
     ...(collection.item.length >= 2 ? [{
       label: 'Order items A→Z',
       icon: IconSort,
@@ -1484,6 +1487,12 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
       {showDocs && (
         <Suspense fallback={null}>
           <ExportDocsModal collection={collection} onClose={() => setShowDocs(false)} />
+        </Suspense>
+      )}
+
+      {showCoverage && (
+        <Suspense fallback={null}>
+          <CollectionCoverageModal collection={collection} onClose={() => setShowCoverage(false)} />
         </Suspense>
       )}
 

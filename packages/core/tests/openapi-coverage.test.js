@@ -140,7 +140,7 @@ test('codesInScript reads status codes, not numbers inside other numbers or word
 
 test('a run report adds the statuses really returned and the undocumented ones', () => {
   const c = { item: [req('list', 'GET', '{{baseUrl}}/users'), req('create', 'POST', '{{baseUrl}}/users')] };
-  const result = (id, name, status) => ({ requestId: id, name, method: 'x', url: 'u', status });
+  const result = (id, name, status) => ({ requestId: id, name, method: name.split(' ')[0], url: `https://api.shop.test/v1${name.split(' ')[1]}`, status });
   const report = { iterations: [
     { iteration: 1, results: [result('list', 'GET /users', 200), result('create', 'POST /users', 418)] },
     { iteration: 2, results: [result('list', 'GET /users', 200), result('list', 'GET /users', 503), result('create', 'POST /users', 201)] },
@@ -201,4 +201,19 @@ test('path-level and operation-level servers replace the root servers for their 
   assert.deepEqual(byPath['/c'].requests.map(r => r.id), ['3']);
   assert.deepEqual(out.unmatchedRequests.map(r => r.id), ['2'], 'the root prefix no longer covers an overridden operation');
   assert.equal(Object.prototype.propertyIsEnumerable.call(byPath['/b'], 'bases'), false);
+});
+
+test('a run result only counts when it hit the operation the request targets today', () => {
+  // the request kept its id but now points at GET /users; the run was made when it was GET /users/7/orders
+  const c = { item: [req('r', 'GET', '{{baseUrl}}/users')] };
+  const stale = { iterations: [{ iteration: 1, results: [
+    { requestId: 'r', name: 'x', method: 'GET', url: 'https://api.shop.test/v1/users/7/orders', status: 404 },
+    { requestId: 'r', name: 'x', method: 'POST', url: 'https://api.shop.test/v1/users', status: 401 },
+  ] }] };
+  const out = analyzeCoverage(spec, c, { report: stale });
+  const list = out.operations.find(o => o.method === 'GET' && o.path === '/users');
+  assert.deepEqual(list.testedStatuses, [], 'the old responses are not evidence');
+  assert.equal(out.summary.undocumentedResponses, 0);
+  const fresh = { iterations: [{ iteration: 1, results: [{ requestId: 'r', name: 'x', method: 'get', url: 'https://api.shop.test/v1/users?page=2', status: 401 }] }] };
+  assert.deepEqual(analyzeCoverage(spec, c, { report: fresh }).operations.find(o => o.path === '/users' && o.method === 'GET').testedStatuses, ['401']);
 });
