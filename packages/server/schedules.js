@@ -9,7 +9,8 @@
  *
  *   PUT  /api/schedules            { schedules: [...] }   replace the list      -> { schedules: [status] }
  *   GET  /api/schedules                                    status of each        -> { schedules: [status] }
- *   POST /api/schedules/:id/run                            run it now (202)      -> { started: true }
+ *   POST /api/schedules/:id/run                            run it now            -> 202 { started: true }
+ *                                                           (404 unknown, 409 already running, 429 too many runs at once)
  *
  * A schedule: { id, name, every: "15m", enabled, payload, alerts }.
  *   `payload`: what `POST /api/run` takes (collection, environment, globals, presets already applied, ...).
@@ -204,12 +205,17 @@ function createScheduler(deps) {
       return [...entries.values()].map(statusOf);
     },
 
-    /** Starts a run now (it does not move the next scheduled run). false when unknown or already running. */
+    /**
+     * Starts a run now (it does not move the next scheduled run), within the same cap as the timers.
+     * @returns {'started'|'unknown'|'running'|'busy'}
+     */
     runNow(id) {
       const entry = entries.get(id);
-      if (!entry || entry.running || stopped) return false;
+      if (!entry || stopped) return 'unknown';
+      if (entry.running) return 'running';
+      if (active >= maxConcurrent) return 'busy';
       void run(entry, true);
-      return true;
+      return 'started';
     },
 
     stop() {
@@ -267,7 +273,10 @@ function createScheduleRouter(scheduler) {
     }
   });
   router.post('/:id/run', (req, res) => {
-    if (!scheduler.runNow(req.params.id)) return res.status(409).json({ error: 'Unknown schedule, or it is already running' });
+    const result = scheduler.runNow(req.params.id);
+    if (result === 'unknown') return res.status(404).json({ error: 'Unknown schedule' });
+    if (result === 'running') return res.status(409).json({ error: 'This schedule is already running' });
+    if (result === 'busy') return res.status(429).json({ error: 'Too many runs at once, try again in a few seconds' });
     res.status(202).json({ started: true });
   });
   return router;

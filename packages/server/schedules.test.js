@@ -119,7 +119,7 @@ describe('scheduler', () => {
     let release;
     const h = harness((_p, { runState }) => { seen = runState; return new Promise(r => { release = r; }); });
     h.scheduler.sync([sched()]);
-    assert.equal(h.scheduler.runNow('s1'), true);
+    assert.equal(h.scheduler.runNow('s1'), 'started');
     h.scheduler.sync([]);
     assert.equal(seen.stopped, true);
     release({ exitCode: 0 });
@@ -132,9 +132,9 @@ describe('scheduler', () => {
     const h = harness(() => new Promise(r => { release = r; }));
     h.scheduler.sync([sched()]);
     const next = h.scheduler.status()[0].nextRunAt;
-    assert.equal(h.scheduler.runNow('nope'), false);
-    assert.equal(h.scheduler.runNow('s1'), true);
-    assert.equal(h.scheduler.runNow('s1'), false);
+    assert.equal(h.scheduler.runNow('nope'), 'unknown');
+    assert.equal(h.scheduler.runNow('s1'), 'started');
+    assert.equal(h.scheduler.runNow('s1'), 'running');
     h.advance(3000);
     release({ exitCode: 0 });
     await new Promise(r => setImmediate(r));
@@ -152,6 +152,17 @@ describe('scheduler', () => {
     await new Promise(r => setImmediate(r));
     assert.equal(peak, 1);
     assert.ok(h.live().some(x => x.ms === 5000), 'the second one is retried in 5 s');
+    releases.forEach(r => r());
+  });
+
+  it('manual runs obey the concurrency cap too', async () => {
+    const releases = [];
+    const h = harness(() => new Promise(r => releases.push(() => r({ exitCode: 0 }))), { maxConcurrent: 2 });
+    h.scheduler.sync(['a', 'b', 'c'].map(id => sched({ id, name: id })));
+    assert.deepEqual(['a', 'b', 'c'].map(id => h.scheduler.runNow(id)), ['started', 'started', 'busy']);
+    releases[0]();
+    await new Promise(r => setImmediate(r));
+    assert.equal(h.scheduler.runNow('c'), 'started');
     releases.forEach(r => r());
   });
 
@@ -231,7 +242,7 @@ describe('/api/schedules', () => {
       await new Promise(x => setImmediate(x)); await new Promise(x => setImmediate(x));
       assert.equal(h.scheduler.status()[0].history.length, 1);
       r = await call(`${base}/nope/run`, 'POST');
-      assert.equal(r.status, 409);
+      assert.equal(r.status, 404);
     });
   });
 
