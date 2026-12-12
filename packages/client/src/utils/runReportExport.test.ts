@@ -121,4 +121,14 @@ describe('reportFileName', () => {
     expect(reportFileName(run(), 'html')).toBe('My API - Nightly_ smoke_1.html');
     expect(reportFileName(run({ collectionName: '', name: '///' }), 'json')).toBe('run - ___.json');
   });
+
+  it('does not repeat the collection name when the run name starts with it', () => {
+    const f = (collectionName: string, name: string) => reportFileName(run({ collectionName, name }), 'html');
+    expect(f('Shop', 'Shop \u2013 21:33:42')).toBe('Shop - 21_33_42.html');
+    expect(f('Shop', 'shop - nightly')).toBe('Shop - nightly.html');
+    expect(f('Shop', 'Shop')).toBe('Shop.html');
+    expect(f('Shop', 'Shop \u2013 ')).toBe('Shop.html');
+    expect(f('Shop', 'Shopping list')).toBe('Shop - Shopping list.html'); // only a whole-word prefix counts
+    expect(f('Shop', 'Nightly Shop')).toBe('Shop - Nightly Shop.html');
+  });
 });
