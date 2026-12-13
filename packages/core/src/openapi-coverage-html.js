@@ -14,7 +14,7 @@ const EXTRA_STYLE = `
 .pct{font-size:34px;font-weight:700}.pct.ok{color:var(--ok)}.pct.warn{color:var(--warn)}.pct.bad{color:var(--bad)}
 .flt{position:absolute;opacity:0;pointer-events:none}
 #c-all:checked~.tabs [for=c-all],#c-missing:checked~.tabs [for=c-missing],#c-partial:checked~.tabs [for=c-partial],#c-covered:checked~.tabs [for=c-covered]{border-color:var(--accent);color:var(--accent)}
-#c-missing:checked~.list tr:not(.is-missing),#c-partial:checked~.list tr:not(.is-partial),#c-covered:checked~.list tr:not(.is-covered){display:none}
+#c-missing:checked~.list tbody tr:not(.is-missing),#c-partial:checked~.list tbody tr:not(.is-partial),#c-covered:checked~.list tbody tr:not(.is-covered){display:none}
 .ops td.m{font:600 11px ui-monospace,monospace;color:var(--accent);white-space:nowrap}.ops td.p{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 6px;margin:1px 2px 1px 0;font:11px ui-monospace,monospace}
 .chip.t{color:var(--ok);border-color:var(--ok)}.chip.u{color:var(--warn);border-color:var(--warn)}

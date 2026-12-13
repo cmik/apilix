@@ -89,3 +89,9 @@ test('a request named after its URL does not leak the secret in it', () => {
   assert.doesNotMatch(html, /NAMESECRET/);
   assert.match(buildCoverageHtml(analyzeCoverage(spec, named), { includeCredentials: true }), /NAMESECRET2/);
 });
+
+test('the tab filters only hide rows of the table body, never its header', () => {
+  const html = buildCoverageHtml(analysis);
+  assert.match(html, /\.list tbody tr:not\(\.is-missing\)/);
+  assert.doesNotMatch(html, /\.list tr:not\(/);
+});
