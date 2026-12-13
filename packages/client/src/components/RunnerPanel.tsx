@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { environmentName } from '../utils/activeEnvironment';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
@@ -1168,7 +1169,7 @@ export default function RunnerPanel() {
     if (plan.only.length === 0) return Promise.resolve();
     const c = source.config;
     if (c.environmentId !== undefined && (c.environmentId ?? null) !== (state.activeEnvironmentId ?? null)) {
-      const now = state.environments.find(e => e.id === state.activeEnvironmentId)?.name ?? 'No environment';
+      const now = environmentName(state.environments, state.activeEnvironmentId) ?? 'No environment';
       toast.warning(`The original run used the environment "${c.environmentName ?? 'none'}", the active one is "${now}".`, 8000);
     }
     return startRun({
@@ -1269,7 +1270,7 @@ export default function RunnerPanel() {
             budgetMaxMs,
             budgetP95Ms,
             environmentId: state.activeEnvironmentId ?? null,
-            environmentName: state.environments.find(e => e.id === state.activeEnvironmentId)?.name,
+            environmentName: environmentName(state.environments, state.activeEnvironmentId),
             ...(rerun ? { rerunOf: rerun.source } : {}),
           },
           summary: buildRunSummary(streamingResults),
