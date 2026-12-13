@@ -138,6 +138,11 @@ describe('SchedulesPanel', () => {
     expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/1 schedule\(s\) exported/));
   });
 
+  it('says that only the schedules of the active workspace run', () => {
+    render(<SchedulesPanel />);
+    expect(screen.getByText(/only those of the active workspace/)).toBeInTheDocument();
+  });
+
   it('does not export when every schedule is paused', async () => {
     act(() => { setSchedules([{ id: 's1', name: 'Shop health', collectionId: 'c1', every: '15m', enabled: false, webhooks: [], alertAfter: 1, onRecovery: true }]); });
     render(<SchedulesPanel />);
