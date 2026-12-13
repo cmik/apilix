@@ -168,6 +168,22 @@ apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --mi
 
 In the app, **right-click a collection → OpenAPI coverage…** does the same: choose or paste the specification (it is read in the window and not stored), and the window shows the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
 
+### Comparing two versions of a specification
+
+`apilix spec-diff <old> <new>` compares two OpenAPI 3.x / Swagger 2.0 files (JSON or YAML, the two may differ) and lists what would break a client:
+
+```bash
+apilix spec-diff ./openapi-v1.yaml ./openapi-v2.yaml --fail-on breaking
+```
+
+- **Breaking:** an operation removed, a success (`2xx`) response removed, a new required parameter, a parameter that became required, a new required property or a request body that became required, a changed type, an enum value no longer accepted (request) or a new one a client may not expect (response), a property removed from or made optional in a response, a tightened `minLength` / `maximum` / ..., authentication added, a media type removed.
+- **Warning:** a parameter or request property removed (clients may still send it), a deprecation, a changed format, pattern or security scheme, `oneOf` / `anyOf` alternatives that changed, a different server or `basePath`.
+- **Other:** operations, optional parameters, properties and responses that were added, and relaxed rules.
+
+`{id}` and `{userId}` are the same path, so renaming a path parameter is not a removal. References (`$ref`) inside the document are followed and `allOf` is merged; external references are not fetched.
+
+Options: `--fail-on breaking|warning` (exit code `1` when a change of that level is found; without it the command only reports), `--format text|json`, `--out <file>`. Exit code `2` for an unreadable or unrecognised file.
+
 ### Monitoring: scheduled runs and alerts
 
 `apilix monitor <config.json|yaml>` runs collections on a schedule, keeps every JSON report, and sends a **webhook alert** when a target starts failing and another when it is back. Nothing is sent while it keeps failing (unless you ask for a reminder), so a broken API does not flood a channel.
