@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
 import type { AppCollection, SavedRunnerRun } from '../types';
 import type { ConformanceResponse } from '../api';
@@ -17,7 +17,7 @@ type State =
   | { phase: 'idle' }
   | { phase: 'loading' }
   | { phase: 'error'; message: string }
-  | { phase: 'done'; result: ConformanceResponse & { left: number } };
+  | { phase: 'done'; result: ConformanceResponse & { left: number; tooLarge: number } };
 
 function messageOf(e: unknown): string {
   const data = (e as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -30,16 +30,25 @@ export default function ConformanceView({ collection, specText, run, onClose }: 
   const { dispatch } = useApp();
   const [state, setState] = useState<State>({ phase: 'idle' });
 
-  // Another specification or another run: the previous answer no longer applies.
-  useEffect(() => { setState({ phase: 'idle' }); }, [specText, run?.id]);
+  // Counts the checks started and the inputs changed: an answer is shown only if nothing happened since it was asked for.
+  const turn = useRef(0);
+
+  // Another specification or another run: the previous answer no longer applies, and one still on its way is dropped.
+  useEffect(() => {
+    turn.current++;
+    setState({ phase: 'idle' });
+    return () => { turn.current++; };
+  }, [specText, run?.id]);
 
   async function check() {
     if (!run) return;
+    const mine = ++turn.current;
     setState({ phase: 'loading' });
     try {
-      setState({ phase: 'done', result: await conformanceOfRun(specText, run) });
+      const result = await conformanceOfRun(specText, run);
+      if (turn.current === mine) setState({ phase: 'done', result });
     } catch (e) {
-      setState({ phase: 'error', message: messageOf(e) });
+      if (turn.current === mine) setState({ phase: 'error', message: messageOf(e) });
     }
   }
 
@@ -78,7 +87,8 @@ export default function ConformanceView({ collection, specText, run, onClose }: 
             <span className="text-slate-300">checked responses match their schema</span>
             {result.summary.skipped > 0 && <span className="text-slate-500">{result.summary.skipped} not checked</span>}
           </div>
-          {result.left > 0 && <p className="text-xs text-amber-400">Only the first 500 responses were sent: {result.left} more were left out.</p>}
+          {result.left > 0 && <p className="text-xs text-amber-400">Only the first {result.summary.results} responses were sent: {result.left} more were left out.</p>}
+          {result.tooLarge > 0 && <p className="text-xs text-amber-400">{result.tooLarge} response(s) over 1 MB were not sent.</p>}
 
           {result.violations.length === 0 && result.summary.checked > 0 && <p className="text-xs text-green-400">Every checked response matches the specification.</p>}
           {result.summary.checked === 0 && <p className="text-xs text-slate-500">No response could be checked (see below).</p>}

@@ -231,6 +231,34 @@ describe('Conformance tab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('spec must be an OpenAPI 3.x or Swagger 2.0 document');
   });
 
+  it('drops an answer that arrives after the specification or the run changed', async () => {
+    appState.recentRuns = [savedRun];
+    let finish: (v: unknown) => void = () => {};
+    checkConformance.mockImplementation(() => new Promise(r => { finish = r; }));
+    render(<CollectionCoverageModal collection={collection} onClose={() => {}} />);
+    load(v1);
+    openTab('Conformance');
+    fireEvent.click(screen.getByText('Check the last run'));
+    expect(screen.getByText('Checking…')).toBeInTheDocument();
+    fireEvent.change(specBox(), { target: { value: v2 } }); // another specification while the server works
+    finish({ entries: [], violations: [], summary: { results: 1, checked: 1, conforming: 1, violating: 0, skipped: 0, skippedReasons: {}, unresolvedReferences: 0 } });
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByText('Every checked response matches the specification.')).not.toBeInTheDocument();
+    expect(screen.getByText('Check the last run')).toBeInTheDocument();
+  });
+
+  it('mentions the responses that were too large to send', async () => {
+    const big = { ...savedRun, iterations: [{ iteration: 1, dataRow: {}, results: [{ ...savedRun.iterations[0].results[0], body: 'x'.repeat(1_000_001) }, savedRun.iterations[0].results[0]] }] };
+    appState.recentRuns = [big];
+    checkConformance.mockResolvedValue({ entries: [], violations: [], summary: { results: 1, checked: 1, conforming: 1, violating: 0, skipped: 0, skippedReasons: {}, unresolvedReferences: 0 } });
+    render(<CollectionCoverageModal collection={collection} onClose={() => {}} />);
+    load(v1);
+    openTab('Conformance');
+    fireEvent.click(screen.getByText('Check the last run'));
+    expect(await screen.findByText(/1 response\(s\) over 1 MB were not sent/)).toBeInTheDocument();
+    expect(checkConformance.mock.calls[0][1]).toHaveLength(1);
+  });
+
   it('mentions responses left out when the run is bigger than the server accepts', async () => {
     const many = { ...savedRun, iterations: [{ iteration: 1, dataRow: {}, results: Array.from({ length: 503 }, (_, i) => ({ ...savedRun.iterations[0].results[0], name: `n${i}` })) }] };
     appState.recentRuns = [many];
