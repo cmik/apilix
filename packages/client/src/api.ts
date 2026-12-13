@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
+import type { AiSuggestAssertionsResult, AiSuggestDeclarativeResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
 import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
@@ -630,6 +630,19 @@ export interface AiSuggestAssertionsPayload {
 export async function aiSuggestAssertions(payload: AiSuggestAssertionsPayload, signal?: AbortSignal): Promise<AiSuggestAssertionsResult> {
   try {
     const res = await api.post<AiSuggestAssertionsResult>('/ai/suggest-assertions', payload, { timeout: 120000, signal });
+    return res.data;
+  } catch (err) {
+    throw toAiApiError(err);
+  }
+}
+
+/**
+ * Same question, answered as assertions the Assertions tab understands (no script). Only the ones that pass on
+ * `response` come back. `existingAssertions` are the descriptions of the checks the request already has.
+ */
+export async function aiSuggestAssertionsDeclarative(payload: AiSuggestAssertionsPayload & { existingAssertions?: string[] }, signal?: AbortSignal): Promise<AiSuggestDeclarativeResult> {
+  try {
+    const res = await api.post<AiSuggestDeclarativeResult>('/ai/suggest-assertions', { ...payload, format: 'declarative' }, { timeout: 120000, signal });
     return res.data;
   } catch (err) {
     throw toAiApiError(err);

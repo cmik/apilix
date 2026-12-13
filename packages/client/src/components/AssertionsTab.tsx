@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../store';
 import type { CollectionItem, DeclarativeAssertion, RequestResponse } from '../types';
+import AssertionsAiSuggest from './AssertionsAiSuggest';
 import {
   OPS,
   describeAssertion,
@@ -120,6 +121,16 @@ export default function AssertionsTab({ collectionId, item, response }: Props) {
     commit([...rows, ...fresh.map(toRow)]);
   }
 
+  const valid = rows.filter(r => problemOf(r) === null).map(r => sanitizeAssertion(toAssertion(r))).filter((a): a is DeclarativeAssertion => !!a);
+
+  function addSuggested(list: DeclarativeAssertion[]) {
+    const have = new Set(valid.map(a => describeAssertion(a)));
+    const fresh = list.filter(a => !have.has(describeAssertion(a)));
+    if (fresh.length === 0) { setNote('Those assertions are already in the list.'); return; }
+    setNote(`${fresh.length} assertion${fresh.length > 1 ? 's' : ''} added from the AI suggestions.`);
+    commit([...rows, ...fresh.map(a => toRow(a))]);
+  }
+
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="assertions-tab">
       <p className="text-slate-500">
@@ -218,6 +229,7 @@ export default function AssertionsTab({ collectionId, item, response }: Props) {
         </button>
       </div>
       {note && <p className="text-slate-400">{note}</p>}
+      <AssertionsAiSuggest item={item} response={response} existing={valid} onAdd={addSuggested} />
     </div>
   );
 }

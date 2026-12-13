@@ -18,6 +18,7 @@ export default defineConfig({
       { find: '@apilix/core/openapi-coverage', replacement: resolve(__dirname, '../core/src/openapi-coverage.js') },
       { find: '@apilix/core/openapi-diff', replacement: resolve(__dirname, '../core/src/openapi-diff.js') },
       { find: '@apilix/core/assertions', replacement: resolve(__dirname, '../core/src/assertions.js') },
+      { find: '@apilix/core/assertion-convert', replacement: resolve(__dirname, '../core/src/assertion-convert.js') },
       { find: '@apilix/core/monitor-alerts', replacement: resolve(__dirname, '../core/src/monitor-alerts.js') },
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
       { find: '@apilix/core', replacement: resolve(__dirname, '../core/src/index.js') },

@@ -5,6 +5,7 @@ export { InputError, prepareCollectionRun, executePreparedCollectionRun, isResul
 export { diffRuns } from './run-diff';
 export { analyzeFlakiness, compactRun } from './run-flaky';
 export { evaluateAssertions, sanitizeAssertions } from './assertions';
+export { convertScript } from './assertion-convert';
 export { analyzeCoverage } from './openapi-coverage';
 export { buildCoverageHtml } from './openapi-coverage-html';
 export { diffSpecs } from './openapi-diff';

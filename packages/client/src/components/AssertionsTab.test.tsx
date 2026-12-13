@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import type { CollectionItem, RequestResponse } from '../types';
 
 const dispatch = vi.fn();
-vi.mock('../store', () => ({ useApp: () => ({ state: {}, dispatch }) }));
+vi.mock('../store', () => ({ useApp: () => ({ state: { ai: { settings: { enabled: false } }, environments: [], globalVariables: {}, globalVariableMeta: {} }, dispatch }) }));
 
 import AssertionsTab from './AssertionsTab';
 

@@ -4,7 +4,7 @@ import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import { marked } from 'marked';
-import type { CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
+import type { DeclarativeAssertion, CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
 import { useApp, generateId } from '../store';
 import { executeRequest, API_BASE } from '../api';
 import { apiFetch } from '../utils/serverAuth';
@@ -25,6 +25,8 @@ import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
 import ScriptTab from './ScriptTab';
 import ResponseSchemaTab from './ResponseSchemaTab';
 import AssertionsTab from './AssertionsTab';
+import ConvertTestsBar from './ConvertTestsBar';
+import { itemAssertions } from '../utils/itemAssertions';
 import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
 import { useToast } from './Toast';
@@ -1274,6 +1276,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   const activeReq = activeTab
     ? { collectionId: activeTab.collectionId, item: activeTab.item }
     : null;
+
+  // Tests tab: the script tests that can become assertions. The script change stays in the editor until the request is
+  // saved; the assertions are saved on the request at once, as in the Assertions tab.
+  function convertTests(remaining: string, assertions: DeclarativeAssertion[]) {
+    if (!activeReq) return;
+    setEdit(x => x ? { ...x, testScript: remaining } : x);
+    const target = activeTab?.item ?? activeReq.item;
+    dispatch({ type: 'SET_ITEM_ASSERTIONS', payload: { collectionId: activeReq.collectionId, itemId: target.id ?? '', assertions } });
+  }
 
   if (!activeReq || !edit) {
     return (
@@ -2903,6 +2914,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             requestItems={flattenRequestItems(col?.item ?? [])}
             aiFixRequest={aiFix && aiFix.tabId === activeTab?.id ? aiFix : null}
             onAiFixConsumed={onAiFixConsumed}
+          />
+        )}
+
+        {activeRequestTab === 'Tests' && activeReq && (
+          <ConvertTestsBar
+            key={activeTab?.id ?? 'convert'}
+            script={edit.testScript}
+            existing={itemAssertions(activeTab?.item ?? activeReq.item)}
+            onApply={convertTests}
           />
         )}
 

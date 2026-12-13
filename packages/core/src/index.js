@@ -21,6 +21,7 @@ const schemaGuard = require('./schema-guard');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
 const assertions = require('./assertions');
+const assertionConvert = require('./assertion-convert');
 const openapiCoverage = require('./openapi-coverage');
 const openapiCoverageHtml = require('./openapi-coverage-html');
 const openapiDiff = require('./openapi-diff');
@@ -59,6 +60,7 @@ module.exports = {
   analyzeFlakiness: runFlaky.analyzeFlakiness,
   evaluateAssertions: assertions.evaluateAssertions,
   sanitizeAssertions: assertions.sanitizeAssertions,
+  convertScript: assertionConvert.convertScript,
   analyzeCoverage: openapiCoverage.analyzeCoverage,
   buildCoverageHtml: openapiCoverageHtml.buildCoverageHtml,
   diffSpecs: openapiDiff.diffSpecs,

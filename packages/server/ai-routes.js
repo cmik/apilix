@@ -265,7 +265,9 @@ function createAiRouter(deps = {}) {
   };
 
   router.post('/suggest-assertions', (req, res) => runAiCall(req, res, 'assertSuggest', async ({ provider, settings, signal }) => {
-    const { request, name, response, existingTests, language, secretValues } = req.body || {};
+    const { request, name, response, existingTests, language, secretValues, format, existingAssertions } = req.body || {};
+    if (format !== undefined && format !== 'script' && format !== 'declarative') throw bad('format must be "script" or "declarative"');
+    if (existingAssertions !== undefined && (!Array.isArray(existingAssertions) || existingAssertions.length > 100 || existingAssertions.some(x => typeof x !== 'string'))) throw bad('existingAssertions must be a list of at most 100 texts');
     if (!isObj(response) || !Number.isInteger(response.status) || response.status < 100 || response.status > 599) throw bad('response must be an object with an integer status');
     if (response.body !== undefined && typeof response.body !== 'string') throw bad('response.body must be a string');
     if ((response.body || '').length > MAX_SUGGEST_BODY_CHARS) throw bad('response.body is too large to analyse');
@@ -281,6 +283,8 @@ function createAiRouter(deps = {}) {
       name,
       response,
       existingTests: (existingTests || '').slice(0, 20000),
+      format,
+      existingAssertions,
       maxContextTokens: settings.maxContextTokens,
       redactSecrets: settings.redactSecrets,
       sendResponseBodies: settings.sendResponseBodies,
@@ -289,7 +293,7 @@ function createAiRouter(deps = {}) {
       signal,
     });
     return {
-      body: { suggestions: r.suggestions, executed: r.executed, discarded: r.discarded, discardedCount: r.discardedCount, truncated: r.truncated, shapeOnly: r.shapeOnly },
+      body: { format: r.format, suggestions: r.suggestions, executed: r.executed, discarded: r.discarded, discardedCount: r.discardedCount, truncated: r.truncated, shapeOnly: r.shapeOnly },
       usage: r.usage, model: r.model, latencyMs: r.latencyMs,
     };
   }, { featureFlag: 'assertSuggest', rateLimited: true }));

@@ -1,5 +1,7 @@
 /** Shapes exchanged with POST /api/ai/suggest-assertions and POST /api/ai/generate-request. */
 
+import type { DeclarativeAssertion } from '../../types';
+
 export type AiSuggestionKind = 'status' | 'header' | 'body' | 'schema' | 'timing' | 'capture';
 
 /** An assertion suggestion that already passed the server-side dry-run on the captured response. */
@@ -23,6 +25,27 @@ export interface AiSuggestAssertionsResult {
   discardedCount: number;
   truncated: boolean;
   /** Only the structure of the body was sent (`sendResponseBodies` is off). */
+  shapeOnly: boolean;
+}
+
+/** A suggestion in the declarative format: an assertion the form editor understands, not a script. Already checked on the response. */
+export interface AiDeclarativeSuggestion {
+  id: string;
+  title: string;
+  kind: Exclude<AiSuggestionKind, 'capture'>;
+  assertion: DeclarativeAssertion;
+  confidence: 'high' | 'medium' | 'low';
+  volatile?: boolean;
+  executed?: boolean;
+}
+
+export interface AiSuggestDeclarativeResult {
+  format: 'declarative';
+  suggestions: AiDeclarativeSuggestion[];
+  executed?: boolean;
+  discarded: Array<{ title: string; reason: string }>;
+  discardedCount: number;
+  truncated: boolean;
   shapeOnly: boolean;
 }
 
