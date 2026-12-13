@@ -168,6 +168,21 @@ apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --mi
 
 In the app, **right-click a collection → OpenAPI coverage…** does the same: choose or paste the specification (it is read in the window and not stored), and the window shows the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
 
+### Do the responses match the specification?
+
+`apilix conformance <run.json> --spec <openapi>` checks the response **bodies** of a run (`apilix run --reporter json`) against the schemas the specification documents for them: each result is paired with its operation, the schema of the status is picked (exact code, then `2XX`, then `default`; the response's `Content-Type` chooses the media type, else the JSON one) and the body is validated.
+
+```bash
+apilix run ./collection.json --reporter json --out run.json
+apilix conformance run.json --spec ./openapi.yaml --fail-on-violation
+```
+
+The output lists the responses that do not match, with the path in the body and what is wrong (`/user/id: must be integer`, `missing required property "name"`). Messages never contain a value from the response. What was not checked is counted with its reason: status or schema not documented, empty body, a media type other than JSON, no operation matching the request.
+
+Notes: `nullable` / `x-nullable`, OpenAPI 3.0 exclusive bounds and `$ref` to the schemas of the same document (recursive ones too) are handled; other references accept any value and are counted. Validation uses the same guard as the Schema tab (time limit, patterns prone to backtracking are refused), and a very large schema is skipped rather than expanded.
+
+Options: `--fail-on-violation` (exit code `1` when a response does not match; without it the command only reports), `--format text|json`, `--out <file>`. Exit code `2` for an unreadable file.
+
 ### Comparing two versions of a specification
 
 `apilix spec-diff <old> <new>` compares two OpenAPI 3.x / Swagger 2.0 files (JSON or YAML, the two may differ) and lists what would break a client:

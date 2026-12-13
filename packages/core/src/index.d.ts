@@ -8,6 +8,7 @@ export { evaluateAssertions, sanitizeAssertions } from './assertions';
 export { analyzeCoverage } from './openapi-coverage';
 export { buildCoverageHtml } from './openapi-coverage-html';
 export { diffSpecs } from './openapi-diff';
+export { checkConformance } from './openapi-conformance';
 export { readPresets, sanitizePreset, findPreset } from './run-presets';
 export { parseTagFilter, hasTagFilter, selectRequestsByTags, listTags } from './run-tags';
 export { applyInheritedAuth } from './inherit-auth';

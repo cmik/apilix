@@ -9,7 +9,6 @@
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 const MAX_OPERATIONS = 5000;
 const MAX_DEPTH = 12;
-const MAX_REF_HOPS = 20;
 const MAX_CHANGES = 20000;
 const SEVERITIES = ['breaking', 'warning', 'info'];
 
@@ -17,32 +16,7 @@ function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-// ─── References ──────────────────────────────────────────────────────────────
-
-/** Follow a local `$ref` ("#/components/schemas/Pet"). Returns undefined for an external or broken reference. */
-function followRef(spec, ref) {
-  if (typeof ref !== 'string' || !ref.startsWith('#/')) return undefined;
-  let node = spec;
-  for (const raw of ref.slice(2).split('/')) {
-    // JSON pointer escapes; ~1 first would turn "~01" into "/"
-    const key = raw.split('~1').join('/').split('~0').join('~');
-    if (!isObject(node) && !Array.isArray(node)) return undefined;
-    node = node[key];
-    if (node === undefined) return undefined;
-  }
-  return node;
-}
-
-/** The object behind a node, following `$ref` up to a few hops (a loop of references gives undefined). */
-function resolve(spec, node) {
-  let cur = node;
-  for (let hops = 0; hops < MAX_REF_HOPS; hops++) {
-    if (!isObject(cur)) return undefined;
-    if (typeof cur.$ref !== 'string') return cur;
-    cur = followRef(spec, cur.$ref);
-  }
-  return undefined;
-}
+const { followRef, resolve } = require('./openapi-refs');
 
 // ─── Paths and operations ────────────────────────────────────────────────────
 

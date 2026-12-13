@@ -45,6 +45,10 @@
       "require": "./src/openapi-coverage.js",
       "default": "./src/openapi-coverage.js"
     },
+    "./openapi-conformance": {
+      "require": "./src/openapi-conformance.js",
+      "default": "./src/openapi-conformance.js"
+    },
     "./openapi-diff": {
       "require": "./src/openapi-diff.js",
       "default": "./src/openapi-diff.js"

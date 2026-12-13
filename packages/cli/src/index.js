@@ -29,6 +29,7 @@ const { analyzeReports } = require('./flaky');
 const { loadMonitorConfig, runMonitor } = require('./monitor');
 const { runCoverageAnalysis } = require('./coverage');
 const { runSpecDiff } = require('./spec-diff');
+const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 
@@ -61,6 +62,7 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
+    '  apilix conformance <run.json> --spec <openapi.json|yaml> [--fail-on-violation] [--format text|json] [--out <file>]   Do the responses of a run match the schemas of an OpenAPI spec',
     '  apilix spec-diff <old-spec> <new-spec> [--fail-on breaking|warning] [--format text|json] [--out <file>]   What changed between two versions of an OpenAPI spec and what would break a client',
     '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json|html] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
     '  apilix monitor <config.json|yaml> [--once] [--out-dir <dir>]   Run collections on a schedule, keep their reports and alert (webhook) when one fails or recovers',
@@ -773,6 +775,18 @@ function createProgram(io) {
     });
 
   program
+    .command('conformance <report>')
+    .description('Check the response bodies of a run (apilix run --reporter json) against the schemas of an OpenAPI 3.x / Swagger 2.0 specification. Reports only, unless --fail-on-violation is given')
+    .requiredOption('--spec <file>', 'OpenAPI / Swagger specification (JSON or YAML)')
+    .option('--fail-on-violation', 'Exit with code 1 when a response does not match its schema')
+    .option('--format <text|json>', 'Output format', 'text')
+    .option('--out <file>', 'Write the result to a file instead of stdout')
+    .action((report, opts) => {
+      parsed.command = 'conformance';
+      parsed.conformance = { reportPath: report, specPath: opts.spec, failOnViolation: opts.failOnViolation === true, format: opts.format, outPath: opts.out };
+    });
+
+  program
     .command('spec-diff <old> <new>')
     .description('Compare two versions of an OpenAPI 3.x / Swagger 2.0 specification (JSON or YAML) and list what would break a client: removed operations and responses, new required parameters or properties, changed types, enum values. Reports only, unless --fail-on is given')
     .option('--fail-on <level>', 'Exit with code 1 when a change of this level (breaking, or warning and breaking) is found')
@@ -1213,6 +1227,28 @@ async function runCoverage(args, io) {
   return out.exitCode;
 }
 
+async function runConformanceCommand(args, io) {
+  const k = args.conformance;
+  const out = runConformance({
+    reportText: await readTextFile(io, k.reportPath, 'report'),
+    reportLabel: k.reportPath,
+    specText: await readTextFile(io, k.specPath, 'specification'),
+    specLabel: k.specPath,
+    format: k.format,
+    failOnViolation: k.failOnViolation,
+  });
+  if (k.outPath) {
+    const target = resolvePath(io, k.outPath);
+    await writeOutputFile(target, out.output);
+    io.stderr.write(`Result written to ${target}\n`);
+  } else {
+    io.stdout.write(out.output);
+  }
+  const s = out.result.summary;
+  io.stderr.write(`Conformance: ${s.conforming}/${s.checked} checked response(s) match their schema (${s.skipped} not checked).\n`);
+  return out.exitCode;
+}
+
 async function runSpecDiffCommand(args, io) {
   const d = args.specDiff;
   const out = runSpecDiff({
@@ -1371,6 +1407,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'coverage') {
       return await runCoverage(args, io);
+    }
+
+    if (args.command === 'conformance') {
+      return await runConformanceCommand(args, io);
     }
 
     if (args.command === 'spec-diff') {
