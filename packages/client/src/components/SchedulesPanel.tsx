@@ -210,7 +210,7 @@ export default function SchedulesPanel() {
           onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
         </div>
       </div>
-      <p className="text-xs text-slate-500 mb-4">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open; for around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
+      <p className="text-xs text-slate-500 mb-4">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open, and only those of the active workspace: switching workspace stops the others, and they start over (history and alert state are lost) when you come back. For around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
 
       {snap.error && <div role="alert" className="mb-3 px-3 py-2 rounded border border-red-800 bg-red-950/40 text-xs text-red-300">The schedules could not be sent to the local server: {snap.error}</div>}
 
