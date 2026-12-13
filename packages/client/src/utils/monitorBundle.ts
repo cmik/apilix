@@ -1,6 +1,7 @@
 import type { AppCollection, AppEnvironment } from '../types';
 import { buildPostmanExport } from './postmanExport';
 import { presetsOf } from './runPresets';
+import { buildServerSchedules } from './schedules';
 import type { Schedule, ScheduleContext } from './schedules';
 import { buildTar, type TarFile } from './tarArchive';
 
@@ -55,6 +56,9 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
   const varsFileNames = new Set<string>();
   let globalsFile: string | undefined;
 
+  // what the app would not run (no request, a deleted collection...) is not exported either
+  const notRunnable = buildServerSchedules(schedules, ctx).skipped;
+
   const add = (path: string, content: string) => files.push({ path: `${BUNDLE_DIR}/${path}`, content });
 
   function collectionFile(c: AppCollection): string {
@@ -78,6 +82,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
 
   for (const s of schedules) {
     if (!s.enabled) { skipped[s.id] = 'The schedule is paused'; continue; }
+    if (notRunnable[s.id]) { skipped[s.id] = notRunnable[s.id]; continue; }
     const collection = ctx.collections.find(c => c._id === s.collectionId);
     if (!collection) { skipped[s.id] = 'The collection no longer exists'; continue; }
     const preset = s.presetId ? presetsOf(collection).find(p => p.id === s.presetId) : undefined;
@@ -95,6 +100,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
 
     const target: Record<string, unknown> = { name, collection: collectionFile(collection), every: s.every };
     if (env) target.environment = envFile(env);
+    target.schemaMode = ctx.schemaMode; // the run-level ceiling of the app, or strict links would only warn
     if (preset) target.preset = preset.id;
     const vars = ctx.collectionVariables[collection._id] ?? {};
     if (Object.keys(vars).length > 0) {
@@ -131,8 +137,8 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     '   (Ctrl+C or SIGTERM stops it cleanly; --once runs every target once and exits 1 if one fails, for cron.)',
     '',
     'The environments and variables are written as they are in the app, secrets included: keep this folder private.',
-    'Reports and the alert state are kept in monitor-reports/. Database connections and response schemas of the',
-    'app are not part of a bundle.',
+    'Reports and the alert state are kept in monitor-reports/. Database connections of the app are not part of a',
+    'bundle; the response schemas a collection uses are inside its file.',
     '',
   ].join('\n'));
 

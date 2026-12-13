@@ -22,7 +22,7 @@ export function buildTar(files: TarFile[], mtimeSeconds = Math.floor(Date.now() 
     const body = enc.encode(file.content);
     const header = new Uint8Array(512);
     field(header, 0, 100, file.path);
-    field(header, 100, 8, octal(0o644, 7));
+    field(header, 100, 8, octal(0o600, 7));
     field(header, 108, 8, octal(0, 7));
     field(header, 116, 8, octal(0, 7));
     field(header, 124, 12, octal(body.length, 11));

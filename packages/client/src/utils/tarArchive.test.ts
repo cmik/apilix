@@ -10,6 +10,7 @@ describe('buildTar', () => {
     expect(text(tar, 0, 100)).toBe('d/a.txt');
     expect(parseInt(text(tar, 124, 136), 8)).toBe(5);
     expect(text(tar, 257, 262)).toBe('ustar');
+    expect(text(tar, 100, 108)).toBe('0000600'); // private: the files may hold secrets
     // checksum: the sum of the header with the checksum field read as spaces
     const header = tar.slice(0, 512);
     const stored = parseInt(text(header, 148, 156), 8);

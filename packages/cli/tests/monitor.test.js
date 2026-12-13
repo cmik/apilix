@@ -372,3 +372,23 @@ test('monitor: a target alerts its own webhook, not the common one', async () =>
     });
   });
 });
+
+test('monitor: a target\'s schemaMode is passed to the run and checked', () => {
+  const cfg = loadMonitorConfig(JSON.stringify({ targets: [{ name: 'a', collection: 'a.json', schemaMode: 'strict' }, { name: 'b', collection: 'b.json' }] }), 'm.json', '/base', {});
+  assert.equal(cfg.targets[0].schemaMode, 'strict');
+  assert.equal(cfg.targets[1].schemaMode, undefined);
+  assert.throws(() => loadMonitorConfig(JSON.stringify({ targets: [{ name: 'a', collection: 'a.json', schemaMode: 'loud' }] }), 'm.json', '/base', {}), /targets\[0\]\.schemaMode must be off, warn or strict/);
+});
+
+test('monitor: schemaMode reaches `apilix run`', async () => {
+  await withDir(async (dir) => {
+    await withApi(async (base) => {
+      await setup(dir, base, { targets: [{ name: 'health', collection: 'c.json', every: '10s', schemaMode: 'off' }] });
+      const seen = [];
+      const cfg = loadMonitorConfig(await fs.readFile(path.join(dir, 'monitor.json'), 'utf8'), 'monitor.json', dir, {});
+      cfg.outDir = path.join(dir, 'out');
+      await runMonitor(cfg, { now: Date.now, sleep: async () => {}, fetch: async () => ({ ok: true }), log: () => {}, runRun: async (argv) => { seen.push(argv); return { exitCode: 2, stderr: 'stop' }; } }, { once: true });
+      assert.ok(seen[0].join(' ').includes('--schema-mode off'));
+    });
+  });
+});

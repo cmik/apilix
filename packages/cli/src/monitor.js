@@ -12,6 +12,12 @@ const { parseInterval, checkWebhookUrl, summarizeOutcome, decideAlert, buildPayl
 const MAX_TARGETS = 100;
 const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+function schemaModeOf(value, label) {
+  if (value === undefined) return undefined;
+  if (!['off', 'warn', 'strict'].includes(value)) throw new Error(`${label} must be off, warn or strict`);
+  return value;
+}
+
 function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
 function str(value, label, required) {
@@ -93,6 +99,7 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       collectionVars: file('collectionVars'),
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
+      schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
       everyMs: parseInterval(t.every === undefined ? '15m' : t.every, `${at}.every`),
       // rules of its own replace the common ones (they are not merged)
@@ -163,6 +170,7 @@ async function monitorTarget(config, target, state, deps) {
   if (target.collectionVars) argv.push('--collection-vars', target.collectionVars);
   if (target.csv) argv.push('--csv', target.csv);
   if (target.preset) argv.push('--preset', target.preset);
+  if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
 
   let exitCode; let stderr = '';

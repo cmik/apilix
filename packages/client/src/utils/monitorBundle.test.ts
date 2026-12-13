@@ -64,6 +64,16 @@ describe('buildMonitorBundle', () => {
     expect(b.exported).toBe(1);
   });
 
+  it('carries the schema mode of the app and leaves out a schedule that would run nothing', () => {
+    const b = buildMonitorBundle([sched({ id: 'ok' }), sched({ id: 'empty', collectionId: 'c3', name: 'Empty' })], ctx({
+      schemaMode: 'strict',
+      collections: [collection('c1', 'Shop API'), { _id: 'c3', info: { name: 'Empty', schema: 'x' }, item: [] } as unknown as AppCollection],
+    }));
+    expect(config(b).targets).toHaveLength(1);
+    expect(config(b).targets[0].schemaMode).toBe('strict');
+    expect(b.skipped).toEqual({ empty: 'There is no request to run' });
+  });
+
   it('carries the globals and the collection variables', () => {
     const b = buildMonitorBundle([sched()], ctx({ globals: { g: '1' }, collectionVariables: { c1: { v: '2' } } }));
     const t = config(b).targets[0];
