@@ -1279,11 +1279,11 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
   // Tests tab: the script tests that can become assertions. The script change stays in the editor until the request is
   // saved; the assertions are saved on the request at once, as in the Assertions tab.
-  function convertTests(remaining: string, added: DeclarativeAssertion[]) {
+  function convertTests(remaining: string, assertions: DeclarativeAssertion[]) {
     if (!activeReq) return;
     setEdit(x => x ? { ...x, testScript: remaining } : x);
     const target = activeTab?.item ?? activeReq.item;
-    dispatch({ type: 'SET_ITEM_ASSERTIONS', payload: { collectionId: activeReq.collectionId, itemId: target.id ?? '', assertions: [...itemAssertions(target), ...added] } });
+    dispatch({ type: 'SET_ITEM_ASSERTIONS', payload: { collectionId: activeReq.collectionId, itemId: target.id ?? '', assertions } });
   }
 
   if (!activeReq || !edit) {

@@ -10,8 +10,8 @@ interface Props {
   script: string;
   /** Assertions the request already has: a converted check that is already there is not added twice. */
   existing: DeclarativeAssertion[];
-  /** Called once with the script without the converted tests and the assertions to add. */
-  onApply: (remainingScript: string, assertions: DeclarativeAssertion[]) => void;
+  /** Called once with the script without the converted tests and the complete list of assertions the request ends up with. */
+  onApply: (remainingScript: string, assertions: DeclarativeAssertion[], added: number) => void;
 }
 
 /**
@@ -47,10 +47,10 @@ export default function ConvertTestsBar({ script, existing, onApply }: Props) {
           unread={found.unread}
           existing={existing}
           onClose={() => setOpen(false)}
-          onApply={(remaining, assertions, tests) => {
-            onApply(remaining, assertions);
+          onApply={(remaining, assertions, tests, added) => {
+            onApply(remaining, assertions, added);
             setOpen(false);
-            setMessage(`${tests} test${tests === 1 ? '' : 's'} converted into ${assertions.length} assertion${assertions.length === 1 ? '' : 's'}. Save the request to keep the change to the script.`);
+            setMessage(`${tests} test${tests === 1 ? '' : 's'} converted into ${added} assertion${added === 1 ? '' : 's'}. Save the request to keep the change to the script.`);
           }}
         />
       )}
@@ -65,7 +65,7 @@ function ConvertDialog({ script, tests, kept, unread, existing, onClose, onApply
   unread: string | null;
   existing: DeclarativeAssertion[];
   onClose: () => void;
-  onApply: (remaining: string, assertions: DeclarativeAssertion[], tests: number) => void;
+  onApply: (remaining: string, assertions: DeclarativeAssertion[], tests: number, added: number) => void;
 }) {
   const [checked, setChecked] = useState<Set<number>>(() => new Set(tests.map((_, i) => i)));
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -76,22 +76,33 @@ function ConvertDialog({ script, tests, kept, unread, existing, onClose, onApply
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const have = new Set(existing.map(a => describeAssertion(a)));
+  // only an assertion that runs counts as already there: a switched-off one would not check anything once the test is gone
+  const have = new Set(existing.filter(a => a.enabled !== false).map(a => describeAssertion(a)));
+  const switchedOff = new Set(existing.filter(a => a.enabled === false).map(a => describeAssertion(a)));
   const chosen = tests.filter((_, i) => checked.has(i));
   const toggle = (i: number) => setChecked(prev => { const next = new Set(prev); if (next.has(i)) next.delete(i); else next.add(i); return next; });
 
   function apply() {
     const seen = new Set(have);
+    const turnOn = new Set<string>();
     const added: DeclarativeAssertion[] = [];
     for (const t of chosen) {
       for (const a of t.assertions) {
         const key = describeAssertion(a);
         if (seen.has(key)) continue;
         seen.add(key);
-        added.push(a);
+        if (switchedOff.has(key)) turnOn.add(key); // the same check exists but is off: switch it on instead of adding a twin
+        else added.push(a);
       }
     }
-    onApply(removeTests(script, chosen), added, chosen.length);
+    const revived = existing.map(a => {
+      if (a.enabled !== false || !turnOn.has(describeAssertion(a))) return a;
+      const { enabled: _off, ...on } = a;
+      void _off;
+      return on as DeclarativeAssertion;
+    });
+    const all = [...revived, ...added];
+    onApply(removeTests(script, chosen), all, chosen.length, added.length + turnOn.size);
   }
 
   return (
@@ -122,6 +133,7 @@ function ConvertDialog({ script, tests, kept, unread, existing, onClose, onApply
                         return (
                           <li key={k} className="text-[11px] font-mono text-slate-400 break-words">
                             → {text}{have.has(text) && <span className="ml-2 text-slate-500 font-sans">(already in the list)</span>}
+                            {switchedOff.has(text) && <span className="ml-2 text-amber-400 font-sans">(in the list but switched off: it will be switched on)</span>}
                           </li>
                         );
                       })}

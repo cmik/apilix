@@ -438,19 +438,95 @@ function testCall(src, toks, i) {
   }
 }
 
+
+// ─── Values of the response that the script may change ──────────────────────
+
+/** Callees that only read their arguments. Anything else could change a value passed to it. */
+const READ_ONLY_CALLEES = new Set([
+  'apx.environment.set', 'apx.globals.set', 'apx.collectionVariables.set', 'apx.variables.set',
+  'pm.environment.set', 'pm.globals.set', 'pm.collectionVariables.set', 'pm.variables.set',
+  'console.log', 'console.info', 'console.warn', 'console.error', 'if', 'while',
+]);
+
+/** The dotted name written just before the "(" at index `open`: `apx.environment.set`, `if`. */
+function calleeBefore(toks, open) {
+  const parts = [];
+  let j = open - 1;
+  while (j >= 0 && toks[j].t === 'id') {
+    parts.unshift(toks[j].v);
+    if (j >= 1 && toks[j - 1].t === 'p' && toks[j - 1].v === '.') j -= 2; else break;
+  }
+  return parts.join('.');
+}
+
+/** The index of the "(" that opens the call the token `k` is an argument of (-1 when there is none). */
+function enclosingParen(toks, k) {
+  let depth = 0;
+  for (let j = k - 1; j >= 0 && k - j < 400; j--) {
+    const t = toks[j];
+    if (t.t !== 'p') continue;
+    if (t.v === ')' || t.v === ']' || t.v === '}') depth++;
+    else if (t.v === '(' || t.v === '[' || t.v === '{') {
+      if (depth === 0) return t.v === '(' ? j : -1;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Whether the use of a name at token `k` only reads a value of the response: `json.data.id` handed to a function that
+ * is known to only read it, or compared. A bare name, an assignment, a call on it (`json.items.push(1)`), `delete`, `++`
+ * and any call that could change what it is given are not: the converted test would then check a value that is not the
+ * one of the response.
+ */
+function onlyReads(toks, k) {
+  let j = k + 1;
+  let accessors = 0;
+  for (;;) {
+    const a = toks[j];
+    if (a && a.t === 'p' && a.v === '.' && toks[j + 1] && toks[j + 1].t === 'id') { j += 2; accessors++; continue; }
+    if (a && a.t === 'p' && a.v === '[' && toks[j + 1] && (toks[j + 1].t === 'str' || toks[j + 1].t === 'num') && toks[j + 2] && toks[j + 2].v === ']') { j += 3; accessors++; continue; }
+    break;
+  }
+  if (accessors === 0) return false;
+  const nx = toks[j];
+  const nx2 = toks[j + 1];
+  if (nx) {
+    const closes = nx.t === 'p' && (nx.v === ')' || nx.v === ',' || nx.v === ';' || nx.v === '}' || nx.v === ']');
+    const compares = nx.t === 'p' && ((nx.v === '=' && nx2 && nx2.t === 'p' && nx2.v === '=') || (nx.v === '!' && nx2 && nx2.v === '=') || ((nx.v === '<' || nx.v === '>') && !(nx2 && nx2.t === 'p' && nx2.v === nx.v)));
+    if (!closes && !compares) return false;
+  }
+  const pv = toks[k - 1];
+  if (!pv) return false;
+  if (pv.t === 'p' && (pv.v === '(' || pv.v === ',')) {
+    const open = pv.v === '(' ? k - 1 : enclosingParen(toks, k);
+    return open >= 0 && READ_ONLY_CALLEES.has(calleeBefore(toks, open));
+  }
+  if (pv.t === 'p' && (pv.v === '=' || pv.v === '!') && k >= 2) {
+    // `a === json.x`, `a !== json.x` (a bare `=` would be an assignment of an object that is then free to change)
+    return pv.v === '=' ? !!toks[k - 2] && toks[k - 2].t === 'p' && (toks[k - 2].v === '=' || toks[k - 2].v === '!') : false;
+  }
+  return false;
+}
+
 /** A constant at the top level holding the parsed response: `const json = apx.response.json();` */
-function topAlias(src, toks, i, aliases) {
+function topAlias(src, toks, i, aliases, groups) {
   const r = new Reader(src, toks, i, toks.length);
   if (!(r.isId('const') && r.isId(undefined, 1) && r.isP('=', 2))) return i;
   const name = r.peek(1).v;
   if (isRoot(r.peek(1)) || inherited(name)) return i;
   r.i += 3;
   try {
+    const from = r.i;
     const steps = jsonExpr(r, aliases);
     if (!steps) return i;
     if (r.isP(';')) r.i++;
     else if (r.i < toks.length && !r.newlineBefore()) return i;
+    // the group: the values that are the same object in memory. A fresh `apx.response.json()` is a group of its own.
+    const source = toks[from] && toks[from].t === 'id' && aliases.has(toks[from].v) ? groups.get(toks[from].v) : name;
     aliases.set(name, steps);
+    groups.set(name, source);
     return r.i;
   } catch (e) {
     if (e instanceof Unrecognised) return i;
@@ -504,6 +580,8 @@ function convertScript(source) {
   const tests = [];
   const kept = [];
   const aliases = new Map();
+  const groups = new Map(); // alias name -> the group of names that are the same object
+  const declared = []; // [first, end) token ranges of the accepted `const x = ...` lines
   let unread = toks.length > 0 && toks[toks.length - 1].t === 'tpl' ? 'The script has a template literal: what follows it is not read' : null;
   let depth = 0;
   let boundary = true;
@@ -521,7 +599,7 @@ function convertScript(source) {
           if (assertions.length === 0) no('The test has no check');
           const clean = assertions.map(a => sanitizeAssertion(a));
           if (clean.some(a => !a)) no('A check that an assertion cannot hold');
-          result = { name: call.name, assertions: clean, start: toks[call.startTok].s, end: toks[call.endTok - 1].e };
+          result = { name: call.name, assertions: clean, start: toks[call.startTok].s, end: toks[call.endTok - 1].e, from: call.startTok, to: call.endTok };
         } catch (e) {
           if (!(e instanceof Unrecognised)) throw e;
           kept.push({ name: call.name, reason: e.message });
@@ -531,8 +609,8 @@ function convertScript(source) {
         boundary = true;
         continue;
       }
-      const next = topAlias(source, toks, i, aliases);
-      if (next !== i) { i = next; boundary = true; continue; }
+      const next = topAlias(source, toks, i, aliases, groups);
+      if (next !== i) { declared.push([i, next]); i = next; boundary = true; continue; }
     }
     if (t.t === 'p') {
       if (t.v === '(' || t.v === '[' || t.v === '{') depth++;
@@ -543,7 +621,32 @@ function convertScript(source) {
     i++;
   }
   if (tests.length === 0) return { tests, kept, remaining: source, unread };
-  return { tests, kept, remaining: cut(source, tests.map(x => [x.start, x.end])), unread };
+
+  // A value of the response that the script changes (or hands to code that could) is not the value of the response any
+  // more: a test that reads it cannot become an assertion. Every use of the names outside the tests that are converted
+  // is looked at, wherever it is (a function written before the constant is still called after it).
+  const inside = (k, ranges) => ranges.some(([a, b]) => k >= a && k < b);
+  const covered = declared.concat(tests.map(x => [x.from, x.to]));
+  const changed = new Set();
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.t !== 'id' || !groups.has(t.v)) continue;
+    if (k > 0 && toks[k - 1].t === 'p' && toks[k - 1].v === '.') continue; // a property, not the constant
+    if (inside(k, covered)) continue;
+    if (!onlyReads(toks, k)) changed.add(groups.get(t.v));
+  }
+  const converted = [];
+  for (const x of tests) {
+    let touched = false;
+    for (let k = x.from; k < x.to && !touched; k++) {
+      const t = toks[k];
+      if (t.t === 'id' && groups.has(t.v) && !(k > 0 && toks[k - 1].t === 'p' && toks[k - 1].v === '.') && changed.has(groups.get(t.v))) touched = true;
+    }
+    if (touched) kept.push({ name: x.name, reason: 'The script changes the response it reads, or hands it to code that could' });
+    else converted.push(x);
+  }
+  if (converted.length === 0) return { tests: converted, kept, remaining: source, unread };
+  return { tests: converted, kept, remaining: cut(source, converted.map(x => [x.start, x.end])), unread };
 }
 
 /** The script without some of the tests `convertScript` found (the ones the user chose), as written otherwise. */

@@ -305,3 +305,47 @@ test('removeTests takes out only the chosen tests, and ignores spans that do not
   assert.equal(removeTests(script, [{ start: -1, end: 5 }, { start: 3, end: 99999 }, { start: 4, end: 4 }, null, {}]), script);
   assert.equal(removeTests(null, c.tests), null);
 });
+
+test('a response value the script changes, or hands to code that could, is not converted', () => {
+  const T = 'apx.test("n", () => { apx.expect(json.data.name).to.equal("Ada"); });\n';
+  const hostile = [
+    'json.data.name = "Ada";',
+    'json.data.name += "x";',
+    'json.data.n++;',
+    'delete json.data.name;',
+    'json.items.push(1);',
+    'Object.assign(json.data, { name: "Ada" });',
+    'mutate(json);',
+    'mutate(json.data);',
+    'const d = json.data; d.name = "Ada";',
+    'const other = json.data; other.name = "Ada";',
+    'function f() { json.data.name = "Ada"; }\nf();',
+    'apx.test("sets it", () => { json.data.name = "Ada"; });',
+  ];
+  for (const change of hostile) {
+    for (const [before, after] of [[change + '\n', ''], ['', change + '\n']]) {
+      const script = `const json = apx.response.json();\n${before}${T}${after}`;
+      const c = convertScript(script);
+      assert.equal(c.tests.length, 0, `converted although the script does: ${change}`);
+    }
+  }
+  // a function written before the constant is still called after it
+  const hoisted = `function f() { json.data.name = "Ada"; }\nconst json = apx.response.json();\nf();\n${T}`;
+  assert.equal(convertScript(hoisted).tests.length, 0);
+  // the reason is given, and the test stays whole in the script
+  const c = convertScript(`const json = apx.response.json();\njson.data.name = "Ada";\n${T}`);
+  assert.match(c.kept[0].reason, /changes the response/);
+  assert.ok(c.remaining.includes('apx.test("n"'));
+});
+
+test('reading the response elsewhere in the script does not stop a test from being converted', () => {
+  const script = [
+    'const json = apx.response.json();',
+    'apx.test("n", () => { apx.expect(json.data.name).to.equal("Ada"); });',
+    'apx.environment.set("id", json.data.id);',
+    'console.log(json.data.name);',
+    'if (json.data.ok === true) { apx.environment.set("ok", json.data.ok); }',
+    '',
+  ].join('\n');
+  assert.equal(convertScript(script).tests.length, 1);
+});

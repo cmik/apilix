@@ -80,8 +80,23 @@ describe('ConvertTestsBar', () => {
     expect(screen.getByText('(already in the list)')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Convert 2 tests'));
     const [remaining, added] = onApply.mock.calls[0] as [string, DeclarativeAssertion[]];
-    expect(added).toEqual([{ type: 'json', op: 'type', path: 'data.name', value: 'string' }]);
+    expect(added).toEqual([{ type: 'status', op: 'equals', value: '200' }, { type: 'json', op: 'type', path: 'data.name', value: 'string' }]);
     expect(remaining).not.toContain('Status is 200');
+  });
+
+  it('switches on a matching assertion that is off, so the check still runs once the test is gone', () => {
+    const onApply = vi.fn();
+    render(<ConvertTestsBar script={SCRIPT} existing={[{ type: 'status', op: 'equals', value: '200', enabled: false }]} onApply={onApply} />);
+    fireEvent.click(screen.getByText('Convert to assertions…'));
+    expect(screen.getByText(/switched off: it will be switched on/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Convert 2 tests'));
+    const [remaining, all] = onApply.mock.calls[0] as [string, DeclarativeAssertion[]];
+    expect(remaining).not.toContain('Status is 200');
+    expect(all).toEqual([
+      { type: 'status', op: 'equals', value: '200' },
+      { type: 'json', op: 'type', path: 'data.name', value: 'string' },
+    ]);
+    expect(all.every(a => a.enabled !== false)).toBe(true);
   });
 
   it('cannot convert with nothing ticked, and closes with Escape', () => {
