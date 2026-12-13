@@ -217,3 +217,9 @@ test('a run result only counts when it hit the operation the request targets tod
   const fresh = { iterations: [{ iteration: 1, results: [{ requestId: 'r', name: 'x', method: 'get', url: 'https://api.shop.test/v1/users?page=2', status: 401 }] }] };
   assert.deepEqual(analyzeCoverage(spec, c, { report: fresh }).operations.find(o => o.path === '/users' && o.method === 'GET').testedStatuses, ['401']);
 });
+
+test('a Path Item that is a $ref still lists its operations', () => {
+  const { listOperations } = require('../src/openapi-coverage');
+  const spec = { openapi: '3.1.0', info: {}, components: { pathItems: { Item: { get: { responses: { 200: {} } }, post: { responses: { 201: {} } } } } }, paths: { '/things': { $ref: '#/components/pathItems/Item' }, '/loop': { $ref: '#/paths/~1loop' } } };
+  assert.deepEqual(listOperations(spec).map(o => `${o.method} ${o.path}`), ['GET /things', 'POST /things']);
+});

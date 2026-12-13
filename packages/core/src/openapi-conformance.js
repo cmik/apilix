@@ -22,6 +22,9 @@ function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+/** What a `$ref` may point to: a schema object, or (OpenAPI 3.1) a boolean schema. */
+const isRefTarget = (v) => isObject(v) || typeof v === 'boolean';
+
 // ─── OpenAPI schema -> JSON Schema ───────────────────────────────────────────
 
 // Keywords copied as they are (their value is data or a scalar).
@@ -35,6 +38,7 @@ const SCHEMA_MAPS = ['properties', 'patternProperties'];
 
 /** Shared state of one conversion: the registry of referenced schemas and the size budget. */
 function makeConverter(spec) {
+  const siblings31 = typeof spec.openapi === 'string' && !spec.openapi.startsWith('3.0');
   const names = new Map(); // pointer -> registry name
   const registry = [];
   const pending = [];
@@ -52,14 +56,16 @@ function makeConverter(spec) {
   }
 
   function convert(node, depth) {
-    if (typeof node === 'boolean') return node;
+    if (typeof node === 'boolean') return node ? {} : { not: {} }; // 3.1 boolean schemas, as objects
     if (!isObject(node)) return {};
     if (++nodes > MAX_SCHEMA_NODES || depth > MAX_SCHEMA_DEPTH) throw new Error('The schema is too large or too deeply nested to be checked');
+    let refTarget;
     if (typeof node.$ref === 'string') {
       // Only the schemas of the document can be referenced; anything else accepts any value.
-      if (node.$ref.startsWith('#/') && isObject(followRef(spec, node.$ref))) return { $ref: refName(node.$ref) };
-      unresolved++;
-      return {};
+      if (!(node.$ref.startsWith('#/') && isRefTarget(followRef(spec, node.$ref)))) { unresolved++; return {}; }
+      refTarget = { $ref: refName(node.$ref) };
+      // OpenAPI 3.0 ignores what sits next to a $ref; 3.1 applies it.
+      if (!siblings31) return refTarget;
     }
     const out = {};
     for (const key of Object.keys(node)) if (PLAIN.has(key)) out[key] = node[key];
@@ -88,6 +94,10 @@ function makeConverter(spec) {
       else return { anyOf: [out, { type: 'null' }] };
       if (Array.isArray(out.enum) && !out.enum.includes(null)) out.enum = [...out.enum, null];
     }
+    if (refTarget) {
+      if (Object.keys(out).length === 0) return refTarget;
+      out.allOf = [...(Array.isArray(out.allOf) ? out.allOf : []), refTarget];
+    }
     return out;
   }
 
@@ -96,7 +106,7 @@ function makeConverter(spec) {
     const schema = convert(node, 0);
     while (pending.length) {
       const { pointer, name } = pending.shift();
-      registry.push({ name, schema: convert(followRef(spec, pointer), 0) });
+      registry.push({ name, schema: convert(followRef(spec, pointer), 0) }); // a boolean target becomes {} or { not: {} }
     }
     return schema;
   }
@@ -191,7 +201,7 @@ function checkConformance(spec, report, options = {}) {
       if (!best) { skip('no operation matches the request', base); continue; }
       const op = operations[best.index];
       const withOp = { ...base, path: op.path };
-      const item = isObject(spec.paths) ? spec.paths[op.path] : undefined;
+      const item = isObject(spec.paths) ? resolve(spec, spec.paths[op.path]) : undefined;
       const rawOp = isObject(item) ? item[op.method.toLowerCase()] : undefined;
       const response = responseFor(spec, rawOp && rawOp.responses, r.status);
       if (!response) { skip('status not documented', withOp); continue; }

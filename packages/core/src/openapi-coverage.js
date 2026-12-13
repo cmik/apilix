@@ -4,6 +4,8 @@
 // Pure functions, no Node API and no parser: the caller gives the specification already parsed (JSON or YAML),
 // so the CLI and the client share it.
 
+const { resolve: resolveRef } = require('./openapi-refs');
+
 const HOST_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 const MAX_OPERATIONS = 5000;
@@ -103,8 +105,10 @@ function statusKeys(responses) {
 function listOperations(spec) {
   if (!isObject(spec) || (!spec.openapi && !spec.swagger)) throw new Error('Not a recognised OpenAPI 3.x or Swagger 2.0 specification.');
   const ops = [];
-  for (const [path, item] of Object.entries(isObject(spec.paths) ? spec.paths : {})) {
-    if (path.startsWith('x-') || !isObject(item)) continue;
+  for (const [path, rawItem] of Object.entries(isObject(spec.paths) ? spec.paths : {})) {
+    if (path.startsWith('x-')) continue;
+    const item = resolveRef(spec, rawItem); // a Path Item may be a $ref to another one of the document
+    if (!item) continue;
     for (const method of HTTP_METHODS) {
       const op = item[method];
       if (!isObject(op)) continue;

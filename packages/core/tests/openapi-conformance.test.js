@@ -161,3 +161,37 @@ test('results without a status, and odd input, are ignored', () => {
   assert.equal(checkConformance(spec(), undefined).entries.length, 0);
   assert.throws(() => checkConformance({}, report()), /recognised/);
 });
+
+test('a Path Item that is a $ref is checked, not skipped', () => {
+  const s = spec();
+  s.components.pathItems = { Item: s.paths['/users/{id}'] };
+  s.paths['/users/{id}'] = { $ref: '#/components/pathItems/Item' };
+  const r = checkConformance(s, report(result('/users/1', 200, { id: 'bad', name: 'a' })));
+  assert.equal(r.summary.checked, 1);
+  assert.equal(r.summary.violating, 1);
+});
+
+test('OpenAPI 3.1: keywords next to a $ref apply; 3.0 ignores them', () => {
+  const make = (version) => {
+    const s = spec();
+    s.openapi = version;
+    s.paths['/users'].get.responses[200].content['application/json'].schema = { $ref: '#/components/schemas/Team', minProperties: 1 };
+    return s;
+  };
+  assert.equal(checkConformance(make('3.1.0'), report(result('/users', 200, {}))).summary.violating, 1);
+  assert.equal(checkConformance(make('3.1.0'), report(result('/users', 200, { lead: { id: 1, name: 'a' } }))).summary.violating, 0);
+  assert.equal(checkConformance(make('3.0.3'), report(result('/users', 200, {}))).summary.violating, 0);
+});
+
+test('OpenAPI 3.1 boolean schemas, referenced or not, are enforced', () => {
+  const s = spec();
+  s.openapi = '3.1.0';
+  s.components.schemas.Never = false;
+  s.components.schemas.Any = true;
+  s.paths['/users'].get.responses[200].content['application/json'].schema = { type: 'object', properties: { no: { $ref: '#/components/schemas/Never' }, yes: { $ref: '#/components/schemas/Any' }, direct: false } };
+  const check = (body) => checkConformance(s, report(result('/users', 200, body))).summary;
+  assert.equal(check({ yes: 1 }).violating, 0);
+  assert.equal(check({ no: 1 }).violating, 1);
+  assert.equal(check({ direct: 1 }).violating, 1);
+  assert.equal(check({ yes: 1 }).unresolvedReferences, 0);
+});
