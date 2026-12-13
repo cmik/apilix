@@ -800,6 +800,49 @@ export async function validateSchema(
   return response.data;
 }
 
+export interface ConformanceResultInput {
+  requestId?: string;
+  name: string;
+  method: string;
+  url: string;
+  status: number;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+export interface ConformanceError { path: string; message: string }
+export interface ConformanceEntry {
+  requestId?: string;
+  name: string;
+  method: string;
+  url: string;
+  status: number;
+  path?: string;
+  valid?: boolean;
+  errors?: ConformanceError[];
+  moreErrors?: boolean;
+  skipped?: string;
+}
+export interface ConformanceResponse {
+  entries: ConformanceEntry[];
+  violations: ConformanceEntry[];
+  summary: {
+    results: number;
+    checked: number;
+    conforming: number;
+    violating: number;
+    skipped: number;
+    skippedReasons: Record<string, number>;
+    unresolvedReferences: number;
+  };
+}
+
+/** Check the response bodies of a run against the schemas of a (parsed) OpenAPI / Swagger document; done by the server. */
+export async function checkConformance(spec: Record<string, unknown>, results: ConformanceResultInput[]): Promise<ConformanceResponse> {
+  const response = await api.post<ConformanceResponse>('/conformance', { spec, results });
+  return response.data;
+}
+
 // ─── Schedules (run by the local server while the app is open) ────────────────
 
 export async function putSchedules(schedules: unknown[]): Promise<ScheduleStatus[]> {

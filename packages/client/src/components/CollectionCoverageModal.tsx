@@ -1,15 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
 import type { AppCollection } from '../types';
-import {
-  analyzeCollectionCoverage,
-  canCreateRequest,
-  latestRunOf,
-  MAX_SPEC_CHARS,
-  requestForOperation,
-  withAddedRequest,
-  type CoverageOperation,
-} from '../utils/openApiCoverage';
+import { latestRunOf, MAX_SPEC_CHARS, parseSpecText } from '../utils/openApiCoverage';
+import { forgetSpec, getSpecSlot, pruneSpecs, rememberSpec, type RememberOutcome, type SpecSlot } from '../utils/specMemory';
+import CoverageView from './CoverageView';
+import ConformanceView from './ConformanceView';
+import SpecChangesView from './SpecChangesView';
+import SpecSource from './SpecSource';
 import { useToast } from './Toast';
 
 interface Props {
@@ -17,43 +14,52 @@ interface Props {
   onClose: () => void;
 }
 
-type Filter = 'all' | 'uncovered' | 'covered';
+type Tab = 'coverage' | 'conformance' | 'changes';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'coverage', label: 'Coverage' },
+  { id: 'conformance', label: 'Conformance' },
+  { id: 'changes', label: 'Changes' },
+];
 
-const pctColor = (p: number) => (p >= 80 ? 'text-green-400' : p >= 50 ? 'text-amber-400' : 'text-red-400');
+/** True for a text that parses as an OpenAPI / Swagger document: only those are worth remembering. */
+function isSpec(text: string): boolean {
+  try {
+    const spec = parseSpecText(text);
+    return !!(spec.openapi || spec.swagger);
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Which operations of an OpenAPI / Swagger specification the requests of a collection exercise,
- * and which documented responses are tested. The specification is read here and never stored.
+ * The OpenAPI specification of a collection: how much of it the requests cover, whether the responses of the last run
+ * match its schemas, and what changed since an older version. The specification is remembered for the collection on
+ * this device only (see utils/specMemory.ts).
  */
 export default function CollectionCoverageModal({ collection, onClose }: Props) {
-  const { state, dispatch } = useApp();
+  const { state } = useApp();
   const toast = useToast();
-  const [specText, setSpecText] = useState('');
-  const [specName, setSpecName] = useState('');
-  const [ignoreDeprecated, setIgnoreDeprecated] = useState(false);
-  const [useRun, setUseRun] = useState(true);
-  const [filter, setFilter] = useState<Filter>('uncovered');
+  const workspaceId = state.activeWorkspaceId ?? '';
+  const [tab, setTab] = useState<Tab>('coverage');
+  const [slot, setSlot] = useState<SpecSlot | undefined>(() => getSpecSlot(workspaceId, collection._id));
+  const [specText, setSpecText] = useState(() => slot?.current.text ?? '');
+  const [specName, setSpecName] = useState(() => slot?.current.name ?? '');
+  const [outcome, setOutcome] = useState<RememberOutcome | null>(null);
+  const lastCommitted = useRef(slot?.current.text ?? '');
 
   const run = useMemo(
     () => latestRunOf(collection._id, [...state.recentRuns, ...state.savedRuns]),
     [collection._id, state.recentRuns, state.savedRuns],
   );
 
-  const { result, error } = useMemo(() => {
-    if (!specText.trim()) return { result: null, error: null };
-    try {
-      return {
-        result: analyzeCollectionCoverage(specText, collection, {
-          run: useRun ? run : undefined,
-          ignoreDeprecated,
-          appVersion: __APP_VERSION__,
-        }),
-        error: null,
-      };
-    } catch (e) {
-      return { result: null, error: e instanceof Error ? e.message : String(e) };
-    }
-  }, [specText, collection, run, useRun, ignoreDeprecated]);
+  // Keep the specification as soon as it is a real one and the user is done with it (file chosen or field left).
+  function commit(text: string, name: string) {
+    if (!text.trim() || text === lastCommitted.current || !isSpec(text)) return;
+    lastCommitted.current = text;
+    const result = rememberSpec(workspaceId, collection._id, { name, text });
+    setOutcome(result === 'saved' || result === 'unchanged' ? null : result);
+    setSlot(getSpecSlot(workspaceId, collection._id));
+  }
 
   async function loadFile(file: File | undefined) {
     if (!file) return;
@@ -61,28 +67,29 @@ export default function CollectionCoverageModal({ collection, onClose }: Props) 
       toast.error('The specification is too large (over 5 MB).');
       return;
     }
-    setSpecText(await file.text());
+    const text = await file.text();
+    setSpecText(text);
     setSpecName(file.name);
+    commit(text, file.name);
   }
 
-  function createRequest(op: CoverageOperation) {
-    try {
-      const item = requestForOperation(specText, op.method, op.path);
-      if (!item) {
-        toast.error(`No request could be built for ${op.method} ${op.path}.`);
-        return;
-      }
-      dispatch({ type: 'UPDATE_COLLECTION', payload: withAddedRequest(collection, item) });
-      toast.success(`Request added at the root of "${collection.info.name}".`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
+  function onText(text: string, doCommit: boolean) {
+    setSpecText(text);
+    if (text !== specText) setSpecName('');
+    if (doCommit) commit(text, text === specText ? specName : '');
   }
 
-  const shown = (result?.operations ?? []).filter(o => {
-    if (ignoreDeprecated && o.deprecated) return false;
-    return filter === 'all' || (filter === 'covered' ? o.covered : !o.covered);
-  });
+  function forget() {
+    forgetSpec(workspaceId, collection._id);
+    lastCommitted.current = '';
+    setSlot(undefined);
+    setOutcome(null);
+  }
+
+  // Specifications of collections that were deleted are not worth keeping.
+  useEffect(() => {
+    if (Array.isArray(state.collections)) pruneSpecs(workspaceId, state.collections.map(c => c._id));
+  }, [workspaceId, state.collections]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -90,124 +97,32 @@ export default function CollectionCoverageModal({ collection, onClose }: Props) 
       <div className="relative z-10 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl w-full max-w-4xl mx-4 flex flex-col max-h-[88vh]">
         <div className="flex items-center justify-between px-5 py-3 border-b border-slate-700 shrink-0">
           <h2 className="text-sm font-semibold text-slate-200">
-            OpenAPI coverage
+            OpenAPI coverage and contract
             <span className="ml-2 text-slate-500 font-normal">{collection.info.name}</span>
           </h2>
           <button onClick={onClose} className="text-slate-500 hover:text-slate-200 text-xl leading-none" aria-label="Close">×</button>
         </div>
 
         <div className="px-5 py-4 overflow-y-auto space-y-4">
-          <section className="space-y-2">
-            <div className="flex items-center gap-3">
-              <label className="px-3 py-1.5 rounded bg-slate-800 border border-slate-600 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer">
-                Choose a specification…
-                <input
-                  type="file"
-                  accept=".json,.yaml,.yml,application/json"
-                  className="hidden"
-                  aria-label="Specification file"
-                  onChange={e => { void loadFile(e.target.files?.[0]); e.target.value = ''; }}
-                />
-              </label>
-              <span className="text-xs text-slate-500">{specName || 'or paste a JSON / YAML OpenAPI 3.x or Swagger 2.0 document below'}</span>
-            </div>
-            <textarea
-              value={specText}
-              onChange={e => { setSpecText(e.target.value); setSpecName(''); }}
-              spellCheck={false}
-              rows={4}
-              placeholder="openapi: 3.0.3&#10;paths: …"
-              aria-label="Specification text"
-              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-orange-500"
-            />
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={ignoreDeprecated} onChange={e => setIgnoreDeprecated(e.target.checked)} />
-                Leave deprecated operations out of the numbers
-              </label>
-              <label className={`flex items-center gap-1.5 ${run ? '' : 'opacity-50'}`}>
-                <input type="checkbox" checked={useRun && !!run} disabled={!run} onChange={e => setUseRun(e.target.checked)} />
-                {run ? `Use the statuses returned by the last run (${run.name})` : 'No run of this collection to read statuses from'}
-              </label>
-            </div>
-          </section>
+          <SpecSource specText={specText} specName={specName} onText={onText} onFile={f => { void loadFile(f); }} slot={slot} outcome={outcome} onForget={forget} />
 
-          {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+          <div role="tablist" aria-label="OpenAPI tools" className="flex gap-1 border-b border-slate-800">
+            {TABS.map(t => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1.5 text-xs -mb-px border-b-2 ${tab === t.id ? 'border-orange-500 text-slate-100' : 'border-transparent text-slate-400 hover:text-slate-200'}`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-          {result && (
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-                <span className={`text-2xl font-semibold ${pctColor(result.summary.coveragePct)}`}>{result.summary.coveragePct}%</span>
-                <span className="text-xs text-slate-300">
-                  {result.summary.covered}/{result.summary.operations} operations covered
-                </span>
-                <span className="text-xs text-slate-300">
-                  {result.summary.responsesTested}/{result.summary.responsesDocumented} documented responses tested
-                </span>
-                {result.summary.unmatchedRequests > 0 && (
-                  <span className="text-xs text-amber-400">{result.summary.unmatchedRequests} request(s) match no operation</span>
-                )}
-                {result.summary.undocumentedResponses > 0 && (
-                  <span className="text-xs text-amber-400">{result.summary.undocumentedResponses} undocumented response(s) seen</span>
-                )}
-              </div>
-
-              <div className="flex gap-1" role="group" aria-label="Filter">
-                {(['uncovered', 'covered', 'all'] as Filter[]).map(f => (
-                  <button
-                    key={f}
-                    onClick={() => setFilter(f)}
-                    aria-pressed={filter === f}
-                    className={`px-2 py-0.5 rounded text-xs ${filter === f ? 'bg-orange-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
-                  >
-                    {f === 'uncovered' ? 'Not covered' : f === 'covered' ? 'Covered' : 'All'}
-                  </button>
-                ))}
-              </div>
-
-              {shown.length === 0 ? (
-                <p className="text-xs text-slate-500">{filter === 'uncovered' ? 'Every operation is covered.' : 'Nothing to show.'}</p>
-              ) : (
-                <ul className="divide-y divide-slate-800">
-                  {shown.map(op => (
-                    <li key={`${op.method} ${op.path}`} className="py-1.5 flex items-start gap-2 text-xs">
-                      <span className={`px-1.5 py-0.5 rounded font-medium shrink-0 ${op.covered ? 'bg-green-800/60 text-green-300' : 'bg-red-800/60 text-red-300'}`}>
-                        {op.covered ? 'covered' : 'missing'}
-                      </span>
-                      <span className="text-slate-400 shrink-0 w-14">{op.method}</span>
-                      <span className="text-slate-200 flex-1 min-w-0">
-                        <span className="break-all">{op.path}</span>
-                        {op.deprecated && <span className="ml-2 text-slate-500">deprecated</span>}
-                        {op.untestedStatuses.length > 0 && (
-                          <span className="block text-slate-500">responses not tested: {op.untestedStatuses.join(', ')}</span>
-                        )}
-                      </span>
-                      {!op.covered && canCreateRequest(op.method) && (
-                        <button
-                          onClick={() => createRequest(op)}
-                          className="shrink-0 px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-200 hover:bg-slate-700"
-                          aria-label={`Create the request for ${op.method} ${op.path}`}
-                        >
-                          Create the request
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {result.unmatchedRequests.length > 0 && (
-                <details className="text-xs">
-                  <summary className="cursor-pointer text-slate-400">Requests that match no operation ({result.unmatchedRequests.length})</summary>
-                  <ul className="mt-1 ml-4 text-slate-500">
-                    {result.unmatchedRequests.map((r, i) => (
-                      <li key={`${r.id ?? r.name}-${i}`} className="truncate">{r.method} {r.url} — {r.name}</li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </section>
-          )}
+          {tab === 'coverage' && <CoverageView collection={collection} specText={specText} run={run} />}
+          {tab === 'conformance' && <ConformanceView collection={collection} specText={specText} run={run} onClose={onClose} />}
+          {tab === 'changes' && <SpecChangesView collection={collection} specText={specText} slot={slot} />}
         </div>
       </div>
     </div>

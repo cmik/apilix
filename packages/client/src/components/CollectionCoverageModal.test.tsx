@@ -29,7 +29,7 @@ const collection = {
   item: [{ id: 'r1', name: 'List', request: { method: 'GET', url: { raw: '/users' } } }],
 } as unknown as AppCollection;
 
-beforeEach(() => { dispatch.mockClear(); toast.success.mockClear(); toast.error.mockClear(); });
+beforeEach(() => { localStorage.clear(); dispatch.mockClear(); toast.success.mockClear(); toast.error.mockClear(); });
 afterEach(() => cleanup());
 
 const paste = (text: string) => fireEvent.change(screen.getByLabelText('Specification text'), { target: { value: text } });
