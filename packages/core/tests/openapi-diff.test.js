@@ -49,6 +49,7 @@ test('renaming a path parameter is not a removal', () => {
   const b = base();
   b.paths['/users/{userId}'] = b.paths['/users/{id}'];
   delete b.paths['/users/{id}'];
+  b.paths['/users/{userId}'].get.parameters[0].name = 'userId';
   const r = diffSpecs(base(), b);
   assert.equal(find(r, 'operation-removed').length, 0);
   assert.equal(find(r, 'operation-added').length, 0);
@@ -221,4 +222,56 @@ test('an allOf that contains itself many times is cut, not expanded', () => {
   const r = diffSpecs(a, clone(a));
   assert.deepEqual(r.changes, []);
   assert.ok(Date.now() - started < 2000);
+});
+
+test('renaming a path parameter in both the path and the parameter is not a change', () => {
+  const b = base();
+  b.paths['/users/{userId}'] = clone(b.paths['/users/{id}']);
+  delete b.paths['/users/{id}'];
+  b.paths['/users/{userId}'].get.parameters[0].name = 'userId';
+  const r = diffSpecs(base(), b);
+  assert.equal(r.summary.breaking, 0);
+  assert.equal(r.summary.warning, 0);
+  assert.equal(find(r, 'parameter-removed').length, 0);
+  assert.equal(find(r, 'required-parameter-added').length, 0);
+  // a real change of that parameter is still seen
+  b.paths['/users/{userId}'].get.parameters[0].schema = { type: 'string' };
+  assert.equal(severityOf(diffSpecs(base(), b), 'type-changed'), 'breaking');
+});
+
+test('a constraint declared in an allOf branch is compared', () => {
+  const make = (min) => {
+    const a = base();
+    a.components.schemas.Name = { type: 'string', minLength: min };
+    a.components.schemas.User.properties.name = { allOf: [{ $ref: '#/components/schemas/Name' }] };
+    return a;
+  };
+  const r = diffSpecs(make(2), make(20));
+  assert.ok(find(r, 'constraint-tightened').some(c => c.method === 'POST' && c.severity === 'breaking' && /minLength/.test(c.message)));
+  assert.equal(find(diffSpecs(make(20), make(2)), 'constraint-tightened').length, 0);
+});
+
+test('a parameter described with content instead of schema is compared', () => {
+  const make = (type) => {
+    const a = base();
+    a.paths['/users'].get.parameters = [{ name: 'filter', in: 'query', content: { 'application/json': { schema: { type } } } }];
+    return a;
+  };
+  assert.equal(severityOf(diffSpecs(make('string'), make('integer')), 'type-changed'), 'breaking');
+  assert.equal(diffSpecs(make('string'), make('string')).changes.length, 0);
+});
+
+test('security: changed scopes and a narrower set of alternatives are reported, a wider one is not a warning', () => {
+  const make = (security) => { const a = base(); a.paths['/users'].get.security = security; return a; };
+  const scopes = diffSpecs(make([{ oauth: ['read'] }]), make([{ oauth: ['read', 'write'] }]));
+  assert.equal(severityOf(scopes, 'security-changed'), 'warning');
+  assert.match(find(scopes, 'security-changed')[0].message, /oauth\[read,write\]/);
+  // OR -> AND
+  const and = diffSpecs(make([{ a: [] }, { b: [] }]), make([{ a: [], b: [] }]));
+  assert.equal(severityOf(and, 'security-changed'), 'warning');
+  // one more way to authenticate
+  const wider = diffSpecs(make([{ a: [] }]), make([{ a: [] }, { b: [] }]));
+  assert.equal(severityOf(wider, 'security-alternative-added'), 'info');
+  assert.equal(wider.summary.warning, 0);
+  assert.equal(diffSpecs(make([{ a: ['x'] }]), make([{ a: ['x'] }])).changes.length, 0);
 });

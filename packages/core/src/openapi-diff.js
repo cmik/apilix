@@ -78,14 +78,46 @@ function operationsOf(spec) {
   return ops;
 }
 
-/** Parameters of an operation (path-level ones overridden by the operation's own), keyed `in:name`. Body is handled apart. */
+/** Names of the `{placeholders}` of a path template, in order. */
+function placeholders(path) {
+  const names = [];
+  let i = 0;
+  for (;;) {
+    const open = path.indexOf('{', i);
+    if (open < 0) break;
+    const close = path.indexOf('}', open);
+    if (close < 0) break;
+    names.push(path.slice(open + 1, close));
+    i = close + 1;
+  }
+  return names;
+}
+
+/** The schema of a parameter: `schema`, or the first media type of `content`, or (Swagger 2) the parameter itself. */
+function parameterSchema(spec, p) {
+  if (isObject(p.schema) || (p.schema && p.schema.$ref)) return p.schema;
+  if (isObject(p.content)) {
+    for (const def of Object.values(p.content)) if (isObject(def) && def.schema !== undefined) return def.schema;
+    return undefined;
+  }
+  return p;
+}
+
+/**
+ * Parameters of an operation (path-level ones overridden by the operation's own), keyed `in:name`. Body is handled apart.
+ * A path parameter is keyed by its position in the path, so renaming `{id}` to `{userId}` (in the path and in the
+ * parameter) is not a removal plus an addition.
+ */
 function parametersOf(spec, entry) {
+  const names = placeholders(entry.path);
   const out = new Map();
   for (const list of [entry.item.parameters, entry.op.parameters]) {
     for (const raw of Array.isArray(list) ? list : []) {
       const p = resolve(spec, raw);
       if (!p || typeof p.name !== 'string' || typeof p.in !== 'string' || p.in === 'body') continue;
-      out.set(`${p.in}:${p.name}`, { name: p.name, in: p.in, required: p.required === true || p.in === 'path', schema: isObject(p.schema) ? p.schema : p });
+      const position = p.in === 'path' ? names.indexOf(p.name) : -1;
+      const key = position >= 0 ? `path:#${position}` : `${p.in}:${p.name}`;
+      out.set(key, { name: p.name, in: p.in, required: p.required === true || p.in === 'path', schema: parameterSchema(spec, p) });
     }
   }
   return out;
@@ -129,11 +161,28 @@ function responsesOf(spec, entry) {
   return out;
 }
 
+const MIN_KEYS = ['minLength', 'minimum', 'minItems'];
+
 function securityNames(spec, op) {
   const list = Array.isArray(op.security) ? op.security : Array.isArray(spec.security) ? spec.security : [];
   const names = new Set();
   for (const req of list) if (isObject(req)) for (const k of Object.keys(req)) names.add(k);
   return [...names].sort();
+}
+
+/** Each alternative of the security requirement as text: schemes with their scopes, AND-ed; the list is sorted. */
+function securityAlternatives(spec, op) {
+  const list = Array.isArray(op.security) ? op.security : Array.isArray(spec.security) ? spec.security : [];
+  const out = [];
+  for (const req of list) {
+    if (!isObject(req)) continue;
+    const parts = Object.keys(req).sort().map((name) => {
+      const scopes = Array.isArray(req[name]) ? req[name].map(String).sort() : [];
+      return scopes.length ? `${name}[${scopes.join(',')}]` : name;
+    });
+    if (parts.length) out.push(parts.join(' + '));
+  }
+  return [...new Set(out)].sort();
 }
 
 function serverUrls(spec) {
@@ -165,14 +214,19 @@ function flatten(spec, schema, depth = 0, path = new Set()) {
       if (flat.type === undefined) flat.type = f.type;
       if (flat.items === undefined) flat.items = f.items;
       if (flat.enum === undefined) flat.enum = f.enum;
+      if (flat.format === undefined) flat.format = f.format;
+      if (flat.pattern === undefined) flat.pattern = f.pattern;
+      // every branch of an allOf applies: keep the strictest limit
+      for (const [k, v] of Object.entries(f.limits)) {
+        const cur = flat.limits[k];
+        flat.limits[k] = cur === undefined ? v : (MIN_KEYS.includes(k) ? Math.max(cur, v) : Math.min(cur, v));
+      }
     }
   }
   path.delete(s);
   if (Array.isArray(flat.type)) flat.type = flat.type.filter(t => t !== 'null').sort().join('|') || undefined;
   return flat;
 }
-
-const MIN_KEYS = ['minLength', 'minimum', 'minItems'];
 
 function compareSchemas(ctx, oldSchema, newSchema, dir, where, depth = 0, seen = new Map()) {
   if (depth > MAX_DEPTH || oldSchema === undefined || newSchema === undefined) return;
@@ -281,7 +335,14 @@ function compareOperation(ctx, oldEntry, newEntry) {
   const newSec = securityNames(ctx.newSpec, newEntry.op);
   if (!oldSec.length && newSec.length) add('breaking', 'security-added', 'security', `now requires ${newSec.join(', ')}`);
   else if (oldSec.length && !newSec.length) add('info', 'security-removed', 'security', 'no longer requires authentication');
-  else if (oldSec.join(',') !== newSec.join(',')) add('warning', 'security-changed', 'security', `from ${oldSec.join(', ')} to ${newSec.join(', ')}`);
+  else {
+    const oldAlt = securityAlternatives(ctx.oldSpec, oldEntry.op);
+    const newAlt = securityAlternatives(ctx.newSpec, newEntry.op);
+    const gone = oldAlt.filter(a => !newAlt.includes(a));
+    const fresh = newAlt.filter(a => !oldAlt.includes(a));
+    if (gone.length) add('warning', 'security-changed', 'security', `no longer accepted: ${gone.join(' | ')}${fresh.length ? `; now accepted: ${fresh.join(' | ')}` : ''}`);
+    else if (fresh.length) add('info', 'security-alternative-added', 'security', `now also accepted: ${fresh.join(' | ')}`);
+  }
 
   // Parameters
   const oldParams = parametersOf(ctx.oldSpec, oldEntry);
