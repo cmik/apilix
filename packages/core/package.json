@@ -45,6 +45,10 @@
       "require": "./src/openapi-coverage.js",
       "default": "./src/openapi-coverage.js"
     },
+    "./openapi-coverage-html": {
+      "require": "./src/openapi-coverage-html.js",
+      "default": "./src/openapi-coverage-html.js"
+    },
     "./monitor-alerts": {
       "require": "./src/monitor-alerts.js",
       "default": "./src/monitor-alerts.js"

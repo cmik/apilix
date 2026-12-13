@@ -429,4 +429,4 @@ ${renderConfig(r.config)}
   return html;
 }
 
-module.exports = { buildHtmlReport, redactReport, MAX_BODY_CHARS };
+module.exports = { buildHtmlReport, redactReport, MAX_BODY_CHARS, esc, STYLE };

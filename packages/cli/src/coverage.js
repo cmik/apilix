@@ -6,7 +6,7 @@
  */
 
 const { load: yamlLoad } = require('js-yaml');
-const { analyzeCoverage } = require('@apilix/core');
+const { analyzeCoverage, buildCoverageHtml } = require('@apilix/core');
 const { parseReport } = require('./compare');
 
 /** JSON or YAML text -> specification object. Throws an Error (usage error, exit code 2). */
@@ -70,7 +70,7 @@ function belowThreshold(summary, min) {
  */
 function runCoverageAnalysis(input) {
   const format = String(input.format || 'text').toLowerCase();
-  if (!['text', 'json'].includes(format)) throw new Error(`Unsupported --format "${input.format}". Use text or json`);
+  if (!['text', 'json', 'html'].includes(format)) throw new Error(`Unsupported --format "${input.format}". Use text, json or html`);
   let min;
   if (input.minCoverage !== undefined) {
     const raw = String(input.minCoverage).trim();
@@ -82,7 +82,9 @@ function runCoverageAnalysis(input) {
   const result = analyzeCoverage(spec, input.collection, { report, ignoreDeprecated: input.ignoreDeprecated === true });
   const output = format === 'json'
     ? `${JSON.stringify({ schemaVersion: 1, tool: 'apilix', kind: 'coverage', ...result }, null, 2)}\n`
-    : formatText(result, { ignoreDeprecated: input.ignoreDeprecated === true });
+    : format === 'html'
+      ? buildCoverageHtml(result, { ignoreDeprecated: input.ignoreDeprecated === true, minCoverage: min })
+      : formatText(result, { ignoreDeprecated: input.ignoreDeprecated === true });
   // Only a threshold makes coverage a pass/fail question; without one the command reports.
   const exitCode = min !== undefined && belowThreshold(result.summary, min) ? 1 : 0;
   return { output, exitCode, result, min };

@@ -139,12 +139,30 @@ test('usage errors exit 2', async () => {
       [['coverage', 'c.json', '--spec', 'spec.json', '--report', 'notrun.json'], /Invalid run report/],
       [['coverage', 'c.json', '--spec', 'spec.json', '--min-coverage', '150'], /Invalid --min-coverage/],
       [['coverage', 'c.json', '--spec', 'spec.json', '--min-coverage', 'x'], /Invalid --min-coverage/],
-      [['coverage', 'c.json', '--spec', 'spec.json', '--format', 'html'], /Unsupported --format/],
+      [['coverage', 'c.json', '--spec', 'spec.json', '--format', 'xml'], /Unsupported --format/],
     ];
     for (const [argv, re] of cases) {
       const io = makeIo(dir);
       assert.equal(await runCli(argv, io), 2, argv.join(' '));
       assert.match(io.err(), re, argv.join(' '));
     }
+  });
+});
+
+test('--format html writes a self-contained page, masks credentials in URLs and keeps the exit code of --min-coverage', async () => {
+  await withDir(async (dir) => {
+    await setup(dir);
+    const secret = { ...collection, item: [...collection.item, request('s', 'GET', 'https://u:pw@api.test/old?api_key=SECRET123&page=2')] };
+    await fs.writeFile(path.join(dir, 'c.json'), JSON.stringify(secret));
+    const io = makeIo(dir);
+    assert.equal(await runCli(['coverage', 'c.json', '--spec', 'spec.json', '--format', 'html', '--min-coverage', '80', '--out', 'cov.html'], io), 1);
+    const html = await fs.readFile(path.join(dir, 'cov.html'), 'utf8');
+    assert.match(html, /^<!DOCTYPE html>/);
+    assert.match(html, /Content-Security-Policy/);
+    assert.doesNotMatch(html, /<script/i);
+    assert.match(html, /Not covered \(2\)/);
+    assert.match(html, /required: 80%/);
+    assert.doesNotMatch(html, /SECRET123|u:pw/);
+    assert.match(html, /page=2/);
   });
 });

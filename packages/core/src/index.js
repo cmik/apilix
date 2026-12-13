@@ -22,6 +22,7 @@ const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
 const assertions = require('./assertions');
 const openapiCoverage = require('./openapi-coverage');
+const openapiCoverageHtml = require('./openapi-coverage-html');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const runTags = require('./run-tags');
@@ -57,6 +58,7 @@ module.exports = {
   evaluateAssertions: assertions.evaluateAssertions,
   sanitizeAssertions: assertions.sanitizeAssertions,
   analyzeCoverage: openapiCoverage.analyzeCoverage,
+  buildCoverageHtml: openapiCoverageHtml.buildCoverageHtml,
   compactRun: runFlaky.compactRun,
   normalizeBudgets: budgets.normalizeBudgets,
   applyInheritedAuth: inheritAuth.applyInheritedAuth,

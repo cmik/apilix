@@ -158,7 +158,9 @@ By default, the CLI writes a terminal summary table and prints a short completio
 
 A request covers an operation when the method is the same and its path fits the path template. The host, `{{baseUrl}}` and the base path of the specification (`servers`, `basePath`) are ignored; `{{variables}}`, `:params` and literal values fit a `{parameter}`; `/users/me` wins over `/users/{id}`. A response counts as tested when a test script of a matching request mentions its status code (a heuristic: it does not read the assertion), when a saved example has that code, or when the run returned it. `2XX`-style keys match the whole range, and `default` documents any status.
 
-Options: `--min-coverage <pct>` (exit code `1` below it, `0` otherwise: without it the command only reports), `--ignore-deprecated`, `--format text|json`, `--out <file>`.
+Options: `--min-coverage <pct>` (exit code `1` below it, `0` otherwise: without it the command only reports), `--ignore-deprecated`, `--format text|json|html`, `--out <file>`.
+
+`--format html` writes a self-contained page to share or keep as a CI artifact: the percentage (red, amber or green, or against `--min-coverage` when given), one row per operation with its documented responses (green when tested, amber when never tested), filters (all, not covered, responses untested, fully covered) that work without any script, the requests that match no operation and the statuses the specification does not document. Like the run report, it has no script and no external resource, and credentials in URLs and request names are masked.
 
 ```bash
 apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --min-coverage 80

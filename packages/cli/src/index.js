@@ -60,7 +60,7 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
-    '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
+    '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json|html] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
     '  apilix monitor <config.json|yaml> [--once] [--out-dir <dir>]   Run collections on a schedule, keep their reports and alert (webhook) when one fails or recovers',
     '  apilix flaky <report.json|dir>... [--min-runs <n>] [--format text|json] [--out <file>] [--fail-on-flaky]   Find the unstable requests across several JSON reports',
     '  apilix compare <base-report.json> <head-report.json> [--format text|json] [--out <file>]   Compare two JSON reports (exit 1 on a new failure)',
@@ -755,7 +755,7 @@ function createProgram(io) {
     .option('--report <run.json>', 'JSON report of a run of the collection (apilix run --reporter json): adds the statuses really returned')
     .option('--min-coverage <pct>', 'Exit with code 1 when less than this percentage of the operations is covered')
     .option('--ignore-deprecated', 'Leave deprecated operations out of the percentage')
-    .option('--format <text|json>', 'Output format', 'text')
+    .option('--format <text|json|html>', 'Output format (html: a self-contained page, credentials in URLs masked)', 'text')
     .option('--out <file>', 'Write the analysis to a file instead of stdout')
     .action((collection, opts) => {
       parsed.command = 'coverage';
