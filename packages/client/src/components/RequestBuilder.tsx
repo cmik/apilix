@@ -1,3 +1,4 @@
+import RequestTabsBar from './RequestTabsBar';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
@@ -2410,29 +2411,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
       {/* Tabs (HTTP only — not WS/MONGO/database) */}
       {edit.method !== 'WS' && edit.method !== 'MONGO' && !isDatabaseMethod(edit.method) && (
-        <div className="flex border-b border-slate-700 bg-slate-800 shrink-0">
-          {TABS.map(t => {
-            const hasErr =
-              (t === 'Pre-request' && preRequestHasError && !!edit.preRequestScript.trim()) ||
-              (t === 'Tests' && testHasError && !!edit.testScript.trim());
-            return (
-              <button
-                key={t}
-                onClick={() => setActiveRequestTabCached(t)}
-                className={`relative px-4 py-2 text-xs font-medium transition-colors ${
-                  activeRequestTab === t
-                    ? 'text-orange-400 border-b-2 border-orange-400 -mb-px'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {t}
-                {hasErr && (
-                  <span className="absolute top-1.5 right-1 w-1.5 h-1.5 rounded-full bg-red-500" title="Syntax error in script" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <RequestTabsBar
+          tabs={TABS}
+          active={activeRequestTab}
+          onSelect={t => setActiveRequestTabCached(t as typeof TABS[number])}
+          errors={new Set<string>([
+            ...(preRequestHasError && edit.preRequestScript.trim() ? ['Pre-request'] : []),
+            ...(testHasError && edit.testScript.trim() ? ['Tests'] : []),
+          ])}
+        />
       )}
 
       {/* WebSocket panel */}
