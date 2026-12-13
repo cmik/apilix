@@ -2,6 +2,8 @@
  * Client-side OAuth 2.0 utilities for Authorization Code flow with PKCE
  */
 
+import { openEventStream } from './serverAuth';
+
 /**
  * Generate a random string for PKCE code verifier (43-128 characters)
  */
@@ -136,11 +138,11 @@ function waitForCodeViaSSE(
   apiBase: string
 ): Promise<{ code: string | null; error: string | null } | null> {
   return new Promise((resolve) => {
-    const src = new EventSource(
+    const src = openEventStream(
       `${apiBase}/oauth/auth-callback-stream?state=${encodeURIComponent(state)}`
     );
 
-    src.addEventListener('code', (e: MessageEvent) => {
+    src.addEventListener('code', (e) => {
       src.close();
       try { resolve(JSON.parse(e.data)); }
       catch { resolve(null); }

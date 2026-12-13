@@ -402,7 +402,7 @@ See [Sync & Collaboration](Sync-and-Collaboration#three-way-merge-modal) for the
 
 ## HTTP API
 
-The local Apilix server exposes the schema engine. All routes are on the server base URL (`http://localhost:3001` in web mode).
+The local Apilix server exposes the schema engine. All routes are on the server base URL (`http://localhost:3001` in web mode). When an access token is in use (always in the desktop app, see [Settings and Configuration](Settings-and-Configuration#access-token)), calls must send it in an `X-Apilix-Token` header.
 
 ### `POST /api/schemas/infer`
 

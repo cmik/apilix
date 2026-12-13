@@ -6,6 +6,7 @@ import { marked } from 'marked';
 import type { CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
 import { useApp, generateId } from '../store';
 import { executeRequest, API_BASE } from '../api';
+import { apiFetch } from '../utils/serverAuth';
 import type { ChildRequestLog } from '../api';
 import { getUrlDisplay, buildCollectionDefinitionVarMap, buildVarMap, resolveVariables } from '../utils/variableResolver';
 import { addItemToFolder, updateItemById, renameItemById, resolveInheritedAuth, resolveInheritedAuthWithSource, findItemInTree, flattenRequestNames, flattenRequestItems, collectAncestorScripts, getRequestBreadcrumb, getRequestBreadcrumbPrefix, applyInheritedAuth } from '../utils/treeHelpers';
@@ -1895,7 +1896,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
       // Exchange code for token
       try {
-        const response = await fetch(`${API_BASE}/oauth/exchange-code`, {
+        const response = await apiFetch(`${API_BASE}/oauth/exchange-code`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1947,7 +1948,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     }
 
     try {
-      const response = await fetch(`${API_BASE}/oauth/refresh`, {
+      const response = await apiFetch(`${API_BASE}/oauth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

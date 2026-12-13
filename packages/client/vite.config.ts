@@ -5,9 +5,11 @@ import { resolve } from 'path';
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    // Web mode (no desktop app): the same APILIX_ACCESS_TOKEN the server was started with, if any. Dev server only, never written into a build.
+    __APILIX_DEV_TOKEN__: JSON.stringify(command === 'serve' ? process.env.APILIX_ACCESS_TOKEN || '' : ''),
   },
   resolve: {
     alias: {
@@ -50,4 +52,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { IconSignal } from './Icons';
 import { API_BASE } from '../api';
+import { apiFetch, openEventStream } from '../utils/serverAuth';
+import type { EventStream } from '../utils/serverAuth';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import { useToast } from './Toast';
@@ -487,7 +489,7 @@ export default function BrowserCapturePanel() {
   // Import
   const [importTargetId, setImportTargetId] = useState('');
 
-  const esRef = useRef<EventSource | null>(null);
+  const esRef = useRef<EventStream | null>(null);
   const cdpSettingsAppliedRef = useRef(false);
 
   useEffect(() => {
@@ -507,17 +509,17 @@ export default function BrowserCapturePanel() {
 
   function openStream() {
     if (esRef.current) { esRef.current.close(); }
-    const es = new EventSource(`${API_BASE}/cdp/stream`);
+    const es = openEventStream(`${API_BASE}/cdp/stream`);
     esRef.current = es;
 
-    es.addEventListener('request', (e: MessageEvent) => {
+    es.addEventListener('request', (e) => {
       try {
         const entry: CaptureEntry = { ...JSON.parse(e.data), selected: false };
         dispatch({ type: 'CAPTURE_ADD_ENTRY', payload: { entry, generation: captureGenerationRef.current } });
       } catch (_) {}
     });
 
-    es.addEventListener('response', (e: MessageEvent) => {
+    es.addEventListener('response', (e) => {
       try {
         const data = JSON.parse(e.data);
         dispatch({
@@ -530,7 +532,7 @@ export default function BrowserCapturePanel() {
       } catch (_) {}
     });
 
-    es.addEventListener('failed', (e: MessageEvent) => {
+    es.addEventListener('failed', (e) => {
       try {
         const data = JSON.parse(e.data);
         dispatch({
@@ -597,7 +599,7 @@ export default function BrowserCapturePanel() {
   }
 
   async function connectToChrome() {
-    const res = await fetch(`${API_BASE}/cdp/connect`, {
+    const res = await apiFetch(`${API_BASE}/cdp/connect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ port }),
@@ -610,7 +612,7 @@ export default function BrowserCapturePanel() {
   }
 
   async function handleDisconnect() {
-    await fetch(`${API_BASE}/cdp/disconnect`, { method: 'POST' });
+    await apiFetch(`${API_BASE}/cdp/disconnect`, { method: 'POST' });
     if (isElectron) {
       try { await (window as any).electronAPI.cdpKillChrome(); } catch (_) {}
     }
