@@ -28,6 +28,7 @@ const { compareReports, parseReport } = require('./compare');
 const { analyzeReports } = require('./flaky');
 const { loadMonitorConfig, runMonitor } = require('./monitor');
 const { runCoverageAnalysis } = require('./coverage');
+const { runSpecDiff } = require('./spec-diff');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 
@@ -60,6 +61,7 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
+    '  apilix spec-diff <old-spec> <new-spec> [--fail-on breaking|warning] [--format text|json] [--out <file>]   What changed between two versions of an OpenAPI spec and what would break a client',
     '  apilix coverage <collection> --spec <openapi.json|yaml> [--report <run.json>] [--min-coverage <pct>] [--format text|json|html] [--out <file>] [--ignore-deprecated]   Which operations of an OpenAPI spec the collection covers',
     '  apilix monitor <config.json|yaml> [--once] [--out-dir <dir>]   Run collections on a schedule, keep their reports and alert (webhook) when one fails or recovers',
     '  apilix flaky <report.json|dir>... [--min-runs <n>] [--format text|json] [--out <file>] [--fail-on-flaky]   Find the unstable requests across several JSON reports',
@@ -771,6 +773,17 @@ function createProgram(io) {
     });
 
   program
+    .command('spec-diff <old> <new>')
+    .description('Compare two versions of an OpenAPI 3.x / Swagger 2.0 specification (JSON or YAML) and list what would break a client: removed operations and responses, new required parameters or properties, changed types, enum values. Reports only, unless --fail-on is given')
+    .option('--fail-on <level>', 'Exit with code 1 when a change of this level (breaking, or warning and breaking) is found')
+    .option('--format <text|json>', 'Output format', 'text')
+    .option('--out <file>', 'Write the comparison to a file instead of stdout')
+    .action((oldSpec, newSpec, opts) => {
+      parsed.command = 'spec-diff';
+      parsed.specDiff = { oldPath: oldSpec, newPath: newSpec, failOn: opts.failOn, format: opts.format, outPath: opts.out };
+    });
+
+  program
     .command('flaky <reports...>')
     .description('Find the unstable (flaky) requests and tests across several JSON reports of the same collection (apilix run --reporter json). Arguments are report files or directories of reports')
     .option('--min-runs <n>', 'Observations needed before a request is judged (default 3)')
@@ -1200,6 +1213,28 @@ async function runCoverage(args, io) {
   return out.exitCode;
 }
 
+async function runSpecDiffCommand(args, io) {
+  const d = args.specDiff;
+  const out = runSpecDiff({
+    oldText: await readTextFile(io, d.oldPath, 'old specification'),
+    newText: await readTextFile(io, d.newPath, 'new specification'),
+    oldLabel: d.oldPath,
+    newLabel: d.newPath,
+    format: d.format,
+    failOn: d.failOn,
+  });
+  if (d.outPath) {
+    const target = resolvePath(io, d.outPath);
+    await writeOutputFile(target, out.output);
+    io.stderr.write(`Comparison written to ${target}\n`);
+  } else {
+    io.stdout.write(out.output);
+  }
+  const s = out.result.summary;
+  io.stderr.write(`Compared the specifications: ${s.breaking} breaking, ${s.warning} warning(s), ${s.info} other change(s).\n`);
+  return out.exitCode;
+}
+
 async function runFlaky(args, io) {
   const f = args.flaky;
   const entries = [];
@@ -1336,6 +1371,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'coverage') {
       return await runCoverage(args, io);
+    }
+
+    if (args.command === 'spec-diff') {
+      return await runSpecDiffCommand(args, io);
     }
 
     if (args.command === 'flaky') {
