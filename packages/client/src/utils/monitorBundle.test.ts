@@ -1,0 +1,91 @@
+import { describe, it, expect } from 'vitest';
+import { buildMonitorBundle, buildMonitorBundleTar, BUNDLE_DIR } from './monitorBundle';
+import type { Schedule, ScheduleContext } from './schedules';
+import type { AppCollection } from '../types';
+
+const collection = (id: string, name: string, extra: Record<string, unknown> = {}): AppCollection => ({
+  _id: id, info: { name, schema: 'x' },
+  item: [{ id: `${id}-a`, name: 'A', request: { method: 'GET', url: { raw: 'http://x/a' } } }],
+  ...extra,
+} as unknown as AppCollection);
+
+const ctx = (over: Partial<ScheduleContext> = {}): ScheduleContext => ({
+  collections: [collection('c1', 'Shop API', { apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['c1-a'] }] } }), collection('c2', 'Shop API')],
+  environments: [{ _id: 'e1', name: 'Prod', values: [{ key: 'host', value: 'x', enabled: true }] }],
+  globals: {}, collectionVariables: {}, databases: [], schemas: [], schemaMode: 'warn', ...over,
+});
+
+const sched = (over: Partial<Schedule> = {}): Schedule => ({
+  id: 's1', name: 'Shop health', collectionId: 'c1', every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true, ...over,
+});
+
+const file = (b: ReturnType<typeof buildMonitorBundle>, path: string) => b.files.find(f => f.path === `${BUNDLE_DIR}/${path}`)?.content;
+const config = (b: ReturnType<typeof buildMonitorBundle>) => JSON.parse(file(b, 'monitor.json') as string);
+
+describe('buildMonitorBundle', () => {
+  it('writes a target per schedule with its collection, environment, preset and alert rules', () => {
+    const b = buildMonitorBundle([sched({ environmentId: 'e1', presetId: 'p1', alertAfter: 3, onRecovery: false, repeatEvery: '6h' })], ctx());
+    const t = config(b).targets[0];
+    expect(t).toMatchObject({ name: 'Shop-health', collection: 'collections/Shop-API.json', environment: 'environments/Prod.postman_environment.json', preset: 'p1', every: '15m' });
+    expect(t.alerts).toEqual({ webhooks: [], alertAfter: 3, onRecovery: false, repeatEvery: '6h' });
+    expect(JSON.parse(file(b, 'collections/Shop-API.json') as string).info.name).toBe('Shop API');
+    expect(JSON.parse(file(b, 'environments/Prod.postman_environment.json') as string).values[0]).toMatchObject({ key: 'host', value: 'x' });
+    expect(b.exported).toBe(1);
+  });
+
+  it('never writes a webhook URL: the file names the environment variable that holds it', () => {
+    const url = 'https://hooks.slack.com/services/T000/B000/SECRETSECRET';
+    const b = buildMonitorBundle([sched({ webhooks: [{ url, format: 'slack' }, { url: 'https://hooks.example.com/z', format: 'generic' }] })], ctx());
+    expect(config(b).targets[0].alerts.webhooks).toEqual([{ urlEnv: 'APILIX_WEBHOOK_SHOP_HEALTH_1', format: 'slack' }, { urlEnv: 'APILIX_WEBHOOK_SHOP_HEALTH_2', format: 'generic' }]);
+    expect(b.webhookVariables).toEqual(['APILIX_WEBHOOK_SHOP_HEALTH_1', 'APILIX_WEBHOOK_SHOP_HEALTH_2']);
+    for (const f of b.files) { expect(f.content).not.toContain('SECRETSECRET'); expect(f.content).not.toContain('hooks.example.com'); }
+    expect(file(b, '.env.example')).toContain('APILIX_WEBHOOK_SHOP_HEALTH_1=\n');
+  });
+
+  it('gives unique names to targets and files, and shares a collection between schedules', () => {
+    const b = buildMonitorBundle([sched({ id: 'a' }), sched({ id: 'b' }), sched({ id: 'c', collectionId: 'c2', name: 'shop health' })], ctx());
+    expect(config(b).targets.map((t: { name: string }) => t.name)).toEqual(['Shop-health', 'Shop-health-2', 'shop-health-3']);
+    expect(config(b).targets.map((t: { collection: string }) => t.collection)).toEqual(['collections/Shop-API.json', 'collections/Shop-API.json', 'collections/Shop-API-2.json']);
+    expect(b.files.filter(f => f.path.includes('/collections/'))).toHaveLength(2);
+  });
+
+  it('leaves out what cannot run and says why; paused schedules are not exported', () => {
+    const b = buildMonitorBundle([
+      sched({ id: 'paused', enabled: false }),
+      sched({ id: 'gone', collectionId: 'zzz' }),
+      sched({ id: 'nopreset', presetId: 'zzz' }),
+      sched({ id: 'noenv', environmentId: 'zzz' }),
+      sched({ id: 'ok' }),
+    ], ctx());
+    expect(b.skipped).toEqual({
+      paused: 'The schedule is paused', gone: 'The collection no longer exists',
+      nopreset: 'The run preset no longer exists', noenv: 'The environment no longer exists',
+    });
+    expect(b.exported).toBe(1);
+  });
+
+  it('carries the schema mode of the app and leaves out a schedule that would run nothing', () => {
+    const b = buildMonitorBundle([sched({ id: 'ok' }), sched({ id: 'empty', collectionId: 'c3', name: 'Empty' })], ctx({
+      schemaMode: 'strict',
+      collections: [collection('c1', 'Shop API'), { _id: 'c3', info: { name: 'Empty', schema: 'x' }, item: [] } as unknown as AppCollection],
+    }));
+    expect(config(b).targets).toHaveLength(1);
+    expect(config(b).targets[0].schemaMode).toBe('strict');
+    expect(b.skipped).toEqual({ empty: 'There is no request to run' });
+  });
+
+  it('carries the globals and the collection variables', () => {
+    const b = buildMonitorBundle([sched()], ctx({ globals: { g: '1' }, collectionVariables: { c1: { v: '2' } } }));
+    const t = config(b).targets[0];
+    expect(t.globals).toBe('globals.json');
+    expect(t.collectionVars).toBe('variables/Shop-API.json');
+    expect(JSON.parse(file(b, 'variables/Shop-API.json') as string)).toEqual({ v: '2' });
+  });
+
+  it('is a tar with every file under one folder', () => {
+    const { tar, bundle } = buildMonitorBundleTar([sched()], ctx());
+    expect(tar.length % 512).toBe(0);
+    expect(bundle.files.every(f => f.path.startsWith(`${BUNDLE_DIR}/`))).toBe(true);
+    expect(new TextDecoder().decode(tar.subarray(0, 100)).startsWith(`${BUNDLE_DIR}/`)).toBe(true);
+  });
+});

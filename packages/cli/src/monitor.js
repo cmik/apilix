@@ -12,6 +12,12 @@ const { parseInterval, checkWebhookUrl, summarizeOutcome, decideAlert, buildPayl
 const MAX_TARGETS = 100;
 const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+function schemaModeOf(value, label) {
+  if (value === undefined) return undefined;
+  if (!['off', 'warn', 'strict'].includes(value)) throw new Error(`${label} must be off, warn or strict`);
+  return value;
+}
+
 function isObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
 function str(value, label, required) {
@@ -23,22 +29,38 @@ function str(value, label, required) {
   return value;
 }
 
-function normalizeWebhook(raw, index, env) {
-  if (!isObject(raw)) throw new Error(`alerts.webhooks[${index}] must be an object`);
+function normalizeWebhook(raw, index, env, at = 'alerts') {
+  if (!isObject(raw)) throw new Error(`${at}.webhooks[${index}] must be an object`);
   const format = raw.format === undefined ? 'generic' : raw.format;
-  if (!['generic', 'slack', 'teams'].includes(format)) throw new Error(`alerts.webhooks[${index}].format must be generic, slack or teams`);
+  if (!['generic', 'slack', 'teams'].includes(format)) throw new Error(`${at}.webhooks[${index}].format must be generic, slack or teams`);
   // A webhook URL is a secret: it can be given by the name of an environment variable instead of in the file.
-  let url = str(raw.url, `alerts.webhooks[${index}].url`);
-  const urlEnv = str(raw.urlEnv, `alerts.webhooks[${index}].urlEnv`);
-  if (url && urlEnv) throw new Error(`alerts.webhooks[${index}]: give url or urlEnv, not both`);
+  let url = str(raw.url, `${at}.webhooks[${index}].url`);
+  const urlEnv = str(raw.urlEnv, `${at}.webhooks[${index}].urlEnv`);
+  if (url && urlEnv) throw new Error(`${at}.webhooks[${index}]: give url or urlEnv, not both`);
   if (urlEnv) {
     url = env[urlEnv];
-    if (!url) throw new Error(`alerts.webhooks[${index}].urlEnv: the environment variable ${urlEnv} is not set`);
+    if (!url) throw new Error(`${at}.webhooks[${index}].urlEnv: the environment variable ${urlEnv} is not set`);
   }
-  if (!url) throw new Error(`alerts.webhooks[${index}] needs url or urlEnv`);
+  if (!url) throw new Error(`${at}.webhooks[${index}] needs url or urlEnv`);
   const problem = checkWebhookUrl(url);
-  if (problem) throw new Error(`alerts.webhooks[${index}]: ${problem}`);
+  if (problem) throw new Error(`${at}.webhooks[${index}]: ${problem}`);
   return { url, format };
+}
+
+/** The alert rules of `alerts` (the whole file) or of one target: webhooks, alertAfter, onRecovery, repeatEvery. */
+function normalizeAlerts(raw, at, env) {
+  const a = raw === undefined ? {} : raw;
+  if (!isObject(a)) throw new Error(`${at} must be an object`);
+  const hooks = a.webhooks !== undefined ? a.webhooks : (a.webhook !== undefined ? [a.webhook] : []);
+  if (!Array.isArray(hooks)) throw new Error(`${at}.webhooks must be a list`);
+  const alertAfter = a.alertAfter === undefined ? 1 : a.alertAfter;
+  if (!Number.isInteger(alertAfter) || alertAfter < 1 || alertAfter > 100) throw new Error(`${at}.alertAfter must be a whole number between 1 and 100`);
+  return {
+    webhooks: hooks.map((h, i) => normalizeWebhook(h, i, env, at)),
+    alertAfter,
+    onRecovery: a.onRecovery !== false,
+    repeatEveryMs: a.repeatEvery === undefined ? undefined : parseInterval(a.repeatEvery, `${at}.repeatEvery`),
+  };
 }
 
 /**
@@ -77,29 +99,22 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       collectionVars: file('collectionVars'),
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
+      schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
       everyMs: parseInterval(t.every === undefined ? '15m' : t.every, `${at}.every`),
+      // rules of its own replace the common ones (they are not merged)
+      alerts: t.alerts === undefined ? undefined : normalizeAlerts(t.alerts, `${at}.alerts`, env),
     };
   });
 
-  const alertsRaw = raw.alerts === undefined ? {} : raw.alerts;
-  if (!isObject(alertsRaw)) throw new Error('alerts must be an object');
-  const hooks = alertsRaw.webhooks !== undefined ? alertsRaw.webhooks : (alertsRaw.webhook !== undefined ? [alertsRaw.webhook] : []);
-  if (!Array.isArray(hooks)) throw new Error('alerts.webhooks must be a list');
-  const alertAfter = alertsRaw.alertAfter === undefined ? 1 : alertsRaw.alertAfter;
-  if (!Number.isInteger(alertAfter) || alertAfter < 1 || alertAfter > 100) throw new Error('alerts.alertAfter must be a whole number between 1 and 100');
+  const alerts = normalizeAlerts(raw.alerts, 'alerts', env);
   const keepReports = raw.keepReports === undefined ? 20 : raw.keepReports;
   if (!Number.isInteger(keepReports) || keepReports < 1 || keepReports > 1000) throw new Error('keepReports must be a whole number between 1 and 1000');
 
   return {
     outDir: abs(str(raw.outDir, 'outDir') || 'monitor-reports'),
     keepReports,
-    alerts: {
-      webhooks: hooks.map((h, i) => normalizeWebhook(h, i, env)),
-      alertAfter,
-      onRecovery: alertsRaw.onRecovery !== false,
-      repeatEveryMs: alertsRaw.repeatEvery === undefined ? undefined : parseInterval(alertsRaw.repeatEvery, 'alerts.repeatEvery'),
-    },
+    alerts,
     targets,
   };
 }
@@ -155,6 +170,7 @@ async function monitorTarget(config, target, state, deps) {
   if (target.collectionVars) argv.push('--collection-vars', target.collectionVars);
   if (target.csv) argv.push('--csv', target.csv);
   if (target.preset) argv.push('--preset', target.preset);
+  if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
 
   let exitCode; let stderr = '';
@@ -173,7 +189,7 @@ async function monitorTarget(config, target, state, deps) {
   await pruneReports(dir, config.keepReports);
 
   const before = state.targets[target.name];
-  const { state: next, kind } = await settleOutcome(before, outcome, { name: target.name, now, alerts: config.alerts, fetch: deps.fetch, log: deps.log });
+  const { state: next, kind } = await settleOutcome(before, outcome, { name: target.name, now, alerts: target.alerts || config.alerts, fetch: deps.fetch, log: deps.log });
   state.targets[target.name] = { ...next, lastReport: path.relative(config.outDir, reportFile) };
   deps.log(`${target.name}: ${outcome.status}${outcome.status === 'fail' ? ` (${outcome.failedRequests}/${outcome.requests} request(s) failed)` : ''}${kind ? `, alert: ${kind}` : ''}`);
   return outcome;
