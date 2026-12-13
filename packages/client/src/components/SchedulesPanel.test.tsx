@@ -7,19 +7,22 @@ import '@testing-library/jest-dom/vitest';
 const state = {
   collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
   environments: [{ _id: 'e1', name: 'Prod', values: [] }],
+  globalVariables: {}, collectionVariables: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
 };
 vi.mock('../store', () => ({ useApp: () => ({ state, dispatch: vi.fn() }), generateId: () => 'abc123' }));
 const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock('./Toast', () => ({ useToast: () => toast }));
 const runScheduleNow = vi.fn();
+const saveFile = vi.fn();
+vi.mock('../utils/responseFileSave', () => ({ saveResponseToFile: (...a: unknown[]) => saveFile(...a) }));
 vi.mock('../api', () => ({ runScheduleNow: (id: string) => runScheduleNow(id) }));
 
 import SchedulesPanel from './SchedulesPanel';
-import { loadSchedulesFor, resetScheduleStore, getScheduleSnapshot, setServerState } from '../utils/scheduleStore';
+import { loadSchedulesFor, resetScheduleStore, getScheduleSnapshot, setServerState, setSchedules } from '../utils/scheduleStore';
 
 const stored = () => JSON.parse(localStorage.getItem('apilix_schedules_w1') ?? '[]');
 
-beforeEach(() => { localStorage.clear(); resetScheduleStore(); loadSchedulesFor('w1'); runScheduleNow.mockReset(); Object.values(toast).forEach(f => f.mockReset()); });
+beforeEach(() => { localStorage.clear(); resetScheduleStore(); loadSchedulesFor('w1'); runScheduleNow.mockReset(); saveFile.mockReset(); Object.values(toast).forEach(f => f.mockReset()); });
 afterEach(() => cleanup());
 
 function fillValid() {
@@ -116,6 +119,31 @@ describe('SchedulesPanel', () => {
     runScheduleNow.mockRejectedValueOnce({ response: { status: 429 } });
     await act(async () => { fireEvent.click(screen.getByText('Run now')); });
     expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/Too many runs/));
+  });
+
+  it('exports the schedules as a folder for a server, without the webhook URL', async () => {
+    render(<SchedulesPanel />);
+    expect(screen.getByText('Export for a server')).toBeDisabled();
+    cleanup();
+    act(() => { setSchedules([{ id: 's1', name: 'Shop health', collectionId: 'c1', every: '15m', enabled: true, webhooks: [{ url: 'https://hooks.example.com/SECRETSECRET', format: 'slack' }], alertAfter: 1, onRecovery: true }]); });
+    render(<SchedulesPanel />);
+    saveFile.mockResolvedValue({ ok: true, canceled: false });
+    await act(async () => { fireEvent.click(screen.getByText('Export for a server')); });
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    const [name, bytes] = saveFile.mock.calls[0] as [string, Uint8Array];
+    expect(name).toBe('apilix-monitor.tar');
+    const body = new TextDecoder().decode(bytes);
+    expect(body).toContain('APILIX_WEBHOOK_SHOP_HEALTH_1');
+    expect(body).not.toContain('SECRETSECRET');
+    expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/1 schedule\(s\) exported/));
+  });
+
+  it('does not export when every schedule is paused', async () => {
+    act(() => { setSchedules([{ id: 's1', name: 'Shop health', collectionId: 'c1', every: '15m', enabled: false, webhooks: [], alertAfter: 1, onRecovery: true }]); });
+    render(<SchedulesPanel />);
+    await act(async () => { fireEvent.click(screen.getByText('Export for a server')); });
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/Nothing to export/));
   });
 
   it('pauses, resumes and deletes after a confirmation', () => {

@@ -2,6 +2,8 @@ import { useState, useSyncExternalStore } from 'react';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
 import { presetsOf } from '../utils/runPresets';
+import { buildMonitorBundleTar } from '../utils/monitorBundle';
+import { saveResponseToFile } from '../utils/responseFileSave';
 import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, untilLabel } from '../utils/schedules';
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
@@ -168,6 +170,25 @@ export default function SchedulesPanel() {
     setEditing(null);
   }
 
+  // The schedules as a folder `apilix monitor` runs on a server; the webhook URLs stay here (see monitorBundle.ts).
+  async function exportForServer() {
+    const { tar, bundle } = buildMonitorBundleTar(snap.schedules, {
+      collections: state.collections,
+      environments: state.environments,
+      globals: state.globalVariables,
+      collectionVariables: state.collectionVariables,
+      databases: state.databases,
+      schemas: state.responseSchemas ?? [],
+      schemaMode: state.schemaRunMode,
+    });
+    if (bundle.exported === 0) { toast.warning('Nothing to export: every schedule is paused or cannot run.'); return; }
+    const saved = await saveResponseToFile('apilix-monitor.tar', tar, 'application/x-tar');
+    if (!saved.ok) { toast.error('The bundle could not be saved.'); return; }
+    if (saved.canceled) return;
+    const left = Object.keys(bundle.skipped).length;
+    toast.success(`${bundle.exported} schedule(s) exported${left > 0 ? `, ${left} left out` : ''}. Unpack it on the server and read README.txt.`);
+  }
+
   async function runNow(s: Schedule) {
     try {
       await runScheduleNow(s.id);
@@ -182,8 +203,12 @@ export default function SchedulesPanel() {
     <div className="flex-1 overflow-y-auto p-6 max-w-4xl w-full mx-auto">
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>
+        <div className="flex gap-2">
+        <button type="button" className={btn} disabled={snap.schedules.length === 0} onClick={() => void exportForServer()}
+          title="Download the schedules as a folder that apilix monitor runs on a server. Webhook URLs are not included; environments are, with their secrets.">Export for a server</button>
         <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length === 0 || !!editing}
           onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
+        </div>
       </div>
       <p className="text-xs text-slate-500 mb-4">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open; for around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
 

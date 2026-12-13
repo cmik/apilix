@@ -329,3 +329,46 @@ test('a damaged state file does not break the monitor', async () => {
     assert.equal(await runCli(['monitor', 'monitor.json', '--once'], makeIo(dir, { fetch })), 0);
   }));
 });
+
+// ─── alerts of one target ────────────────────────────────────────────────────
+
+test('loadMonitorConfig: a target may have alert rules of its own, which replace the common ones', () => {
+  const env = { HOOK_A: 'https://hooks.example.com/a' };
+  const cfg = loadMonitorConfig(JSON.stringify({
+    alerts: { webhooks: [{ url: 'https://hooks.example.com/common' }], alertAfter: 3 },
+    targets: [
+      { name: 'a', collection: 'a.json', alerts: { webhooks: [{ urlEnv: 'HOOK_A', format: 'slack' }], alertAfter: 2, onRecovery: false, repeatEvery: '6h' } },
+      { name: 'b', collection: 'b.json' },
+    ],
+  }), 'm.json', '/base', env);
+  assert.deepEqual(cfg.targets[0].alerts, { webhooks: [{ url: 'https://hooks.example.com/a', format: 'slack' }], alertAfter: 2, onRecovery: false, repeatEveryMs: 21600000 });
+  assert.equal(cfg.targets[1].alerts, undefined);
+  assert.equal(cfg.alerts.alertAfter, 3);
+  const bad = (alerts, re) => assert.throws(() => loadMonitorConfig(JSON.stringify({ targets: [{ name: 'a', collection: 'a.json', alerts }] }), 'm.json', '/base', {}), re);
+  bad({ webhooks: [{ urlEnv: 'NOPE' }] }, /targets\[0\]\.alerts\.webhooks\[0\]\.urlEnv: the environment variable NOPE is not set/);
+  bad({ alertAfter: 0 }, /targets\[0\]\.alerts\.alertAfter/);
+  bad('x', /targets\[0\]\.alerts must be an object/);
+});
+
+test('monitor: a target alerts its own webhook, not the common one', async () => {
+  await withDir(async (dir) => {
+    await withApi(async (base, api) => {
+      api.status = 500;
+      const got = { own: 0, common: 0 };
+      const hook = (key) => http.createServer((req, res) => { got[key]++; req.resume(); res.writeHead(200); res.end(); });
+      const own = hook('own'); const common = hook('common');
+      await Promise.all([own, common].map(s => new Promise(r => s.listen(0, '127.0.0.1', r))));
+      try {
+        await setup(dir, base, {
+          alerts: { webhooks: [{ url: `http://127.0.0.1:${common.address().port}/h` }] },
+          targets: [{ name: 'health', collection: 'c.json', every: '10s', alerts: { webhooks: [{ url: `http://127.0.0.1:${own.address().port}/h` }] } }],
+        });
+        const io = makeIo(dir);
+        await runCli(['monitor', 'monitor.json', '--once'], io);
+        assert.deepEqual(got, { own: 1, common: 0 });
+      } finally {
+        await Promise.all([own, common].map(s => new Promise(r => s.close(r))));
+      }
+    });
+  });
+});

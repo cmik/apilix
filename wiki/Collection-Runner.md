@@ -226,6 +226,10 @@ targets:
     environment: ./prod.json
     preset: smoke              # a preset stored in the collection; or tags: [smoke]
     every: 15m                 # 10s to 7d
+    alerts:                    # optional: rules of this target only, they replace the common ones above
+      alertAfter: 3
+      webhooks:
+        - urlEnv: SMOKE_WEBHOOK
 ```
 
 - `apilix monitor monitor.yaml` keeps running (Ctrl+C stops it); `--once` runs every target once and exits with code `1` when one fails, which suits cron or a CI schedule. `--out-dir` overrides `outDir`.
@@ -243,6 +247,9 @@ The **Schedules** tab runs a collection of the workspace on an interval, with th
 - **It runs while Apilix is open.** The local server runs the schedules and keeps their state in memory only: after a restart the app sends the list again, and a schedule that was already failing may announce its failure once more. For monitoring around the clock, use `apilix monitor`.
 - The collection, environment and variables are sent to the server as they are, a moment after you change them; cookies are not (a scheduled run does not carry your cookie jar). A schedule whose collection, preset or environment was deleted does not run, and says why.
 - **Webhook URLs stay on this computer**, in this app's storage for the workspace: they are not in the collection, its exports, snapshots or sync. The server never sends a URL back to the app, only its host. Alerts carry what the CLI's carry: failed requests with the query string removed and credentials masked.
+- **Export for a server**: the button downloads `apilix-monitor.tar`, the schedules of the workspace as a folder for `apilix monitor`, so they run around the clock without the app. Unpack it (`tar -xf apilix-monitor.tar`) on a machine with the Apilix CLI, copy `.env.example` to `.env`, fill in the webhook URLs, and start `set -a; . ./.env; set +a; apilix monitor monitor.json`. Under systemd, run that command as the service and put the variables in `EnvironmentFile=`; the CLI stops cleanly on SIGTERM.
+  - The folder holds `monitor.json` (one target per schedule, with its own alert rules), the collections (with their run presets) and the environments, globals and collection variables the schedules use. **Webhook URLs are not exported**: `monitor.json` only names the variable that holds each one (`APILIX_WEBHOOK_<SCHEDULE>_<n>`), which `.env.example` lists.
+  - **The environments are written with their secrets**, as the schedules need them to run: keep the folder private. Paused schedules and those whose collection, preset or environment is gone are left out, and the message says how many. Database connections and response schemas are not part of the folder.
 - A request counts as failed when it errors or one of its tests or assertions fails. A response with a bad status code and no assertion on it passes, as in a normal run: give the requests of a scheduled collection a **status** assertion (Assertions tab).
 
 ### Finding flaky tests
