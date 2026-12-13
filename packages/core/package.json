@@ -65,6 +65,10 @@
       "require": "./src/assertions.js",
       "default": "./src/assertions.js"
     },
+    "./assertion-convert": {
+      "require": "./src/assertion-convert.js",
+      "default": "./src/assertion-convert.js"
+    },
     "./run-flaky": {
       "require": "./src/run-flaky.js",
       "default": "./src/run-flaky.js"

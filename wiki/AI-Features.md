@@ -61,7 +61,7 @@ The key is sent only from the app to the local Apilix server, then to your provi
 | Feature | Where | Setting |
 |---|---|---|
 | Fill missing documentation descriptions | Export documentation dialog, `apilix docs --ai-describe` | *Complete missing documentation descriptions* |
-| Suggest assertions from a response | **Suggest tests** panel of the Response tab, **Improve with AI** | *Suggest assertions from a response* |
+| Suggest assertions from a response | As scripts: **Suggest tests** panel of the Response tab, **Improve with AI**. As assertions (no code): **Suggest with AI** in the **Assertions** tab of the request | *Suggest assertions from a response* |
 | Explain failed tests | **Test Results** tab of the Response tab, **Explain with AI** (shown when a test failed) | *Explain and diagnose failures* |
 | Generate or modify a request from a sentence | `Ctrl/Cmd+I` in the request builder, **Generate request here…** in a folder's menu | *Generate requests and tests from a description* |
 | Generate, explain, fix or convert a script | **AI** button above the **Pre-request** and **Tests** editors; **Fix with AI** on a script error in the Console | *Scripting assistant* |
@@ -74,6 +74,13 @@ AI-written descriptions in exported docs carry a mark (HTML badge, Markdown note
 ### Suggest assertions with AI
 
 The **Suggest tests** panel always offers local, deterministic suggestions (status, headers, field types, formats). With the feature on, **Improve with AI** adds model suggestions: allowed values of enum-like fields, invariants between fields (a total equal to the sum of its items), volatile fields left out, readable titles.
+
+**Two formats, your choice.** The same feature (and the same setting) answers in two places, depending on what you want to end up with:
+
+- **Scripts**: **Improve with AI** in the **Suggest tests** panel. The model writes `apx.test(...)` code, which is added to the **Tests** tab.
+- **Assertions, no code**: **Suggest with AI** in the **Assertions** tab. The model answers with structured assertions (type, condition, path, value), which the form editor shows as rows; there is no model-written code to review or run, they run in the Runner, the CLI, the monitor and the schedules like any assertion, and they can be edited with the form. Each one is checked on the last response with the evaluator the runner uses, in the server itself (no child process needed), and the ones that fail are dropped. The assertions the request already has are sent to the model (as their descriptions, with secret values masked, and not at all in shape-only mode) so that it does not repeat them, and a suggestion that is already in the list is never added twice. Values that may change, timing checks and anything below high confidence are not ticked by default.
+
+The privacy rules below are the same for both formats.
 
 - Nothing is sent when the panel opens. The call happens only when you click the button, and the panel says where the request and response go. With **Send response bodies** off, only the structure of the body is sent, and header values are replaced by names (plus a few protocol values, see above).
 - **Where isolation is available, every suggestion is test-run before you see it.** The server runs each script, offline, in an isolated child process (see below), on the very response that inspired it. A suggestion that fails, does not parse, registers no test, or saves nothing (for captures) is dropped; the panel says how many were dropped. **Where isolation cannot be proven, nothing is run** ("parse-only" mode, see below): suggestions are only screened and syntax-checked, carry a **not executed** badge, may fail on this response, and are never pre-selected. Local suggestions stay as the fallback: if AI is off or the call fails, you still get them.

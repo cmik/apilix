@@ -67,6 +67,42 @@ const SCHEMAS = {
     required: ['suggestions'],
     additionalProperties: false,
   },
+  // Same request as assertSuggest, but each suggestion is a declarative assertion (see @apilix/core/assertions)
+  // instead of a script. Every value is text, as in the assertions editor.
+  assertSuggestDeclarative: {
+    type: 'object',
+    properties: {
+      suggestions: {
+        type: 'array',
+        maxItems: 40,
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            kind: { type: 'string', enum: ['status', 'header', 'body', 'schema', 'timing'] },
+            assertion: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['status', 'header', 'json', 'body', 'time'] },
+                op: { type: 'string', maxLength: 20 },
+                name: { type: 'string', maxLength: 200 },
+                path: { type: 'string', maxLength: 300 },
+                value: { type: 'string', maxLength: 2000 },
+              },
+              required: ['type', 'op'],
+              additionalProperties: false,
+            },
+            confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+            volatile: { type: 'boolean' },
+          },
+          required: ['title', 'kind', 'assertion', 'confidence'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['suggestions'],
+    additionalProperties: false,
+  },
   explainFailure: {
     type: 'object',
     properties: {

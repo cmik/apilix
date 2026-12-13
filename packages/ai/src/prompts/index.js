@@ -68,6 +68,21 @@ const PROMPTS = {
     ].join(' '),
     user: (data) => `Suggest assertions for this response.\n${wrapUntrusted(data)}`,
   },
+  assertSuggestDeclarative: {
+    version: 1,
+    system: () => [
+      'You propose automated checks (assertions) for one HTTP response of an API request. They are not code: each is a small structured record that a form-based editor understands.',
+      'An assertion has a type and an op (the condition), and depending on them a name, a path and a value. Every value is text.',
+      'Types and their ops: status (equals, not-equals, in with a comma separated list such as "200, 201", class with a value such as "2xx"); time (lt or lte, value = milliseconds); header (name = header name; exists, not-exists, equals, not-equals, contains, starts-with); body (the whole text: contains, not-contains, equals, is-json, is-empty, not-empty); json (a field of the JSON body, path such as data.items[0].id; exists, not-exists, equals, not-equals, contains, not-contains, gt, gte, lt, lte, type with a value of string, number, boolean, object, array or null, length-equals, length-gt, length-lt, format with a value of uuid, iso-date, email or url).',
+      'Ops without a value: exists, not-exists, is-json, is-empty, not-empty. Give no value for them.',
+      'Return up to 15 suggestions. Each has: title (short, readable, max 80 chars), kind (status, header, body, schema for structure and types, or timing), assertion, confidence (high, medium or low), volatile (true when the checked value may change between runs).',
+      'Rules: every assertion MUST pass on the exact response shown (it is evaluated on it and discarded otherwise). Base assertions only on what is visible; the body may be truncated or given as a shape only (types, no values): then assert types and structure only, never values. In shape-only mode headers are given as names only (headers.names) with a few protocol values (headers.values): assert header presence or those values only.',
+      'Prefer meaningful checks: allowed values of enum-like fields, structure and types, formats. Never assert the concrete value of ids, timestamps, tokens, hashes or other volatile fields: assert their type or format instead. Do not repeat tests that already exist.',
+      'Do not use {{variables}} in values. Values shown as <redacted> are secrets: never assert them.',
+      'When response.responseTimeMs is given, it is the latency (ms) observed for this one call: a "timing" assertion must use a generous threshold well above it (not an exact value) and be marked volatile; without it, do not guess a latency.',
+    ].join(' '),
+    user: (data) => `Suggest assertions for this response.\n${wrapUntrusted(data)}`,
+  },
   explainFailure: {
     version: 1,
     system: () => [

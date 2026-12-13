@@ -87,6 +87,42 @@ test('/suggest-assertions keeps only suggestions that pass in the sandbox, and s
   } finally { await fake.close(); }
 });
 
+test('/suggest-assertions with format=declarative returns assertions checked on the response, and sends no secret', async () => {
+  const fake = await startFakeProvider(chatReply({ suggestions: [
+    { title: 'Status is 201', kind: 'status', confidence: 'high', assertion: { type: 'status', op: 'equals', value: '201' } },
+    { title: 'Status is 500', kind: 'status', confidence: 'high', assertion: { type: 'status', op: 'equals', value: '500' } },
+    { title: 'Id is text', kind: 'schema', confidence: 'high', assertion: { type: 'json', op: 'type', path: 'id', value: 'string' } },
+  ] }));
+  try {
+    await withAiServer(async ({ call }) => {
+      await call('PUT', '/config', { settings: settings({ baseUrl: fake.url, features: { assertSuggest: true } }), apiKey: KEY });
+      const r = await call('POST', '/suggest-assertions', suggestBody({ format: 'declarative', existingAssertions: ['Status is 201', 'Header X-Token equals "S3CR3T-env-value-99"'] }));
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.format, 'declarative');
+      assert.deepEqual(r.json.suggestions.map(s => s.title), ['Status is 201', 'Id is text']);
+      assert.ok(r.json.suggestions.every(s => s.assertion && s.script === undefined));
+      assert.equal(r.json.discardedCount, 1);
+      const sent = JSON.stringify(fake.calls[0].body);
+      assert.ok(!sent.includes('S3CR3T-env-value-99'), 'a secret in an existing assertion is scrubbed too');
+      assert.ok(sent.includes('Status is 201'));
+    });
+  } finally { await fake.close(); }
+});
+
+test('/suggest-assertions defaults to scripts, and refuses an unknown format or a bad list of existing assertions', async () => {
+  const fake = await startFakeProvider(chatReply({ suggestions: [] }));
+  try {
+    await withAiServer(async ({ call }) => {
+      await call('PUT', '/config', { settings: settings({ baseUrl: fake.url, features: { assertSuggest: true } }), apiKey: KEY });
+      assert.equal((await call('POST', '/suggest-assertions', suggestBody())).json.format, 'script');
+      for (const bad of [{ format: 'xml' }, { format: 3 }, { existingAssertions: 'x' }, { existingAssertions: [1] }, { existingAssertions: Array(101).fill('a') }]) {
+        const r = await call('POST', '/suggest-assertions', suggestBody(bad));
+        assert.equal(r.status, 400, JSON.stringify(bad));
+      }
+    });
+  } finally { await fake.close(); }
+});
+
 test('both routes are refused when their feature or AI is off (zero network)', async () => {
   const fake = await startFakeProvider(chatReply({ suggestions: [] }));
   try {
