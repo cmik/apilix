@@ -6,6 +6,8 @@
  * it may be called by (a reverse proxy, for instance).
  */
 
+const crypto = require('node:crypto');
+
 const LOOPBACK = ['127.0.0.1', '::1'];
 const LOCAL_NAMES = ['localhost', '127.0.0.1', '[::1]'];
 
@@ -40,6 +42,32 @@ function hostGuard({ host, allowedHosts } = {}) {
   };
 }
 
+/** Header the client sends the per-launch access token in. */
+const TOKEN_HEADER = 'x-apilix-token';
+/** Paths that stay open: the start-up probe, and the redirect the browser makes back from an OAuth provider. */
+const TOKEN_EXEMPT = new Set(['/api/health', '/oauth/callback']);
+
+const sameSecret = (a, b) => {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+
+/**
+ * Require the per-launch token on every request but the few exempt paths. Without a token (none configured) nothing
+ * is required: the host and loopback checks still apply. Mounted before every route, so a route added later is
+ * covered without having to think about it. Answers the CORS preflight itself (the cors middleware runs first).
+ */
+function accessToken(token) {
+  const expected = String(token || '');
+  return (req, res, next) => {
+    if (!expected || req.method === 'OPTIONS' || TOKEN_EXEMPT.has(req.path)) return next();
+    const given = req.headers[TOKEN_HEADER];
+    if (typeof given === 'string' && given && sameSecret(given, expected)) return next();
+    return res.status(401).json({ error: 'Unauthorized: missing or wrong access token', code: 'UNAUTHORIZED' });
+  };
+}
+
 function listenOne(server, port, address) {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -68,4 +96,4 @@ async function listenAll(makeServer, port, addresses) {
   return servers;
 }
 
-module.exports = { LOOPBACK, bindAddresses, hostnameOf, hostCheck, hostGuard, listenAll };
+module.exports = { TOKEN_HEADER, TOKEN_EXEMPT, accessToken, LOOPBACK, bindAddresses, hostnameOf, hostCheck, hostGuard, listenAll };

@@ -77,3 +77,50 @@ test('APILIX_ALLOWED_HOSTS adds names, APILIX_HOST opens the server on purpose',
     assert.equal(await get('127.0.0.1', port, 'anything.example'), 200);
   });
 });
+
+function call(port, path, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path, method, headers, timeout: 3000 }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', (e) => resolve(e.code || e.message));
+    req.end();
+  });
+}
+
+test('with an access token, every route needs it except the start-up probe and the OAuth redirect', async () => {
+  const token = 'tok-' + 'x'.repeat(30);
+  await withApiServer({ APILIX_ACCESS_TOKEN: token }, async (port) => {
+    const ok = { 'x-apilix-token': token };
+    // Without it: refused, whatever the route, the method, or even a path that does not exist (the guard precedes routing).
+    for (const p of ['/api/settings', '/api/execute', '/api/run', '/api/ai/status', '/api/schemas', '/api/schedules', '/api/databases/query-readonly', '/api/cdp/stream', '/api/nothing-here']) {
+      assert.equal(await call(port, p), 401, `GET ${p}`);
+      assert.equal(await call(port, p, { method: 'POST' }), 401, `POST ${p}`);
+    }
+    assert.equal(await call(port, '/api/settings', { headers: { 'x-apilix-token': 'wrong' } }), 401);
+    assert.equal(await call(port, '/api/settings', { headers: { 'x-apilix-token': token + 'x' } }), 401);
+    // With it: the request reaches the routes (not 401).
+    assert.notEqual(await call(port, '/api/settings', { headers: ok }), 401);
+    assert.notEqual(await call(port, '/api/nothing-here', { headers: ok }), 401);
+    // Open on purpose.
+    assert.equal(await call(port, '/api/health'), 200);
+    assert.notEqual(await call(port, '/oauth/callback'), 401);
+    // A preflight is answered without it, and lets the header through.
+    assert.notEqual(await call(port, '/api/settings', { method: 'OPTIONS', headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-apilix-token' } }), 401);
+  });
+});
+
+test('without an access token nothing changes', async () => {
+  await withApiServer({ APILIX_ACCESS_TOKEN: '' }, async (port) => {
+    assert.notEqual(await call(port, '/api/settings'), 401);
+  });
+});
+
+test('the token guard is mounted before any route or parser in index.js', () => {
+  const src = require('node:fs').readFileSync(path.join(__dirname, 'index.js'), 'utf8');
+  const guard = src.indexOf('app.use(accessToken(');
+  assert.ok(guard > 0);
+  assert.ok(guard > src.indexOf('app.use(hostGuard('));
+  const firstRoute = src.search(/\bapp\.(get|post|put|delete|patch|all)\(/);
+  assert.ok(guard < firstRoute, 'a route is registered before the token guard');
+  assert.ok(guard < src.indexOf('app.use(express.urlencoded'));
+});

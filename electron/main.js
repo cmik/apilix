@@ -63,6 +63,9 @@ function findFreePort(preferred = 65301) {
 }
 
 function startServer(port) {
+  // Per-launch access token: the server refuses API calls without it; the renderer gets it through the preload.
+  // In dev, `npm run server` may already own the port with the token from the environment: use that one.
+  process.env.APILIX_ACCESS_TOKEN = (isDev && process.env.APILIX_ACCESS_TOKEN) || require('crypto').randomBytes(32).toString('hex');
   process.env.PORT = String(port);
   process.env.API_PORT = String(port);
   process.env.APILIX_DATA_DIR = app.getPath('userData');

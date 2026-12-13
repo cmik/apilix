@@ -2,7 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
-const { LOOPBACK, bindAddresses, hostCheck, hostGuard, listenAll } = require('./local-access');
+const { LOOPBACK, bindAddresses, hostCheck, hostGuard, accessToken, listenAll } = require('./local-access');
 const multer = require('multer');
 const vm = require('vm');
 const axios = require('axios');
@@ -72,6 +72,8 @@ app.use(cors({
   },
   credentials: true,
 }));
+// Per-launch access token (set by the desktop app); right after CORS so it precedes every route and parser.
+app.use(accessToken(process.env.APILIX_ACCESS_TOKEN));
 // /api/ai/* has its own 2 MB parser (see ai-routes.js); a parser mounted here would
 // have already consumed the body, so the app-wide 50 MB one skips that prefix.
 const _bigJsonParser = express.json({ limit: '50mb' });

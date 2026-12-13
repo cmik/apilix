@@ -3,6 +3,7 @@ import type { AiSuggestAssertionsResult, AiGenerateRequestResult, AiGenerateData
 import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
+import { authHeaders, apiFetch } from './utils/serverAuth';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
 // The preload script exposes the dynamic server port via window.electronAPI.
@@ -14,6 +15,12 @@ export const API_BASE = window.location.protocol === 'file:'
   : '/api';
 
 const api = axios.create({ baseURL: API_BASE });
+
+api.interceptors.request.use((config) => {
+  const extra = authHeaders();
+  for (const [k, v] of Object.entries(extra)) config.headers.set(k, v);
+  return config;
+});
 
 export interface ExecutePayload {
   item: CollectionItem;
@@ -238,7 +245,7 @@ export async function runCollectionStream(
     formData.append('csvFile', csvFile);
   }
 
-  const response = await fetch(`${API_BASE}/run`, {
+  const response = await apiFetch(`${API_BASE}/run`, {
     method: 'POST',
     body: formData,
   });

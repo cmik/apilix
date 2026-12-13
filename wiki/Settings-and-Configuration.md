@@ -187,5 +187,12 @@ To run it behind a reverse proxy or reach it from another machine, set before st
 |---|---|
 | `APILIX_ALLOWED_HOSTS` | Extra names the server answers to, comma separated (for example the public name of your reverse proxy) |
 | `APILIX_HOST` | Address to listen on instead of the loopback ones (for example `0.0.0.0`) |
+| `APILIX_ACCESS_TOKEN` | Secret every call to the API must send in an `X-Apilix-Token` header (see below) |
 
-The server has no authentication: open it only on a network you trust.
+### Access token
+
+The desktop app creates a new random token each time it starts, gives it to its own server and to its window, and the server refuses any other call to `/api` (except `/api/health` and the OAuth redirect `/oauth/callback`). Other programs on the computer therefore cannot use the server, and a script of yours that called it directly must now send the header; there is nothing to configure.
+
+In web mode (`npm start`) no token is required unless you set `APILIX_ACCESS_TOKEN` in the environment before starting: the server then enforces it, and the dev client (Vite) sends it by itself. It is never written into a build. Choose a long random value, for example `export APILIX_ACCESS_TOKEN=$(openssl rand -hex 32)`.
+
+Without a token the server has no authentication: open it to the network only if you trust it.

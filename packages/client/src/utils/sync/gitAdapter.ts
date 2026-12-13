@@ -19,6 +19,7 @@
 import type { WorkspaceData } from '../../types';
 import type { SyncAdapter } from '../syncEngine';
 import { getDataDir } from '../storageDriver';
+import { apiFetch } from '../serverAuth';
 import { throwSyncRequestError } from './errors';
 import { syncSignal, handleSyncFetchError, GIT_SYNC_TIMEOUT_MS } from './syncTimeout';
 
@@ -30,7 +31,7 @@ function serverUrl(): string {
 export const gitAdapter: SyncAdapter = {
   async push(workspaceId, data, config, options) {
     const dataDir = await getDataDir();
-    const res = await fetch(`${serverUrl()}/api/sync/git/push`, {
+    const res = await apiFetch(`${serverUrl()}/api/sync/git/push`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspaceId, data, config, dataDir, expectedVersion: options?.expectedVersion }),
@@ -43,7 +44,7 @@ export const gitAdapter: SyncAdapter = {
 
   async applyMerged(workspaceId, mergedData, config, expectedVersion) {
     const dataDir = await getDataDir();
-    const res = await fetch(`${serverUrl()}/api/sync/git/push`, {
+    const res = await apiFetch(`${serverUrl()}/api/sync/git/push`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspaceId, data: mergedData, config, dataDir, expectedVersion }),
@@ -56,7 +57,7 @@ export const gitAdapter: SyncAdapter = {
 
   async pull(workspaceId, config) {
     const dataDir = await getDataDir();
-    const res = await fetch(`${serverUrl()}/api/sync/git/pull`, {
+    const res = await apiFetch(`${serverUrl()}/api/sync/git/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspaceId, config, dataDir }),
@@ -72,7 +73,7 @@ export const gitAdapter: SyncAdapter = {
 
   async pullWithMeta(workspaceId, config) {
     const dataDir = await getDataDir();
-    const res = await fetch(`${serverUrl()}/api/sync/git/pull`, {
+    const res = await apiFetch(`${serverUrl()}/api/sync/git/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspaceId, config, dataDir }),
@@ -101,7 +102,7 @@ export const gitAdapter: SyncAdapter = {
   async getRemoteTimestamp(workspaceId, config) {
     try {
       const dataDir = await getDataDir();
-      const res = await fetch(`${serverUrl()}/api/sync/git/timestamp`, {
+      const res = await apiFetch(`${serverUrl()}/api/sync/git/timestamp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspaceId, config, dataDir }),
@@ -118,7 +119,7 @@ export const gitAdapter: SyncAdapter = {
   async getRemoteState(workspaceId, config) {
     try {
       const dataDir = await getDataDir();
-      const res = await fetch(`${serverUrl()}/api/sync/git/timestamp`, {
+      const res = await apiFetch(`${serverUrl()}/api/sync/git/timestamp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspaceId, config, dataDir }),
@@ -137,7 +138,7 @@ export const gitAdapter: SyncAdapter = {
 
   async testConnection(_workspaceId, config) {
     try {
-      const res = await fetch(`${serverUrl()}/api/sync/git/test-connection`, {
+      const res = await apiFetch(`${serverUrl()}/api/sync/git/test-connection`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ config }),

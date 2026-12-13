@@ -6,6 +6,7 @@ import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
 import { useToast } from './Toast';
 import { API_BASE } from '../api';
+import { apiFetch } from '../utils/serverAuth';
 import { openAuthorizationWindow, openAuthorizationWindowPlain } from '../utils/oauth';
 import { resolveVariables } from '../utils/variableResolver';
 import { useApp } from '../store';
@@ -185,7 +186,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         toast.error('Authorization was cancelled or the popup was blocked.');
         return;
       }
-      const response = await fetch(`${API_BASE}/oauth/exchange-code`, {
+      const response = await apiFetch(`${API_BASE}/oauth/exchange-code`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -223,7 +224,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
     }
     setIsRefreshingToken(true);
     try {
-      const response = await fetch(`${API_BASE}/oauth/refresh`, {
+      const response = await apiFetch(`${API_BASE}/oauth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ oauth2Config: config, environment: { ...appState.globalVariables, ...getEnvironmentVars() } }),
