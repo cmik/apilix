@@ -166,7 +166,13 @@ Options: `--min-coverage <pct>` (exit code `1` below it, `0` otherwise: without 
 apilix coverage ./collection.json --spec ./openapi.yaml --report ./run.json --min-coverage 80
 ```
 
-In the app, **right-click a collection → OpenAPI coverage…** does the same: choose or paste the specification (it is read in the window and not stored), and the window shows the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
+In the app, **right-click a collection → OpenAPI coverage and contract…** opens a window with three tabs on the same specification (choose a file or paste it). Everything it computes stays in the window.
+
+- **Coverage** does the same as `apilix coverage`: the coverage, the operations that are missing, the documented responses that are not tested, and the requests that match no operation. If the collection has a recent or saved run, its statuses are used too (a checkbox turns that off). **Create the request** on a missing operation adds the request the specification describes at the root of the collection; move it where it belongs.
+- **Conformance** does the same as `apilix conformance` on the last run of the collection: **Check the last run** validates the response bodies against the schemas of the specification and lists the ones that do not match (`/user/id: must be integer`, never the value itself), with **Open the request** to jump to it. The check runs on the local server, with the same time limit as the Schema tab, on at most 500 responses.
+- **Changes** does the same as `apilix spec-diff`, between the loaded specification and the version it replaced (or another one you choose or paste; **Swap** reverses the direction). Breaking changes come first, and each change that concerns an operation lists **the requests of your collection that call it** ("used by: Delete user"). **Copy as Markdown** puts the comparison on the clipboard for a release note or a pull request, and **Create the request** adds a request for each new operation that has none.
+
+**The specification is remembered for the collection**, together with the version it replaced, so you do not load it again. It is kept in this browser or app profile only: it is never part of the collection, an export, a snapshot or the sync (a specification can name internal hosts). A specification over 1.5 MB is used but not kept. **Forget** removes it, and the ones of deleted collections are dropped.
 
 ### Do the responses match the specification?
 

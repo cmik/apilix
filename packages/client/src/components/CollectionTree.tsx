@@ -1384,7 +1384,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
     { label: 'Export', icon: IconDownload, onClick: handleExport },
     { label: 'Export as HURL', icon: IconDownload, onClick: handleExportHurl },
     { label: 'Export documentation…', icon: IconDownload, onClick: () => setShowDocs(true) },
-    { label: 'OpenAPI coverage…', icon: IconRunner, onClick: () => setShowCoverage(true) },
+    { label: 'OpenAPI coverage and contract…', icon: IconRunner, onClick: () => setShowCoverage(true) },
     ...(collection.item.length >= 2 ? [{
       label: 'Order items A→Z',
       icon: IconSort,

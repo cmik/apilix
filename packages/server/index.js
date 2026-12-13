@@ -20,6 +20,7 @@ const {
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
+const { createConformanceRouter } = require('./conformance-routes');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 
 const app = express();
@@ -100,6 +101,7 @@ function getAiTransport(targetUrl) {
 }
 
 app.use('/api/schemas', createSchemaRouter());
+app.use('/api/conformance', createConformanceRouter());
 app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: process.env.APILIX_DATA_DIR }));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });

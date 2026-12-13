@@ -195,3 +195,12 @@ test('OpenAPI 3.1 boolean schemas, referenced or not, are enforced', () => {
   assert.equal(check({ direct: 1 }).violating, 1);
   assert.equal(check({ yes: 1 }).unresolvedReferences, 0);
 });
+
+test('deadlineMs bounds the whole check: what is left is reported as not checked', () => {
+  const s = spec();
+  const many = Array.from({ length: 5 }, (_, i) => result(`/users/${i}`, 200, { id: 1, name: 'a' }));
+  const r = checkConformance(s, report(...many), { deadlineMs: -1 });
+  assert.equal(r.summary.checked, 0);
+  assert.deepEqual(r.summary.skippedReasons, { 'the time limit for the whole check was reached': 5 });
+  assert.equal(checkConformance(s, report(...many), { deadlineMs: 60000 }).summary.checked, 5);
+});

@@ -169,7 +169,9 @@ function documentedSchema(response, contentType) {
 /**
  * @param {object} spec    parsed OpenAPI / Swagger document
  * @param {object} report  JSON report of a run (`iterations[].results[]` with `method`, `url`, `status`, `body`, `headers`)
- * @param {{ timeoutMs?: number }} [options]
+ * @param {{ timeoutMs?: number, deadlineMs?: number }} [options]
+ *   `timeoutMs`: limit for one validation. `deadlineMs`: limit for the whole check; what is left when it is over is
+ *   reported as not checked (the validation is synchronous, so a server needs this bound).
  */
 function checkConformance(spec, report, options = {}) {
   const operations = listOperations(spec);
@@ -222,7 +224,9 @@ function checkConformance(spec, report, options = {}) {
 
   // Phase 2: validate.
   const registry = converter.registry;
+  const deadline = Number.isFinite(options.deadlineMs) ? Date.now() + options.deadlineMs : Infinity;
   for (const job of jobs) {
+    if (Date.now() > deadline) { skip('the time limit for the whole check was reached', job.base); continue; }
     const converted = schemaCache.get(job.schemaNode);
     if (converted.error) { skip(converted.error, job.base); continue; }
     let data;
