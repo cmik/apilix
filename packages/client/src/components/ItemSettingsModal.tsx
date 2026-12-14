@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
-import { marked } from 'marked';
+import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { CollectionAuth, CollectionEvent, CollectionVariable, OAuth2Config } from '../types';
 import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
 import ScriptEditor from './ScriptEditor';
@@ -538,7 +538,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
                 <div
                   className="markdown-preview bg-slate-800 border border-slate-600 rounded px-4 py-3 min-h-[200px] text-sm text-slate-200 overflow-auto"
                   // Content is always user-authored, never from external sources
-                  dangerouslySetInnerHTML={{ __html: description ? marked.parse(description) as string : '<p class="text-slate-600 italic">Nothing to preview.</p>' }}
+                  dangerouslySetInnerHTML={{ __html: description ? renderMarkdown(description) : EMPTY_PREVIEW_HTML }}
                 />
               )}
             </div>

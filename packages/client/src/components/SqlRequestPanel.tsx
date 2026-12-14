@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { marked } from 'marked';
+import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DatabaseConnection, DatabaseRequestConfig, SqlDatabaseType, SqlDialect } from '../types';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
 import VarInput from './VarInput';
@@ -385,7 +385,7 @@ export default function SqlRequestPanel({
             ) : (
               <div
                 className="markdown-preview bg-slate-900 border border-slate-600 rounded px-4 py-3 min-h-[200px] text-sm text-slate-200 overflow-auto"
-                dangerouslySetInnerHTML={{ __html: description ? marked.parse(description) as string : '<p class="text-slate-600 italic">Nothing to preview.</p>' }}
+                dangerouslySetInnerHTML={{ __html: description ? renderMarkdown(description) : EMPTY_PREVIEW_HTML }}
               />
             )}
           </div>
