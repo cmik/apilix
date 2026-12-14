@@ -10,14 +10,25 @@ Open **Settings → AI**.
 
 | Field | Notes |
 |---|---|
-| **Provider** | **Anthropic**, or **OpenAI-compatible** (OpenAI, Ollama, LM Studio, vLLM, …). |
+| **Provider** | **Anthropic**, **OpenAI-compatible** (OpenAI, Ollama, LM Studio, vLLM, …), or **Azure OpenAI**. |
 | **Model** | The model name your provider expects. |
 | **Base URL** | Optional. Defaults to the provider's public endpoint. For local servers use e.g. `http://localhost:11434/v1` (Ollama) or `http://localhost:1234/v1` (LM Studio). |
 | **API key** | Optional for local servers. See [where the key is stored](#where-the-api-key-is-stored). |
 
 Click **Test connection** to verify the setup. Turning AI on for the first time shows a short disclosure of what is sent and to where.
 
-Not supported yet: Azure OpenAI (different authentication and URL scheme).
+### Azure OpenAI
+
+Choose the **Azure OpenAI** provider and fill in:
+
+| Field | Value |
+|---|---|
+| **Deployment name** | The name of a deployment of your resource (not the model name). Letters, digits, dot, dash and underscore. |
+| **Endpoint** | The endpoint of your resource, for example `https://my-resource.openai.azure.com`. The portal's "Target URI" and the `…/openai/v1` form are accepted: only what comes before `/openai` is used. It must be `https` (plain `http` is accepted for this machine only). |
+| **API version** | Optional. Defaults to `2024-10-21`. Use a `-preview` version such as `2025-03-01-preview` if your deployment needs it. |
+| **API key** | The key of the resource. It is sent in the `api-key` header, never in the URL. |
+
+Requests go to `<endpoint>/openai/deployments/<deployment>/chat/completions?api-version=<version>`. Sign-in with Microsoft Entra ID is not supported: use a key. The `apilix docs --ai-describe` command of the CLI does not support Azure OpenAI yet. Switching to or from Azure OpenAI clears the endpoint and the model, because they mean something else there.
 
 ### Local models
 

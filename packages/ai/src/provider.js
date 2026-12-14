@@ -5,8 +5,9 @@ const { validateOutput } = require('./validate');
 const schemas = require('./schemas');
 const anthropic = require('./providers/anthropic');
 const openaiCompat = require('./providers/openai-compat');
+const azureOpenai = require('./providers/azure-openai');
 
-const IMPLS = { anthropic, 'openai-compat': openaiCompat };
+const IMPLS = { anthropic, 'openai-compat': openaiCompat, 'azure-openai': azureOpenai };
 const DEFAULT_TIMEOUT_MS = 60000;
 
 function scrubKey(err, apiKey) {
@@ -18,7 +19,7 @@ function scrubKey(err, apiKey) {
 
 /**
  * Create a provider. Pure: no disk access, config is injected.
- * @param {{ kind: 'anthropic'|'openai-compat', baseUrl?: string, model: string, apiKey?: string, timeoutMs?: number }} config
+ * @param {{ kind: 'anthropic'|'openai-compat'|'azure-openai', baseUrl?: string, model: string, apiKey?: string, apiVersion?: string, timeoutMs?: number }} config
  * @param {{ httpAgent?: any, httpsAgent?: any, proxy?: any, axiosInstance?: any }} [transport]
  */
 function createProvider(config, transport = {}) {

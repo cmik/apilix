@@ -12,6 +12,7 @@ type AiSettingsPatch = Extract<AppAction, { type: 'AI_SET_SETTINGS' }>['payload'
 const PROVIDERS: { key: AiProviderKind; label: string }[] = [
   { key: 'anthropic', label: 'Anthropic' },
   { key: 'openai-compat', label: 'OpenAI-compatible' },
+  { key: 'azure-openai', label: 'Azure OpenAI' },
 ];
 
 const FEATURES: { key: AiFeatureKey; label: string; hint?: string }[] = [
@@ -23,6 +24,17 @@ const FEATURES: { key: AiFeatureKey; label: string; hint?: string }[] = [
   { key: 'dataGen', label: 'Generate test data' },
   { key: 'smartImport', label: 'Smart import' },
 ];
+
+/**
+ * Going to or from Azure OpenAI drops the endpoint and the model: they mean something else there (a resource
+ * endpoint and a deployment name), and a leftover https://api.openai.com/v1 would receive the Azure key.
+ */
+function switchProviderPatch(from: AiProviderKind, to: AiProviderKind): AiSettingsPatch {
+  if (from === to) return { provider: to };
+  return (from === 'azure-openai') !== (to === 'azure-openai')
+    ? { provider: to, baseUrl: '', model: '' }
+    : { provider: to };
+}
 
 function isElectron(): boolean {
   return typeof window !== 'undefined' && !!(window as unknown as { electronAPI?: unknown }).electronAPI;
@@ -41,7 +53,7 @@ export default function AiSettingsTab() {
   const validationError = validateAiSettings(s);
   const electron = isElectron();
   const testing = inFlight.test === true;
-  const destination = s.baseUrl || (s.provider === 'anthropic' ? 'Anthropic' : 'the configured OpenAI-compatible endpoint');
+  const destination = s.baseUrl || (s.provider === 'anthropic' ? 'Anthropic' : s.provider === 'azure-openai' ? 'your Azure OpenAI resource' : 'the configured OpenAI-compatible endpoint');
 
   function update(patch: AiSettingsPatch) {
     dispatch({ type: 'AI_SET_SETTINGS', payload: patch });
@@ -115,7 +127,7 @@ export default function AiSettingsTab() {
           {PROVIDERS.map(p => (
             <button
               key={p.key}
-              onClick={() => update({ provider: p.key })}
+              onClick={() => update(switchProviderPatch(s.provider, p.key))}
               className={`flex-1 py-2 rounded text-sm font-medium border transition-colors ${
                 s.provider === p.key
                   ? 'border-orange-500 text-orange-400 bg-orange-500/10'
@@ -127,16 +139,25 @@ export default function AiSettingsTab() {
           ))}
         </div>
         <div>
-          <Label>Model</Label>
-          <TextInput value={s.model} onChange={v => update({ model: v })} placeholder={s.provider === 'anthropic' ? 'e.g. claude-sonnet-5-5' : 'e.g. llama3.1'} />
+          <Label>{s.provider === 'azure-openai' ? 'Deployment name' : 'Model'}</Label>
+          <TextInput value={s.model} onChange={v => update({ model: v })} placeholder={s.provider === 'anthropic' ? 'e.g. claude-sonnet-5-5' : s.provider === 'azure-openai' ? 'e.g. my-gpt-deployment' : 'e.g. llama3.1'} />
         </div>
         <div>
-          <Label>Base URL (optional)</Label>
-          <TextInput value={s.baseUrl ?? ''} onChange={v => update({ baseUrl: v })} placeholder={AI_PROVIDER_DEFAULT_BASE[s.provider]} />
+          <Label>{s.provider === 'azure-openai' ? 'Endpoint' : 'Base URL (optional)'}</Label>
+          <TextInput value={s.baseUrl ?? ''} onChange={v => update({ baseUrl: v })} placeholder={s.provider === 'azure-openai' ? 'https://my-resource.openai.azure.com' : AI_PROVIDER_DEFAULT_BASE[s.provider]} />
+          {s.provider === 'azure-openai' && (
+            <p className="text-[11px] text-slate-600 mt-1">The endpoint of your Azure OpenAI resource. The model field above is the name of a deployment, not of a model.</p>
+          )}
           {s.provider === 'openai-compat' && (
             <p className="text-[11px] text-slate-600 mt-1">Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1</p>
           )}
         </div>
+        {s.provider === 'azure-openai' && (
+          <div>
+            <Label>API version (optional)</Label>
+            <TextInput value={s.apiVersion ?? ''} onChange={v => update({ apiVersion: v })} placeholder="2024-10-21" />
+          </div>
+        )}
         <div>
           <Label>API key</Label>
           <div className="flex gap-2">
