@@ -338,3 +338,15 @@ test('child request called from a pre-request script: other tests of that script
     assert.deepEqual(r.testResults.map(x => x.name), ['Schema: 200 (Get pet)']);
   });
 });
+
+test('child request called from a pre-request script that then skips the request: the violation is still reported', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const p = childPayload(base, { conditionalExecution: true }, 'strict');
+    p.collection.item[1].event = [{ listen: 'prerequest', script: { exec: ["apx.executeRequest('Get pet', function () {});", 'apx.execution.skipRequest();'] } }];
+    const r = await parentResult(p);
+    assert.equal(r.skipped === true || r.status === 0, true);
+    const t = (r.testResults || []).find(x => x.name === 'Schema: 200 (Get pet)');
+    assert.ok(t, JSON.stringify(r));
+    assert.equal(t.passed, false);
+  });
+});

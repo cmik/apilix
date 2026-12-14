@@ -1313,7 +1313,7 @@ async function executeRequestCore(item, context) {
           headers: {},
           body: '',
           size: 0,
-          testResults: [],
+          testResults: preSchemaTests,
           scriptLogs,
           preChildRequests,
           testChildRequests: [],
