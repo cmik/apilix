@@ -21,6 +21,8 @@ const schemaGuard = require('./schema-guard');
 const schemaLink = require('./schema-link');
 const openapiMock = require('./openapi-mock');
 const xmlObject = require('./xml-object');
+const loadRunner = require('./load-runner');
+const loadReportHtml = require('./load-report-html');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
 const assertions = require('./assertions');
@@ -115,6 +117,15 @@ module.exports = {
   getSchemaValidationTimeoutMs: schemaGuard.getSchemaValidationTimeoutMs,
   createSchemaChecker: schemaLink.createSchemaChecker,
   buildMockRoutes: openapiMock.buildMockRoutes,
+  runLoad: loadRunner.runLoad,
+  selectLoadItems: loadRunner.selectItems,
+  buildLoadProfile: loadRunner.buildProfile,
+  parseLoadDuration: loadRunner.parseDuration,
+  classifyLoadHost: loadRunner.classifyHost,
+  evaluateLoadThresholds: loadRunner.evaluateLoadThresholds,
+  LoadInputError: loadRunner.LoadInputError,
+  LoadGuardError: loadRunner.LoadGuardError,
+  buildLoadReportHtml: loadReportHtml.buildLoadReportHtml,
   xmlToObject: xmlObject.xmlToObject,
   looksLikeXml: xmlObject.looksLikeXml,
   widenInferredSchema: xmlObject.widenInferredSchema,

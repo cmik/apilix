@@ -109,6 +109,14 @@
       "require": "./src/openapi-mock.js",
       "default": "./src/openapi-mock.js"
     },
+    "./load-runner": {
+      "require": "./src/load-runner.js",
+      "default": "./src/load-runner.js"
+    },
+    "./load-report-html": {
+      "require": "./src/load-report-html.js",
+      "default": "./src/load-report-html.js"
+    },
     "./xml-object": {
       "require": "./src/xml-object.js",
       "default": "./src/xml-object.js"
