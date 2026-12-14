@@ -725,7 +725,10 @@ app.post('/api/execute', async (req, res) => {
         : [],
       // Child requests (apx.executeRequest) are checked against their linked schema; the request itself is
       // checked by the app. Off unless the app sends a mode.
-      schemaCheck: schemaMode ? createSchemaChecker({ schemas, mode: schemaMode }) : null,
+      schemaCheck: schemaMode ? createSchemaChecker({
+        schemas: Array.isArray(schemas) ? schemas.filter(s => s && typeof s.name === 'string' && s.schema && typeof s.schema === 'object') : [],
+        mode: schemaMode,
+      }) : null,
       dbQueryFn: makeDatabaseQueryFn(dbList, runtimeVars),
       dbMongoQueryFn: makeDatabaseMongoQueryFn(dbList, runtimeVars),
       dbRedisCommandFn: makeDatabaseRedisCommandFn(dbList, runtimeVars),
