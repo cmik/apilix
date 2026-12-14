@@ -40,6 +40,7 @@ The Apilix Mock Server lets you define HTTP and WebSocket endpoints that return 
     - [Import from Collection](#import-from-collection)
     - [Import from HAR File](#import-from-har-file)
     - [Import from an OpenAPI File](#import-from-an-openapi-file)
+  - [Chaos Mode](#chaos-mode)
   - [Traffic Inspector](#traffic-inspector)
   - [Persistent State Database](#persistent-state-database)
   - [Using the Mock Server with the Collection Runner](#using-the-mock-server-with-the-collection-runner)
@@ -457,6 +458,22 @@ How the routes are made:
 | **Content-Type** | The media type of the response. A body is only built for JSON; for another media type only an `example` is used. |
 
 Limits: only `$ref` that point inside the file are followed (never a URL or a file path), a reference loop or a deeply nested schema ends in `null`, an object keeps its first 40 properties, and at most 2000 routes are created (a warning says so).
+
+## Chaos Mode
+
+Chaos Mode makes one route fail on purpose, to check how your client copes (retries, timeouts, error screens). Open a route, expand **Chaos Mode** and tick **Enable Chaos**. It applies after scripts and rules, to the response the route would have sent.
+
+| Setting | Effect |
+|---|---|
+| **Error Rate (%)** | Chance, for each request, of sending an error instead of the response: status **Error status**, body `{"error":"Chaos: injected error"}`. |
+| **Error status** | `400` to `599`, default `500`. Use `503` to test retries, `429` for rate limits. |
+| **Drop Rate (%)** | Chance of closing the connection with no response at all. Checked first. |
+| **Bandwidth (KB/s)** | Slows the body down to about this speed. `0` means no limit. |
+| **Jitter (ms)** | Adds a random `0` to this many milliseconds to the route's **Delay** (up to 30 seconds in all), so the latency varies from one request to the next. |
+
+Requests that chaos changed show in the [Traffic Inspector](#traffic-inspector) with the status that was really sent, or as dropped.
+
+---
 
 ## Traffic Inspector
 
