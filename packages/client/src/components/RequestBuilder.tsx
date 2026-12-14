@@ -2280,7 +2280,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           />
         </div>
         {/* URL bar */}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <select
             value={edit.method}
             onChange={e => setEdit(x => x ? buildEditStateForMethod(x, e.target.value) : x)}
@@ -2290,7 +2290,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               <option key={m} value={m} className="text-slate-100">{m}</option>
             ))}
           </select>
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-[9rem]">
           {edit.method === 'GRPC' ? (
             <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-violet-300 font-mono italic opacity-60 select-none">
               gRPC — set the target, the method and the message below
