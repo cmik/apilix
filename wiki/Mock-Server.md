@@ -461,7 +461,7 @@ Limits: only `$ref` that point inside the file are followed (never a URL or a fi
 
 ## Chaos Mode
 
-Chaos Mode makes one route fail on purpose, to check how your client copes (retries, timeouts, error screens). Open a route, expand **Chaos Mode** and tick **Enable Chaos**. It applies after scripts and rules, to the response the route would have sent.
+Chaos Mode makes one route fail on purpose, to check how your client copes (retries, timeouts, error screens). Open a route, expand **Chaos Mode** and tick **Enable Chaos**: every setting below does nothing while it is off, jitter included. It applies after scripts and rules, to the response the route would have sent.
 
 | Setting | Effect |
 |---|---|

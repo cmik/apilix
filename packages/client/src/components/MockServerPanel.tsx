@@ -302,7 +302,9 @@ function RouteEditorModal({ initial, collections, onSave, onClose }: {
   const [chaosErrorRate, setChaosErrorRate] = useState(initial.chaos?.errorRate ?? 0);
   const [chaosDropRate, setChaosDropRate] = useState(initial.chaos?.dropRate ?? 0);
   const [chaosThrottleKbps, setChaosThrottleKbps] = useState(initial.chaos?.throttleKbps ?? 0);
-  const [chaosErrorStatus, setChaosErrorStatus] = useState(initial.chaos?.errorStatus ?? 500);
+  // Kept as typed so that 5, 50, 503 can be entered; clamped to 400-599 when the field is left and on save.
+  const [chaosErrorStatusText, setChaosErrorStatusText] = useState(String(initial.chaos?.errorStatus ?? 500));
+  const chaosErrorStatus = Math.min(599, Math.max(400, parseInt(chaosErrorStatusText, 10) || 500));
   const [chaosJitterMs, setChaosJitterMs] = useState(initial.chaos?.jitterMs ?? 0);
   const [showChaos, setShowChaos] = useState(initial.chaos?.enabled ?? false);
   const [scriptError, setScriptError] = useState<string | null>(null);
@@ -540,8 +542,9 @@ function RouteEditorModal({ initial, collections, onSave, onClose }: {
                           <label className="block text-xs text-slate-400 mb-1">Error status</label>
                           <input
                             type="number" min={400} max={599} step={1}
-                            value={chaosErrorStatus}
-                            onChange={e => setChaosErrorStatus(Math.min(599, Math.max(400, parseInt(e.target.value, 10) || 500)))}
+                            value={chaosErrorStatusText}
+                            onChange={e => setChaosErrorStatusText(e.target.value)}
+                            onBlur={() => setChaosErrorStatusText(String(chaosErrorStatus))}
                             className="w-full bg-slate-800 border border-slate-700 focus:border-red-500 rounded px-2 py-1.5 text-xs text-slate-200 focus:outline-none"
                           />
                           <p className="mt-0.5 text-xs text-slate-600">400–599, default 500</p>
