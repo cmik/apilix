@@ -97,12 +97,23 @@ const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  * name of its main file (grpcurl reads files, so save the text of the Proto tab under that name, imports next to it).
  * Certificates are referenced by file name too: the PEM text is not put in the command.
  */
-export function buildGrpcurl(cfg: GrpcRequestConfig): string {
+export interface GrpcurlOptions {
+  /** the app verifies server certificates (the SSL verification setting); off adds -insecure */
+  verifyCertificates?: boolean;
+  /** deadline of the app (ms) when the request has none */
+  defaultTimeoutMs?: number;
+  /** headers the app adds as metadata (authorization…), the metadata of the request win */
+  extraHeaders?: Array<{ key: string; value: string }>;
+}
+
+export function buildGrpcurl(cfg: GrpcRequestConfig, opts: GrpcurlOptions = {}): string {
   const parts: string[] = ['grpcurl'];
   const mode = cfg.tls?.mode ?? 'none';
   const target = cfg.target.trim();
-  if (mode === 'none' && !target.startsWith('grpcs://')) parts.push('-plaintext');
-  if (mode !== 'none') {
+  // an explicit mode wins over the scheme of the target, as in the app
+  if (mode === 'none') parts.push('-plaintext');
+  else {
+    if (opts.verifyCertificates !== true) parts.push('-insecure');
     if (cfg.tls?.caCert) parts.push('-cacert', 'ca.pem');
     if (mode === 'mtls') parts.push('-cert', 'client.pem', '-key', 'client.key');
     if (cfg.tls?.servername) parts.push('-servername', shQuote(cfg.tls.servername));
@@ -110,15 +121,16 @@ export function buildGrpcurl(cfg: GrpcRequestConfig): string {
   if (cfg.proto.source.trim()) {
     parts.push('-import-path', '.', '-proto', shQuote(cfg.proto.name || 'service.proto'));
   }
-  for (const m of cfg.metadata ?? []) {
-    if (m.disabled || !m.key.trim()) continue;
-    parts.push('-H', shQuote(`${m.key.trim()}: ${m.value}`));
-  }
-  if (cfg.timeoutMs && Number(cfg.timeoutMs) > 0) parts.push('-max-time', String(Math.max(1, Math.ceil(Number(cfg.timeoutMs) / 1000))));
-  let message = cfg.message.trim();
-  try { message = JSON.stringify(JSON.parse(message)); } catch { /* keep the text as typed */ }
+  const headers = new Map<string, { key: string; value: string }>();
+  for (const h of opts.extraHeaders ?? []) if (h.key.trim()) headers.set(h.key.trim().toLowerCase(), { key: h.key.trim(), value: h.value });
+  for (const m of cfg.metadata ?? []) if (!m.disabled && m.key.trim()) headers.set(m.key.trim().toLowerCase(), { key: m.key.trim(), value: m.value });
+  for (const h of headers.values()) parts.push('-H', shQuote(`${h.key}: ${h.value}`));
+  const timeout = Number(cfg.timeoutMs) > 0 ? Number(cfg.timeoutMs) : (opts.defaultTimeoutMs ?? 0);
+  if (timeout > 0) parts.push('-max-time', String(Math.max(1, Math.ceil(timeout / 1000))));
+  // the message as typed (a JSON round-trip would change big integers)
+  const message = cfg.message.trim();
   parts.push('-d', shQuote(message === '' ? '{}' : message));
-  parts.push(shQuote(target.replace(/^grpcs?:\/\//, '')), `${cfg.service}/${cfg.method}`);
+  parts.push(shQuote(target.replace(/^grpcs?:\/\//, '')), shQuote(`${cfg.service.trim()}/${cfg.method.trim()}`));
   return parts.join(' ');
 }
 
@@ -130,7 +142,7 @@ export function resolveGrpcConfig(cfg: GrpcRequestConfig, vars: Record<string, s
     target: r(cfg.target),
     service: r(cfg.service),
     method: r(cfg.method),
-    message: r(cfg.message),
+    message: r(typeof cfg.message === 'string' ? cfg.message : JSON.stringify(cfg.message ?? {})),
     metadata: (cfg.metadata ?? []).map(m => ({ ...m, key: r(m.key), value: r(m.value) })),
     tls: cfg.tls ? { ...cfg.tls, servername: cfg.tls.servername ? r(cfg.tls.servername) : cfg.tls.servername } : cfg.tls,
     timeoutMs: cfg.timeoutMs === undefined ? undefined : r(String(cfg.timeoutMs)),

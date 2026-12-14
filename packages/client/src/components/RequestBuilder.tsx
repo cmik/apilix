@@ -461,6 +461,16 @@ function buildRequestSettings(edit: EditState): CollectionRequest['requestSettin
   };
 }
 
+/** The headers an authorization turns into (sent as gRPC metadata): bearer, basic and API key in a header. */
+function authToMetadata(auth: CollectionRequest['auth'] | undefined, vars: Record<string, string>): Array<{ key: string; value: string }> {
+  if (!auth) return [];
+  const val = (list: Array<{ key?: string; value?: string }> | undefined, key: string) => resolveVariables(list?.find(e => e.key === key)?.value ?? '', vars);
+  if (auth.type === 'bearer') return [{ key: 'authorization', value: `Bearer ${val(auth.bearer, 'token')}` }];
+  if (auth.type === 'basic') return [{ key: 'authorization', value: `Basic ${btoa(`${val(auth.basic, 'username')}:${val(auth.basic, 'password')}`)}` }];
+  if (auth.type === 'apikey' && (val(auth.apikey, 'in') || 'header') === 'header') return [{ key: val(auth.apikey, 'key'), value: val(auth.apikey, 'value') }];
+  return [];
+}
+
 /** The URL shown in the console and the history: for gRPC, grpc://target/service/method. */
 function displayUrl(edit: { method: string; url: string; bodyRaw: string }, vars: Record<string, string>): string {
   if (edit.method === 'GRPC') {
@@ -3614,7 +3624,12 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       {showCodeGen && edit.method === 'GRPC' && (
         <Suspense fallback={null}>
           <GrpcurlModal
-            command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars))}
+            command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars), {
+              verifyCertificates: state.settings.sslVerification === true,
+              defaultTimeoutMs: state.settings.requestTimeout ?? 30000,
+              extraHeaders: authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars),
+            })}
+            shortService={!resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).service.includes('.')}
             onClose={() => setShowCodeGen(false)}
           />
         </Suspense>
