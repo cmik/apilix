@@ -24,6 +24,7 @@ A response schema is a named [JSON Schema](https://json-schema.org/) that descri
   - [Schema Checks in the Collection Runner](#schema-checks-in-the-collection-runner)
     - [The Schema Mode Ceiling](#the-schema-mode-ceiling)
     - [What Counts as a Violation](#what-counts-as-a-violation)
+    - [Child Requests](#child-requests)
   - [Schema Checks in the CLI](#schema-checks-in-the-cli)
     - [Flags and Environment Variable](#flags-and-environment-variable)
     - [Where the CLI Reads Schemas and Links](#where-the-cli-reads-schemas-and-links)
@@ -228,6 +229,15 @@ With the default `warn`, no schema violation can fail a run, even if a link is s
 
 In `warn` mode a violation is reported but passes. In `strict` mode it fails the test.
 
+### Child Requests
+
+A request that a script launches with `apx.executeRequest("Name", ...)` is checked like a request of the run, against the schema linked to it, under the same [mode ceiling](#the-schema-mode-ceiling). The result is a test named `Schema: <status> (<request name>)`, added to the request whose script made the call, so a `strict` mismatch fails that request. The child's own result in the console also carries the `Schema: <status>` test.
+
+- It applies in the Runner, in the CLI, and when you send a single request in the app (the app sends the mode set for the Runner).
+- A child without a link, with an empty body, or that failed is not checked (an empty body is not listed on the calling request).
+- A schema that timed out is skipped for the rest of the run, as for the other requests.
+- The links come from the run's `links` when given, otherwise from the child request itself.
+
 ---
 
 ## Schema Checks in the CLI
@@ -360,7 +370,7 @@ Behavior to know:
 - The failure message shows the first violation with its path, for example `Expected value to match schema: /email must match format "email"`.
 - An unknown name throws an error that lists the available names: `matchSchema: unknown schema "Usr". Available schemas: Error, User`. With an empty library it reads `No response schemas are defined for this collection.` Inside `apx.test()` the error fails that test.
 - A schema that cannot be compiled, a validation that times out, and (in the standalone CLI binary) a regular expression rejected by the static check throw errors starting with `matchSchema:`.
-- Named schemas are **not available** in child requests run through `apx.executeRequest()`: the child's scripts do not receive the library, so `matchSchema("Name")` throws an unknown-schema error there. Inline schema objects still work. Schema links are also not checked on child requests.
+- Named schemas are available in the scripts of child requests run through `apx.executeRequest()`. See [Child requests](#child-requests) for the link checks.
 - Schemas reach scripts from the workspace library when you send a request or start a run in the app, and from `collection.apilix.schemas` in the CLI.
 
 ---
@@ -451,7 +461,7 @@ Both routes accept a JSON body of up to 2 MB (`413` above that, `400` for malfor
 
 | Route | Schema-related fields |
 |---|---|
-| `POST /api/execute` | `schemas`: array of `{ name, schema }` (extra fields are ignored) so scripts can call `matchSchema("Name")`. |
+| `POST /api/execute` | `schemas`: array of schema entries (`id`, `name`, `schema`) so scripts can call `matchSchema("Name")` and so child requests can be checked. `schemaMode` (`off`, `warn`, `strict`; other values return `400`): checks the child requests run with `apx.executeRequest()`. Absent means no check. |
 | `POST /api/run` | In the `data` JSON: `schemaMode` (`off`, `warn`, `strict`; other values return `400`), `schemas` (array of schema entries with `id`, `name`, `schema`), and `links` (object keyed by request id with an array of links, which takes precedence over the links stored on the request). |
 | `POST /api/settings` | `schemas.validationTimeoutMs` sets the validation time limit (clamped to 100 to 10000 ms). |
 
@@ -464,7 +474,6 @@ Both routes accept a JSON body of up to 2 MB (`413` above that, `400` for malfor
 - **Renaming.** Renaming a schema does not rewrite scripts that call `matchSchema("<name>")` or `$ref`s in other schemas.
 - **Blocking validation.** Validation is synchronous and blocks the server thread for up to the [time limit](#validation-time-limit).
 - **Standalone binary.** No real time limit in the `pkg` binary, see [Standalone Binary Caveat](#standalone-binary-caveat).
-- **Child requests.** Named schemas and link checks do not apply to requests run with `apx.executeRequest()`.
 - **Single sample in the UI.** Inference from the app uses the last response; multi-sample inference and the `requiredThreshold` / `additionalProperties` options are available through the HTTP API.
 
 ---

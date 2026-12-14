@@ -438,6 +438,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
   const executeRequestFn = (deps && deps.executeRequestFn) || null;
   const execContext = (deps && deps.context) || {};
   const schemaRegistry = (deps && deps.schemaRegistry) || execContext.schemaRegistry || [];
+  // (item, result) => synthetic `Schema: <status>` test | null, set when the run checks response schemas.
+  const schemaCheck = (deps && typeof deps.schemaCheck === 'function') ? deps.schemaCheck : null;
   const requestId = (deps && deps.requestId) || '';
   const iteration = (deps && deps.iteration) || 1;
 
@@ -739,7 +741,22 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             dbMongoQueryFn: (deps && deps.dbMongoQueryFn) || null,
             dbRedisCommandFn: (deps && deps.dbRedisCommandFn) || null,
             dbDynamoOperationFn: (deps && deps.dbDynamoOperationFn) || null,
+            schemaRegistry,
+            schemaCheck,
           });
+
+          // A child request is checked against the schema linked to it, like a request of the run. The violation
+          // also counts as a test of the calling request, otherwise a strict mismatch would fail nothing.
+          if (result && schemaCheck) {
+            let schemaTest = null;
+            try { schemaTest = schemaCheck(item, result); } catch (_) { schemaTest = null; }
+            if (schemaTest) {
+              result.testResults = [...(result.testResults || []), schemaTest];
+              if (schemaTest.skipped !== true) {
+                tests.push({ ...schemaTest, name: `${schemaTest.name} (${String(requestName).slice(0, 80)})` });
+              }
+            }
+          }
 
           // Propagate mutations made by the child request (env/collVars/globals set
           // inside its test/pre-request scripts) back into this sandbox's tracking

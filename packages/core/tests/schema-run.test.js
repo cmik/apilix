@@ -197,3 +197,124 @@ test("matchSchema('name') uses the registry; unknown name has a clear error; obj
   assert.match(by.unknown.error, /unknown schema "Nope".*Pet/);
   assert.equal(by.object.passed, true);
 });
+
+// ─── Requests launched by a script (apx.executeRequest) ─────────────────────────
+
+function childPayload(base, extra = {}, mode) {
+  const pre = "apx.executeRequest('Get pet', function () {});";
+  return {
+    collection: {
+      info: { name: 'S' },
+      item: [
+        { id: 'child', name: 'Get pet', request: { method: 'GET', url: `${base}/pet`, apilix: { schemaLinks: [{ schemaId: 's1', match: '2xx' }] } } },
+        { id: 'parent', name: 'Parent', event: [{ listen: 'test', script: { exec: [pre] } }], request: { method: 'GET', url: `${base}/other` } },
+      ],
+      apilix: { schemas: [PET] },
+    },
+    environment: {}, collectionVariables: {}, globals: {}, cookies: {}, delay: 0, iterations: 1,
+    executeChildRequests: true,
+    ...(mode ? { schemaMode: mode } : {}),
+    ...extra,
+  };
+}
+
+const petThenOther = (petBody) => (req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(req.url === '/pet' ? petBody : '{}');
+};
+
+async function parentResult(p) {
+  const out = await run(p);
+  return out.iterations[0].results.find(r => r.name === 'Parent');
+}
+
+test('child request: a strict violation fails the calling request', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const r = await parentResult(childPayload(base, {}, 'strict'));
+    const t = r.testResults.find(x => x.name === 'Schema: 200 (Get pet)');
+    assert.ok(t, JSON.stringify(r.testResults));
+    assert.equal(t.passed, false);
+    assert.match(t.error, /Does not match schema "Pet"/);
+  });
+});
+
+test('child request: warn mode shows the violation without failing', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const r = await parentResult(childPayload(base, {}, 'warn'));
+    const t = r.testResults.find(x => x.name === 'Schema: 200 (Get pet)');
+    assert.equal(t.passed, true);
+    assert.equal(t.schemaSeverity, 'warn');
+  });
+});
+
+test('child request: a valid body gives a passing test, and the message never holds the value', async () => {
+  await withServer(petThenOther('{"name":"rex"}'), async base => {
+    const r = await parentResult(childPayload(base, {}, 'strict'));
+    assert.equal(r.testResults.find(x => x.name === 'Schema: 200 (Get pet)').passed, true);
+  });
+  await withServer(petThenOther('{"name":"s3cret-value-42"}'), async base => {
+    const bad = { ...PET, schema: { type: 'object', properties: { name: { type: 'number' } } } };
+    const p = childPayload(base, {}, 'strict');
+    p.collection.apilix.schemas = [bad];
+    const r = await parentResult(p);
+    const t = r.testResults.find(x => x.name === 'Schema: 200 (Get pet)');
+    assert.equal(t.passed, false);
+    assert.ok(!JSON.stringify(t).includes('s3cret-value-42'));
+  });
+});
+
+test('child request: mode off adds no schema test', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const r = await parentResult(childPayload(base, {}, 'off'));
+    assert.deepEqual(r.testResults.filter(x => /^Schema/.test(x.name)), []);
+  });
+});
+
+test('child request: the run mode is a ceiling (warn downgrades a strict link)', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const p = childPayload(base, {}, 'warn');
+    p.collection.item[0].request.apilix.schemaLinks = [{ schemaId: 's1', match: '2xx', mode: 'strict' }];
+    const r = await parentResult(p);
+    assert.equal(r.testResults.find(x => x.name === 'Schema: 200 (Get pet)').passed, true);
+  });
+});
+
+test('child request: a request without a link is left alone', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const p = childPayload(base, {}, 'strict');
+    p.collection.item[0].request.apilix.schemaLinks = [];
+    const r = await parentResult(p);
+    assert.deepEqual(r.testResults.filter(x => /^Schema/.test(x.name)), []);
+  });
+});
+
+test('child request: the checker is shared, so a schema that timed out is not retried for each child', async () => {
+  const { createSchemaChecker } = require('../src/schema-link');
+  const ctx = { registry: [], timedOut: new Map([['s1', 'Schema "Pet" could not be checked: too slow (skipped for the rest of this run)']]) };
+  const check = createSchemaChecker({ schemas: [PET], mode: 'strict', ctx });
+  const item = { id: 'c', request: { apilix: { schemaLinks: [{ schemaId: 's1', match: '2xx' }] } } };
+  const t = check(item, { status: 200, body: '{"name":"rex"}' });
+  assert.equal(t.passed, false);
+  assert.match(t.error, /skipped for the rest of this run/);
+});
+
+test('createSchemaChecker: null when off, null without a result', () => {
+  const { createSchemaChecker } = require('../src/schema-link');
+  assert.equal(createSchemaChecker({ schemas: [PET], mode: 'off' }), null);
+  const check = createSchemaChecker({ schemas: [PET], mode: 'strict' });
+  assert.equal(check({ id: 'x' }, null), null);
+});
+
+test('child request: its own scripts can use the named schemas', async () => {
+  await withServer(petThenOther('{"name":"rex"}'), async base => {
+    const p = childPayload(base, {}, 'off');
+    p.collection.item[0].event = [{ listen: 'test', script: { exec: ["apx.test('named', () => apx.expect({ name: 'a' }).to.matchSchema('Pet'));"] } }];
+    p.collection.item[1].event = [{ listen: 'test', script: { exec: [
+      "apx.executeRequest('Get pet', function (err, res) { apx.test('child tests passed', () => { if (!res.testResults.every(t => t.passed)) throw new Error(JSON.stringify(res.testResults)); }); });",
+    ] } }];
+    const r = await parentResult(p);
+    const t = r.testResults.find(x => x.name === 'child tests passed');
+    assert.ok(t, JSON.stringify(r.testResults));
+    assert.equal(t.passed, true, t.error);
+  });
+});

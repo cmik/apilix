@@ -1,0 +1,123 @@
+'use strict';
+
+/**
+ * Response-schema checks shared by the collection runner and by child requests
+ * (`apx.executeRequest`). Pure: no I/O, the schemas and links are injected.
+ */
+
+const { validateWithTimeout } = require('./schema-guard');
+
+const SCHEMA_MODES = ['off', 'warn', 'strict'];
+
+/** Normalise a requested schema mode: unknown/absent -> 'warn'. */
+function normalizeSchemaMode(mode) {
+  return SCHEMA_MODES.includes(mode) ? mode : 'warn';
+}
+
+/** Effective mode of one link under the run-level ceiling. */
+function effectiveSchemaMode(runMode, linkMode) {
+  if (runMode === 'off' || linkMode === 'off') return 'off';
+  const own = SCHEMA_MODES.includes(linkMode) ? linkMode : runMode;
+  return runMode === 'warn' && own === 'strict' ? 'warn' : own;
+}
+
+/**
+ * Pick the link for a response status: exact code ('404'), then class ('4xx'), then 'default'.
+ */
+function resolveSchemaLink(links, status) {
+  if (!Array.isArray(links) || links.length === 0 || !Number.isInteger(status)) return null;
+  const exact = String(status);
+  const klass = `${Math.floor(status / 100)}xx`;
+  const norm = l => String(l && l.match || '').toLowerCase();
+  return links.find(l => norm(l) === exact)
+    || links.find(l => norm(l) === klass)
+    || links.find(l => norm(l) === 'default')
+    || null;
+}
+
+/**
+ * Build the synthetic `Schema: <status>` test for a response, or null when nothing is linked / mode is off.
+ * Violation messages never contain response values (see schema-validator).
+ *
+ * `runMode` is a ceiling: 'off' disables everything, 'warn' downgrades strict links to warn, 'strict' lets each
+ * link's own mode apply (a link mode of 'off' still disables that link; a link without a mode inherits the run mode).
+ * `ctx` (optional, per run): `{ registry, timedOut: Map }` so the registry is built once and a schema that timed
+ * out is not re-validated (and does not stall again) for every further request of the run.
+ */
+function buildSchemaTest(result, links, schemas, runMode, ctx) {
+  if (runMode === 'off') return null;
+  if (!result || result.error || !Number.isInteger(result.status)) return null;
+  if (result.protocol && result.protocol !== 'http') return null;
+  const link = resolveSchemaLink(links, result.status);
+  if (!link) return null;
+  const mode = effectiveSchemaMode(runMode, link.mode);
+  if (mode === 'off') return null;
+
+  const name = `Schema: ${result.status}`;
+  const severity = mode === 'strict' ? 'fail' : 'warn';
+  const violation = (message) => ({
+    name, passed: severity === 'fail' ? false : true, error: message, synthetic: true, schemaSeverity: severity,
+  });
+
+  const entry = (Array.isArray(schemas) ? schemas : []).find(s => s && s.id === link.schemaId);
+  if (!entry) return violation(`Linked schema "${String(link.schemaId).slice(0, 80)}" was not found`);
+
+  const body = typeof result.body === 'string' ? result.body : '';
+  if (body.trim() === '') {
+    // Nothing to validate (204 / empty body): a skipped, passing synthetic test rather than a violation.
+    return { name, passed: null, error: 'empty body, nothing to validate', synthetic: true, skipped: true };
+  }
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch (_) {
+    return violation('Response body is not valid JSON');
+  }
+
+  const cacheKey = String(link.schemaId);
+  const timedOutCache = ctx && ctx.timedOut instanceof Map ? ctx.timedOut : null;
+  if (timedOutCache && timedOutCache.has(cacheKey)) return violation(timedOutCache.get(cacheKey));
+
+  const registry = ctx && Array.isArray(ctx.registry)
+    ? ctx.registry
+    : schemas.filter(s => s && typeof s.name === 'string' && s.schema).map(s => ({ name: s.name, schema: s.schema }));
+  const res = validateWithTimeout(entry.schema, data, { schemas: registry, allErrors: true });
+  if (res.timedOut || res.unsafePattern) {
+    const msg = `Schema "${entry.name}" could not be checked: ${res.errors[0].message}`;
+    if (res.timedOut && timedOutCache) timedOutCache.set(cacheKey, `${msg} (skipped for the rest of this run)`);
+    return violation(msg);
+  }
+  if (res.schemaError) return violation(`Schema "${entry.name}" is invalid: ${res.schemaError}`);
+  if (res.valid) return { name, passed: true, error: null, synthetic: true };
+  const shown = res.errors.slice(0, 5).map(e => `${e.path || '(root)'} ${e.message}`);
+  const more = res.errors.length > 5 || res.truncated ? ` (+${res.truncated ? 'more than ' : ''}${res.errors.length - 5} more)` : '';
+  return violation(`Does not match schema "${entry.name}": ${shown.join('; ')}${more}`);
+}
+
+/**
+ * Build the per-run checker used for requests a script launches with `apx.executeRequest()`.
+ * Returns `(item, result) => test | null`: the same synthetic `Schema: <status>` test the runner adds to its own
+ * requests, looked up from the run's links (by request id) or from the item's own `schemaLinks`.
+ * Returns null when checks are off, so callers can skip the work.
+ *
+ * @param {{ schemas?: any[], links?: Record<string, any[]>, mode?: string, ctx?: { registry?: any[], timedOut?: Map<any,any> } }} opts
+ */
+function createSchemaChecker({ schemas, links, mode, ctx } = {}) {
+  const runMode = normalizeSchemaMode(mode);
+  if (runMode === 'off') return null;
+  const list = Array.isArray(schemas) ? schemas : [];
+  const byId = (links && typeof links === 'object' && !Array.isArray(links)) ? links : {};
+  const shared = ctx || {
+    registry: list.filter(s => s && typeof s.name === 'string' && s.schema).map(s => ({ name: s.name, schema: s.schema })),
+    timedOut: new Map(),
+  };
+  return function check(item, result) {
+    if (!item || !result) return null;
+    const own = item.id && Array.isArray(byId[item.id]) ? byId[item.id] : item.request?.apilix?.schemaLinks;
+    return buildSchemaTest(result, own, list, runMode, shared);
+  };
+}
+
+module.exports = {
+  SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker,
+};
