@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { marked } from 'marked';
+import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
 import { describeGrpc } from '../api';
@@ -239,7 +239,7 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
                 className="w-full flex-1 min-h-[160px] bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500 resize-none" />
             ) : (
               <div className="markdown-preview bg-slate-900 border border-slate-600 rounded px-4 py-3 min-h-[120px] text-sm text-slate-200 overflow-auto"
-                dangerouslySetInnerHTML={{ __html: description ? marked.parse(description) as string : '<p class="text-slate-600 italic">Nothing to preview.</p>' }} />
+                dangerouslySetInnerHTML={{ __html: description ? renderMarkdown(description) : EMPTY_PREVIEW_HTML }} />
             )}
           </div>
         )}

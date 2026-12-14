@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
-import { marked } from 'marked';
+import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DeclarativeAssertion, CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
 import { useApp, generateId } from '../store';
 import { executeRequest, API_BASE } from '../api';
@@ -3209,8 +3209,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             ) : (
               <div
                 className="markdown-preview bg-slate-900 border border-slate-600 rounded px-4 py-3 min-h-[200px] text-sm text-slate-200 overflow-auto"
-                // Content is always user-authored, never from external sources
-                dangerouslySetInnerHTML={{ __html: edit.description ? marked.parse(edit.description) as string : '<p class="text-slate-600 italic">Nothing to preview.</p>' }}
+                dangerouslySetInnerHTML={{ __html: edit.description ? renderMarkdown(edit.description) : EMPTY_PREVIEW_HTML }}
               />
             )}
           </div>

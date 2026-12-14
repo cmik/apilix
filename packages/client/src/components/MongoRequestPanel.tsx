@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
-import { marked } from 'marked';
+import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import MongoPanel from './MongoPanel';
 import type { MongoConfig, ConnectionMode } from './MongoPanel';
 import { parseMongoConfig } from './MongoPanel';
@@ -413,7 +413,7 @@ export default function MongoRequestPanel({
             ) : (
               <div
                 className="markdown-preview bg-slate-900 border border-slate-600 rounded px-4 py-3 min-h-[120px] text-sm text-slate-200 overflow-auto"
-                dangerouslySetInnerHTML={{ __html: description ? marked.parse(description) as string : '<p class="text-slate-600 italic">Nothing to preview.</p>' }}
+                dangerouslySetInnerHTML={{ __html: description ? renderMarkdown(description) : EMPTY_PREVIEW_HTML }}
               />
             )}
           </div>
