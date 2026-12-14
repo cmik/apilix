@@ -4,6 +4,7 @@ import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValid
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
+import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
 // The preload script exposes the dynamic server port via window.electronAPI.
@@ -376,8 +377,6 @@ export async function resumeRun(runId: string): Promise<void> {
 export async function stopRun(runId: string): Promise<void> {
   await api.post(`/run/${runId}/stop`);
 }
-
-import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 export async function checkHealth(): Promise<boolean> {
   try {

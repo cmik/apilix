@@ -160,3 +160,26 @@ test('data rows come from a csv file; only what a load uses is taken from the pa
     assert.deepEqual(Object.keys(picked).sort(), ['collection', 'profile']);
   }));
 });
+
+test('an unexpected upload field is a JSON 400', async () => {
+  await withTarget((_q, r) => setTimeout(() => r.end('ok'), 20), async (target) => withApp(async (base) => {
+    // a file under a field name the route does not expect is refused by the upload layer
+    const wrongField = new FormData();
+    wrongField.append('data', JSON.stringify(payloadOf(`${target}/x`)));
+    wrongField.append('otherFile', new Blob(['a']), 'a.csv');
+    const res = await fetch(base, { method: 'POST', body: wrongField });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /Invalid upload/);
+  }));
+});
+
+test('an upload over the size limit is a JSON 400 that says so', async () => {
+  const app = express();
+  registerLoadRoutes(app, { upload: multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 } }) });
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/load`, { method: 'POST', body: form(payloadOf('http://127.0.0.1:1/x'), 'y'.repeat(100)) });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /too large/);
+  } finally { await new Promise(r => server.close(r)); }
+});

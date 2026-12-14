@@ -36,7 +36,7 @@ In the **Runner** panel, switch from **Run** to **Load test** (the switch is at 
 - Above 50 users or 60 s, and for a host that is neither local nor on a private network, a dialog asks for a confirmation before anything is sent (the same rules as the CLI flags `--allow-large` and `--i-own-this-target`, see [Safety Guard-rails](#safety-guard-rails)). The two confirmations can follow one another.
 - The report shows the figures, the status codes, the table by request and the thresholds, and can be downloaded as JSON. Use the CLI for the HTML report.
 - One load test runs at a time. The variables are the active environment, the collection variables and the globals, as for a normal run. A data file (CSV or JSON) can be added.
-- Leaving the page or closing the window stops the load.
+- The Run / Load test switch is disabled while a load runs. Leaving the Runner (another view, or closing the window) stops the load.
 
 ---
 
@@ -209,7 +209,7 @@ apilix load <collection> [options]
 }
 ```
 
-`stopReason` is `completed`, `stopped` (you), `circuit-breaker`, `unconfirmed-host` or `error`. `series` has one entry per second.
+`stopReason` is `completed`, `stopped` (you), `circuit-breaker`, `unconfirmed-host` or `error`. `series` has one entry per second. The last entry covers only part of a second and carries `"partial": true`: leave it out when you average the requests per second (the curves in the app and in the HTML report do).
 
 ---
 

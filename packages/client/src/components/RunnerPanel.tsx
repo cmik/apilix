@@ -783,6 +783,7 @@ export default function RunnerPanel() {
   const { state, dispatch, getEnvironmentVars, getCollectionVars } = useApp();
   const toast = useToast();
   const [mode, setMode] = useState<'run' | 'load'>('run');
+  const [loadRunning, setLoadRunning] = useState(false);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>('');
   const [selectedRequestIds, setSelectedRequestIds] = useState<Set<string>>(new Set());
   const [executionOrder, setExecutionOrder] = useState<string[]>([]);
@@ -1554,8 +1555,8 @@ export default function RunnerPanel() {
           key={value}
           role="tab"
           aria-selected={mode === value}
-          disabled={isRunning && value !== mode}
-          title={isRunning && value !== mode ? 'Wait for the run to finish' : undefined}
+          disabled={(isRunning || loadRunning) && value !== mode}
+          title={(isRunning || loadRunning) && value !== mode ? 'Wait for the run to finish' : undefined}
           onClick={() => setMode(value)}
           className={`px-3 py-1 text-xs rounded border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${mode === value ? 'bg-orange-600 border-orange-500 text-white' : 'bg-slate-700 border-slate-600 text-slate-300 hover:border-orange-500'}`}
         >{label}</button>
@@ -1567,7 +1568,7 @@ export default function RunnerPanel() {
     return (
       <div className="flex-1 flex flex-col overflow-y-auto p-4 gap-4">
         {modeSwitch}
-        <LoadTestPanel />
+        <LoadTestPanel onRunningChange={setLoadRunning} />
       </div>
     );
   }

@@ -73,7 +73,7 @@ function describeHosts(details: unknown): string {
   return hosts.map(h => (h.kind === 'unknown' ? `${h.host} (not known before the run)` : h.host)).join(', ');
 }
 
-export default function LoadTestPanel() {
+export default function LoadTestPanel({ onRunningChange }: { onRunningChange?: (running: boolean) => void } = {}) {
   const { state, getEnvironmentVars, getCollectionVars } = useApp();
   const [collectionId, setCollectionId] = useState('');
   const [targetId, setTargetId] = useState('');
@@ -95,11 +95,13 @@ export default function LoadTestPanel() {
   const needsConfirm = !built.error && built.maxUsers !== undefined && built.durationMs !== undefined && exceedsDefaults(built.maxUsers, built.durationMs);
 
   useEffect(() => () => { controllerRef.current?.abort(); }, []);
+  useEffect(() => { onRunningChange?.(running); }, [running, onRunningChange]);
   useEffect(() => { setTargetId(''); }, [collectionId]);
 
   const set = <K extends keyof LoadForm>(key: K, value: LoadForm[K]) => setForm(f => ({ ...f, [key]: value }));
 
   async function start(confirm: { large?: boolean; hosts?: boolean }) {
+    setPending(null); // accepted or not, the question is answered
     if (!collection || built.error || !built.profile) return;
     const authResolved = applyInheritedAuth(collection.item, collection.auth);
     const selected = itemsForTarget(authResolved, targetId);
@@ -108,8 +110,9 @@ export default function LoadTestPanel() {
     const controller = new AbortController();
     controllerRef.current = controller;
     loadIdRef.current = null;
-    setRunning(true); setError(null); setReport(null); setProgress(null); setSeries([]); setPending(null);
+    setRunning(true); setError(null); setReport(null); setProgress(null); setSeries([]);
     let gotReport = false;
+    let gotError = false;
     try {
       await runLoadStream({
         collection: { ...collection, item: selected },
@@ -123,14 +126,16 @@ export default function LoadTestPanel() {
         thresholds: built.thresholds,
         abortErrorRatePct: built.abortErrorRatePct,
         noScripts: form.noScripts,
+        schemaMode: state.schemaRunMode,
+        schemas: state.responseSchemas,
         confirm,
       }, dataFile ?? undefined, {
         onLoadId: info => { loadIdRef.current = info.loadId; },
         onProgress: snap => { setProgress(snap); setSeries(prev => appendSeries(prev, snap.last)); },
         onReport: r => { gotReport = true; setReport(r); setSeries(r.series); },
-        onError: message => setError(message),
+        onError: message => { gotError = true; setError(message); },
       }, controller.signal);
-      if (!gotReport && !controller.signal.aborted) setError('The load test ended without a report');
+      if (!gotReport && !gotError && !controller.signal.aborted) setError('The load test ended without a report');
     } catch (e) {
       if (controller.signal.aborted) { /* stopped by leaving */ }
       else if (e instanceof LoadRefusal && (e.code === 'limits' || e.code === 'hosts')) setPending({ code: e.code, message: e.message, details: e.details });

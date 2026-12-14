@@ -170,3 +170,40 @@ describe('LoadTestPanel', () => {
     expect(screen.getByTestId('load-report')).toHaveTextContent('circuit breaker');
   });
 });
+
+describe('LoadTestPanel review fixes', () => {
+  it('the cause sent by the server is kept, not replaced by a generic message', async () => {
+    runLoadStream.mockImplementation(async (_p, _f, cb) => { cb.onError('Out of memory'); });
+    render(<LoadTestPanel />);
+    pick();
+    fireEvent.click(screen.getByText('Start load test'));
+    await waitFor(() => expect(screen.getByTestId('load-error')).toHaveTextContent('Out of memory'));
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.getByTestId('load-error')).toHaveTextContent('Out of memory');
+    expect(screen.getByTestId('load-error')).not.toHaveTextContent('without a report');
+  });
+
+  it('tells its parent while a load runs, so the mode switch can wait', async () => {
+    const seen: boolean[] = [];
+    let release: () => void = () => {};
+    runLoadStream.mockImplementation((_p, _f, cb) => new Promise<void>((resolve) => { release = () => { cb.onReport(report()); resolve(); }; }));
+    render(<LoadTestPanel onRunningChange={(r) => seen.push(r)} />);
+    pick();
+    fireEvent.click(screen.getByText('Start load test'));
+    await waitFor(() => expect(seen[seen.length - 1]).toBe(true));
+    release();
+    await waitFor(() => expect(seen[seen.length - 1]).toBe(false));
+  });
+
+  it('closes the confirmation as soon as it is accepted, even when the run cannot start', async () => {
+    runLoadStream.mockRejectedValueOnce(new LoadRefusal('limits', 409, 'limits', { over: { users: 60 } }));
+    render(<LoadTestPanel />);
+    pick();
+    fireEvent.change(screen.getByLabelText('What to load'), { target: { value: 'f1' } });
+    fireEvent.click(screen.getByText('Start load test'));
+    await screen.findByText('Above the default limits');
+    fireEvent.change(screen.getByLabelText('Collection'), { target: { value: '' } }); // the collection goes away
+    fireEvent.click(screen.getByText('Run it anyway'));
+    await waitFor(() => expect(screen.queryByText('Above the default limits')).not.toBeInTheDocument());
+  });
+});

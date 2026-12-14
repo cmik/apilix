@@ -41,8 +41,15 @@ function registerLoadRoutes(app, { upload }) {
     res.json({ ok: true });
   });
 
-  app.post('/api/load', upload.single('csvFile'), async (req, res) => {
-    if (loads.size > 0) return res.status(409).json({ error: 'A load test is already running', code: 'busy' });
+  // A busy server refuses before buffering an upload; a bad upload (too large) is a JSON 400, not the default error page.
+  const busy = (_req, res, next) => (loads.size > 0 ? res.status(409).json({ error: 'A load test is already running', code: 'busy' }) : next());
+  const takeFile = (req, res, next) => upload.single('csvFile')(req, res, (err) => {
+    if (!err) return next();
+    return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The data file is too large' : `Invalid upload: ${err.message}` });
+  });
+
+  app.post('/api/load', busy, takeFile, async (req, res) => {
+    if (loads.size > 0) return res.status(409).json({ error: 'A load test is already running', code: 'busy' }); // another one slipped in during the upload
     const loadId = crypto.randomBytes(8).toString('hex');
     const controller = new AbortController();
     loads.set(loadId, controller);
