@@ -261,6 +261,32 @@ Creates a new collection named `Capture HH:MM:SS` (current time) containing all 
 
 Select a collection from the dropdown to append the selected entries to it. The collection is updated in-place.
 
+### Review before importing: variables, assertions and schemas
+
+Both import buttons open a review window. Nothing is changed until you click **Import**.
+
+**Variables.** Apilix looks through the selected requests for values that usually should not stay literal, and proposes a variable for each one:
+
+- the server address (`{{baseUrl}}`),
+- tokens: `Authorization: Bearer …`, JWTs, API keys, passwords, and long opaque strings,
+- identifiers: UUIDs and long numbers in the path, `id` or `*_id` fields,
+- any other value sent by several requests.
+
+For each proposal you can tick or untick it, rename the variable, and choose how it is filled:
+
+| Mode | What happens |
+|---|---|
+| **Environment variable** | The value is stored in the environment you pick (or a new one) and the requests use `{{name}}`. |
+| **Secret variable** | The same, and the value is stored as a secret (masked, encrypted at rest in the desktop app). |
+| **Capture from response** | Offered when an earlier response of the session returned the value (a login token, a created id). A test script is added to that request (`apx.environment.set(...)`), and only the requests after it use `{{name}}`. |
+
+Secrets are masked in the list until you click **Show secrets**. Use the field at the bottom to add any other value to replace everywhere (a tenant name, a host…). If no environment is active, the one that receives the values is activated.
+
+**From the captured responses (optional).** Two checkboxes use the responses you already captured:
+
+- **Assertions**: status, content type, a time limit and the type of each field. Values are never copied, so tokens and personal data do not end up in the collection.
+- **Response schema**: one schema per endpoint and status (calls to `/users/1` and `/users/2` feed the same schema), linked to each request.
+
 ### What gets imported
 
 Each captured entry becomes a `CollectionItem` with:
