@@ -1,7 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingRouteScripts } from '../utils/scriptQuarantine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
+import { mockRoutesFromSpecText, MAX_OPENAPI_FILE_BYTES } from '../utils/openApiMock';
+import type { MockRouteDraft } from '../utils/openApiMock';
 import { useApp, generateId } from '../store';
 import type { MockRoute, MockCollection, AppCollection, CollectionItem, MockLogEntry, MockRouteRule, MockRouteChaos, WsOnConnectEvent, WsMessageHandler } from '../types';
 import { startMockServer, stopMockServer, syncMockRoutes, getMockStatus, getMockLog, clearMockLog, getMockDb, clearMockDb } from '../api';
@@ -797,7 +799,7 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
   mockCollections: MockCollection[]; appCollections: AppCollection[];
   onImport: (routes: MockRoute[]) => void; onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'collection' | 'har'>('collection');
+  const [tab, setTab] = useState<'collection' | 'har' | 'openapi'>('collection');
   const [targetCollectionId, setTargetCollectionId] = useState('');
 
   // From Collection state
@@ -810,6 +812,24 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
   const [harFilter, setHarFilter] = useState('');
   const [selectedHarIndices, setSelectedHarIndices] = useState<Set<number>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // From OpenAPI state
+  const [oasText, setOasText] = useState('');
+  const [oasName, setOasName] = useState('');
+  const [oasIncludeErrors, setOasIncludeErrors] = useState(true);
+  const [oasError, setOasError] = useState<string | null>(null);
+  const [selectedOasIndices, setSelectedOasIndices] = useState<Set<number>>(new Set());
+  const oasFileRef = useRef<HTMLInputElement>(null);
+  const oas = useMemo(() => {
+    if (!oasText) return { drafts: [] as MockRouteDraft[], warnings: [] as string[], error: null as string | null };
+    try { return { ...mockRoutesFromSpecText(oasText, { includeErrors: oasIncludeErrors }), error: null as string | null }; }
+    catch (err) { return { drafts: [] as MockRouteDraft[], warnings: [] as string[], error: err instanceof Error ? err.message : 'Failed to read the specification' }; }
+  }, [oasText, oasIncludeErrors]);
+
+  // Select what the file gives that is live; error responses (switched off) stay unchecked until the user picks them.
+  useEffect(() => {
+    setSelectedOasIndices(new Set(oas.drafts.map((d, i) => (d.enabled ? i : -1)).filter(i => i >= 0)));
+  }, [oas]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
@@ -853,10 +873,35 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
     e.target.value = '';
   }
 
+  async function handleOasFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOasError(null);
+    if (file.size > MAX_OPENAPI_FILE_BYTES) {
+      setOasText('');
+      setOasName('');
+      setOasError('This file is too large (5 MB at most).');
+      e.target.value = '';
+      return;
+    }
+    try {
+      setOasText(await file.text());
+      setOasName(file.name);
+    } catch {
+      setOasError('Could not read the file');
+    }
+    e.target.value = '';
+  }
+
   function handleImport() {
     const target = targetCollectionId || undefined;
     let routes: MockRoute[] = [];
-    if (tab === 'collection') {
+    if (tab === 'openapi') {
+      routes = oas.drafts
+        .map((d, i) => ({ d, i }))
+        .filter(({ i }) => selectedOasIndices.has(i))
+        .map(({ d }) => ({ ...d, id: generateId(), collectionId: target }));
+    } else if (tab === 'collection') {
       routes = flatRequests.filter(i => i.id && selectedItemIds.has(i.id)).map(i => collectionItemToMockRoute(i, target));
     } else {
       routes = harEntries
@@ -868,7 +913,7 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
     onClose();
   }
 
-  const importCount = tab === 'collection' ? selectedItemIds.size : selectedHarIndices.size;
+  const importCount = tab === 'collection' ? selectedItemIds.size : tab === 'har' ? selectedHarIndices.size : selectedOasIndices.size;
 
   return (
     <>
@@ -882,9 +927,9 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
 
           {/* Tabs */}
           <div className="flex border-b border-slate-700 shrink-0">
-            {(['collection', 'har'] as const).map(t => (
+            {(['collection', 'har', 'openapi'] as const).map(t => (
               <button key={t} onClick={() => setTab(t)} className={`px-5 py-2.5 text-xs font-medium transition-colors ${tab === t ? 'text-orange-400 border-b-2 border-orange-500 -mb-px' : 'text-slate-400 hover:text-slate-200'}`}>
-                {t === 'collection' ? 'From Collection' : 'From HAR File'}
+                {t === 'collection' ? 'From Collection' : t === 'har' ? 'From HAR File' : 'From OpenAPI'}
               </button>
             ))}
           </div>
@@ -932,6 +977,41 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
                 )}
                 {sourceCollection && flatRequests.length === 0 && (
                   <p className="text-xs text-slate-500 italic">This collection has no request items.</p>
+                )}
+              </div>
+            )}
+
+            {/* From OpenAPI tab */}
+            {tab === 'openapi' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">OpenAPI 3.x or Swagger 2 file</label>
+                  <div className="flex items-center gap-2">
+                    <input ref={oasFileRef} type="file" accept=".json,.yaml,.yml,application/json" onChange={handleOasFile} className="hidden" />
+                    <button onClick={() => oasFileRef.current?.click()} className="px-3 py-1.5 bg-slate-800 border border-slate-600 hover:border-slate-400 text-xs text-slate-300 rounded transition-colors">
+                      {oasName ? `${oasName} — reload` : 'Choose .json or .yaml file…'}
+                    </button>
+                    <span className="text-xs text-slate-500">Bodies come from the examples, then from the schemas.</span>
+                  </div>
+                  {(oasError || oas.error) && <p className="mt-1.5 text-xs text-red-400 bg-red-950/30 border border-red-800/40 rounded px-2 py-1">{oasError || oas.error}</p>}
+                  {oas.warnings.map(w => <p key={w} className="mt-1.5 text-xs text-amber-400">{w}</p>)}
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" checked={oasIncludeErrors} onChange={e => setOasIncludeErrors(e.target.checked)} className="accent-orange-500" />
+                  Also create the error responses (4xx, 5xx) as routes switched off
+                </label>
+                {oas.drafts.length > 0 && (
+                  <div className="space-y-0.5 max-h-56 overflow-y-auto pr-1">
+                    {oas.drafts.map((d, i) => (
+                      <label key={i} className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-slate-800 cursor-pointer">
+                        <input type="checkbox" checked={selectedOasIndices.has(i)} onChange={() => setSelectedOasIndices(prev => { const next = new Set(prev); if (next.has(i)) next.delete(i); else next.add(i); return next; })} className="accent-orange-500 shrink-0" />
+                        <span className={`text-xs font-mono font-bold shrink-0 ${methodColor(d.method)}`}>{d.method}</span>
+                        <span className="text-xs font-mono text-slate-300 truncate flex-1">{d.path}</span>
+                        <span className={`text-xs font-mono shrink-0 ${d.statusCode >= 400 ? 'text-red-400' : 'text-green-400'}`}>{d.statusCode}</span>
+                        {!d.enabled && <span className="text-[10px] text-slate-500 shrink-0">off</span>}
+                      </label>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
