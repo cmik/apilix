@@ -109,6 +109,10 @@
       "require": "./src/openapi-mock.js",
       "default": "./src/openapi-mock.js"
     },
+    "./xml-object": {
+      "require": "./src/xml-object.js",
+      "default": "./src/xml-object.js"
+    },
     "./schema-link": {
       "require": "./src/schema-link.js",
       "default": "./src/schema-link.js"

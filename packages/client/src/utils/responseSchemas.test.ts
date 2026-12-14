@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
+  schemaStatus, looksLikeXml,
   addSchema, updateSchema, isSchemaNameTaken, validateSchemaName, uniqueSchemaName, stripSchemaLinks,
   setRequestSchemaLinks, resolveSchemaLink, schemasUsedByItems, readImportedSchemas, mergeImportedSchemas,
   SCHEMA_HISTORY_CAP, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS, MIN_SCHEMA_TIMEOUT_MS, MAX_SCHEMA_TIMEOUT_MS,
@@ -214,5 +217,32 @@ describe('import and editor hardening', () => {
     expect(findIgnoredKeywords({ properties: { prefixItems: { type: 'string' } }, enum: [{ prefixItems: 1 }], default: { unevaluatedItems: 1 } })).toEqual([]);
     expect(findIgnoredKeywords({ properties: { a: { items: { unevaluatedItems: false } } } })).toEqual(['unevaluatedItems']);
     expect(findIgnoredKeywords({ type: 'object' })).toEqual([]);
+  });
+});
+
+describe('schemaStatus and looksLikeXml', () => {
+  it('a database success counts as 200; a result cut at the limit, a failure or another protocol is not checked', () => {
+    expect(schemaStatus({ status: 404 })).toBe(404);
+    expect(schemaStatus({ status: 200, protocol: 'http' })).toBe(200);
+    for (const protocol of ['sql', 'redis', 'dynamodb', 'mongodb']) expect(schemaStatus({ status: 2200, protocol })).toBe(200);
+    expect(schemaStatus({ status: 2400, protocol: 'mongodb' })).toBeNull();
+    expect(schemaStatus({ status: 2200, protocol: 'sql', error: 'x' })).toBeNull();
+    expect(schemaStatus({ status: 200, protocol: 'websocket' })).toBeNull();
+  });
+  it('looksLikeXml', () => {
+    expect(looksLikeXml('  \n<a/>')).toBe(true);
+    expect(looksLikeXml('﻿<a/>')).toBe(true);
+    expect(looksLikeXml('{"a":1}')).toBe(false);
+    expect(looksLikeXml('hi <b>')).toBe(false);
+    expect(looksLikeXml(undefined)).toBe(false);
+    expect(looksLikeXml('<!DOCTYPE html><html></html>')).toBe(false);
+    expect(looksLikeXml('<HTML>')).toBe(false);
+  });
+  it('lists the same database protocols as the runner', () => {
+    const core = readFileSync(resolve(__dirname, '../../../core/src/schema-link.js'), 'utf8');
+    const listed = /DATABASE_PROTOCOLS = \[([^\]]*)\]/.exec(core)![1].split(',').map(x => x.trim().replace(/'/g, '')).filter(Boolean).sort();
+    expect(listed).toEqual(['dynamodb', 'mongodb', 'redis', 'sql']);
+    for (const protocol of listed) expect(schemaStatus({ status: 2200, protocol })).toBe(200);
+    expect(schemaStatus({ status: 2200, protocol: 'cassandra' })).toBeNull();
   });
 });

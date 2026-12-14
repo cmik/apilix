@@ -160,6 +160,29 @@ export function saveSchemaRunMode(mode: SchemaRunMode): void {
   try { localStorage.setItem(SCHEMA_RUN_MODE_KEY, mode); } catch { /* ignore */ }
 }
 
+/** Does this text look like an XML document? (the server converts it, see @apilix/core/xml-object) */
+export function looksLikeXml(text: string | undefined | null): boolean {
+  if (typeof text !== 'string') return false;
+  const t = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  const rest = t.trimStart();
+  if (!rest.startsWith('<')) return false;
+  const head = rest.slice(0, 15).toLowerCase(); // an HTML page is not XML
+  return !(head.startsWith('<!doctype html') || head.startsWith('<html'));
+}
+
+/**
+ * The status a schema link is matched against, as the runner does it: the HTTP status, or 200 for a database
+ * request that succeeded (its own status is 2200). null when there is nothing to check.
+ */
+export function schemaStatus(response: { status: number; protocol?: string; error?: unknown }): number | null {
+  if (response.error) return null;
+  if (!response.protocol || response.protocol === 'http') return Number.isInteger(response.status) ? response.status : null;
+  if (response.protocol === 'sql' || response.protocol === 'redis' || response.protocol === 'dynamodb' || response.protocol === 'mongodb') {
+    return response.status === 2200 ? 200 : null;
+  }
+  return null;
+}
+
 /** Same precedence as the runner: exact status, then Nxx, then default. */
 export function resolveSchemaLink(links: ResponseSchemaLink[] | undefined, status: number): ResponseSchemaLink | null {
   if (!links || links.length === 0 || !Number.isInteger(status)) return null;

@@ -84,3 +84,37 @@ test('validate: a catastrophic pattern is cut off at the configured time limit (
     });
   } finally { setSchemaValidationTimeoutMs(undefined); _shutdown(); }
 });
+
+// ─── XML bodies ─────────────────────────────────────────────────────────────────
+
+test('validate: an XML body is converted and checked; a DOCTYPE is refused with a message', async () => {
+  const schema = { type: 'object', required: ['order'], properties: { order: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } };
+  await withApp(async post => {
+    const ok = await (await post('/validate', { schema, body: '<order><id>7</id></order>' })).json();
+    assert.equal(ok.valid, true);
+    const bad = await (await post('/validate', { schema, body: '<order><name>x</name></order>' })).json();
+    assert.equal(bad.valid, false);
+    const dtd = await (await post('/validate', { schema, body: '<!DOCTYPE a [<!ENTITY x "y">]><order/>' })).json();
+    assert.equal(dtd.valid, false);
+    assert.match(dtd.errors[0].message, /neither JSON nor valid XML/);
+    const text = await (await post('/validate', { schema, body: 'hello' })).json();
+    assert.equal(text.errors[0].message, 'Response body is not valid JSON');
+  });
+});
+
+test('infer: bodies may be XML', async () => {
+  await withApp(async post => {
+    const r = await post('/infer', { bodies: ['<order id="1"><item>a</item><item>b</item></order>'] });
+    assert.equal(r.status, 200);
+    const { schema } = await r.json();
+    assert.ok(schema.properties.order.properties['@id']);
+    assert.ok(schema.properties.order.properties.item.anyOf, 'a child element accepts one value or a list');
+    assert.equal(schema.properties.order.properties.item.anyOf[1].type, 'array');
+    assert.equal(schema.properties.order.properties['@id'].type, 'string');
+    const json = await (await post('/infer', { bodies: ['{"a":[1]}'] })).json();
+    assert.equal(json.schema.properties.a.type, 'array');
+    const bad = await post('/infer', { bodies: ['<a><b></a>'] });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /XML/);
+  });
+});

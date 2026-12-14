@@ -7,3 +7,4 @@ export function effectiveSchemaMode(runMode: SchemaRunMode, linkMode?: unknown):
 export function resolveSchemaLink(links: SchemaLinkEntry[] | undefined, status: number): SchemaLinkEntry | null;
 export function buildSchemaTest(result: unknown, links: SchemaLinkEntry[] | undefined, schemas: unknown[], runMode: SchemaRunMode, ctx?: { registry?: unknown[]; timedOut?: Map<unknown, unknown> }): SchemaTestResult | null;
 export function createSchemaChecker(opts?: { schemas?: unknown[]; links?: Record<string, SchemaLinkEntry[]>; mode?: unknown; ctx?: { registry?: unknown[]; timedOut?: Map<unknown, unknown> } }): ((item: unknown, result: unknown) => SchemaTestResult | null) | null;
+export function schemaStatus(result: unknown): number | null;

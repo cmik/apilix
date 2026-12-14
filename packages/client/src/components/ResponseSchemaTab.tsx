@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp, generateId } from '../store';
 import type { CollectionItem, RequestResponse, ResponseSchema, ResponseSchemaLink, SchemaRunMode } from '../types';
 import { inferSchema, validateSchema } from '../api';
-import { getSchemaLinks, isValidLinkMatch, resolveSchemaLink, toSchemaRegistry } from '../utils/responseSchemas';
+import { getSchemaLinks, isValidLinkMatch, looksLikeXml, resolveSchemaLink, schemaStatus, toSchemaRegistry } from '../utils/responseSchemas';
 import SchemaEditorModal from './SchemaEditorModal';
 import type { SchemaEditorSave } from './SchemaEditorModal';
 import ConfirmModal from './ConfirmModal';
@@ -17,6 +17,7 @@ const MATCH_PRESETS = ['200', '2xx', '4xx', '5xx', 'default'];
 
 function isJsonBody(response: RequestResponse | null): response is RequestResponse {
   if (!response || response.error || response.bodyBase64 || !response.body) return false;
+  if (looksLikeXml(response.body)) return true; // the server converts XML (and refuses a bad document with a message)
   try { JSON.parse(response.body); return true; } catch { return false; }
 }
 
@@ -77,7 +78,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
     setBusy(true); setError(null);
     try {
       const draft = await inferSchema({ bodies: [response.body] }, { formats: true });
-      setEditor({ initial: null, draft, name: `${item.name} ${response.status}`.trim(), linkStatus: String(response.status) });
+      setEditor({ initial: null, draft, name: `${item.name} ${schemaStatus(response) ?? ''}`.trim(), linkStatus: schemaStatus(response) === null ? undefined : String(schemaStatus(response)) });
     } catch (e) {
       setError(`Could not infer a schema: ${(e as Error).message}`);
     } finally { setBusy(false); }
@@ -103,7 +104,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
     <div className="flex flex-col gap-4">
       <p className="text-xs text-slate-500">
         Link a JSON Schema to the response status codes of this request. A runner or CLI run validates each response against the
-        schema that matches its status (exact code, then <code className="text-orange-400">2xx</code>, then <code className="text-orange-400">default</code>).
+        schema that matches its status (a database request counts as 200; an XML response is checked as the object it converts to; exact code, then <code className="text-orange-400">2xx</code>, then <code className="text-orange-400">default</code>).
       </p>
 
       {!canLink && <p className="text-xs text-amber-400">Save this request in a collection to link schemas to it.</p>}
@@ -219,7 +220,8 @@ export function SchemaBadge({ response }: { response: RequestResponse }) {
   const { state } = useApp();
   const allSchemas = state.responseSchemas ?? [];
   const links = getSchemaLinks(state.activeRequest?.item);
-  const link = resolveSchemaLink(links, response.status);
+  const status = schemaStatus(response);
+  const link = status === null ? null : resolveSchemaLink(links, status);
   const schema = link ? allSchemas.find(s => s.id === link.schemaId) : undefined;
   const [outcome, setOutcome] = useState<{ state: 'ok' | 'bad' | 'error' | 'empty'; count?: number; detail?: string } | null>(null);
   const body = response.body;

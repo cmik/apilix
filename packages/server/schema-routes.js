@@ -10,6 +10,7 @@
 const express = require('express');
 const { inferFromSamples } = require('@apilix/core/schema-inference');
 const { validateWithTimeout } = require('@apilix/core/schema-guard');
+const { xmlToObject, looksLikeXml, widenInferredSchema } = require('@apilix/core/xml-object');
 
 const BODY_LIMIT = '2mb';
 const MAX_SAMPLES = 50;
@@ -18,6 +19,13 @@ const MAX_REGISTRY = 200;
 
 const BOOL_OPTIONS = ['enums', 'bounds', 'formats', 'additionalProperties'];
 const INT_OPTIONS = { maxDepth: [1, 20], maxArrayItems: [1, 1000] };
+
+/** A body as data: JSON, or an XML document converted to an object (see @apilix/core/xml-object). */
+function parseBody(text) {
+  try { return { ok: true, json: true, data: JSON.parse(text) }; } catch (_) { /* not JSON */ }
+  if (!looksLikeXml(text)) return { ok: false, error: 'not JSON' };
+  return xmlToObject(text);
+}
 
 function isPlainObject(v) {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -68,6 +76,7 @@ function createSchemaRouter() {
     if (opts.error) return res.status(400).json({ error: opts.error });
 
     let samples;
+    let xmlOnly = false;
     if (body.samples !== undefined) {
       if (!Array.isArray(body.samples) || body.samples.length === 0 || body.samples.length > MAX_SAMPLES) {
         return res.status(400).json({ error: `samples must be a non-empty array of at most ${MAX_SAMPLES} items` });
@@ -78,20 +87,24 @@ function createSchemaRouter() {
         return res.status(400).json({ error: `bodies must be a non-empty array of at most ${MAX_SAMPLES} strings` });
       }
       samples = [];
+      xmlOnly = true;
       for (let i = 0; i < body.bodies.length; i++) {
         const b = body.bodies[i];
         if (typeof b !== 'string' || b.length > MAX_BODY_CHARS) {
           return res.status(400).json({ error: `bodies[${i}] must be a string of at most ${MAX_BODY_CHARS} characters` });
         }
-        try { samples.push(JSON.parse(b)); } catch (_) {
-          return res.status(400).json({ error: `bodies[${i}] is not valid JSON` });
-        }
+        const parsed = parseBody(b);
+        if (!parsed.ok) return res.status(400).json({ error: `bodies[${i}] is not valid JSON${looksLikeXml(b) ? ` or XML (${parsed.error})` : ''}` });
+        samples.push(parsed.data);
+        if (!looksLikeXml(b) || parsed.json) xmlOnly = false;
       }
     } else {
       return res.status(400).json({ error: 'samples or bodies is required' });
     }
     try {
-      return res.json({ schema: inferFromSamples(samples, opts.value) });
+      const inferred = inferFromSamples(samples, opts.value);
+      // XML: one element is a value and several are an array, so the schema must accept both.
+      return res.json({ schema: xmlOnly ? widenInferredSchema(inferred) : inferred });
     } catch (_) {
       return res.status(500).json({ error: 'Schema inference failed' });
     }
@@ -110,9 +123,12 @@ function createSchemaRouter() {
       if (typeof body.body !== 'string' || body.body.length > MAX_BODY_CHARS) {
         return res.status(400).json({ error: `body must be a string of at most ${MAX_BODY_CHARS} characters` });
       }
-      try { data = JSON.parse(body.body); } catch (_) {
-        return res.json({ valid: false, errors: [{ path: '', keyword: 'parse', message: 'Response body is not valid JSON' }] });
+      const parsed = parseBody(body.body);
+      if (!parsed.ok) {
+        const message = looksLikeXml(body.body) ? `Response body is neither JSON nor valid XML (${parsed.error})` : 'Response body is not valid JSON';
+        return res.json({ valid: false, errors: [{ path: '', keyword: 'parse', message }] });
       }
+      data = parsed.data;
     } else if ('data' in body) {
       data = body.data;
     } else {
