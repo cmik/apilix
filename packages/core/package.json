@@ -109,6 +109,10 @@
       "require": "./src/openapi-mock.js",
       "default": "./src/openapi-mock.js"
     },
+    "./grpc-engine": {
+      "require": "./src/grpc-engine.js",
+      "default": "./src/grpc-engine.js"
+    },
     "./load-runner": {
       "require": "./src/load-runner.js",
       "default": "./src/load-runner.js"
@@ -158,6 +162,8 @@
   },
   "dependencies": {
     "@electron/rebuild": "4.2.1",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@xmldom/xmldom": "^0.9.9",
     "@yao-pkg/pkg": "6.23.0",
     "ajv": "^8.17.1",
@@ -167,6 +173,7 @@
     "form-data": "^4.0.0",
     "json5": "^2.2.3",
     "mongodb": "^6.21.0",
+    "protobufjs": "^7.6.6",
     "simple-git": "4.0.2",
     "xpath": "^0.0.34"
   },

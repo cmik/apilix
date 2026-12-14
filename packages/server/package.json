@@ -16,6 +16,8 @@
     "@aws-sdk/client-s3": "^3.908.0",
     "@aws-sdk/s3-request-presigner": "^3.908.0",
     "@electron/rebuild": "4.2.1",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
     "@yao-pkg/pkg": "6.23.0",
     "axios": "^1.15.2",
     "cassandra-driver": "^4.8.0",

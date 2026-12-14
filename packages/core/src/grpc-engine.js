@@ -1,0 +1,354 @@
+'use strict';
+
+/**
+ * gRPC client for a request: unary and server-streaming calls against a `.proto` given as text (no file is read:
+ * a `.proto` is untrusted input). `@grpc/grpc-js` for the transport, protobufjs for the schema and the JSON <-> message
+ * conversion. The result is plain data; request-engine.js maps it to the shape of every other request result.
+ *
+ * Limits: proto text 1 MB in all (imports included), 50 imports, 1000 streamed messages, 10 MB of response.
+ * Client streaming and bidirectional streaming are not supported.
+ */
+
+const crypto = require('node:crypto');
+const grpc = require('@grpc/grpc-js');
+const protoLoader = require('@grpc/proto-loader');
+const protobuf = require('protobufjs');
+
+const MAX_PROTO_CHARS = 1_000_000;
+const MAX_IMPORTS = 50;
+const MAX_STREAM_MESSAGES = 1000;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+const MAX_METADATA = 100;
+const DEFAULT_TIMEOUT_MS = 30000;
+const MAX_TIMEOUT_MS = 600000;
+const CACHE_SIZE = 20;
+
+class GrpcError extends Error {
+  constructor(message) { super(message); this.name = 'GrpcError'; }
+}
+
+const STATUS_NAMES = ['OK', 'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS', 'PERMISSION_DENIED',
+  'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED', 'OUT_OF_RANGE', 'UNIMPLEMENTED', 'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS', 'UNAUTHENTICATED'];
+// the usual gRPC -> HTTP mapping (as grpc-gateway does it), so status checks, schema links and error rates keep working
+const HTTP_STATUS = [200, 499, 500, 400, 504, 404, 409, 403, 429, 400, 409, 400, 501, 500, 503, 500, 401];
+
+function statusName(code) { return STATUS_NAMES[code] || `CODE_${code}`; }
+function httpStatusFor(code) { return HTTP_STATUS[code] || 500; }
+
+// ─── The .proto ─────────────────────────────────────────────────────────────────
+
+const bundleCache = new Map();
+
+/**
+ * Parse a `.proto` given as text. `imports` maps an import path to its text; the well-known types
+ * (google/protobuf/*.proto) are built in. Returns `{ root, definition }`. Throws GrpcError.
+ */
+function loadProto(source, imports = {}) {
+  if (typeof source !== 'string' || source.trim() === '') throw new GrpcError('The .proto definition is empty');
+  if (imports === null || typeof imports !== 'object' || Array.isArray(imports)) throw new GrpcError('"imports" must be an object of path -> text');
+  const names = Object.keys(imports);
+  if (names.length > MAX_IMPORTS) throw new GrpcError(`At most ${MAX_IMPORTS} imported .proto files`);
+  let total = source.length;
+  for (const n of names) {
+    if (typeof imports[n] !== 'string') throw new GrpcError(`Imported .proto "${n}" must be text`);
+    total += imports[n].length;
+  }
+  if (total > MAX_PROTO_CHARS) throw new GrpcError(`The .proto files are too large (more than ${MAX_PROTO_CHARS} characters in all)`);
+
+  const key = crypto.createHash('sha256').update(JSON.stringify([source, names.sort().map(n => [n, imports[n]])])).digest('hex');
+  const hit = bundleCache.get(key);
+  if (hit) { bundleCache.delete(key); bundleCache.set(key, hit); return hit; }
+
+  const root = new protobuf.Root();
+  const seen = new Set();
+  const queue = [{ name: '(main)', text: source }];
+  try {
+    while (queue.length) {
+      const { name, text } = queue.shift();
+      const parsed = protobuf.parse(text, root, { keepCase: true, alternateCommentMode: false });
+      for (const imp of [...(parsed.imports || []), ...(parsed.weakImports || [])]) {
+        if (seen.has(imp)) continue;
+        seen.add(imp);
+        if (seen.size > MAX_IMPORTS) throw new GrpcError(`More than ${MAX_IMPORTS} imports`);
+        if (Object.prototype.hasOwnProperty.call(imports, imp)) queue.push({ name: imp, text: imports[imp] });
+        else if (Object.prototype.hasOwnProperty.call(protobuf.common, imp) && typeof protobuf.common[imp] === 'object') root.addJSON(protobuf.common[imp].nested || {});
+        else throw new GrpcError(`"${name}" imports "${imp}", which was not provided`);
+      }
+    }
+    root.resolveAll();
+  } catch (e) {
+    if (e instanceof GrpcError) throw e;
+    if (e instanceof RangeError) throw new GrpcError('The .proto is nested too deeply');
+    throw new GrpcError(`Invalid .proto: ${String(e && e.message || e).slice(0, 300)}`);
+  }
+  let definition;
+  try {
+    definition = protoLoader.fromJSON(root.toJSON(), { keepCase: true, longs: String, enums: String, bytes: String, defaults: true, oneofs: true });
+  } catch (e) {
+    throw new GrpcError(`Invalid .proto: ${String(e && e.message || e).slice(0, 300)}`);
+  }
+  const bundle = { root, definition };
+  bundleCache.set(key, bundle);
+  if (bundleCache.size > CACHE_SIZE) bundleCache.delete(bundleCache.keys().next().value);
+  return bundle;
+}
+
+/** [{ name, methods: [{ name, requestType, responseType, clientStreaming, serverStreaming }] }], services of the file and its imports. */
+function listServices(bundle) {
+  const out = [];
+  const walk = (ns) => {
+    for (const nested of ns.nestedArray || []) {
+      if (nested instanceof protobuf.Service) {
+        out.push({
+          name: nested.fullName.replace(/^\./, ''),
+          methods: nested.methodsArray.map(m => ({
+            name: m.name,
+            requestType: (m.resolvedRequestType ? m.resolvedRequestType.fullName : m.requestType).replace(/^\./, ''),
+            responseType: (m.resolvedResponseType ? m.resolvedResponseType.fullName : m.responseType).replace(/^\./, ''),
+            clientStreaming: !!m.requestStream,
+            serverStreaming: !!m.responseStream,
+          })),
+        });
+      } else if (nested.nestedArray) walk(nested);
+    }
+  };
+  walk(bundle.root);
+  return out;
+}
+
+const WELL_KNOWN_EXAMPLE = {
+  'google.protobuf.Timestamp': '1970-01-01T00:00:00Z',
+  'google.protobuf.Duration': '0s',
+  'google.protobuf.Empty': {},
+  'google.protobuf.Struct': {},
+  'google.protobuf.Value': null,
+  'google.protobuf.ListValue': [],
+  'google.protobuf.Any': {},
+  'google.protobuf.FieldMask': '',
+  'google.protobuf.StringValue': '', 'google.protobuf.BytesValue': '', 'google.protobuf.BoolValue': false,
+  'google.protobuf.Int32Value': 0, 'google.protobuf.UInt32Value': 0, 'google.protobuf.Int64Value': '0', 'google.protobuf.UInt64Value': '0',
+  'google.protobuf.FloatValue': 0, 'google.protobuf.DoubleValue': 0,
+};
+
+function scalarExample(type) {
+  switch (type) {
+    case 'string': return '';
+    case 'bool': return false;
+    case 'bytes': return '';
+    case 'int64': case 'uint64': case 'sint64': case 'fixed64': case 'sfixed64': return '0';
+    default: return 0;
+  }
+}
+
+/** A JSON message to start from for a message type (full name), made from the schema. Depth and size are bounded. */
+function exampleMessage(bundle, typeName, depth = 0) {
+  const type = bundle.root.lookupType(typeName.startsWith('.') ? typeName : `.${typeName}`);
+  const full = type.fullName.replace(/^\./, '');
+  if (Object.prototype.hasOwnProperty.call(WELL_KNOWN_EXAMPLE, full)) return WELL_KNOWN_EXAMPLE[full];
+  if (depth > 4) return {};
+  const out = {};
+  const inOneof = new Set();
+  for (const field of type.fieldsArray) {
+    field.resolve();
+    if (field.partOf) { if (inOneof.has(field.partOf.name)) continue; inOneof.add(field.partOf.name); }
+    let value;
+    if (field.resolvedType instanceof protobuf.Enum) value = Object.keys(field.resolvedType.values)[0];
+    else if (field.resolvedType instanceof protobuf.Type) value = exampleMessage(bundle, field.resolvedType.fullName, depth + 1);
+    else value = scalarExample(field.type);
+    if (field.map) out[field.name] = {};
+    else if (field.repeated) out[field.name] = [value];
+    else out[field.name] = value;
+  }
+  return out;
+}
+
+/** Field names of `obj` that the message type does not know (typos that protobuf would silently drop). Bounded. */
+function unknownFields(bundle, typeName, obj, path = '', depth = 0, found = []) {
+  if (found.length >= 20 || depth > 10 || obj === null || typeof obj !== 'object' || Array.isArray(obj)) return found;
+  let type;
+  try { type = bundle.root.lookupType(typeName.startsWith('.') ? typeName : `.${typeName}`); } catch (_) { return found; }
+  if (Object.prototype.hasOwnProperty.call(WELL_KNOWN_EXAMPLE, type.fullName.replace(/^\./, ''))) return found;
+  for (const key of Object.keys(obj)) {
+    const field = type.fields[key];
+    if (!field) { found.push(`${path}${key}`); continue; }
+    field.resolve();
+    if (field.resolvedType instanceof protobuf.Type && !field.map) {
+      const values = field.repeated && Array.isArray(obj[key]) ? obj[key] : [obj[key]];
+      values.slice(0, 5).forEach((v, i) => unknownFields(bundle, field.resolvedType.fullName, v, `${path}${key}${field.repeated ? `[${i}]` : ''}.`, depth + 1, found));
+    }
+  }
+  return found;
+}
+
+// ─── The call ───────────────────────────────────────────────────────────────────
+
+/** "host:port" from a target typed by a user. Throws GrpcError. `secure` is true for grpcs:// and https://. */
+function parseTarget(text) {
+  let t = String(text || '').trim();
+  let secure = null;
+  const m = t.indexOf('://');
+  if (m > 0) {
+    const scheme = t.slice(0, m).toLowerCase();
+    if (scheme === 'grpcs' || scheme === 'https') secure = true;
+    else if (scheme === 'grpc' || scheme === 'http') secure = false;
+    else throw new GrpcError(`Unsupported scheme "${scheme}": use host:port, grpc:// or grpcs://`);
+    t = t.slice(m + 3);
+  }
+  if (t.endsWith('/')) t = t.slice(0, -1);
+  if (t === '' || t.includes('/') || t.includes('\\') || t.includes('@') || t.includes(' ') || t.includes('?') || t.includes('#')) throw new GrpcError('The target must look like host:port');
+  let host = t;
+  let port = '';
+  if (t.startsWith('[')) {
+    const close = t.indexOf(']');
+    if (close < 0) throw new GrpcError('The target must look like host:port');
+    host = t.slice(0, close + 1);
+    port = t.slice(close + 1).replace(/^:/, '');
+  } else {
+    const colon = t.lastIndexOf(':');
+    if (colon >= 0) { host = t.slice(0, colon); port = t.slice(colon + 1); }
+  }
+  if (host === '' || host === '[]') throw new GrpcError('The target needs a host');
+  if (/^unix/i.test(host)) throw new GrpcError('Unix sockets are not supported');
+  if (port !== '' && !(/^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) throw new GrpcError('The port must be a number from 1 to 65535');
+  return { host, port: port === '' ? null : Number(port), secure };
+}
+
+function buildMetadata(pairs) {
+  const metadata = new grpc.Metadata();
+  const list = Array.isArray(pairs) ? pairs : Object.entries(pairs || {}).map(([key, value]) => ({ key, value }));
+  if (list.length > MAX_METADATA) throw new GrpcError(`At most ${MAX_METADATA} metadata entries`);
+  for (const entry of list) {
+    if (!entry || entry.disabled === true || entry.key === undefined || entry.key === '') continue;
+    const key = String(entry.key).trim().toLowerCase();
+    if (key.startsWith(':') || key.startsWith('grpc-')) continue; // reserved: set by the transport
+    try {
+      if (key.endsWith('-bin')) metadata.add(key, Buffer.from(String(entry.value ?? ''), 'base64'));
+      else metadata.add(key, String(entry.value ?? ''));
+    } catch (e) { throw new GrpcError(`Invalid metadata "${key}": ${e.message}`); }
+  }
+  return metadata;
+}
+
+function metadataToObject(md) {
+  const out = {};
+  if (!md || typeof md.getMap !== 'function') return out;
+  for (const [k, v] of Object.entries(md.getMap())) out[k] = Buffer.isBuffer(v) ? v.toString('base64') : String(v);
+  return out;
+}
+
+function buildCredentials(secure, tls, host) {
+  if (!secure) return { creds: grpc.credentials.createInsecure(), options: {} };
+  const t = tls || {};
+  const rootCerts = t.ca ? Buffer.from(Array.isArray(t.ca) ? t.ca.join('\n') : String(t.ca)) : undefined;
+  const key = t.key ? Buffer.from(String(t.key)) : undefined;
+  const cert = t.cert ? Buffer.from(String(t.cert)) : undefined;
+  if (!!key !== !!cert) throw new GrpcError('A client certificate needs both the certificate and the key');
+  const verify = t.rejectUnauthorized === true;
+  const creds = grpc.credentials.createSsl(rootCerts, key, cert, verify ? undefined : { rejectUnauthorized: false, checkServerIdentity: () => undefined });
+  const options = t.servername ? { 'grpc.ssl_target_name_override': String(t.servername), 'grpc.default_authority': String(t.servername) } : {};
+  return { creds, options };
+}
+
+function findMethod(bundle, service, method) {
+  const names = Object.keys(bundle.definition).filter(k => bundle.definition[k] && typeof bundle.definition[k] === 'object' && !bundle.definition[k].format && !bundle.definition[k].type);
+  const services = names.filter(n => bundle.definition[n][method] && bundle.definition[n][method].path);
+  const exact = services.find(n => n === service);
+  const short = services.filter(n => n.split('.').pop() === service);
+  const pick = exact || (short.length === 1 ? short[0] : null);
+  if (!pick) {
+    if (short.length > 1) throw new GrpcError(`Service "${service}" is ambiguous: use its full name`);
+    throw new GrpcError(`No method ${service}/${method} in the .proto`);
+  }
+  return { service: pick, def: bundle.definition[pick][method] };
+}
+
+/**
+ * Run a call. `options`: { target, tls?, proto: { source, imports? }, service, method, message (object), metadata (list or map),
+ * timeoutMs?, signal? }. Resolves to
+ * { grpcCode, grpcStatus, grpcMessage, headers, trailers, messages, stream, truncated, connected, warnings }.
+ * Throws GrpcError for input the call cannot start with.
+ */
+async function callGrpc(options) {
+  const bundle = loadProto(options.proto && options.proto.source, options.proto && options.proto.imports);
+  if (!options.service || !options.method) throw new GrpcError('The service and the method are required');
+  const { service, def } = findMethod(bundle, String(options.service), String(options.method));
+  if (def.requestStream) throw new GrpcError('Client streaming and bidirectional streaming are not supported yet');
+  const { host, port, secure: schemeSecure } = parseTarget(options.target);
+  const tlsMode = options.tls && options.tls.mode;
+  const secure = tlsMode === 'tls' || tlsMode === 'mtls' ? true : (tlsMode === 'none' ? false : (schemeSecure === true));
+  const address = `${host}:${port === null ? (secure ? 443 : 80) : port}`;
+  const message = options.message === undefined || options.message === null ? {} : options.message;
+  if (typeof message !== 'object' || Array.isArray(message)) throw new GrpcError('The message must be a JSON object');
+  const warnings = [];
+  const requestFull = bundle.root.lookupService(`.${service}`).methods[String(options.method)].resolvedRequestType.fullName.replace(/^\./, '');
+  const unknown = unknownFields(bundle, requestFull, message);
+  if (unknown.length) warnings.push(`Fields the message type does not have, left out: ${unknown.join(', ')}`);
+  let payload;
+  try { payload = def.requestSerialize(message); } catch (e) { throw new GrpcError(`The message does not fit ${requestFull}: ${String(e.message).slice(0, 200)}`); }
+  const metadata = buildMetadata(options.metadata);
+  const timeoutMs = Math.max(1, Math.min(MAX_TIMEOUT_MS, Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? Math.round(options.timeoutMs) : DEFAULT_TIMEOUT_MS));
+
+  const { creds, options: credOptions } = buildCredentials(secure, options.tls, host);
+  const client = new grpc.Client(address, creds, {
+    'grpc.max_receive_message_length': MAX_MESSAGE_BYTES,
+    'grpc.max_send_message_length': MAX_MESSAGE_BYTES,
+    'grpc.primary_user_agent': 'apilix',
+    'grpc.enable_retries': 0,
+    ...credOptions,
+  });
+  const callOptions = { deadline: Date.now() + timeoutMs };
+  const stream = !!def.responseStream;
+
+  const result = { grpcCode: 0, grpcStatus: 'OK', grpcMessage: '', headers: {}, trailers: {}, messages: [], stream, truncated: false, connected: false, warnings };
+  try {
+    await new Promise((resolve) => {
+      let cancelledByUs = false;
+      let bytes = 0;
+      let done = false;
+      const finish = (code, details, trailers) => {
+        if (done) return;
+        done = true;
+        if (cancelledByUs) { result.grpcCode = 0; result.grpcStatus = 'OK'; result.grpcMessage = ''; }
+        else { result.grpcCode = code; result.grpcStatus = statusName(code); result.grpcMessage = details || ''; }
+        if (trailers) result.trailers = metadataToObject(trailers);
+        if (code !== grpc.status.UNAVAILABLE && code !== grpc.status.DEADLINE_EXCEEDED) result.connected = true;
+        resolve();
+      };
+      const call = stream
+        ? client.makeServerStreamRequest(def.path, () => payload, def.responseDeserialize, message, metadata, callOptions)
+        : client.makeUnaryRequest(def.path, () => payload, def.responseDeserialize, message, metadata, callOptions, (err, value) => {
+          if (!err && value !== undefined) { result.messages.push(value); bytes += Buffer.byteLength(JSON.stringify(value)); }
+        });
+      call.on('metadata', (md) => { result.headers = metadataToObject(md); result.connected = true; });
+      if (stream) {
+        call.on('data', (value) => {
+          if (cancelledByUs) return;
+          result.connected = true;
+          result.messages.push(value);
+          bytes += Buffer.byteLength(JSON.stringify(value));
+          if (result.messages.length >= MAX_STREAM_MESSAGES || bytes > MAX_RESPONSE_BYTES) {
+            result.truncated = true;
+            cancelledByUs = true;
+            call.cancel();
+          }
+        });
+      }
+      call.on('error', () => { /* the status event carries the outcome */ });
+      call.on('status', (st) => finish(st.code, st.details, st.metadata));
+      if (options.signal) {
+        const abort = () => call.cancel();
+        if (options.signal.aborted) abort(); else options.signal.addEventListener('abort', abort, { once: true });
+      }
+    });
+  } finally {
+    client.close();
+  }
+  if (result.truncated) result.warnings.push(`The stream was cut after ${result.messages.length} message(s) (limit: ${MAX_STREAM_MESSAGES} messages or ${MAX_RESPONSE_BYTES / 1048576} MB)`);
+  return result;
+}
+
+module.exports = {
+  GrpcError, STATUS_NAMES, MAX_PROTO_CHARS, MAX_STREAM_MESSAGES, DEFAULT_TIMEOUT_MS,
+  statusName, httpStatusFor, loadProto, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
+};

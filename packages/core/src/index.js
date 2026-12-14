@@ -22,6 +22,7 @@ const schemaLink = require('./schema-link');
 const openapiMock = require('./openapi-mock');
 const xmlObject = require('./xml-object');
 const loadRunner = require('./load-runner');
+const grpcEngine = require('./grpc-engine');
 const loadReportHtml = require('./load-report-html');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
@@ -117,6 +118,11 @@ module.exports = {
   getSchemaValidationTimeoutMs: schemaGuard.getSchemaValidationTimeoutMs,
   createSchemaChecker: schemaLink.createSchemaChecker,
   buildMockRoutes: openapiMock.buildMockRoutes,
+  callGrpc: grpcEngine.callGrpc,
+  loadGrpcProto: grpcEngine.loadProto,
+  listGrpcServices: grpcEngine.listServices,
+  grpcExampleMessage: grpcEngine.exampleMessage,
+  GrpcError: grpcEngine.GrpcError,
   runLoad: loadRunner.runLoad,
   selectLoadItems: loadRunner.selectItems,
   buildLoadProfile: loadRunner.buildProfile,

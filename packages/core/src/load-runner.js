@@ -26,7 +26,7 @@ const BREAKER_WINDOW = 50;
 const BREAKER_MIN = 20;
 const MAX_STATUS_KEYS = 50;
 const MAX_REQUEST_KEYS = 200;
-const DB_TYPES = ['sql', 'mongodb', 'redis', 'dynamodb', 'database'];
+const DB_TYPES = ['sql', 'mongodb', 'redis', 'dynamodb', 'database', 'grpc']; // not loaded: a database, or gRPC (not yet)
 
 class LoadInputError extends Error {
   constructor(message) { super(message); this.name = 'LoadInputError'; }
