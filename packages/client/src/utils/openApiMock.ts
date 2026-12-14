@@ -12,7 +12,8 @@ export interface MockRouteDraft {
   description: string;
 }
 
-const MAX_SPEC_CHARS = 5 * 1024 * 1024;
+export const MAX_OPENAPI_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_SPEC_CHARS = MAX_OPENAPI_FILE_BYTES;
 
 export interface MockFromOpenApi {
   drafts: MockRouteDraft[];

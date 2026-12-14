@@ -147,3 +147,68 @@ test('non-JSON media: an example string is used as is, with its media type; no s
   assert.deepEqual([routes[0].responseBody, routes[0].responseHeaders], ['pong', [{ key: 'Content-Type', value: 'text/plain' }]]);
   assert.equal(routes[1].responseBody, '');
 });
+
+// ─── Review findings ─────────────────────────────────────────────────────────
+
+test('an example that expands past the limits (shared aliases) gives an empty body and a warning, quickly', () => {
+  // What a YAML file with aliases loads as: every level points twice at the same object below it.
+  let level = { leaf: 'x' };
+  for (let i = 0; i < 40; i++) level = { a: level, b: level };
+  const spec = { openapi: '3.0.0', paths: { '/boom': { get: { responses: { 200: { description: 'x', content: { 'application/json': { example: level } } } } } } } };
+  const t0 = Date.now();
+  const out = buildMockRoutes(spec);
+  assert.ok(Date.now() - t0 < 500);
+  assert.equal(out.routes[0].responseBody, '');
+  assert.match(out.warnings.join(' '), /too large/);
+});
+
+test('a cyclic example does not hang or throw', () => {
+  const loop = { name: 'x' };
+  loop.self = loop;
+  const spec = { openapi: '3.0.0', paths: { '/c': { get: { responses: { 200: { description: 'x', content: { 'application/json': { example: loop } } } } } } } };
+  assert.equal(buildMockRoutes(spec).routes[0].responseBody, '');
+});
+
+test('literal paths come before templated ones, so /pets/search is not shadowed by /pets/{id}', () => {
+  const ok = { responses: { 200: { description: 'x' } } };
+  const { routes } = buildMockRoutes({ openapi: '3.0.0', paths: { '/pets/{id}': { get: ok }, '/pets/{id}/toys/{toy}': { get: ok }, '/pets/search': { get: ok } } });
+  assert.deepEqual(routes.map(r => r.path), ['/pets/search', '/pets/:id', '/pets/:id/toys/:toy']);
+});
+
+test('a parameter that is not a whole segment is skipped with a warning', () => {
+  const ok = { responses: { 200: { description: 'x' } } };
+  const out = buildMockRoutes({ openapi: '3.0.0', paths: { '/files/report-{id}.pdf': { get: ok }, '/files/{name}.{ext}': { get: ok }, '/files/{id}': { get: ok } } });
+  assert.deepEqual(out.routes.map(r => r.path), ['/files/:id']);
+  assert.equal(out.warnings.length, 2);
+  assert.match(out.warnings[0], /whole path segment/);
+});
+
+test('an operation that documents only errors still gets a live route', () => {
+  const { routes } = buildMockRoutes({ openapi: '3.0.0', paths: { '/e': { get: { responses: { 404: { description: 'x' }, 500: { description: 'y' } } } } } });
+  assert.deepEqual(routes.map(r => [r.statusCode, r.enabled]), [[200, true], [404, false], [500, false]]);
+});
+
+test('numbers respect boolean exclusive bounds and round toward the inside; formats are not padded', () => {
+  const v = (schema) => valueFor({}, schema, { nodes: 0 }, 0, new Set());
+  assert.equal(v({ type: 'integer', minimum: 1, exclusiveMinimum: true }), 2);
+  assert.equal(v({ type: 'integer', minimum: 0.5 }), 1);
+  assert.equal(v({ type: 'integer', maximum: 0, exclusiveMaximum: true }), -1);
+  assert.equal(v({ type: 'integer', exclusiveMinimum: 5 }), 6);
+  assert.equal(v({ type: 'number', minimum: 2.5 }), 2.5);
+  assert.equal(v({ type: 'string', format: 'email', minLength: 40 }), 'user@example.com');
+  assert.equal(v({ type: 'string', minLength: 8 }), 'stringxx');
+});
+
+test('under a non-JSON media type an object example is not sent as JSON; examples may be a $ref', () => {
+  const spec = {
+    openapi: '3.0.0',
+    components: { examples: { Rex: { value: { id: 7 } } } },
+    paths: {
+      '/x': { get: { responses: { 200: { description: 'x', content: { 'application/xml': { example: { a: 1 } } } } } } },
+      '/y': { get: { responses: { 200: { description: 'x', content: { 'application/json': { examples: { rex: { $ref: '#/components/examples/Rex' } } } } } } } },
+    },
+  };
+  const { routes } = buildMockRoutes(spec);
+  assert.equal(routes.find(r => r.path === '/x').responseBody, '');
+  assert.deepEqual(JSON.parse(routes.find(r => r.path === '/y').responseBody), { id: 7 });
+});

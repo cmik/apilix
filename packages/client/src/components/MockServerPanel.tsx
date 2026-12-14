@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingRouteScripts } from '../utils/scriptQuarantine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
-import { mockRoutesFromSpecText } from '../utils/openApiMock';
+import { mockRoutesFromSpecText, MAX_OPENAPI_FILE_BYTES } from '../utils/openApiMock';
 import type { MockRouteDraft } from '../utils/openApiMock';
 import { useApp, generateId } from '../store';
 import type { MockRoute, MockCollection, AppCollection, CollectionItem, MockLogEntry, MockRouteRule, MockRouteChaos, WsOnConnectEvent, WsMessageHandler } from '../types';
@@ -877,6 +877,13 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
     const file = e.target.files?.[0];
     if (!file) return;
     setOasError(null);
+    if (file.size > MAX_OPENAPI_FILE_BYTES) {
+      setOasText('');
+      setOasName('');
+      setOasError('This file is too large (5 MB at most).');
+      e.target.value = '';
+      return;
+    }
     try {
       setOasText(await file.text());
       setOasName(file.name);
@@ -996,7 +1003,7 @@ function ImportRoutesModal({ mockCollections, appCollections, onImport, onClose 
                 {oas.drafts.length > 0 && (
                   <div className="space-y-0.5 max-h-56 overflow-y-auto pr-1">
                     {oas.drafts.map((d, i) => (
-                      <label key={`${d.method} ${d.path} ${d.statusCode}`} className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-slate-800 cursor-pointer">
+                      <label key={i} className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-slate-800 cursor-pointer">
                         <input type="checkbox" checked={selectedOasIndices.has(i)} onChange={() => setSelectedOasIndices(prev => { const next = new Set(prev); if (next.has(i)) next.delete(i); else next.add(i); return next; })} className="accent-orange-500 shrink-0" />
                         <span className={`text-xs font-mono font-bold shrink-0 ${methodColor(d.method)}`}>{d.method}</span>
                         <span className="text-xs font-mono text-slate-300 truncate flex-1">{d.path}</span>

@@ -13,6 +13,7 @@ const MAX_DEPTH = 8;
 const MAX_NODES = 2000;        // values generated for one body
 const MAX_PROPERTIES = 40;     // per object
 const MAX_BODY_CHARS = 64 * 1024;
+const MAX_TOTAL_CHARS = 4 * 1024 * 1024; // all bodies of one import together
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -35,17 +36,32 @@ const FORMATS = {
   password: 'password',
 };
 
+/**
+ * A number inside the bounds. `exclusiveMinimum` is a number in OpenAPI 3.1 and a boolean next to `minimum` in
+ * OpenAPI 3.0 / Swagger 2; both forms are read. An integer is rounded toward the inside of the range.
+ */
 function clampNumber(schema, base) {
-  let n = base;
-  if (typeof schema.minimum === 'number') n = Math.max(n, schema.minimum);
-  if (typeof schema.exclusiveMinimum === 'number') n = Math.max(n, schema.exclusiveMinimum + (schema.type === 'integer' ? 1 : 0.1));
-  if (typeof schema.maximum === 'number') n = Math.min(n, schema.maximum);
-  if (typeof schema.exclusiveMaximum === 'number') n = Math.min(n, schema.exclusiveMaximum - (schema.type === 'integer' ? 1 : 0.1));
-  return schema.type === 'integer' ? Math.trunc(n) : n;
+  const whole = schema.type === 'integer';
+  const step = whole ? 1 : 0.1;
+  let lo = -Infinity;
+  let hi = Infinity;
+  if (typeof schema.minimum === 'number') lo = schema.exclusiveMinimum === true ? schema.minimum + step : schema.minimum;
+  if (typeof schema.exclusiveMinimum === 'number') lo = Math.max(lo, schema.exclusiveMinimum + step);
+  if (typeof schema.maximum === 'number') hi = schema.exclusiveMaximum === true ? schema.maximum - step : schema.maximum;
+  if (typeof schema.exclusiveMaximum === 'number') hi = Math.min(hi, schema.exclusiveMaximum - step);
+  let n = Math.min(Math.max(base, lo), hi);
+  if (whole) {
+    n = n < lo ? Math.ceil(lo) : n;
+    n = Math.floor(n) < lo ? Math.ceil(n) : Math.floor(n);
+  }
+  return n;
 }
 
 function stringFor(schema) {
-  let s = typeof schema.format === 'string' && Object.prototype.hasOwnProperty.call(FORMATS, schema.format) ? FORMATS[schema.format] : 'string';
+  const known = typeof schema.format === 'string' && Object.prototype.hasOwnProperty.call(FORMATS, schema.format);
+  // A sample of a format is kept whole: padding or cutting it would no longer be a date, an e-mail...
+  if (known) return FORMATS[schema.format];
+  let s = 'string';
   const min = Number.isInteger(schema.minLength) ? Math.min(schema.minLength, 1000) : 0;
   const max = Number.isInteger(schema.maxLength) ? Math.max(0, Math.min(schema.maxLength, 1000)) : Infinity;
   while (s.length < min) s += 'x';
@@ -128,16 +144,31 @@ function isJsonMime(mime) {
   return m === 'application/json' || m.endsWith('+json') || m === 'text/json';
 }
 
-function firstExample(media) {
+function firstExample(spec, media) {
   if (media.example !== undefined) return { value: media.example };
   if (isObject(media.examples)) {
     for (const key of Object.keys(media.examples)) {
-      const ex = media.examples[key];
-      if (isObject(ex) && ex.value !== undefined) return { value: ex.value };
+      const ex = resolveRef(spec, media.examples[key]);
+      if (ex && ex.value !== undefined) return { value: ex.value };
       break;
     }
   }
   return null;
+}
+
+// A value taken from the file (an example) can be a small YAML document whose aliases expand to a huge tree once
+// written out. It is measured before it is serialised, counting every visit, and given up past the limits.
+const MAX_EXAMPLE_NODES = 5000;
+const MAX_EXAMPLE_DEPTH = 30;
+function fitsLimits(value) {
+  let nodes = 0;
+  const walk = (v, depth) => {
+    if (++nodes > MAX_EXAMPLE_NODES || depth > MAX_EXAMPLE_DEPTH) return false;
+    if (Array.isArray(v)) return v.every(x => walk(x, depth + 1));
+    if (isObject(v)) return Object.keys(v).every(k => walk(v[k], depth + 1));
+    return true;
+  };
+  return walk(value, 0);
 }
 
 /** The body of one response: { mime, body } (body '' when there is nothing to show). */
@@ -156,12 +187,16 @@ function responseBody(spec, response, swagger2, produces) {
     media = mime ? (resolveRef(spec, content[mime]) || null) : null;
   }
   if (!media) return { mime, body: '' };
-  const example = firstExample(media);
+  const example = firstExample(spec, media);
   let value;
   if (example) value = example.value;
   else if (media.schema && isJsonMime(mime || 'application/json')) value = valueFor(spec, media.schema, { nodes: 0 }, 0, new Set());
   else return { mime, body: '' };
-  if (typeof value === 'string' && !isJsonMime(mime)) return { mime, body: value.slice(0, MAX_BODY_CHARS) };
+  if (!isJsonMime(mime || 'application/json')) {
+    // Only text can be given as is under another media type; an object would be JSON under a wrong label.
+    return { mime, body: typeof value === 'string' ? value.slice(0, MAX_BODY_CHARS) : '' };
+  }
+  if (!fitsLimits(value)) return { mime, body: '', tooBig: true };
   let text;
   try { text = JSON.stringify(value, null, 2); } catch { text = ''; }
   return { mime: mime || 'application/json', body: typeof text === 'string' ? text : '' };
@@ -201,6 +236,16 @@ function basePath(spec) {
   return raw.startsWith('/') ? toMockPath(raw) : '';
 }
 
+/** A segment may be a plain text or a whole `{name}`: the mock matches a parameter only when it is the whole segment. */
+function unsupportedSegment(rawPath) {
+  for (const seg of rawPath.split('/')) {
+    if (!seg.includes('{') && !seg.includes('}')) continue;
+    const whole = seg.startsWith('{') && seg.endsWith('}') && seg.indexOf('{', 1) < 0 && seg.indexOf('}') === seg.length - 1;
+    if (!whole) return seg;
+  }
+  return null;
+}
+
 function codeNumber(code) {
   const n = Number(code);
   return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
@@ -229,11 +274,18 @@ function buildMockRoutes(spec, opts = {}) {
   const limit = Math.max(1, Math.min(Number.isInteger(opts.maxRoutes) ? opts.maxRoutes : MAX_ROUTES, MAX_ROUTES));
   const prefix = opts.useServerPath === false ? '' : basePath(spec);
   let truncated = false;
+  let budget = MAX_TOTAL_CHARS;
+  let tooBigCount = 0;
 
   outer:
   for (const [rawPath, pathItemRaw] of Object.entries(spec.paths)) {
     const pathItem = resolveRef(spec, pathItemRaw);
     if (!pathItem || !rawPath.startsWith('/')) continue;
+    const bad = unsupportedSegment(rawPath);
+    if (bad) {
+      warnings.push(`${rawPath} was skipped: the mock cannot match "${bad.slice(0, 60)}" (a parameter must be a whole path segment)`);
+      continue;
+    }
     const path = `${prefix}${toMockPath(rawPath)}` || '/';
     for (const method of HTTP_METHODS) {
       const op = pathItem[method];
@@ -248,24 +300,23 @@ function buildMockRoutes(spec, opts = {}) {
         || null;
       const produces = op.produces || spec.produces;
       const title = typeof op.summary === 'string' && op.summary ? op.summary : (typeof op.operationId === 'string' ? op.operationId : '');
-      const list = live ? [live] : [];
+      // No 2xx and no default (nothing documented, or only errors): the operation still gets a live route.
+      const list = [live || { key: '200', code: 200, empty: true }];
       if (includeErrors) for (const c of codes) if (c !== live && c.code !== null && c.code >= 300) list.push(c);
-      if (!live && !includeErrors) continue;
-      if (list.length === 0) {
-        // No response documented at all: still give the operation a route.
-        list.push({ key: '200', code: 200, empty: true });
-      }
       for (const c of list) {
         if (routes.length >= limit) { truncated = true; break outer; }
         const response = c.empty ? {} : (resolveRef(spec, responses[c.key]) || {});
-        const { mime, body } = responseBody(spec, response, swagger2, produces);
+        let { mime, body, tooBig } = responseBody(spec, response, swagger2, produces);
+        if (tooBig) tooBigCount++;
+        if (body.length > MAX_BODY_CHARS || body.length > budget) { if (body) tooBigCount++; body = ''; }
+        budget -= body.length;
         routes.push({
           enabled: c === live || c.empty === true,
           method: method.toUpperCase(),
           path,
           statusCode: c.code ?? 200,
           responseHeaders: mime && body ? [{ key: 'Content-Type', value: mime }] : [],
-          responseBody: body.length > MAX_BODY_CHARS ? '' : body,
+          responseBody: body,
           delay: 0,
           description: `${title || `${method.toUpperCase()} ${rawPath}`}${c === live || c.empty ? '' : ` (${c.key})`}`,
         });
@@ -273,6 +324,11 @@ function buildMockRoutes(spec, opts = {}) {
     }
   }
   if (truncated) warnings.push(`Only the first ${limit} routes were created`);
+  if (tooBigCount > 0) warnings.push(`${tooBigCount} response ${tooBigCount === 1 ? 'body was' : 'bodies were'} left empty because ${tooBigCount === 1 ? 'it is' : 'they are'} too large`);
+  // The mock tries a templated route before a literal one that comes after it, so literal paths go first and the
+  // templates with the fewest parameters next (`/pets/search` before `/pets/:id`). The sort is stable.
+  const params = (r) => (r.path.match(/:/g) || []).length;
+  routes.sort((a, b) => params(a) - params(b));
   return { routes, warnings, truncated };
 }
 
