@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultGrpcConfig, matchImports, parseGrpcConfig, protoImportPaths, stringifyGrpcConfig } from './grpcConfig';
+import { buildGrpcurl, resolveGrpcConfig, defaultGrpcConfig, matchImports, parseGrpcConfig, protoImportPaths, stringifyGrpcConfig } from './grpcConfig';
 
 describe('grpc config', () => {
   it('round-trips and fills what is missing', () => {
@@ -47,5 +47,23 @@ describe('same file name in two folders', () => {
     const { imports, missing } = matchImports(main, [{ name: 'types.proto', text: 'message A {}' }, { name: 'types.proto', text: 'message B {}' }]);
     expect(imports).toEqual({});
     expect(missing[0]).toMatch(/several different files/);
+  });
+});
+
+describe('grpcurl', () => {
+  const base = { ...defaultGrpcConfig(), target: 'localhost:50051', service: 'demo.Greeter', method: 'SayHello', message: '{ "name": "O\'Neil" }', proto: { name: 'hello.proto', source: 'syntax = "proto3";' }, metadata: [{ key: 'x-token', value: 'abc' }, { key: 'off', value: '1', disabled: true }] };
+  it('plaintext, proto file, metadata, message compacted and quoted', () => {
+    expect(buildGrpcurl(base)).toBe(`grpcurl -plaintext -import-path . -proto 'hello.proto' -H 'x-token: abc' -d '{"name":"O'\\''Neil"}' 'localhost:50051' demo.Greeter/SayHello`);
+  });
+  it('TLS, mutual TLS, deadline; certificates by file name, never their text', () => {
+    const cmd = buildGrpcurl({ ...base, proto: { source: '' }, metadata: [], target: 'grpcs://api.test', tls: { mode: 'mtls', caCert: 'SECRET-PEM', clientKey: 'KEY', clientCert: 'CERT', servername: 'api.test' }, timeoutMs: '2500' });
+    expect(cmd).toBe(`grpcurl -cacert ca.pem -cert client.pem -key client.key -servername 'api.test' -max-time 3 -d '{"name":"O'\\''Neil"}' 'api.test' demo.Greeter/SayHello`);
+    expect(cmd).not.toContain('SECRET');
+  });
+  it('resolves variables first', () => {
+    const r = resolveGrpcConfig({ ...base, target: '{{host}}', message: '{"n":"{{who}}"}', metadata: [{ key: 'k', value: '{{who}}' }] }, { host: 'h:1', who: 'Ada' });
+    expect(r.target).toBe('h:1');
+    expect(r.message).toBe('{"n":"Ada"}');
+    expect(r.metadata?.[0].value).toBe('Ada');
   });
 });

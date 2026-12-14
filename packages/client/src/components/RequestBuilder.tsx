@@ -18,7 +18,7 @@ import GraphQLPanel from './GraphQLPanel';
 import SoapPanel from './SoapPanel';
 import MongoRequestPanel from './MongoRequestPanel';
 import GrpcRequestPanel from './GrpcRequestPanel';
-import { defaultGrpcConfig, parseGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
+import { buildGrpcurl, defaultGrpcConfig, parseGrpcConfig, resolveGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
 import { RequestUsedVariables } from './UsedVariablesSection';
 import SqlRequestPanel from './SqlRequestPanel';
 import CodeEditor from './CodeEditor';
@@ -46,6 +46,7 @@ import type { InjectTestSnippetDetail } from '../utils/appEvents';
 import { handleAiShortcut } from '../utils/ai/aiShortcut';
 
 const CodeGenModal = lazy(() => import('./CodeGenModal'));
+const GrpcurlModal = lazy(() => import('./GrpcurlModal'));
 const AiCommandBar = lazy(() => import('./AiCommandBar'));
 import type { AiDestination } from './AiCommandBar';
 const ItemSettingsModal = lazy(() => import('./ItemSettingsModal'));
@@ -2338,6 +2339,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               <IconSparkle className="w-4 h-4" />
             </button>
           )}
+          {edit.method === 'GRPC' && (
+            <button
+              onClick={() => setShowCodeGen(true)}
+              title="Generate a grpcurl command"
+              className="px-3 py-2 bg-slate-700 hover:bg-slate-600 border border-slate-500 text-slate-400 hover:text-slate-200 text-xs rounded transition-colors shrink-0 whitespace-nowrap"
+            >
+              grpcurl
+            </button>
+          )}
           {edit.method !== 'WS' && edit.method !== 'GRPC' && (
             <button
               onClick={() => setShowCodeGen(true)}
@@ -3601,7 +3611,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         );
       })()}
 
-      {showCodeGen && (
+      {showCodeGen && edit.method === 'GRPC' && (
+        <Suspense fallback={null}>
+          <GrpcurlModal
+            command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars))}
+            onClose={() => setShowCodeGen(false)}
+          />
+        </Suspense>
+      )}
+      {showCodeGen && edit.method !== 'GRPC' && (
         <Suspense fallback={null}>
           <CodeGenModal
             params={buildResolvedCodeGenParams(edit, allVars)}

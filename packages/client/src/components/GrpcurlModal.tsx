@@ -1,0 +1,24 @@
+import { useState } from 'react';
+
+/** The grpcurl command of a gRPC request (the Code button of an HTTP request has no meaning for gRPC). */
+export default function GrpcurlModal({ command, onClose }: { command: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try { await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard unavailable */ }
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-label="grpcurl" className="bg-slate-800 border border-slate-600 rounded-lg shadow-2xl w-full max-w-3xl mx-4 flex flex-col max-h-[85vh]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700 shrink-0">
+          <h3 className="text-sm font-semibold text-slate-200">grpcurl</h3>
+          <button onClick={onClose} aria-label="Close" className="text-slate-500 hover:text-slate-300 text-xl leading-none">×</button>
+        </div>
+        <div className="p-4 overflow-auto">
+          <pre className="bg-slate-900 border border-slate-700 rounded p-3 text-xs text-slate-200 whitespace-pre-wrap break-all" data-testid="grpcurl-command">{command}</pre>
+          <p className="text-xs text-slate-500 mt-3">Save the text of the Proto tab under the file name used after <code className="text-orange-400">-proto</code> (imports next to it); certificates are referenced by file name.</p>
+          <button onClick={() => void copy()} className="mt-3 px-3 py-1.5 text-xs rounded bg-orange-600 hover:bg-orange-500 text-white">{copied ? 'Copied' : 'Copy'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
