@@ -1908,7 +1908,12 @@ async function executeRequestCore(item, context) {
 // ─── gRPC ────────────────────────────────────────────────────────────────────
 
 function buildGrpcUrl(grpcCfg, vars) {
-  const target = resolveVariables(String(grpcCfg.target || ''), vars).trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  let target = resolveVariables(String(grpcCfg.target || ''), vars).trim();
+  const schemeEnd = target.indexOf('://');
+  if (schemeEnd > 0 && schemeEnd <= 12) target = target.slice(schemeEnd + 3);
+  let end = target.length;
+  while (end > 0 && target[end - 1] === '/') end--;
+  target = target.slice(0, end);
   const service = resolveVariables(String(grpcCfg.service || ''), vars).trim();
   const method = resolveVariables(String(grpcCfg.method || ''), vars).trim();
   return `grpc://${target}/${service}/${method}`;
@@ -1930,7 +1935,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const target = resolve(grpcCfg.target);
   const tlsCfg = grpcCfg.tls && typeof grpcCfg.tls === 'object' ? grpcCfg.tls : {};
   const mode = ['none', 'tls', 'mtls'].includes(tlsCfg.mode) ? tlsCfg.mode : undefined;
-  const hostForCerts = (() => { try { return new URL(`https://${target.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`).hostname; } catch { return ''; } })();
+  const hostForCerts = (() => { try { return new URL(`https://${target.slice(target.indexOf('://') > 0 && target.indexOf('://') <= 12 ? target.indexOf('://') + 3 : 0)}`).hostname; } catch { return ''; } })();
   const extra = hostForCerts ? buildAgentExtra(`https://${hostForCerts}/`, cfg, vars) : {};
   const tls = {
     mode,
