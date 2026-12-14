@@ -55,8 +55,8 @@ describe('rules in detection', () => {
 
 describe('browser headers', () => {
   it('removes what a browser adds and keeps the rest', () => {
-    expect(['User-Agent', 'sec-ch-ua', 'Accept-Language', 'Referer', ':authority'].every(isBrowserHeader)).toBe(true);
-    expect(['Content-Type', 'Authorization', 'X-Api-Key'].some(isBrowserHeader)).toBe(false);
+    expect(['User-Agent', 'sec-ch-ua', 'Accept-Language', 'Referer', ':authority'].every(h => isBrowserHeader(h))).toBe(true);
+    expect(['Content-Type', 'Authorization', 'X-Api-Key'].some(h => isBrowserHeader(h))).toBe(false);
     const item = entryToCollectionItem(e({ requestHeaders: { 'user-agent': 'x', 'content-type': 'application/json', 'x-api-key': 'k' } }), 'i');
     expect(withoutBrowserHeaders(item).request?.header?.map(h => h.key)).toEqual(['content-type', 'x-api-key']);
   });
@@ -104,5 +104,57 @@ describe('variabilize a saved collection', () => {
     const t = [req('c', 'https://h.io/a?code=zzzzzz-123')];
     const r = variabilizeTree(t, [{ id: 'm', value: 'zzzzzz-123', name: 'code', kind: 'custom', reason: '', occurrences: [], secret: false, mode: 'capture', enabled: true, source: { entryId: 'x', path: ['c'] } }]);
     expect(r.envValues).toEqual([{ key: 'code', value: 'zzzzzz-123', secret: false }]);
+  });
+});
+
+describe('review fixes (rules and collections)', () => {
+  const rule = (over: object) => sanitizeRules([{ id: 'r', where: 'any', key: 'id', variable: 'theId', secret: false, enabled: true, ...over }]);
+
+  it('a rule ignores short values, flags and small numbers', () => {
+    const c = detectCandidates([e({ method: 'POST', requestHeaders: { 'content-type': 'application/json' }, requestBody: '{"id":1,"page":1,"ok":true,"x":{"id":"abc-777"}}' })], rule({}));
+    expect(c.some(x => x.value === '1' || x.value === 'true')).toBe(false);
+    expect(c.find(x => x.value === 'abc-777')?.name).toBe('theId');
+  });
+
+  it('a rule with a path only matches that field', () => {
+    const body = '{"user":{"id":"u-123456"},"order":{"id":"o-654321"}}';
+    const c = detectCandidates([e({ method: 'POST', requestHeaders: { 'content-type': 'application/json' }, requestBody: body })], rule({ where: 'body', key: 'user.id', variable: 'userId' }));
+    expect(c.find(x => x.value === 'u-123456')?.name).toBe('userId');
+    expect(c.find(x => x.value === 'o-654321')?.name).not.toBe('userId');
+  });
+
+  it('a rule wins for a value that another field showed first', () => {
+    const rules = rule({ where: 'header', key: 'x-api-key', variable: 'apiKey', secret: true });
+    const first = e({ url: 'https://h.io/a?note=plainvalue99' });
+    const second = e({ requestHeaders: { 'X-Api-Key': 'plainvalue99' } });
+    const c = detectCandidates([first, second], rules).find(x => x.value === 'plainvalue99')!;
+    expect(c.name).toBe('apiKey');
+    expect(c.secret).toBe(true);
+  });
+
+  it('values that are already {{references}} are not proposed', () => {
+    const items: CollectionItem[] = [{ id: 'a', name: 'a', request: { method: 'GET', url: { raw: 'https://h.io/x' }, header: [{ key: 'Authorization', value: 'Bearer {{token}}' }] } }];
+    const c = detectCandidates(requestsToEntries(httpRequests(items)));
+    expect(c.some(x => x.value.includes('{{'))).toBe(false);
+    expect(variabilizeTree(items, c).envValues.some(v => v.value.includes('{{'))).toBe(false);
+  });
+
+  it('a saved request keeps its name and its disabled headers, and a URL without raw does not throw', () => {
+    const items: CollectionItem[] = [
+      { id: 'a', name: 'Get user 9f8e7d6c5b4a', request: { method: 'GET', url: { raw: 'https://h.io/u/9f8e7d6c5b4a' }, header: [{ key: 'X-Old', value: '9f8e7d6c5b4a', disabled: true }] } },
+      { id: 'b', name: 'noraw', request: { method: 'GET', url: { host: ['h', 'io'], path: ['x'] } as never } },
+    ];
+    const cand = { id: 'm', value: '9f8e7d6c5b4a', name: 'uid', kind: 'custom' as const, reason: '', occurrences: [], secret: false, mode: 'env' as const, enabled: true };
+    const host = { id: 'h', value: 'https://h.io', name: 'base', kind: 'host' as const, reason: '', occurrences: [], secret: false, mode: 'env' as const, enabled: true };
+    const r = variabilizeTree(items, [cand, host]);
+    expect(r.tree[0].name).toBe('Get user 9f8e7d6c5b4a');
+    expect(r.tree[0].request?.header?.[0].value).toBe('9f8e7d6c5b4a');
+    expect((r.tree[0].request!.url as { raw: string }).raw).toBe('{{base}}/u/{{uid}}');
+  });
+
+  it('keeps a specific Accept header and drops a browser default one', () => {
+    expect(isBrowserHeader('Accept', '*/*')).toBe(true);
+    expect(isBrowserHeader('Accept', 'text/html,application/xhtml+xml')).toBe(true);
+    expect(isBrowserHeader('Accept', 'application/vnd.myapi.v2+json')).toBe(false);
   });
 });

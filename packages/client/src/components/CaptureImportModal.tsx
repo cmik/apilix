@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { detectCandidates, sanitizeVarName, countInItem, type Candidate, type CandidateMode } from '../utils/captureVariables';
 import { entryToCollectionItem } from '../utils/captureConvert';
 import { schemaGroups } from '../utils/captureEnrich';
-import { describeRule, sameRule, sanitizeRules } from '../utils/captureRules';
+import { describeRule, isValidVariableName, sameRule, sanitizeRules } from '../utils/captureRules';
 import type { AppCollection, AppEnvironment, CaptureEntry, CaptureRule } from '../types';
 
 export interface CaptureImportChoice {
@@ -32,7 +32,6 @@ interface Props {
   onConfirm: (choice: CaptureImportChoice) => void;
 }
 
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MODE_LABEL: Record<CandidateMode, string> = { env: 'Environment variable', secret: 'Secret variable', capture: 'Capture from response' };
 
 function mask(c: Candidate, reveal: boolean): string {
@@ -69,7 +68,7 @@ export default function CaptureImportModal({ entries, collections, environments,
   const lowerNames = enabled.map(c => c.name.toLowerCase());
   const nameError = (c: Candidate): string | null => {
     if (!c.enabled) return null;
-    if (!NAME_RE.test(c.name)) return 'Use letters, digits and _';
+    if (!isValidVariableName(c.name)) return 'Use letters, digits and _ (64 characters at most)';
     if (lowerNames.filter(n => n === c.name.toLowerCase()).length > 1) return 'Name already used';
     return null;
   };
@@ -86,10 +85,10 @@ export default function CaptureImportModal({ entries, collections, environments,
     const occ = c.occurrences.find(o => o.key);
     if (!occ?.key || !onRulesChange) return;
     const where = occ.place === 'url' ? 'any' : occ.place;
-    const raw = occ.key;
-    const key = (raw.lastIndexOf('.') >= 0 ? raw.slice(raw.lastIndexOf('.') + 1) : raw).replace(/\[\d+\]$/, '');
+    // A body field keeps its full path (indexes become *), so `data.user.id` does not become every `id`
+    const key = occ.place === 'body' ? occ.key.split('[').map((part, i) => (i === 0 ? part : `*${part.slice(part.indexOf(']'))}`)).join('[') : occ.key;
     const next: CaptureRule = { id: `r${Date.now().toString(36)}`, where, key, variable: c.name, secret: c.mode === 'secret' || c.secret, enabled: true };
-    if (!NAME_RE.test(next.variable) || rules.some(r => sameRule(r, next))) return;
+    if (!isValidVariableName(next.variable) || rules.some(r => sameRule(r, next))) return;
     onRulesChange([...rules, next]);
   }
 
@@ -214,7 +213,7 @@ export default function CaptureImportModal({ entries, collections, environments,
             <h4 className="text-xs font-semibold text-slate-300 mb-1.5">Options <span className="text-slate-500 font-normal">(optional)</span></h4>
             <label className="flex items-start gap-2 text-xs text-slate-300 mb-1.5">
               <input type="checkbox" className="mt-0.5" checked={dropBrowserHeaders} onChange={e => setDropBrowserHeaders(e.target.checked)} />
-              <span>Remove browser headers <span className="text-slate-500">— User-Agent, Accept-*, Sec-*, Referer, Origin and the like. Content-Type and custom headers stay.</span></span>
+              <span>Remove browser headers <span className="text-slate-500">— User-Agent, Accept-Language/Encoding, Sec-*, Referer, Origin and the like, and Accept when it is only a browser default. Content-Type, a specific Accept and custom headers stay.</span></span>
             </label>
             <label className={`flex items-start gap-2 text-xs ${withResponse ? 'text-slate-300' : 'text-slate-600'}`}>
               <input type="checkbox" className="mt-0.5" checked={assertions} disabled={!withResponse} onChange={e => setAssertions(e.target.checked)} />

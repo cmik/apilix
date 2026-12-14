@@ -154,7 +154,7 @@ function requestLeaves(entry: CaptureEntry): { leaves: Leaf[]; origin: string | 
       try { new URLSearchParams(entry.requestBody).forEach((value, key) => leaves.push({ place: 'body', key, value, entryId: entry.id })); } catch { /* ignore */ }
     }
   }
-  return { leaves, origin };
+  return { leaves: leaves.filter(l => !l.value.includes('{{')), origin };
 }
 
 /** Where a value appears in the JSON body of an earlier response, as a path from the root. */
@@ -197,6 +197,10 @@ function judge(leaf: Leaf, repeated: boolean): { kind: CandidateKind; reason: st
 /** Propose the values that should be variables, with a suggested name and, when an earlier response returned them, where. */
 export function detectCandidates(allEntries: CaptureEntry[], rules: CaptureRule[] = []): Candidate[] {
   const activeRules = rules.filter(r => r.enabled);
+  // A rule needs a value that is not a flag or a small number: those would be replaced inside unrelated text
+  const ruleValueOk = (v: string) => v.length >= 3 && v.length <= MAX_VALUE_LEN && !/^(true|false|null)$/i.test(v) && !(/^[0-9]+$/.test(v) && v.length < 6);
+  const ruleFor = (leaf: Leaf) => activeRules.find(r => (r.where === 'any' || r.where === leaf.place) && ruleValueOk(leaf.value)
+    && globMatch(r.key, /[.[]/.test(r.key) ? leaf.key : lastKey(leaf.key)));
   const entries = [...allEntries].filter(e => e.state !== 'failed').sort((a, b) => a.timestamp - b.timestamp).slice(0, MAX_ENTRIES);
   const walked = entries.map(e => requestLeaves(e));
 
@@ -230,9 +234,11 @@ export function detectCandidates(allEntries: CaptureEntry[], rules: CaptureRule[
     });
   }
 
-  for (const w of walked) for (const leaf of w.leaves) {
+  // Leaves a rule matches go first, so a rule's name and secret flag win for a value seen elsewhere too
+  const ordered = walked.flatMap(w => w.leaves).sort((a, b) => Number(!!ruleFor(b)) - Number(!!ruleFor(a)));
+  for (const leaf of ordered) {
     const repeated = (seenIn.get(leaf.value)?.size ?? 0) > 1;
-    const rule = activeRules.find(r => (r.where === 'any' || r.where === leaf.place) && leaf.value.length > 0 && leaf.value.length <= MAX_VALUE_LEN && globMatch(r.key, lastKey(leaf.key)));
+    const rule = ruleFor(leaf);
     const verdict = rule
       ? { kind: 'custom' as CandidateKind, reason: `rule: ${rule.key} → ${rule.variable}`, secret: rule.secret }
       : judge(leaf, repeated);
@@ -322,12 +328,12 @@ function substitute(text: string, reps: Replacement[]): { text: string; count: n
 
 /** Number of places in a request where the value would be replaced (the figure the review shows). */
 export function countInItem(item: CollectionItem, value: string): number {
-  return rewriteItem(item, [{ value, ref: '' }]).count;
+  return rewriteItem(item, [{ value, ref: '' }], true).count;
 }
 
 interface Replacement { value: string; ref: string; origin?: boolean }
 
-function rewriteItem(item: CollectionItem, reps: Replacement[]): { item: CollectionItem; count: number } {
+function rewriteItem(item: CollectionItem, reps: Replacement[], keepName = false): { item: CollectionItem; count: number } {
   const req = item.request;
   if (!req) return { item, count: 0 };
   let count = 0;
@@ -341,15 +347,15 @@ function rewriteItem(item: CollectionItem, reps: Replacement[]): { item: Collect
     if (url.query) url.query = url.query.map(q => ({ ...q, value: typeof q.value === 'string' ? sub(q.value) : q.value }));
     if (Array.isArray(url.path)) url.path = url.path.map(seg => (typeof seg === 'string' ? sub(seg) : seg));
     for (const r of reps) {
-      if (r.origin && url.raw.startsWith(r.ref)) { url.host = [r.ref]; delete url.protocol; delete url.port; }
+      if (r.origin && typeof url.raw === 'string' && url.raw.startsWith(r.ref)) { url.host = [r.ref]; delete url.protocol; delete url.port; }
     }
     urlOut = url;
   }
-  const header = (req.header ?? []).map(h => ({ ...h, value: typeof h.value === 'string' ? sub(h.value) : h.value }));
+  const header = (req.header ?? []).map(h => ({ ...h, value: typeof h.value === 'string' && !h.disabled ? sub(h.value) : h.value }));
   let body = req.body;
   if (body?.mode === 'raw' && typeof body.raw === 'string') body = { ...body, raw: sub(body.raw) };
   else if (body?.mode === 'urlencoded' && body.urlencoded) body = { ...body, urlencoded: body.urlencoded.map(p => ({ ...p, value: typeof p.value === 'string' ? sub(p.value) : p.value })) };
-  return { item: { ...item, name: sub(item.name), request: { ...req, url: urlOut, header, body } }, count };
+  return { item: { ...item, name: keepName ? item.name : sub(item.name), request: { ...req, url: urlOut, header, body } }, count };
 }
 
 export interface AppliedVariables {
@@ -389,7 +395,7 @@ function withCaptureScripts(item: CollectionItem, scripts: string[][]): Collecti
  * Rewrite the imported items with the variables the user kept. `items[i]` is the converted `entries[i]`.
  * A captured value is replaced only in the requests that come after the response it is read from.
  */
-export function applyVariables(entries: CaptureEntry[], items: CollectionItem[], chosen: Candidate[]): AppliedVariables {
+export function applyVariables(entries: CaptureEntry[], items: CollectionItem[], chosen: Candidate[], opts: { keepNames?: boolean } = {}): AppliedVariables {
   const order = entries.map((e, i) => ({ e, i })).sort((a, b) => a.e.timestamp - b.e.timestamp || a.i - b.i).map(x => x.i);
   const rank = new Map(order.map((i, r) => [entries[i].id, r]));
   const inSet = new Set(entries.map(e => e.id));
@@ -429,7 +435,7 @@ export function applyVariables(entries: CaptureEntry[], items: CollectionItem[],
     }
     // Longest values first so a value that contains another is replaced whole
     reps.sort((a, b) => b.value.length - a.value.length);
-    let next = rewriteItem(item, reps).item;
+    let next = rewriteItem(item, reps, opts.keepNames).item;
     const own = scripts.get(entry.id);
     if (own) next = withCaptureScripts(next, own);
     return next;

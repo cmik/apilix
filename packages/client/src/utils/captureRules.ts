@@ -3,6 +3,11 @@ import type { CaptureRule } from '../types';
 const MAX_RULES = 100;
 const MAX_KEY = 80;
 const VAR_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/** The one rule for a variable name, shared by the review window and the saved rules. */
+export function isValidVariableName(name: string): boolean {
+  return VAR_RE.test(name);
+}
 const WHERES = new Set(['any', 'header', 'query', 'body', 'path']);
 
 /** Case-insensitive match with `*` as a wildcard. Iterative, linear in practice, no regular expression. */

@@ -43,7 +43,7 @@ export function variabilizeTree(tree: CollectionItem[], chosen: Candidate[]): { 
   const entries = requestsToEntries(requests);
   // Saved requests have no response to read a value from
   const noCapture = chosen.map(c => (c.mode === 'capture' ? { ...c, mode: 'env' as const, source: undefined } : c));
-  const applied = applyVariables(entries, requests, noCapture);
+  const applied = applyVariables(entries, requests, noCapture, { keepNames: true });
   const byId = new Map<string, CollectionItem>();
   const changed: CollectionItem[] = [];
   requests.forEach((orig, i) => {
