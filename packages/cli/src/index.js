@@ -837,8 +837,8 @@ function createProgram(io) {
     .option('--data <file>', 'JSON data file (array of objects), same use')
     .option('--folder <folder>', 'Load only this folder (id, name or A/B path)')
     .option('--request <request>', 'Load only this request (id or name)')
-    .option('--users <n>', 'Virtual users (peak, with --ramp)', '10')
-    .option('--duration <time>', 'Length of the test: 30s, 2m, 1h', '30s')
+    .option('--users <n>', 'Virtual users (peak, with --ramp). Default 10')
+    .option('--duration <time>', 'Length of the test: 30s, 2m, 1h. Default 30s')
     .option('--ramp <time>', 'Climb from 1 user to --users over this time, then hold until --duration')
     .option('--steps <list>', 'Steps instead of --users/--duration: <users>:<duration>,... for example 10:20s,50:30s,0:10s')
     .option('--delay <ms>', 'Think time between the requests of an iteration (max 5000)')
@@ -1395,12 +1395,12 @@ async function runLoadCommand(args, io) {
 
   let profile;
   if (l.steps !== undefined) {
-    if (l.ramp !== undefined) throw new Error('--steps cannot be combined with --ramp');
+    if (l.ramp !== undefined || l.users !== undefined || l.duration !== undefined) throw new Error('--steps sets the users and the duration of each step: do not combine it with --users, --duration or --ramp');
     profile = { type: 'steps', steps: parseSteps(l.steps) };
   } else if (l.ramp !== undefined) {
-    profile = { type: 'ramp', users: l.users, ramp: l.ramp, duration: l.duration };
+    profile = { type: 'ramp', users: l.users === undefined ? '10' : l.users, ramp: l.ramp, duration: l.duration === undefined ? '30s' : l.duration };
   } else {
-    profile = { type: 'constant', users: l.users, duration: l.duration };
+    profile = { type: 'constant', users: l.users === undefined ? '10' : l.users, duration: l.duration === undefined ? '30s' : l.duration };
   }
 
   const collection = normalizeCollection(await readJsonFile(io, l.collectionPath, 'collection'));
@@ -1474,7 +1474,8 @@ async function runLoadCommand(args, io) {
     process.removeListener('SIGTERM', onSignal);
   }
 
-  io.stderr.write(`${formatLoadSummary(report)}\n`);
+  // the table is the output of the table reporter: stdout, so it can be redirected; with a file reporter it stays on stderr
+  (reporter === 'table' ? io.stdout : io.stderr).write(`${formatLoadSummary(report)}\n`);
   const json = `${JSON.stringify(report, null, 2)}\n`;
   const html = () => buildLoadReportHtml(report, { theme: l.reportTheme });
   if (reporter === 'json' || reporter === 'html') {

@@ -41,7 +41,10 @@ class LoadGuardError extends Error {
 
 /** "30" or "30s" (seconds), "1500ms", "2m", "1h" -> milliseconds. Throws LoadInputError. */
 function parseDuration(value, label = 'duration') {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.round(value);
+  if (typeof value === 'number') { // a number is milliseconds
+    if (Number.isFinite(value) && Math.round(value) > 0) return Math.round(value);
+    throw new LoadInputError(`Invalid ${label} ${value}: it must be at least 1 ms`);
+  }
   const text = String(value === undefined || value === null ? '' : value).trim().toLowerCase();
   let unit = 1000;
   let digits = text;
@@ -128,6 +131,19 @@ function ipv4Parts(host) {
   return nums;
 }
 
+function isNumberLike(host) {
+  const body = host.startsWith('0x') ? host.slice(2) : host;
+  if (body === '') return false;
+  const hex = host.startsWith('0x');
+  for (let i = 0; i < body.length; i++) {
+    const k = body.charCodeAt(i);
+    const digit = k >= 48 && k <= 57;
+    const hexDigit = (k >= 97 && k <= 102);
+    if (!(digit || (hex && hexDigit))) return false;
+  }
+  return true;
+}
+
 /** 'local' (this machine), 'private' (own network), 'public', or 'unknown' (still has an unresolved variable). */
 function classifyHost(hostname) {
   let host = String(hostname || '').trim().toLowerCase();
@@ -149,6 +165,8 @@ function classifyHost(hostname) {
     if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)) return 'private';
     return 'public';
   }
+  // 134744072 or 0x08080808 is an IPv4 address written in one number: not a name on the own network
+  if (isNumberLike(host)) return 'public';
   if (!host.includes('.')) return 'private'; // a single-label name is resolved on the own network
   for (const suffix of ['.local', '.internal', '.lan', '.home.arpa', '.intranet']) if (host.endsWith(suffix)) return 'private';
   return 'public';
@@ -161,7 +179,8 @@ function hostOf(url) {
   if (scheme > 0 && scheme <= 12) rest = rest.slice(scheme + 3);
   else if (rest.startsWith('//')) rest = rest.slice(2);
   let end = rest.length;
-  for (let i = 0; i < rest.length; i++) { const c = rest[i]; if (c === '/' || c === '?' || c === '#') { end = i; break; } }
+  // a backslash ends the authority too: browsers and many servers read it as a slash
+  for (let i = 0; i < rest.length; i++) { const c = rest[i]; if (c === '/' || c === '?' || c === '#' || c === '\\') { end = i; break; } }
   rest = rest.slice(0, end);
   const at = rest.lastIndexOf('@');
   if (at >= 0) rest = rest.slice(at + 1);
@@ -314,6 +333,11 @@ function errorRatePct(report) {
 function evaluateLoadThresholds(report, thresholds) {
   const t = thresholds || {};
   const breached = [];
+  if (report.totals.requests > 0 && report.latency.count === 0) {
+    // Nothing answered: a latency limit cannot be met by having nothing to measure.
+    if (t.p95Ms !== undefined) breached.push({ metric: 'p95', limit: t.p95Ms, value: null, message: `No request got a response, so the p95 latency limit of ${t.p95Ms} ms cannot be met` });
+    if (t.maxMs !== undefined) breached.push({ metric: 'max', limit: t.maxMs, value: null, message: `No request got a response, so the maximum latency limit of ${t.maxMs} ms cannot be met` });
+  }
   if (t.p95Ms !== undefined && report.latency.p95 !== undefined && report.latency.p95 > t.p95Ms) breached.push({ metric: 'p95', limit: t.p95Ms, value: report.latency.p95, message: `p95 latency ${report.latency.p95} ms is above the ${t.p95Ms} ms limit` });
   if (t.maxMs !== undefined && report.latency.max !== undefined && report.latency.max > t.maxMs) breached.push({ metric: 'max', limit: t.maxMs, value: report.latency.max, message: `Maximum latency ${report.latency.max} ms is above the ${t.maxMs} ms limit` });
   if (t.maxErrorRatePct !== undefined && report.totals.errorRatePct > t.maxErrorRatePct) breached.push({ metric: 'errorRate', limit: t.maxErrorRatePct, value: report.totals.errorRatePct, message: `Error rate ${report.totals.errorRatePct} % is above the ${t.maxErrorRatePct} % limit` });
@@ -361,7 +385,12 @@ async function runLoad(payload, options = {}) {
     abortRate = n / 100;
   }
   const now = options.now || Date.now;
-  const sleep = options.sleep || ((ms) => new Promise(resolve => setTimeout(resolve, ms)));
+  const sleep = options.sleep || ((ms) => {
+    let timer;
+    const p = new Promise(resolve => { timer = setTimeout(resolve, ms); });
+    p.cancel = () => clearTimeout(timer);
+    return p;
+  });
   const runIteration = options.runIteration || executePreparedCollectionRun;
 
   let prepared;
@@ -402,8 +431,9 @@ async function runLoad(payload, options = {}) {
   const warnings = skippedRequests.length ? [`Left out, not an HTTP request: ${skippedRequests.join(', ')}`] : [];
   if (payload.noScripts) warnings.push('Scripts, assertions and schema checks were off');
 
+  let finished = false; // a request that answers after the report was built is not counted
   const onEvent = (event, data) => {
-    if (event !== 'result' || !data || data.skipped) return;
+    if (finished || event !== 'result' || !data || data.skipped) return;
     const tMs = elapsed();
     const status = data.status;
     const noResponse = !!data.error || typeof status !== 'number';
@@ -416,9 +446,14 @@ async function runLoad(payload, options = {}) {
       error: noResponse || status >= 400,
       assertionFailed: failedTest,
     });
-    if (options.confirmHosts !== true && data.resolvedUrl) {
-      const host = hostOf(data.resolvedUrl);
-      if (!allowedHosts.has(host) && classifyHost(host) !== 'local' && classifyHost(host) !== 'private') stop('unconfirmed-host');
+    if (options.confirmHosts !== true) {
+      // the URL first sent and the last hop of a redirect: both must be on a confirmed host
+      for (const url of [data.initialUrl, data.resolvedUrl]) {
+        if (!url) continue;
+        const host = hostOf(url);
+        const kind = classifyHost(host);
+        if (!allowedHosts.has(host) && kind !== 'local' && kind !== 'private') stop('unconfirmed-host');
+      }
     }
     if (abortRate > 0) {
       const rate = metrics.recentErrorRate();
@@ -458,10 +493,13 @@ async function runLoad(payload, options = {}) {
     await sleep(TICK_MS);
   }
   runState.stopped = true;
-  const drained = await Promise.race([Promise.all([...vus.values()]).then(() => true), sleep(DRAIN_MS).then(() => false)]);
+  const drainTimer = sleep(DRAIN_MS);
+  const drained = await Promise.race([Promise.all([...vus.values()]).then(() => true), drainTimer.then(() => false)]);
+  if (typeof drainTimer.cancel === 'function') drainTimer.cancel();
   if (!drained) warnings.push(`Some requests were still running ${DRAIN_MS / 1000} s after the end and were left out`);
   const durationMs = Math.min(elapsed(), profile.durationMs + DRAIN_MS);
   metrics.finish(durationMs);
+  finished = true;
 
   const seconds = Math.max(1, durationMs / 1000);
   const report = {
@@ -475,7 +513,7 @@ async function runLoad(payload, options = {}) {
     latency: metrics.overall.summary(),
     statuses: Object.fromEntries([...metrics.statuses].sort((a, b) => a[0] < b[0] ? -1 : 1)),
     byRequest: [...metrics.byRequest.values()].map(e => ({ name: e.name, method: e.method, count: e.count, errors: e.errors, latency: e.hist.summary() })),
-    series: metrics.series,
+    series: metrics.series.slice(),
     warnings,
   };
   report.totals.errorRatePct = errorRatePct(report);

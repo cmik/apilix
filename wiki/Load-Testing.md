@@ -42,7 +42,7 @@ node bin/apilix.js load ./collection.json --steps 10:20s,50:30s,0:10s
 node bin/apilix.js load ./collection.json --folder "Checkout" --no-scripts --reporter html --out load.html
 ```
 
-A progress line is printed every 5 seconds, then a text summary on stderr.
+A progress line is printed every 5 seconds on stderr, then the text summary on stdout (so `> summary.txt` works). With `--reporter json` or `html`, the summary goes to stderr and stdout is the report.
 
 ---
 
@@ -112,7 +112,7 @@ Thresholds turn a load test into a gate:
 | `0` | The test ran to its end and every threshold was met (or none was set) |
 | `1` | The run was stopped by the [circuit breaker](#circuit-breaker), by an unconfirmed host, or by an internal error |
 | `2` | Invalid usage or input, or a [guard-rail](#safety-guard-rails) that needs a confirmation |
-| `3` | A threshold was breached |
+| `3` | A threshold was breached (a latency limit also counts as breached when no request got a response) |
 
 Stopping a run yourself (Ctrl+C) still prints the report and uses the thresholds for the exit code.
 
@@ -132,7 +132,7 @@ The hosts of the requests are worked out **before the first request** (variables
 
 Use this flag only for a server that you own or that you have permission to test.
 
-The check goes on during the run: if a script or a redirect sends a request to a host that was not part of the confirmed list, the run **stops** with the reason `unconfirmed-host`.
+The check goes on during the run: if a script or a redirect sends a request to a host that was not part of the confirmed list (the URL first sent and the last hop of a redirect are both checked), the run **stops** with the reason `unconfirmed-host`. A script that changes the target can only be caught **after** the fact: each user that was already sending may have sent one request to that host before the run stops. A legitimate redirect to another public host, such as a single sign-on page, stops the test too: confirm that host with `--i-own-this-target`.
 
 ### Circuit Breaker
 
@@ -161,7 +161,7 @@ apilix load <collection> [options]
 | `--users <n>` | Virtual users, the peak with `--ramp` (default 10) |
 | `--duration <time>` | Length of the test (default 30s) |
 | `--ramp <time>` | Climb from 1 user to `--users` over this time |
-| `--steps <list>` | Steps, `<users>:<duration>,...` |
+| `--steps <list>` | Steps, `<users>:<duration>,...` (not with `--users`, `--duration` or `--ramp`) |
 | `--delay <ms>` | Think time between the requests of an iteration |
 | `--no-scripts` | No scripts, assertions or schema checks |
 | `--budget-p95-ms`, `--budget-max-ms`, `--max-error-rate` | [Thresholds](#thresholds-and-exit-codes) |
@@ -169,7 +169,7 @@ apilix load <collection> [options]
 | `--allow-large` | Allow more than 50 users or 60 s |
 | `--i-own-this-target` | Confirm a host that is not local or private |
 | `--timeout <ms>`, `--ssl-verification`, `--http-proxy`, `--https-proxy`, `--proxy-bypass` | As for `apilix run` |
-| `--reporter <table\|json\|html\|all>` | Report (default `table`: text on stderr). `all` writes `load-report.json` and `load-report.html` to `--out-dir` |
+| `--reporter <table\|json\|html\|all>` | Report (default `table`: the text summary on stdout). `all` writes `load-report.json` and `load-report.html` to `--out-dir` |
 | `--out <file>`, `--out-dir <dir>`, `--report-theme <dark\|light\|auto>` | Where the report goes |
 | `--no-progress` | No progress line |
 

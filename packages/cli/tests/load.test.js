@@ -54,10 +54,10 @@ test('load: runs, prints a summary and exits 0', async () => {
     const { code, io } = await load(dir, ['--users', '2', '--duration', '1s']);
     assert.equal(code, 0, io.err());
     assert.ok(hits.length >= 4);
-    assert.match(io.err(), /Load test: constant, up to 2 user\(s\)/);
-    assert.match(io.err(), /latency\s+p50 .* p95 .* p99/);
-    assert.match(io.err(), /status\s+200: \d+/);
-    assert.equal(io.out(), '', 'the table reporter writes nothing on stdout');
+    assert.match(io.out(), /Load test: constant, up to 2 user\(s\)/);
+    assert.match(io.out(), /latency\s+p50 .* p95 .* p99/);
+    assert.match(io.out(), /status\s+200: \d+/);
+    assert.ok(!io.err().includes('Load test:'), 'the summary is on stdout, so it can be redirected');
   }));
 });
 
@@ -85,7 +85,7 @@ test('load: json and html reports, to a file and to a directory', async () => {
 test('load: reporter and output options are checked', async () => {
   await withDir(async (dir) => {
     await writeCollection(dir, ['http://127.0.0.1:1/a']);
-    for (const args of [['--reporter', 'xml'], ['--reporter', 'all'], ['--reporter', 'json', '--out', 'a', '--out-dir', 'b'], ['--out', 'x'], ['--folder', 'a', '--request', 'b'], ['--steps', '1:1s', '--ramp', '1s'], ['--steps', 'nope'], ['--users', '0'], ['--duration', 'abc'], ['--folder', 'Missing'], ['--request', 'Missing'], ['--abort-error-rate', '500'], ['--max-error-rate', 'x'], ['--report-theme', 'neon']]) {
+    for (const args of [['--reporter', 'xml'], ['--reporter', 'all'], ['--reporter', 'json', '--out', 'a', '--out-dir', 'b'], ['--out', 'x'], ['--folder', 'a', '--request', 'b'], ['--steps', '1:1s', '--ramp', '1s'], ['--steps', '1:1s', '--users', '5'], ['--steps', '1:1s', '--duration', '5s'], ['--steps', 'nope'], ['--users', '0'], ['--duration', 'abc'], ['--folder', 'Missing'], ['--request', 'Missing'], ['--abort-error-rate', '500'], ['--max-error-rate', 'x'], ['--report-theme', 'neon']]) {
       const io = makeIo(dir);
       await assert.rejects(runCli(['load', 'c.json', '--no-progress', '--duration', '1s', ...args], io).then(code => { if (code !== 0) throw new Error(`exit ${code}`); }), Error, args.join(' '));
     }
@@ -124,14 +124,14 @@ test('load: thresholds give exit code 3; the circuit breaker gives 1', async () 
     await writeCollection(dir, [`${base}/slow`]);
     let r = await load(dir, ['--users', '2', '--duration', '1s', '--budget-p95-ms', '50']);
     assert.equal(r.code, 3);
-    assert.match(r.io.err(), /p95 latency .* is above the 50 ms limit/);
+    assert.match(r.io.out(), /p95 latency .* is above the 50 ms limit/);
     r = await load(dir, ['--users', '2', '--duration', '1s', '--budget-p95-ms', '5000', '--max-error-rate', '1']);
     assert.equal(r.code, 0);
 
     await writeCollection(dir, [`${base}/broken`]);
     r = await load(dir, ['--users', '2', '--duration', '5s']);
     assert.equal(r.code, 1);
-    assert.match(r.io.err(), /circuit breaker/);
+    assert.match(r.io.out(), /circuit breaker/);
     r = await load(dir, ['--users', '2', '--duration', '1s', '--abort-error-rate', '0', '--max-error-rate', '10']);
     assert.equal(r.code, 3);
   }));
@@ -163,7 +163,7 @@ test('load: --no-scripts leaves scripts out of the run', async () => {
     r = await load(dir, ['--users', '1', '--duration', '1s', '--request', 'r0', '--no-scripts']);
     assert.equal(r.code, 0);
     assert.ok(hits.length > 0 && hits.every(u => !u.includes('s=1')), 'no script: ' + [...new Set(hits)].join());
-    assert.match(r.io.err(), /Scripts, assertions and schema checks were off/);
+    assert.match(r.io.out(), /Scripts, assertions and schema checks were off/);
   }));
 });
 
@@ -186,4 +186,22 @@ test('formatLoadSummary shows each part of a report', () => {
     warnings: ['w1'], thresholds: { passed: false, breached: [{ message: 'too slow' }] },
   });
   for (const part of ['ramp, up to 9 user(s)', '60 %', 'failed tests  2', 'p95 30 ms', '200: 4   500: 6', 'GET a', 'POST b', '! w1', 'circuit breaker', '✗ too slow', 'indicative']) assert.ok(text.includes(part), part);
+});
+
+test('load: with a file reporter the summary stays on stderr and stdout is the report', async () => {
+  await withServer(async (base) => withDir(async (dir) => {
+    await writeCollection(dir, [`${base}/a`]);
+    const r = await load(dir, ['--users', '1', '--duration', '1s', '--reporter', 'json']);
+    assert.match(r.io.err(), /Load test: constant/);
+    assert.equal(JSON.parse(r.io.out()).stopReason, 'completed');
+  }));
+});
+
+test('load: a dead target fails a latency threshold instead of passing it', async () => {
+  await withDir(async (dir) => {
+    await writeCollection(dir, ['http://127.0.0.1:1/a']);
+    const r = await load(dir, ['--users', '1', '--duration', '1s', '--budget-p95-ms', '500', '--abort-error-rate', '0']);
+    assert.equal(r.code, 3);
+    assert.match(r.io.out(), /No request got a response/);
+  });
 });

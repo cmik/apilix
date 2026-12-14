@@ -60,7 +60,7 @@ test('parseDuration', () => {
   assert.equal(lr.parseDuration('1h'), 3600000);
   assert.equal(lr.parseDuration('1.5s'), 1500);
   assert.equal(lr.parseDuration(2500), 2500);
-  for (const bad of ['', 'abc', '0', '-5s', '1x', 's', '1 2s', null, undefined]) assert.throws(() => lr.parseDuration(bad), lr.LoadInputError, String(bad));
+  for (const bad of ['', 'abc', '0', '-5s', '1x', 's', '1 2s', null, undefined, 0.3, 0.49]) assert.throws(() => lr.parseDuration(bad), lr.LoadInputError, String(bad));
 });
 
 test('profiles: constant, ramp and steps', () => {
@@ -389,4 +389,59 @@ test('HTML report: figures, charts, thresholds; names are escaped; no script', a
   assert.ok(small.length <= 600);
   assert.ok(small.some(p => p.p95Ms === 999), 'a spike survives the downsampling');
   assert.match(buildLoadReportHtml({ ...report, stopReason: 'circuit-breaker' }), /Stopped by the circuit breaker/);
+});
+
+test('review: host spellings that hide a public address are not "private"', () => {
+  for (const h of ['134744072', '0x08080808', '2130706433x']) {
+    assert.equal(lr.classifyHost(h), h === '2130706433x' ? 'private' : 'public', h);
+  }
+  assert.equal(lr.classifyHost('raspiweb2'), 'private');
+  assert.equal(lr.hostOf('http://evil.com\\@localhost/'), 'evil.com');
+  assert.equal(lr.classifyHost(lr.hostOf('http://evil.com\\@localhost/')), 'public');
+  assert.equal(lr.hostOf('http://good.test\\x@y/'), 'good.test');
+});
+
+test('review: a latency threshold is breached when nothing answered', async () => {
+  const clock = fakeClock();
+  const runIteration = async (_p, { onEvent, runState }) => { if (runState.stopped) return; await clock.sleep(50); onEvent('result', { name: 'a', method: 'GET', error: 'ECONNREFUSED', resolvedUrl: 'http://localhost:9/x', testResults: [] }); };
+  const report = await clock.drive(lr.runLoad(payloadOf([req('a')], { users: 1, duration: '2s' }, { abortErrorRatePct: 0, thresholds: { p95Ms: 500, maxMs: 900 } }), { now: clock.now, sleep: clock.sleep, runIteration }));
+  assert.equal(report.thresholds.passed, false);
+  assert.deepEqual(report.thresholds.breached.map(b => b.metric), ['p95', 'max']);
+  assert.match(report.thresholds.breached[0].message, /No request got a response/);
+});
+
+test('review: a redirect or a script that lands on an unconfirmed host stops the load, by the first URL and the last', async () => {
+  for (const data of [{ initialUrl: 'https://elsewhere.example.org/a', resolvedUrl: 'http://localhost:9/x' }, { initialUrl: 'http://localhost:9/x', resolvedUrl: 'https://elsewhere.example.org/a' }]) {
+    const clock = fakeClock();
+    const runIteration = async (_p, { onEvent, runState }) => { if (runState.stopped) return; await clock.sleep(50); onEvent('result', { name: 'a', method: 'GET', status: 200, responseTime: 50, testResults: [], ...data }); };
+    const report = await clock.drive(lr.runLoad(payloadOf([req('a')], { users: 1, duration: '30s' }), { now: clock.now, sleep: clock.sleep, runIteration }));
+    assert.equal(report.stopReason, 'unconfirmed-host');
+  }
+});
+
+test('review: a request that answers after the report was built changes nothing', async () => {
+  const clock = fakeClock();
+  let late;
+  const runIteration = async (_p, { onEvent, runState }) => {
+    if (runState.stopped) return;
+    await clock.sleep(50);
+    onEvent('result', { name: 'a', method: 'GET', status: 200, responseTime: 50, resolvedUrl: 'http://localhost:9/x', testResults: [] });
+    // a second request that hangs far beyond the drain window
+    await clock.sleep(10 * 60 * 1000);
+    late = () => onEvent('result', { name: 'a', method: 'GET', status: 200, responseTime: 50, resolvedUrl: 'http://localhost:9/x', testResults: [] });
+    late();
+  };
+  const report = await clock.drive(lr.runLoad(payloadOf([req('a')], { users: 1, duration: '2s' }), { now: clock.now, sleep: clock.sleep, runIteration }));
+  const before = JSON.stringify(report);
+  assert.ok(report.warnings.some(w => /still running/.test(w)));
+  await clock.drive((async () => { for (let i = 0; i < 5; i++) await clock.sleep(200000); })());
+  assert.equal(JSON.stringify(report), before, 'the report does not move');
+});
+
+test('review: the real timer of the drain wait does not keep the process alive', async () => {
+  await withServer((_q, res) => res.end('ok'), async (base) => {
+    const t0 = Date.now();
+    await lr.runLoad(payloadOf([req('a', `${base}/x`)], { users: 1, duration: '1s' }), {});
+    assert.ok(Date.now() - t0 < 5000);
+  });
 });
