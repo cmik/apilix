@@ -17,6 +17,7 @@ export default defineConfig({
       { find: '@apilix/core/run-flaky', replacement: resolve(__dirname, '../core/src/run-flaky.js') },
       { find: '@apilix/core/openapi-coverage', replacement: resolve(__dirname, '../core/src/openapi-coverage.js') },
       { find: '@apilix/core/openapi-diff', replacement: resolve(__dirname, '../core/src/openapi-diff.js') },
+      { find: '@apilix/core/openapi-mock', replacement: resolve(__dirname, '../core/src/openapi-mock.js') },
       { find: '@apilix/core/assertions', replacement: resolve(__dirname, '../core/src/assertions.js') },
       { find: '@apilix/core/assertion-convert', replacement: resolve(__dirname, '../core/src/assertion-convert.js') },
       { find: '@apilix/core/monitor-alerts', replacement: resolve(__dirname, '../core/src/monitor-alerts.js') },

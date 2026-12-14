@@ -19,6 +19,7 @@ const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
 const schemaLink = require('./schema-link');
+const openapiMock = require('./openapi-mock');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
 const assertions = require('./assertions');
@@ -112,6 +113,7 @@ module.exports = {
   getSchemaTimeoutWarning: schemaGuard.getTimeoutWarning,
   getSchemaValidationTimeoutMs: schemaGuard.getSchemaValidationTimeoutMs,
   createSchemaChecker: schemaLink.createSchemaChecker,
+  buildMockRoutes: openapiMock.buildMockRoutes,
 
   // API documentation export
   generateDocs: docs.generateDocs,

@@ -39,6 +39,7 @@ The Apilix Mock Server lets you define HTTP and WebSocket endpoints that return 
   - [Importing Routes](#importing-routes)
     - [Import from Collection](#import-from-collection)
     - [Import from HAR File](#import-from-har-file)
+    - [Import from an OpenAPI File](#import-from-an-openapi-file)
   - [Traffic Inspector](#traffic-inspector)
   - [Persistent State Database](#persistent-state-database)
   - [Using the Mock Server with the Collection Runner](#using-the-mock-server-with-the-collection-runner)
@@ -67,6 +68,7 @@ The Mock Server runs as a local HTTP/WebSocket server on a configurable port (de
 | **Traffic inspector** | Live log of every request the mock server receives |
 | **Import from collection** | Generate stub routes automatically from an existing request collection |
 | **Import from HAR** | Replay real API traffic as mock responses |
+| **Import from OpenAPI** | Build the routes and example bodies from an OpenAPI 3.x or Swagger 2 file |
 
 ![Mock Server panel overview](images/mock-server-overview.png)
 
@@ -434,6 +436,27 @@ Import routes from a [HAR (HTTP Archive)](https://en.wikipedia.org/wiki/HAR_(fil
 This is useful for recording real API traffic and replaying it as a fully offline mock.
 
 ---
+
+
+### Import from an OpenAPI File
+
+Build the routes of a mock from an OpenAPI 3.x or Swagger 2 file (JSON or YAML, up to 5 MB).
+
+1. Click **Import → From OpenAPI** and choose the file.
+2. Review the list. Each operation gives one route for its lowest `2xx` response (or `default` when there is none). It is ticked and live.
+3. With **Also create the error responses** on, the other responses (`4xx`, `5xx`) are listed as well, **unticked** and, once imported, **switched off**. Switch one on (and the live one off) to see how your client handles that error.
+4. Click **Import**.
+
+How the routes are made:
+
+| Part | Rule |
+|---|---|
+| **Path** | `{id}` becomes `:id`. The path of the first `servers` entry (or Swagger 2 `basePath`) is put in front, so the mock answers where the API would. |
+| **Body** | The `example` of the response, then the first of its `examples`, then a value built from the schema. |
+| **Built values** | Always the same for the same file. `enum` gives its first value, `format` gives a fitting sample (`date`, `date-time`, `email`, `uuid`, `uri`...), numbers respect `minimum` and `maximum`, strings respect `minLength` and `maxLength`, arrays hold one item, `allOf` is merged, `oneOf` and `anyOf` take the first choice. |
+| **Content-Type** | The media type of the response. A body is only built for JSON; for another media type only an `example` is used. |
+
+Limits: only `$ref` that point inside the file are followed (never a URL or a file path), a reference loop or a deeply nested schema ends in `null`, an object keeps its first 40 properties, and at most 2000 routes are created (a warning says so).
 
 ## Traffic Inspector
 
