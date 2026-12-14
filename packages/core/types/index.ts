@@ -96,6 +96,19 @@ export type MongoRequestOperation =
   | 'distinct'
   | 'script';
 
+/** A gRPC call (unary or server stream). The .proto travels with the request: nothing is read from disk at run time. */
+export interface GrpcRequestConfig {
+  target: string;
+  tls?: { mode?: 'none' | 'tls' | 'mtls'; caCert?: string; clientCert?: string; clientKey?: string; passphrase?: string; servername?: string };
+  proto: { name?: string; source: string; imports?: Record<string, string> };
+  service: string;
+  method: string;
+  /** JSON text, {{variables}} allowed. */
+  message: string;
+  metadata?: Array<{ key: string; value: string; disabled?: boolean }>;
+  timeoutMs?: number | string;
+}
+
 export interface MongoRequestConfig {
   connection: MongoConnectionRef;
   database: string;
@@ -247,13 +260,14 @@ export interface RequestSettings {
 }
 
 export interface CollectionRequest {
-  requestType?: 'http' | 'mongodb' | 'sql' | 'database';
+  requestType?: 'http' | 'mongodb' | 'sql' | 'database' | 'grpc';
   method: string;
   url: CollectionUrl | string;
   header?: CollectionHeader[];
   body?: CollectionBody;
   auth?: CollectionAuth;
   mongodb?: MongoRequestConfig;
+  grpc?: GrpcRequestConfig;
   sql?: SqlRequestConfig;
   database?: DatabaseRequestConfig;
   requestSettings?: RequestSettings;
@@ -475,7 +489,7 @@ export interface NetworkTimings {
 }
 
 export interface RequestResponse {
-  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb';
+  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb' | 'grpc';
   status: number;
   statusText: string;
   mongoStatus?: 'success' | 'partial' | 'error';
@@ -506,7 +520,7 @@ export interface RunnerIterationResult {
   requestId?: string;
   name: string;
   method: string;
-  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb';
+  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb' | 'grpc';
   mongoOperation?: MongoRequestOperation;
   mongoStatus?: 'success' | 'partial' | 'error';
   sqlDialect?: SqlDialect;
