@@ -24,11 +24,11 @@ Choose the **Azure OpenAI** provider and fill in:
 | Field | Value |
 |---|---|
 | **Deployment name** | The name of a deployment of your resource (not the model name). Letters, digits, dot, dash and underscore. |
-| **Endpoint** | The endpoint of your resource, for example `https://my-resource.openai.azure.com`. A trailing `/` or `/openai` is accepted. It must be `https` (plain `http` is accepted for this machine only). |
+| **Endpoint** | The endpoint of your resource, for example `https://my-resource.openai.azure.com`. The portal's "Target URI" and the `…/openai/v1` form are accepted: only what comes before `/openai` is used. It must be `https` (plain `http` is accepted for this machine only). |
 | **API version** | Optional. Defaults to `2024-10-21`. Use a `-preview` version such as `2025-03-01-preview` if your deployment needs it. |
 | **API key** | The key of the resource. It is sent in the `api-key` header, never in the URL. |
 
-Requests go to `<endpoint>/openai/deployments/<deployment>/chat/completions?api-version=<version>`. Sign-in with Microsoft Entra ID is not supported: use a key.
+Requests go to `<endpoint>/openai/deployments/<deployment>/chat/completions?api-version=<version>`. Sign-in with Microsoft Entra ID is not supported: use a key. The `apilix docs --ai-describe` command of the CLI does not support Azure OpenAI yet. Switching to or from Azure OpenAI clears the endpoint and the model, because they mean something else there.
 
 ### Local models
 

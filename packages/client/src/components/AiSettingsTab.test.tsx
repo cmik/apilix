@@ -220,4 +220,18 @@ describe('AiSettingsTab', () => {
     expect(screen.queryByPlaceholderText('2024-10-21')).toBeNull();
     expect(screen.getByText('Model')).toBeInTheDocument();
   });
+
+  it('switching to Azure OpenAI clears the endpoint and model, and switching away does too; other switches keep them', () => {
+    ai = makeAi({ provider: 'openai-compat', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' });
+    render(<AiSettingsTab />);
+    fireEvent.click(screen.getByText('Azure OpenAI'));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'AI_SET_SETTINGS', payload: { provider: 'azure-openai', baseUrl: '', model: '' } });
+    fireEvent.click(screen.getByText('Anthropic'));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'AI_SET_SETTINGS', payload: { provider: 'anthropic' } });
+    cleanup();
+    ai = makeAi({ provider: 'azure-openai', baseUrl: 'https://r.openai.azure.com', model: 'd' });
+    render(<AiSettingsTab />);
+    fireEvent.click(screen.getByText('OpenAI-compatible'));
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'AI_SET_SETTINGS', payload: { provider: 'openai-compat', baseUrl: '', model: '' } });
+  });
 });

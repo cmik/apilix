@@ -25,6 +25,17 @@ const FEATURES: { key: AiFeatureKey; label: string; hint?: string }[] = [
   { key: 'smartImport', label: 'Smart import' },
 ];
 
+/**
+ * Going to or from Azure OpenAI drops the endpoint and the model: they mean something else there (a resource
+ * endpoint and a deployment name), and a leftover https://api.openai.com/v1 would receive the Azure key.
+ */
+function switchProviderPatch(from: AiProviderKind, to: AiProviderKind): AiSettingsPatch {
+  if (from === to) return { provider: to };
+  return (from === 'azure-openai') !== (to === 'azure-openai')
+    ? { provider: to, baseUrl: '', model: '' }
+    : { provider: to };
+}
+
 function isElectron(): boolean {
   return typeof window !== 'undefined' && !!(window as unknown as { electronAPI?: unknown }).electronAPI;
 }
@@ -116,7 +127,7 @@ export default function AiSettingsTab() {
           {PROVIDERS.map(p => (
             <button
               key={p.key}
-              onClick={() => update({ provider: p.key })}
+              onClick={() => update(switchProviderPatch(s.provider, p.key))}
               className={`flex-1 py-2 rounded text-sm font-medium border transition-colors ${
                 s.provider === p.key
                   ? 'border-orange-500 text-orange-400 bg-orange-500/10'

@@ -693,3 +693,10 @@ test('azure-openai: /test calls the deployment with api-key, and refuses to run 
     });
   } finally { await fake.close(); }
 });
+
+test('azure-openai: an endpoint with embedded credentials is refused', async () => {
+  await withAiServer({}, async ({ call }) => {
+    const bad = settings({ provider: 'azure-openai', model: 'my-gpt', baseUrl: 'https://user:pw@res.openai.azure.com' });
+    assert.equal((await call('PUT', '/config', { settings: bad })).status, 400);
+  });
+});

@@ -100,6 +100,7 @@ describe('validateAiSettings for Azure OpenAI', () => {
   it('asks for the endpoint when enabled, and refuses http, odd deployment names and odd versions', () => {
     expect(validateAiSettings({ ...az, enabled: true, baseUrl: undefined })).toMatch(/endpoint/);
     expect(validateAiSettings({ ...az, baseUrl: 'http://res.openai.azure.com' })).toMatch(/https/);
+    expect(validateAiSettings({ ...az, baseUrl: 'https://u:p@res.openai.azure.com' })).toMatch(/https/);
     expect(validateAiSettings({ ...az, model: '../x' })).toMatch(/deployment/);
     expect(validateAiSettings({ ...az, apiVersion: 'latest' })).toMatch(/API version/);
   });

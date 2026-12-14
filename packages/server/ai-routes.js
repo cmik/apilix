@@ -61,6 +61,7 @@ function isHttpUrl(value) {
 function isHttpsOrLoopbackHttp(value) {
   try {
     const u = new URL(value);
+    if (u.username || u.password) return false;
     if (u.protocol === 'https:') return true;
     return u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
   } catch { return false; }

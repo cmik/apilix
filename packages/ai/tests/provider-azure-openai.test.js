@@ -95,3 +95,14 @@ test('the openai-compat provider still sends Bearer and the model', async () => 
     assert.equal(fake.calls[0].headers['api-key'], undefined);
   } finally { await fake.close(); }
 });
+
+test('pasted forms of the endpoint: portal Target URI, v1 endpoint, resource behind a path', () => {
+  const want = (prefix) => `https://res.openai.azure.com${prefix}/openai/deployments/d/chat/completions?api-version=${DEFAULT_API_VERSION}`;
+  for (const baseUrl of [
+    'https://res.openai.azure.com/openai/v1',
+    'https://res.openai.azure.com/openai/v1/',
+    'https://res.openai.azure.com/openai/deployments/x/chat/completions?api-version=2024-02-01',
+  ]) assert.equal(chatUrl({ baseUrl, model: 'd' }), want(''), baseUrl);
+  assert.equal(chatUrl({ baseUrl: 'https://res.openai.azure.com/gw/openai', model: 'd' }), want('/gw'));
+  assert.equal(chatUrl({ baseUrl: 'https://res.openai.azure.com/gw/', model: 'd' }), want('/gw'));
+});

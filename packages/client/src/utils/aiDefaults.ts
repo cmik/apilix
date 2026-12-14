@@ -26,8 +26,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
 export const AI_PROVIDER_DEFAULT_BASE: Record<AiSettings['provider'], string> = {
   anthropic: 'https://api.anthropic.com',
   'openai-compat': 'https://api.openai.com/v1',
-  // No public endpoint: every Azure OpenAI resource has its own.
-  'azure-openai': '',
+  // No public endpoint: every Azure OpenAI resource has its own. Shown only while none is typed.
+  'azure-openai': 'your Azure OpenAI resource',
 };
 
 /** Trim and drop trailing slashes; returns '' for blank input. */
@@ -48,6 +48,7 @@ export function isHttpUrl(value: string): boolean {
 function isHttpsOrLoopbackHttp(value: string): boolean {
   try {
     const u = new URL(value);
+    if (u.username || u.password) return false;
     return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname));
   } catch {
     return false;
