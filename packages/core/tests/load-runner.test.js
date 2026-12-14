@@ -228,11 +228,17 @@ test('a request with no response counts as an error under "ERR"', async () => {
 test('stop signal ends the run early and says so', async () => {
   const clock = fakeClock();
   const ctl = new AbortController();
-  const p = lr.runLoad(payloadOf([req('a')], { users: 2, duration: '60s' }), { now: clock.now, sleep: clock.sleep, runIteration: fakeIteration(clock), signal: ctl.signal });
-  setTimeout(() => ctl.abort(), 20);
-  const report = await clock.drive(p);
+  // the stop comes from inside the simulated time (a real timer could fire after the whole run is done)
+  const onProgress = (s) => { if (s.elapsedMs >= 3000) ctl.abort(); };
+  const report = await clock.drive(lr.runLoad(payloadOf([req('a')], { users: 2, duration: '60s' }), { now: clock.now, sleep: clock.sleep, runIteration: fakeIteration(clock), signal: ctl.signal, onProgress }));
   assert.equal(report.stopReason, 'stopped');
-  assert.ok(report.durationMs < 60000);
+  assert.ok(report.durationMs >= 3000 && report.durationMs < 10000, String(report.durationMs));
+  assert.ok(report.totals.requests > 0);
+  const already = new AbortController();
+  already.abort();
+  const none = await clock.drive(lr.runLoad(payloadOf([req('a')], { users: 1, duration: '10s' }), { now: clock.now, sleep: clock.sleep, runIteration: fakeIteration(clock), signal: already.signal }));
+  assert.equal(none.stopReason, 'stopped');
+  assert.equal(none.totals.requests, 0);
 });
 
 test('progress: one snapshot per second', async () => {
