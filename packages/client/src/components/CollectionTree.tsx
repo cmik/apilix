@@ -6,6 +6,7 @@ import type { CollectionItem, AppCollection, MockCollection, MockRoute } from '.
 import { useApp, generateId } from '../store';
 import { renameExampleOnItem, removeExampleFromItem, exampleToResponse, withExamples } from '../utils/exampleUtils';
 import { buildPostmanExport } from '../utils/postmanExport';
+import VariabilizeModal from './VariabilizeModal';
 import { buildVarMap, buildCollectionDefinitionVarMap, resolveVariables } from '../utils/variableResolver';
 import { buildVariableSuggestions } from '../utils/variableAutocomplete';
 import {
@@ -587,6 +588,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
   const [showTags, setShowTags] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
+  const [showVariabilize, setShowVariabilize] = useState(false);
   const [showAiGenerate, setShowAiGenerate] = useState(false);
   const [newItemId, setNewItemId] = useState<string | null>(null);
   const [mockItems, setMockItems] = useState<CollectionItem[] | null>(null);
@@ -774,6 +776,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
       { label: 'Add request', icon: IconAddRequest, onClick: handleAddRequest },
       { label: 'Add folder', icon: IconAddFolder, onClick: handleAddFolder },
       ...(item.id ? [{ label: 'Export documentation…', icon: IconDownload, onClick: () => setShowDocs(true) }] : []),
+      ...(item.id ? [{ label: 'Replace values by variables…', icon: IconSort, onClick: () => setShowVariabilize(true) }] : []),
       ...(item.id && state.ai.settings.enabled ? [{ label: 'Generate request here…', icon: IconSparkle, onClick: () => { setMenu(null); setShowAiGenerate(true); } }] : []),
       ...((item.item?.length ?? 0) >= 2 && !!item.id ? [{
         label: 'Order items A→Z',
@@ -903,6 +906,10 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
               onClose={() => setShowDocs(false)}
             />
           </Suspense>
+        )}
+
+        {showVariabilize && item.id && (
+          <VariabilizeModal collection={collection} folderId={item.id} onClose={() => setShowVariabilize(false)} />
         )}
 
         {showAiGenerate && item.id && (
@@ -1210,6 +1217,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
   const [renameVal, setRenameVal] = useState(startRenaming ? '' : collection.info.name);
   const [showSettings, setShowSettings] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
+  const [showVariabilize, setShowVariabilize] = useState(false);
   const [showCoverage, setShowCoverage] = useState(false);
   const [newItemId, setNewItemId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
@@ -1385,6 +1393,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
     { label: 'Export', icon: IconDownload, onClick: handleExport },
     { label: 'Export as HURL', icon: IconDownload, onClick: handleExportHurl },
     { label: 'Export documentation…', icon: IconDownload, onClick: () => setShowDocs(true) },
+    { label: 'Replace values by variables…', icon: IconSort, onClick: () => setShowVariabilize(true) },
     { label: 'OpenAPI coverage and contract…', icon: IconRunner, onClick: () => setShowCoverage(true) },
     ...(collection.item.length >= 2 ? [{
       label: 'Order items A→Z',
@@ -1489,6 +1498,10 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
         <Suspense fallback={null}>
           <ExportDocsModal collection={collection} onClose={() => setShowDocs(false)} />
         </Suspense>
+      )}
+
+      {showVariabilize && (
+        <VariabilizeModal collection={collection} onClose={() => setShowVariabilize(false)} />
       )}
 
       {showCoverage && (

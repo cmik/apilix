@@ -712,6 +712,8 @@ export interface AppSettings {
   // CDP Browser Capture
   cdpChromePath?: string;
   cdpPort?: number;
+  /** Rules that propose a variable for a recurring field when importing captured requests or variabilizing a collection. */
+  captureRules?: CaptureRule[];
   // Capture panel view preferences (persisted across restarts)
   captureViewState?: CaptureViewState;
   // Terminal
@@ -763,6 +765,18 @@ export interface CaptureCookie {
   secure?: boolean;
   httpOnly?: boolean;
   partitioned?: boolean;
+}
+
+/** A saved proposal: a field with this name (`*` matches any run of characters) becomes `{{variable}}`. */
+export interface CaptureRule {
+  id: string;
+  /** Where the field is: a header, a query parameter, the body, a path segment (by the segment before it), or anywhere. */
+  where: 'any' | 'header' | 'query' | 'body' | 'path';
+  /** Field name, case-insensitive, with `*` as a wildcard. */
+  key: string;
+  variable: string;
+  secret: boolean;
+  enabled: boolean;
 }
 
 export interface CaptureEntry {

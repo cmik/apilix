@@ -660,6 +660,7 @@ export default function BrowserCapturePanel() {
     try {
       const result = await buildImport(entries, {
         candidates: choice.candidates,
+        dropBrowserHeaders: choice.dropBrowserHeaders,
         assertions: choice.assertions,
         schemas: choice.schemas,
         infer: bodies => inferSchema({ bodies }, { formats: true }),
@@ -989,6 +990,8 @@ export default function BrowserCapturePanel() {
           environments={state.environments}
           activeEnvironmentId={state.activeEnvironmentId}
           initialTarget={importDialog.target}
+          rules={state.settings.captureRules}
+          onRulesChange={captureRules => dispatch({ type: 'UPDATE_SETTINGS', payload: { captureRules } })}
           busy={importBusy}
           onCancel={() => setImportDialog(null)}
           onConfirm={runImport}

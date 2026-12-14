@@ -59,3 +59,22 @@ export function entryToCollectionItem(entry: CaptureEntry, id: string): Collecti
     },
   };
 }
+
+const BROWSER_HEADERS = new Set([
+  'accept', 'accept-encoding', 'accept-language', 'cache-control', 'connection', 'content-length', 'dnt', 'host',
+  'origin', 'pragma', 'priority', 'referer', 'te', 'upgrade-insecure-requests', 'user-agent',
+]);
+
+/** Headers a browser adds by itself: not part of what an API call needs. Content-Type and anything custom stay. */
+export function isBrowserHeader(name: string, value = ''): boolean {
+  const n = name.toLowerCase();
+  // An Accept that asks for something specific (a vendor media type, application/json) is part of the call
+  if (n === 'accept') { const v = value.trim().toLowerCase(); return v === '' || v.startsWith('*/*') || v.startsWith('text/html'); }
+  return n.startsWith('sec-') || n.startsWith(':') || BROWSER_HEADERS.has(n);
+}
+
+export function withoutBrowserHeaders(item: CollectionItem): CollectionItem {
+  const req = item.request;
+  if (!req?.header) return item;
+  return { ...item, request: { ...req, header: req.header.filter(h => !isBrowserHeader(h.key, h.value)) } };
+}

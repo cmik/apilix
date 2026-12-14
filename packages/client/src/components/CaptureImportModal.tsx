@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { detectCandidates, sanitizeVarName, countInItem, type Candidate, type CandidateMode } from '../utils/captureVariables';
 import { entryToCollectionItem } from '../utils/captureConvert';
 import { schemaGroups } from '../utils/captureEnrich';
-import type { AppCollection, AppEnvironment, CaptureEntry } from '../types';
+import { describeRule, isValidVariableName, sameRule, sanitizeRules } from '../utils/captureRules';
+import type { AppCollection, AppEnvironment, CaptureEntry, CaptureRule } from '../types';
 
 export interface CaptureImportChoice {
   targetCollectionId: string;
@@ -12,6 +13,7 @@ export interface CaptureImportChoice {
   newEnvName: string;
   assertions: boolean;
   schemas: boolean;
+  dropBrowserHeaders: boolean;
 }
 
 interface Props {
@@ -20,12 +22,16 @@ interface Props {
   environments: AppEnvironment[];
   activeEnvironmentId: string | null;
   initialTarget: string;
+  /** `capture`: import selected captured requests. `collection`: variabilize requests that are already saved. */
+  mode?: 'capture' | 'collection';
+  title?: string;
+  rules?: CaptureRule[];
+  onRulesChange?: (rules: CaptureRule[]) => void;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: (choice: CaptureImportChoice) => void;
 }
 
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MODE_LABEL: Record<CandidateMode, string> = { env: 'Environment variable', secret: 'Secret variable', capture: 'Capture from response' };
 
 function mask(c: Candidate, reveal: boolean): string {
@@ -34,8 +40,12 @@ function mask(c: Candidate, reveal: boolean): string {
   return v.length > 44 ? `${v.slice(0, 40)}…` : v;
 }
 
-export default function CaptureImportModal({ entries, collections, environments, activeEnvironmentId, initialTarget, busy, onCancel, onConfirm }: Props) {
-  const [candidates, setCandidates] = useState<Candidate[]>(() => detectCandidates(entries));
+export default function CaptureImportModal({ entries, collections, environments, activeEnvironmentId, initialTarget, mode = 'capture', title, rules: rulesProp, onRulesChange, busy, onCancel, onConfirm }: Props) {
+  const rules = useMemo(() => sanitizeRules(rulesProp), [rulesProp]);
+  const [candidates, setCandidates] = useState<Candidate[]>(() => detectCandidates(entries, rules));
+  const [dropBrowserHeaders, setDropBrowserHeaders] = useState(false);
+  const [showRules, setShowRules] = useState(false);
+  const isCollection = mode === 'collection';
   const [reveal, setReveal] = useState(false);
   const [target, setTarget] = useState(initialTarget);
   const [environmentId, setEnvironmentId] = useState(activeEnvironmentId && environments.some(e => e._id === activeEnvironmentId) ? activeEnvironmentId : 'new');
@@ -58,7 +68,7 @@ export default function CaptureImportModal({ entries, collections, environments,
   const lowerNames = enabled.map(c => c.name.toLowerCase());
   const nameError = (c: Candidate): string | null => {
     if (!c.enabled) return null;
-    if (!NAME_RE.test(c.name)) return 'Use letters, digits and _';
+    if (!isValidVariableName(c.name)) return 'Use letters, digits and _ (64 characters at most)';
     if (lowerNames.filter(n => n === c.name.toLowerCase()).length > 1) return 'Name already used';
     return null;
   };
@@ -70,6 +80,17 @@ export default function CaptureImportModal({ entries, collections, environments,
     : [];
 
   const patch = (id: string, change: Partial<Candidate>) => setCandidates(list => list.map(c => (c.id === id ? { ...c, ...change } : c)));
+
+  function remember(c: Candidate) {
+    const occ = c.occurrences.find(o => o.key);
+    if (!occ?.key || !onRulesChange) return;
+    const where = occ.place === 'url' ? 'any' : occ.place;
+    // A body field keeps its full path (indexes become *), so `data.user.id` does not become every `id`
+    const key = occ.place === 'body' ? occ.key.split('[').map((part, i) => (i === 0 ? part : `*${part.slice(part.indexOf(']'))}`)).join('[') : occ.key;
+    const next: CaptureRule = { id: `r${Date.now().toString(36)}`, where, key, variable: c.name, secret: c.mode === 'secret' || c.secret, enabled: true };
+    if (!isValidVariableName(next.variable) || rules.some(r => sameRule(r, next))) return;
+    onRulesChange([...rules, next]);
+  }
 
   function addManual() {
     const value = manualValue;
@@ -89,8 +110,8 @@ export default function CaptureImportModal({ entries, collections, environments,
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60" role="dialog" aria-label="Import captured requests" data-testid="capture-import-modal">
       <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-[760px] max-w-[94vw] max-h-[90vh] flex flex-col">
         <div className="px-5 pt-4 pb-2">
-          <h3 className="text-sm font-semibold text-slate-200">Import {entries.length} captured request{entries.length === 1 ? '' : 's'}</h3>
-          <p className="text-xs text-slate-500 mt-1">Choose the values to replace by variables. Nothing is changed until you import.</p>
+          <h3 className="text-sm font-semibold text-slate-200">{title ?? `Import ${entries.length} captured request${entries.length === 1 ? '' : 's'}`}</h3>
+          <p className="text-xs text-slate-500 mt-1">Choose the values to replace by variables. Nothing is changed until you confirm.</p>
         </div>
 
         <div className="px-5 pb-3 overflow-y-auto space-y-4 min-h-0">
@@ -128,7 +149,10 @@ export default function CaptureImportModal({ entries, collections, environments,
                         <option value="secret">{MODE_LABEL.secret}</option>
                         <option value="capture" disabled={!c.source}>{MODE_LABEL.capture}{c.source ? '' : ' (no earlier response has it)'}</option>
                       </select>
-                      <span className="text-[10px] text-slate-500 truncate">{err ?? c.reason}</span>
+                      <span className="text-[10px] text-slate-500 truncate flex-1 min-w-0">{err ?? c.reason}</span>
+                      {onRulesChange && c.kind !== 'host' && c.occurrences.some(o => o.key) && !err && (
+                        <button onClick={() => remember(c)} title="Propose this variable for this field every time" className="text-[10px] text-slate-400 hover:text-orange-300 shrink-0">Remember</button>
+                      )}
                     </div>
                   </li>
                 );
@@ -141,6 +165,25 @@ export default function CaptureImportModal({ entries, collections, environments,
                 className="w-32 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-orange-500" aria-label="Name of the value to add" />
               <button onClick={addManual} disabled={!manualValue.trim()} className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 disabled:opacity-40 border border-slate-500 text-slate-200 text-xs rounded">Add</button>
             </div>
+            {onRulesChange && (
+              <div className="mt-2">
+                <button onClick={() => setShowRules(v => !v)} className="text-[11px] text-slate-400 hover:text-slate-200">
+                  {showRules ? '▾' : '▸'} Saved rules ({rules.length})
+                </button>
+                {showRules && (
+                  <ul className="mt-1 space-y-1" data-testid="capture-rules">
+                    {rules.length === 0 && <li className="text-[11px] text-slate-500 italic">None yet. Use “Remember” on a proposal to keep it for next time.</li>}
+                    {rules.map(r => (
+                      <li key={r.id} className="flex items-center gap-2 text-[11px] text-slate-300">
+                        <input type="checkbox" checked={r.enabled} aria-label={`Rule ${r.key}`} onChange={e => onRulesChange(rules.map(x => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)))} />
+                        <span className="flex-1 min-w-0 truncate font-mono">{describeRule(r)}</span>
+                        <button onClick={() => onRulesChange(rules.filter(x => x.id !== r.id))} aria-label={`Delete rule ${r.key}`} className="text-slate-500 hover:text-red-400">Delete</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </section>
 
           {needsEnv && (
@@ -165,8 +208,13 @@ export default function CaptureImportModal({ entries, collections, environments,
             </section>
           )}
 
+          {!isCollection && (
           <section>
-            <h4 className="text-xs font-semibold text-slate-300 mb-1.5">From the captured responses <span className="text-slate-500 font-normal">(optional)</span></h4>
+            <h4 className="text-xs font-semibold text-slate-300 mb-1.5">Options <span className="text-slate-500 font-normal">(optional)</span></h4>
+            <label className="flex items-start gap-2 text-xs text-slate-300 mb-1.5">
+              <input type="checkbox" className="mt-0.5" checked={dropBrowserHeaders} onChange={e => setDropBrowserHeaders(e.target.checked)} />
+              <span>Remove browser headers <span className="text-slate-500">— User-Agent, Accept-Language/Encoding, Sec-*, Referer, Origin and the like, and Accept when it is only a browser default. Content-Type, a specific Accept and custom headers stay.</span></span>
+            </label>
             <label className={`flex items-start gap-2 text-xs ${withResponse ? 'text-slate-300' : 'text-slate-600'}`}>
               <input type="checkbox" className="mt-0.5" checked={assertions} disabled={!withResponse} onChange={e => setAssertions(e.target.checked)} />
               <span>Add assertions to each request <span className="text-slate-500">— status, content type, a time limit and the type of each field. Values are never copied.</span></span>
@@ -176,24 +224,25 @@ export default function CaptureImportModal({ entries, collections, environments,
               <span>Add a response schema and link it <span className="text-slate-500">— one per endpoint and status ({groups} found); calls to the same endpoint feed the same schema.</span></span>
             </label>
           </section>
+          )}
         </div>
 
         <div className="px-5 py-3 border-t border-slate-700 flex items-center gap-3">
-          <label className="text-xs text-slate-400 flex items-center gap-2">
+          {!isCollection && <label className="text-xs text-slate-400 flex items-center gap-2">
             Into
             <select value={target} onChange={e => setTarget(e.target.value)} aria-label="Target collection"
               className="bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none">
               <option value="">A new collection</option>
               {collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
             </select>
-          </label>
+          </label>}
           <button onClick={onCancel} disabled={busy} className="ml-auto px-3 py-1.5 text-xs text-slate-300 hover:text-white">Cancel</button>
           <button
-            onClick={() => onConfirm({ targetCollectionId: target, candidates, environmentId, newEnvName: newEnvName.trim() || 'Capture', assertions, schemas })}
+            onClick={() => onConfirm({ targetCollectionId: target, candidates, environmentId, newEnvName: newEnvName.trim() || 'Capture', assertions, schemas, dropBrowserHeaders })}
             disabled={invalid || busy}
             className="px-4 py-1.5 bg-orange-600 hover:bg-orange-500 disabled:bg-orange-900 disabled:text-orange-300 text-white text-xs font-semibold rounded"
           >
-            {busy ? 'Importing…' : `Import ${entries.length} request${entries.length === 1 ? '' : 's'}`}
+            {busy ? (isCollection ? 'Applying…' : 'Importing…') : isCollection ? `Replace in ${entries.length} request${entries.length === 1 ? '' : 's'}` : `Import ${entries.length} request${entries.length === 1 ? '' : 's'}`}
           </button>
         </div>
       </div>
