@@ -4,6 +4,9 @@ import { API_BASE } from '../api';
 import { apiFetch, openEventStream } from '../utils/serverAuth';
 import type { EventStream } from '../utils/serverAuth';
 import { useApp, generateId } from '../store';
+import { buildImport } from '../utils/captureImport';
+import CaptureImportModal, { type CaptureImportChoice } from './CaptureImportModal';
+import { inferSchema } from '../api';
 import * as StorageDriver from '../utils/storageDriver';
 import { useToast } from './Toast';
 import type {
@@ -29,61 +32,6 @@ function defaultChromePath(): string {
 
 function normalizeMethod(method?: string): string {
   return String(method || 'GET').trim().toUpperCase();
-}
-
-// ─── Convert CaptureEntry → CollectionItem ────────────────────────────────────
-
-function entryToCollectionItem(entry: CaptureEntry): CollectionItem {
-  let parsedUrl: URL | null = null;
-  try { parsedUrl = new URL(entry.url); } catch (_) {}
-
-  const headers = Object.entries(entry.requestHeaders ?? {})
-    .filter(([k]) => !k.startsWith(':') && k.toLowerCase() !== 'cookie')
-    .map(([key, value]) => ({ key, value }));
-
-  let body: CollectionBody | undefined;
-  if (entry.requestBody) {
-    const ct = (entry.requestHeaders?.['content-type'] ?? entry.requestHeaders?.['Content-Type'] ?? '').toLowerCase();
-    if (ct.includes('application/json')) {
-      body = { mode: 'raw', raw: entry.requestBody, options: { raw: { language: 'json' } } };
-    } else if (ct.includes('application/x-www-form-urlencoded')) {
-      const pairs = entry.requestBody.split('&').map(p => {
-        const [k, ...v] = p.split('=');
-        return { key: decodeURIComponent(k ?? ''), value: decodeURIComponent(v.join('=') ?? '') };
-      });
-      body = { mode: 'urlencoded', urlencoded: pairs };
-    } else {
-      body = { mode: 'raw', raw: entry.requestBody };
-    }
-  }
-
-  const rawUrl = parsedUrl
-    ? parsedUrl.pathname + (parsedUrl.search || '')
-    : entry.url;
-  const host = parsedUrl ? parsedUrl.hostname.split('.') : [];
-  const port = parsedUrl?.port || undefined;
-  const pathSegs = parsedUrl ? parsedUrl.pathname.replace(/^\//, '').split('/') : [];
-  const querySegs = parsedUrl
-    ? Array.from(parsedUrl.searchParams.entries()).map(([key, value]) => ({ key, value }))
-    : [];
-
-  return {
-    id: generateId(),
-    name: `${normalizeMethod(entry.method)} ${rawUrl}`,
-    request: {
-      method: normalizeMethod(entry.method),
-      url: {
-        raw: entry.url,
-        protocol: parsedUrl?.protocol.replace(':', '') ?? 'https',
-        host,
-        port,
-        path: pathSegs,
-        query: querySegs.length ? querySegs : undefined,
-      },
-      header: headers,
-      body,
-    },
-  };
 }
 
 // ─── Content-type category ────────────────────────────────────────────────────
@@ -488,6 +436,8 @@ export default function BrowserCapturePanel() {
 
   // Import
   const [importTargetId, setImportTargetId] = useState('');
+  const [importDialog, setImportDialog] = useState<{ target: string } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const esRef = useRef<EventStream | null>(null);
   const cdpSettingsAppliedRef = useRef(false);
@@ -707,31 +657,69 @@ export default function BrowserCapturePanel() {
 
   // ── Import ────────────────────────────────────────────────────────────────
 
-  function importSelected(targetCollectionId?: string) {
-    const items = selectedEntries.map(entryToCollectionItem);
-    if (!items.length) return;
-
-    if (targetCollectionId) {
-      const col = state.collections.find(c => c._id === targetCollectionId);
-      if (!col) return;
-      dispatch({ type: 'UPDATE_COLLECTION', payload: { ...col, item: [...col.item, ...items] } });
-    } else {
-      dispatch({
-        type: 'ADD_COLLECTION',
-        payload: {
-          _id: generateId(),
-          info: {
-            name: `Capture ${new Date().toLocaleTimeString()}`,
-            schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
-          },
-          item: items,
-        },
+  async function runImport(choice: CaptureImportChoice) {
+    const entries = selectedEntries;
+    if (!entries.length) { setImportDialog(null); return; }
+    setImportBusy(true);
+    try {
+      const result = await buildImport(entries, {
+        candidates: choice.candidates,
+        assertions: choice.assertions,
+        schemas: choice.schemas,
+        infer: bodies => inferSchema({ bodies }, { formats: true }),
+        newId: generateId,
+        existingSchemas: state.responseSchemas,
       });
-    }
+      if (!result.items.length) return;
 
-    // Deselect imported entries
-    for (const e of selectedEntries) {
-      dispatch({ type: 'CAPTURE_UPDATE_ENTRY', payload: { entry: { id: e.id, selected: false } } });
+      for (const schema of result.newSchemas) dispatch({ type: 'SCHEMA_ADD', payload: schema });
+
+      if (result.envValues.length) {
+        const rows = result.envValues.map(v => ({ key: v.key, value: v.value, enabled: true, ...(v.secret ? { secret: true } : {}) }));
+        const existing = state.environments.find(e => e._id === choice.environmentId);
+        if (existing) {
+          const keys = new Set(rows.map(r => r.key));
+          dispatch({ type: 'UPDATE_ENVIRONMENT', payload: { ...existing, values: [...existing.values.filter(v => !keys.has(v.key)), ...rows] } });
+        } else {
+          const id = generateId();
+          dispatch({ type: 'ADD_ENVIRONMENT', payload: { _id: id, name: choice.newEnvName, values: rows } });
+          if (!state.activeEnvironmentId) dispatch({ type: 'SET_ACTIVE_ENV', payload: id });
+        }
+      }
+
+      if (choice.targetCollectionId) {
+        const col = state.collections.find(c => c._id === choice.targetCollectionId);
+        if (!col) return;
+        dispatch({ type: 'UPDATE_COLLECTION', payload: { ...col, item: [...col.item, ...result.items] } });
+      } else {
+        dispatch({
+          type: 'ADD_COLLECTION',
+          payload: {
+            _id: generateId(),
+            info: {
+              name: `Capture ${new Date().toLocaleTimeString()}`,
+              schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+            },
+            item: result.items,
+          },
+        });
+      }
+
+      for (const e of entries) {
+        dispatch({ type: 'CAPTURE_UPDATE_ENTRY', payload: { entry: { id: e.id, selected: false } } });
+      }
+      const bits = [`${result.items.length} request${result.items.length === 1 ? '' : 's'} imported`];
+      const vars = result.envValues.length + result.captured.length;
+      if (vars) bits.push(`${vars} variable${vars === 1 ? '' : 's'}`);
+      if (result.assertionCount) bits.push(`${result.assertionCount} assertions`);
+      if (result.newSchemas.length) bits.push(`${result.newSchemas.length} schema${result.newSchemas.length === 1 ? '' : 's'}`);
+      toast.success(bits.join(', ') + '.');
+      for (const w of result.warnings.slice(0, 3)) toast.warning(w);
+      setImportDialog(null);
+    } catch (e) {
+      toast.error(`Import failed: ${(e as Error).message}`);
+    } finally {
+      setImportBusy(false);
     }
   }
 
@@ -976,7 +964,7 @@ export default function BrowserCapturePanel() {
             {selectedEntries.length} selected
           </span>
           <button
-            onClick={() => importSelected()}
+            onClick={() => setImportDialog({ target: '' })}
             className="px-3 py-1 bg-orange-600 hover:bg-orange-500 text-white text-xs rounded font-medium transition-colors"
           >
             Import to new collection
@@ -986,7 +974,7 @@ export default function BrowserCapturePanel() {
               value={importTargetId}
               onChange={e => {
                 if (e.target.value) {
-                  importSelected(e.target.value);
+                  setImportDialog({ target: e.target.value });
                   setImportTargetId('');
                 }
               }}
@@ -999,6 +987,18 @@ export default function BrowserCapturePanel() {
             </select>
           )}
         </div>
+      )}
+      {importDialog && (
+        <CaptureImportModal
+          entries={selectedEntries}
+          collections={state.collections}
+          environments={state.environments}
+          activeEnvironmentId={state.activeEnvironmentId}
+          initialTarget={importDialog.target}
+          busy={importBusy}
+          onCancel={() => setImportDialog(null)}
+          onConfirm={runImport}
+        />
       )}
     </div>
   );
