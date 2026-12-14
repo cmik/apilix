@@ -1252,6 +1252,8 @@ async function executeRequestCore(item, context) {
   // Run pre-request script
   let scriptLogs = [];
   let preChildRequests = [];
+  // Schema checks of child requests launched by the pre-request script: its other tests are not kept, these count.
+  let preSchemaTests = [];
   const preScript = (item.event || []).find(e => e.listen === 'prerequest');
   let preSkipRequest = false;
   // Headers added by the pre-request script through apx.request.headers.upsert().
@@ -1297,6 +1299,7 @@ async function executeRequestCore(item, context) {
       vars = { ...vars, ...preUpdatedVars, ...preUpdatedGlobals };
       scriptLogs = [...scriptLogs, ...result.consoleLogs];
       preChildRequests = result.childRequests || [];
+      preSchemaTests = (result.tests || []).filter(t => t && t.synthetic === true);
       preSkipRequest = conditionalExecution && result.skipRequest === true;
 
       if (preSkipRequest) {
@@ -1505,7 +1508,7 @@ async function executeRequestCore(item, context) {
         headers: {},
         body: databaseResponse.body,
         size: databaseResponse.size,
-        testResults,
+        testResults: preSchemaTests.length ? [...preSchemaTests, ...testResults] : testResults,
         scriptLogs,
         preChildRequests,
         testChildRequests,
@@ -1614,7 +1617,7 @@ async function executeRequestCore(item, context) {
         headers: {},
         body: mongoResponse.body,
         size: mongoResponse.size,
-        testResults,
+        testResults: preSchemaTests.length ? [...preSchemaTests, ...testResults] : testResults,
         scriptLogs,
         preChildRequests,
         testChildRequests,
@@ -1846,7 +1849,7 @@ async function executeRequestCore(item, context) {
       body: bodyString,
       bodyBase64,
       size: responseBytes.length,
-      testResults,
+      testResults: preSchemaTests.length ? [...preSchemaTests, ...testResults] : testResults,
       scriptLogs,
       preChildRequests,
       testChildRequests,
@@ -1879,7 +1882,7 @@ async function executeRequestCore(item, context) {
       headers: {},
       body: err.message,
       size: 0,
-      testResults: [],
+      testResults: preSchemaTests,
       scriptLogs,
       preChildRequests,
       testChildRequests,

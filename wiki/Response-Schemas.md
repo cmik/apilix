@@ -237,6 +237,8 @@ A request that a script launches with `apx.executeRequest("Name", ...)` is check
 - A child without a link, with an empty body, or that failed is not checked (an empty body is not listed on the calling request).
 - A schema that timed out is skipped for the rest of the run, as for the other requests.
 - The links come from the run's `links` when given, otherwise from the child request itself.
+- It counts from test scripts and from pre-request scripts alike.
+- The violation is counted where the call is made. If the same request also runs on its own in the collection, a mismatch is reported once there and once per call.
 
 ---
 

@@ -318,3 +318,23 @@ test('child request: its own scripts can use the named schemas', async () => {
     assert.equal(t.passed, true, t.error);
   });
 });
+
+test('child request called from a pre-request script: a strict violation counts on the calling request', async () => {
+  await withServer(petThenOther('{"name":42}'), async base => {
+    const p = childPayload(base, {}, 'strict');
+    p.collection.item[1].event = [{ listen: 'prerequest', script: { exec: ["apx.executeRequest('Get pet', function () {});"] } }];
+    const r = await parentResult(p);
+    const t = r.testResults.find(x => x.name === 'Schema: 200 (Get pet)');
+    assert.ok(t, JSON.stringify(r.testResults));
+    assert.equal(t.passed, false);
+  });
+});
+
+test('child request called from a pre-request script: other tests of that script are still not kept', async () => {
+  await withServer(petThenOther('{"name":"rex"}'), async base => {
+    const p = childPayload(base, {}, 'strict');
+    p.collection.item[1].event = [{ listen: 'prerequest', script: { exec: ["apx.test('in pre', () => {});", "apx.executeRequest('Get pet', function () {});"] } }];
+    const r = await parentResult(p);
+    assert.deepEqual(r.testResults.map(x => x.name), ['Schema: 200 (Get pet)']);
+  });
+});
