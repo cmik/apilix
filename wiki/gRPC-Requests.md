@@ -5,11 +5,15 @@ Apilix can call a gRPC service: **unary** calls and **server streaming** calls. 
 ## Create a request
 
 1. In a request, choose **GRPC** in the method list.
-2. **Proto** tab: *Import .proto file(s)…*. Pick the main file **together with the files it imports** (the imports are matched by file name; `google/protobuf/*.proto` is built in). You can also paste the `.proto` text.
+2. **Proto** tab: *Import .proto file(s)…*, or **Reflection (ask the server)** (see below). Pick the main file **together with the files it imports** (the imports are matched by file name; `google/protobuf/*.proto` is built in). You can also paste the `.proto` text.
 3. Choose the **Service / method** at the top. The **Message** tab is filled with an example built from the Protobuf schema.
 4. Set the **Target** (`host:port`, variables allowed, e.g. `{{grpcHost}}`), edit the message, press **Send**.
 
 The `.proto` text is stored **in the request** (and so in the workspace, the exports and the sync): no file path is read again when the request runs, in the app, the Runner or the CLI.
+
+## Server reflection
+
+If the server has reflection enabled, the **Reflection (ask the server)** button of the Proto tab reads its services and their schema, using the target, the security settings and the metadata of the request (variables are resolved first). The schema is stored in the request as a compact descriptor, so the request still runs without asking the server again. Typing or importing a `.proto` afterwards replaces it. Both reflection protocol versions (`v1` and `v1alpha`) are tried. The `grpc.reflection` and `grpc.health` services are left out of the list. The server answer is bounded (50 services, 200 files, 4 MB).
 
 ## Message, metadata, security
 
@@ -41,6 +45,6 @@ gRPC requests run in the Runner and with `apilix run collection.json` like any o
 
 ## grpcurl
 
-The **grpcurl** button of a gRPC request shows the equivalent `grpcurl` command (variables resolved, certificates by file name). Save the Proto tab under the file name used after `-proto`.
+The **grpcurl** button of a gRPC request shows the equivalent `grpcurl` command (variables resolved, certificates by file name). Save the Proto tab under the file name used after `-proto`. For a schema read by reflection there is no `-proto` flag: `grpcurl` reads the server's reflection itself.
 
-Not available yet: server reflection, importing a `grpcurl` command, client and bidirectional streaming.
+Not available yet: importing a `grpcurl` command, client and bidirectional streaming.

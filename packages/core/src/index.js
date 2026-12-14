@@ -24,6 +24,7 @@ const xmlObject = require('./xml-object');
 const loadRunner = require('./load-runner');
 // the gRPC libraries load on first use, not at every start of the CLI / server
 const grpcEngine = {
+  reflectGrpc: (...a) => require('./grpc-reflection').reflect(...a),
   callGrpc: (...a) => require('./grpc-engine').callGrpc(...a),
   loadProto: (...a) => require('./grpc-engine').loadProto(...a),
   listServices: (...a) => require('./grpc-engine').listServices(...a),

@@ -1,34 +1,56 @@
 'use strict';
 
 /**
- * POST /api/grpc/describe — what the gRPC request editor needs from a `.proto`: the services, their methods, and a
- * starter JSON message for each request type. The `.proto` is untrusted text: parsed in memory, with the limits of
- * the engine; nothing is read from disk.
+ * gRPC helpers of the request editor.
+ *  POST /api/grpc/describe  { proto: { source, imports } | { descriptor } } -> { services, examples }
+ *  POST /api/grpc/reflect   { target, tls, metadata, timeoutMs, sslVerification } -> { descriptor, services, description }
+ * A `.proto` and what a server answers are untrusted: parsed in memory with the limits of the engine, nothing is read from disk.
  */
 
-const { loadProto, listServices, exampleMessage, GrpcError } = require('@apilix/core/grpc-engine');
+const { loadProtoConfig, describeBundle, GrpcError } = require('@apilix/core/grpc-engine');
+const { reflect, describeDescriptor } = require('@apilix/core/grpc-reflection');
+
+function fail(res, e, what) {
+  if (e instanceof GrpcError) return res.status(400).json({ error: e.message });
+  return res.status(500).json({ error: what });
+}
 
 function registerGrpcRoutes(app) {
   app.post('/api/grpc/describe', (req, res) => {
     const proto = req.body && req.body.proto;
-    if (!proto || typeof proto !== 'object' || typeof proto.source !== 'string') {
-      return res.status(400).json({ error: 'proto.source (the .proto text) is required' });
-    }
+    const hasSource = proto && typeof proto === 'object' && typeof proto.source === 'string';
+    const hasDescriptor = proto && typeof proto === 'object' && typeof proto.descriptor === 'string';
+    if (!hasSource && !hasDescriptor) return res.status(400).json({ error: 'proto.source (the .proto text) or proto.descriptor (a schema read by reflection) is required' });
     try {
-      const bundle = loadProto(proto.source, proto.imports || {});
-      const services = listServices(bundle);
-      const examples = {};
-      for (const svc of services) {
-        for (const m of svc.methods) {
-          if (Object.prototype.hasOwnProperty.call(examples, m.requestType)) continue;
-          try { examples[m.requestType] = exampleMessage(bundle, m.requestType); } catch (_) { examples[m.requestType] = {}; }
-        }
-      }
-      return res.json({ services, examples });
-    } catch (e) {
-      if (e instanceof GrpcError) return res.status(400).json({ error: e.message });
-      return res.status(500).json({ error: 'Could not read the .proto' });
-    }
+      return res.json(describeBundle(loadProtoConfig({ source: hasSource ? proto.source : '', imports: proto.imports || {}, descriptor: hasDescriptor ? proto.descriptor : undefined })));
+    } catch (e) { return fail(res, e, 'Could not read the .proto'); }
+  });
+
+  app.post('/api/grpc/reflect', async (req, res) => {
+    const b = req.body || {};
+    if (typeof b.target !== 'string' || b.target.trim() === '') return res.status(400).json({ error: 'target is required' });
+    const tls = b.tls && typeof b.tls === 'object' ? b.tls : {};
+    const mode = ['none', 'tls', 'mtls'].includes(tls.mode) ? tls.mode : undefined;
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) controller.abort(); }); // the editor went away: stop asking
+    try {
+      const result = await reflect({
+        target: b.target,
+        tls: {
+          mode,
+          rejectUnauthorized: b.sslVerification === true,
+          ca: typeof tls.caCert === 'string' && tls.caCert ? tls.caCert : undefined,
+          cert: mode === 'mtls' && typeof tls.clientCert === 'string' ? tls.clientCert : undefined,
+          key: mode === 'mtls' && typeof tls.clientKey === 'string' ? tls.clientKey : undefined,
+          passphrase: typeof tls.passphrase === 'string' && tls.passphrase ? tls.passphrase : undefined,
+          servername: typeof tls.servername === 'string' && tls.servername ? tls.servername : undefined,
+        },
+        metadata: Array.isArray(b.metadata) ? b.metadata : [],
+        timeoutMs: Number(b.timeoutMs) > 0 ? Number(b.timeoutMs) : undefined,
+        signal: controller.signal,
+      });
+      return res.json({ descriptor: result.descriptor, services: result.services, description: describeDescriptor(result.descriptor) });
+    } catch (e) { return fail(res, e, 'Reflection failed'); }
   });
 }
 

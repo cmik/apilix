@@ -1956,7 +1956,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const result = await callGrpc({
     target,
     tls,
-    proto: { source: grpcCfg.proto && grpcCfg.proto.source, imports: grpcCfg.proto && grpcCfg.proto.imports },
+    proto: { source: grpcCfg.proto && grpcCfg.proto.source, imports: grpcCfg.proto && grpcCfg.proto.imports, descriptor: grpcCfg.proto && grpcCfg.proto.descriptor },
     service: resolve(grpcCfg.service).trim(),
     method: resolve(grpcCfg.method).trim(),
     message,

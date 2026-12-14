@@ -100,7 +100,8 @@ export type MongoRequestOperation =
 export interface GrpcRequestConfig {
   target: string;
   tls?: { mode?: 'none' | 'tls' | 'mtls'; caCert?: string; clientCert?: string; clientKey?: string; passphrase?: string; servername?: string };
-  proto: { name?: string; source: string; imports?: Record<string, string> };
+  /** `source` is the .proto text; `descriptor` (base64 FileDescriptorSet) is the schema got by server reflection, used when there is no text. */
+  proto: { name?: string; source: string; imports?: Record<string, string>; descriptor?: string };
   service: string;
   method: string;
   /** JSON text, {{variables}} allowed. */

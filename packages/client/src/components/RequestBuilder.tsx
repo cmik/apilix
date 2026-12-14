@@ -2443,6 +2443,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           activeTabId={activeTabId}
           requestNames={flattenRequestNames(col?.item ?? [])}
           requestItems={flattenRequestItems(col?.item ?? [])}
+          resolvedVars={allVars}
+          authMetadata={authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars)}
           onBodyChange={v => setEdit(x => x ? { ...x, bodyRaw: v } : x)}
           onPreRequestChange={v => setEdit(x => x ? { ...x, preRequestScript: v } : x)}
           onTestChange={v => setEdit(x => x ? { ...x, testScript: v } : x)}
@@ -3628,6 +3630,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               defaultTimeoutMs: state.settings.requestTimeout ?? 30000,
               extraHeaders: authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars),
             })}
+            reflected={!!parseGrpcConfig(edit.bodyRaw).proto.descriptor && !parseGrpcConfig(edit.bodyRaw).proto.source.trim()}
             shortService={!resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).service.includes('.')}
             onClose={() => setShowCodeGen(false)}
           />

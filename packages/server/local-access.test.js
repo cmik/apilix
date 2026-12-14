@@ -20,6 +20,17 @@ function get(address, port, host) {
   });
 }
 
+/** A mock server that was just (re)started may not be listening yet: retry while the answer is a connection error. */
+async function getWhenListening(address, port, host) {
+  let answer;
+  for (let i = 0; i < 20; i++) {
+    answer = await get(address, port, host);
+    if (typeof answer === 'number') return answer;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  return answer;
+}
+
 async function withApiServer(env, fn) {
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(__dirname, 'index.js')], { env: { ...process.env, APILIX_HOST: '', APILIX_ALLOWED_HOSTS: '', ...env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -61,10 +72,10 @@ test('a local mock server also checks the name it is called by, unless opened to
     const mockPort = await freePort();
     const start = (network) => fetch(`http://127.0.0.1:${port}/api/mock/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: mockPort, network, routes: [] }) });
     await start(false);
-    assert.equal(await get('127.0.0.1', mockPort, `evil.example:${mockPort}`), 403);
-    assert.equal(await get('127.0.0.1', mockPort, `localhost:${mockPort}`), 404); // no route: it reached the mock
+    assert.equal(await getWhenListening('127.0.0.1', mockPort, `evil.example:${mockPort}`), 403);
+    assert.equal(await getWhenListening('127.0.0.1', mockPort, `localhost:${mockPort}`), 404); // no route: it reached the mock
     await start(true);
-    assert.equal(await get('127.0.0.1', mockPort, `evil.example:${mockPort}`), 404);
+    assert.equal(await getWhenListening('127.0.0.1', mockPort, `evil.example:${mockPort}`), 404);
   });
 });
 

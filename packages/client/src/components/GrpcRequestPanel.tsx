@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
-import { describeGrpc } from '../api';
+import { describeGrpc, reflectGrpc } from '../api';
+import { useApp } from '../store';
+import { resolveGrpcConfig } from '../utils/grpcConfig';
 import type { GrpcDescription } from '../api';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
 import type { GrpcRequestConfig } from '../types';
@@ -21,6 +23,10 @@ export interface GrpcRequestPanelProps {
   activeTabId: string | null;
   requestNames: string[];
   requestItems: Array<{ id: string; name: string }>;
+  /** merged variables, to resolve the target and the metadata before asking the server */
+  resolvedVars?: Record<string, string>;
+  /** metadata the app adds from the inherited authorization (sent with the call, so also with the reflection) */
+  authMetadata?: Array<{ key: string; value: string }>;
   onBodyChange: (v: string) => void;
   onPreRequestChange: (v: string) => void;
   onTestChange: (v: string) => void;
@@ -40,18 +46,26 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   const [desc, setDesc] = useState<GrpcDescription | null>(null);
   const [descError, setDescError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reflecting, setReflecting] = useState(false);
+  const { state } = useApp();
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // the latest config, for results that arrive later (reflection): they must not overwrite what was edited meanwhile
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
+  const bodyRef = useRef(onBodyChange);
+  bodyRef.current = onBodyChange;
   const update = (patch: Partial<GrpcRequestConfig>) => onBodyChange(stringifyGrpcConfig({ ...cfg, ...patch }));
+  const updateLatest = (patch: Partial<GrpcRequestConfig>) => bodyRef.current(stringifyGrpcConfig({ ...cfgRef.current, ...patch }));
   const setTls = (patch: NonNullable<GrpcRequestConfig['tls']>) => update({ tls: { ...cfg.tls, ...patch } });
 
   // The .proto is read again (by the server, in memory) whenever its text changes: services, methods, starter messages.
-  const protoKey = cfg.proto.source + '\u0000' + JSON.stringify(cfg.proto.imports ?? {});
+  const protoKey = cfg.proto.source + '\u0000' + JSON.stringify(cfg.proto.imports ?? {}) + '\u0000' + (cfg.proto.descriptor ?? '');
   useEffect(() => {
-    if (!cfg.proto.source.trim()) { setDesc(null); setDescError(null); return; }
+    if (!cfg.proto.source.trim() && !cfg.proto.descriptor) { setDesc(null); setDescError(null); return; }
     let cancelled = false;
     const t = setTimeout(async () => {
-      const r = await describeGrpc({ source: cfg.proto.source, imports: cfg.proto.imports });
+      const r = await describeGrpc({ source: cfg.proto.source, imports: cfg.proto.imports, descriptor: cfg.proto.descriptor });
       if (cancelled) return;
       if (r.ok) {
         setDesc(r.description); setDescError(null);
@@ -88,6 +102,30 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
     update({ proto: { name: main.name, source: main.text, imports: Object.keys(imports).length ? imports : undefined }, service: '', method: '' });
     setNotice(missing.length ? `Not found among the picked files: ${missing.join(', ')}. Pick them together with the main file.` : null);
     if (fileInput.current) fileInput.current.value = '';
+  }
+
+  async function onReflect() {
+    setReflecting(true); setNotice(null); setDescError(null);
+    const resolved = resolveGrpcConfig(cfg, props.resolvedVars ?? {});
+    const asked = { target: cfg.target, source: cfg.proto.source };
+    // the headers of the call: inherited authorization first, the metadata of the request win
+    const metadata = [...(props.authMetadata ?? []).filter(a => !(resolved.metadata ?? []).some(m => m.key.toLowerCase() === a.key.toLowerCase())), ...(resolved.metadata ?? [])];
+    const r = await reflectGrpc({
+      target: resolved.target,
+      tls: resolved.tls,
+      metadata,
+      timeoutMs: Number(resolved.timeoutMs) > 0 ? Number(resolved.timeoutMs) : undefined,
+      sslVerification: state.settings?.sslVerification === true,
+    });
+    setReflecting(false);
+    if (!r.ok) { setDescError(r.error); return; }
+    // edited meanwhile (another target, a .proto typed): this answer is stale
+    if (cfgRef.current.target !== asked.target || cfgRef.current.proto.source !== asked.source) { setNotice('The request changed while the server was being asked: the answer was left out.'); return; }
+    const stillThere = r.description.services.some(s => s.name === cfgRef.current.service && s.methods.some(m => m.name === cfgRef.current.method));
+    // the schema replaces the .proto text (a text, when there is one, wins over a descriptor)
+    updateLatest({ proto: { name: `Reflection of ${resolved.target}`, source: '', descriptor: r.descriptor }, ...(stillThere ? {} : { service: '', method: '' }) });
+    setDesc(r.description);
+    setNotice(`Schema read from the server: ${r.services.join(', ')}.`);
   }
 
   const metadata = cfg.metadata ?? [];
@@ -165,12 +203,14 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
             <div className="flex items-center gap-3 flex-wrap">
               <input ref={fileInput} type="file" accept=".proto" multiple className="hidden" data-testid="grpc-proto-file" onChange={e => void onPickFiles(e.target.files)} />
               <button className="px-3 py-1.5 text-xs rounded bg-slate-700 hover:bg-slate-600 text-slate-100" onClick={() => fileInput.current?.click()}>Import .proto file(s)…</button>
-              <span className="text-xs text-slate-500">Pick the main file together with the files it imports. The text is stored in the request: no file is read again when it runs.</span>
+              <button className="px-3 py-1.5 text-xs rounded bg-slate-700 hover:bg-slate-600 text-slate-100 disabled:opacity-50" disabled={reflecting || !cfg.target.trim()} onClick={() => void onReflect()}>{reflecting ? 'Asking the server…' : 'Reflection (ask the server)'}</button>
+              <span className="text-xs text-slate-500">Pick the main file together with the files it imports, or ask the server for its schema (reflection, uses the target, security and metadata of this request). The text is stored in the request: no file is read again when it runs.</span>
             </div>
             {cfg.proto.name && <p className="text-xs text-slate-400">Main file: <code className="text-orange-400">{cfg.proto.name}</code>{cfg.proto.imports ? ` + ${Object.keys(cfg.proto.imports).length} import(s)` : ''}</p>}
             {notice && <p className="text-xs text-amber-400" role="status">{notice}</p>}
             {descError && <p className="text-xs text-red-400" role="alert">{descError}</p>}
-            <textarea aria-label=".proto source" value={cfg.proto.source} onChange={e => update({ proto: { ...cfg.proto, source: e.target.value } })} spellCheck={false}
+            {cfg.proto.descriptor && !cfg.proto.source.trim() && <p className="text-xs text-slate-400">The schema comes from server reflection and is stored in the request. Typing a .proto below replaces it.</p>}
+            <textarea aria-label=".proto source" value={cfg.proto.source} onChange={e => update({ proto: { ...cfg.proto, source: e.target.value, ...(e.target.value.trim() ? { descriptor: undefined } : {}) } })} spellCheck={false}
               placeholder={'syntax = "proto3";\npackage demo;\nservice Greeter { rpc SayHello (HelloRequest) returns (HelloReply); }\n…'}
               className="w-full flex-1 min-h-[220px] bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-orange-500 resize-none" />
           </div>
