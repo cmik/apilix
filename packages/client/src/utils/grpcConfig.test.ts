@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultGrpcConfig, matchImports, parseGrpcConfig, protoImportPaths, stringifyGrpcConfig } from './grpcConfig';
+import { buildGrpcurl, resolveGrpcConfig, defaultGrpcConfig, matchImports, parseGrpcConfig, protoImportPaths, stringifyGrpcConfig } from './grpcConfig';
 
 describe('grpc config', () => {
   it('round-trips and fills what is missing', () => {
@@ -47,5 +47,35 @@ describe('same file name in two folders', () => {
     const { imports, missing } = matchImports(main, [{ name: 'types.proto', text: 'message A {}' }, { name: 'types.proto', text: 'message B {}' }]);
     expect(imports).toEqual({});
     expect(missing[0]).toMatch(/several different files/);
+  });
+});
+
+describe('grpcurl', () => {
+  const base = { ...defaultGrpcConfig(), target: 'localhost:50051', service: 'demo.Greeter', method: 'SayHello', message: '{ "name": "O\'Neil", "id": 12345678901234567890 }', proto: { name: 'hello.proto', source: 'syntax = "proto3";' }, metadata: [{ key: 'x-token', value: 'abc' }, { key: 'off', value: '1', disabled: true }] };
+  it('plaintext, proto file, metadata, message as typed and quoted', () => {
+    expect(buildGrpcurl(base)).toBe(`grpcurl -plaintext -import-path . -proto 'hello.proto' -H 'x-token: abc' -d '{ "name": "O'\\''Neil", "id": 12345678901234567890 }' 'localhost:50051' 'demo.Greeter/SayHello'`);
+  });
+  it('an explicit "none" is plaintext even with a grpcs:// target', () => {
+    expect(buildGrpcurl({ ...base, target: 'grpcs://h:1', proto: { source: '' }, metadata: [], message: '{}' })).toBe(`grpcurl -plaintext -d '{}' 'h:1' 'demo.Greeter/SayHello'`);
+  });
+  it('TLS: -insecure unless the app verifies, mutual TLS, deadline (own, else the app default); files by name', () => {
+    const cfg = { ...base, proto: { source: '' }, metadata: [], message: '{}', tls: { mode: 'mtls' as const, caCert: 'SECRET-PEM', clientKey: 'KEY', clientCert: 'CERT', servername: 'api.test' }, timeoutMs: '2500' };
+    const cmd = buildGrpcurl(cfg);
+    expect(cmd).toBe(`grpcurl -insecure -cacert ca.pem -cert client.pem -key client.key -servername 'api.test' -max-time 3 -d '{}' 'localhost:50051' 'demo.Greeter/SayHello'`);
+    expect(cmd).not.toContain('SECRET');
+    expect(buildGrpcurl({ ...cfg, timeoutMs: undefined }, { verifyCertificates: true, defaultTimeoutMs: 5000 })).toBe(`grpcurl -cacert ca.pem -cert client.pem -key client.key -servername 'api.test' -max-time 5 -d '{}' 'localhost:50051' 'demo.Greeter/SayHello'`);
+  });
+  it('quotes the service and method; extra headers (auth) included, the request metadata win', () => {
+    const cmd = buildGrpcurl({ ...base, service: 'a.B; rm -rf ~', method: 'M', proto: { source: '' }, message: '{}', metadata: [{ key: 'Authorization', value: 'mine' }] }, { extraHeaders: [{ key: 'authorization', value: 'Bearer t' }, { key: 'x-a', value: '1' }] });
+    expect(cmd).toContain(`-H 'Authorization: mine' -H 'x-a: 1'`);
+    expect(cmd).not.toContain('Bearer');
+    expect(cmd.endsWith(`'a.B; rm -rf ~/M'`)).toBe(true);
+  });
+  it('resolves variables first, and an object message', () => {
+    const r = resolveGrpcConfig({ ...base, target: '{{host}}', message: '{"n":"{{who}}"}', metadata: [{ key: 'k', value: '{{who}}' }] }, { host: 'h:1', who: 'Ada' });
+    expect(r.target).toBe('h:1');
+    expect(r.message).toBe('{"n":"Ada"}');
+    expect(r.metadata?.[0].value).toBe('Ada');
+    expect(resolveGrpcConfig({ ...base, message: { a: '{{who}}' } as unknown as string }, { who: 'Ada' }).message).toBe('{"a":"Ada"}');
   });
 });

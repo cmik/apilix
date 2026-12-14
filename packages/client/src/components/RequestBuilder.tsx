@@ -18,7 +18,7 @@ import GraphQLPanel from './GraphQLPanel';
 import SoapPanel from './SoapPanel';
 import MongoRequestPanel from './MongoRequestPanel';
 import GrpcRequestPanel from './GrpcRequestPanel';
-import { defaultGrpcConfig, parseGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
+import { buildGrpcurl, defaultGrpcConfig, parseGrpcConfig, resolveGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
 import { RequestUsedVariables } from './UsedVariablesSection';
 import SqlRequestPanel from './SqlRequestPanel';
 import CodeEditor from './CodeEditor';
@@ -46,6 +46,7 @@ import type { InjectTestSnippetDetail } from '../utils/appEvents';
 import { handleAiShortcut } from '../utils/ai/aiShortcut';
 
 const CodeGenModal = lazy(() => import('./CodeGenModal'));
+const GrpcurlModal = lazy(() => import('./GrpcurlModal'));
 const AiCommandBar = lazy(() => import('./AiCommandBar'));
 import type { AiDestination } from './AiCommandBar';
 const ItemSettingsModal = lazy(() => import('./ItemSettingsModal'));
@@ -458,6 +459,16 @@ function buildRequestSettings(edit: EditState): CollectionRequest['requestSettin
       noProxy: edit.reqNoProxy,
     } : {}),
   };
+}
+
+/** The headers an authorization turns into (sent as gRPC metadata): bearer, basic and API key in a header. */
+function authToMetadata(auth: CollectionRequest['auth'] | undefined, vars: Record<string, string>): Array<{ key: string; value: string }> {
+  if (!auth) return [];
+  const val = (list: Array<{ key?: string; value?: string }> | undefined, key: string) => resolveVariables(list?.find(e => e.key === key)?.value ?? '', vars);
+  if (auth.type === 'bearer') return [{ key: 'authorization', value: `Bearer ${val(auth.bearer, 'token')}` }];
+  if (auth.type === 'basic') return [{ key: 'authorization', value: `Basic ${btoa(`${val(auth.basic, 'username')}:${val(auth.basic, 'password')}`)}` }];
+  if (auth.type === 'apikey' && (val(auth.apikey, 'in') || 'header') === 'header') return [{ key: val(auth.apikey, 'key'), value: val(auth.apikey, 'value') }];
+  return [];
 }
 
 /** The URL shown in the console and the history: for gRPC, grpc://target/service/method. */
@@ -2338,6 +2349,15 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               <IconSparkle className="w-4 h-4" />
             </button>
           )}
+          {edit.method === 'GRPC' && (
+            <button
+              onClick={() => setShowCodeGen(true)}
+              title="Generate a grpcurl command"
+              className="px-3 py-2 bg-slate-700 hover:bg-slate-600 border border-slate-500 text-slate-400 hover:text-slate-200 text-xs rounded transition-colors shrink-0 whitespace-nowrap"
+            >
+              grpcurl
+            </button>
+          )}
           {edit.method !== 'WS' && edit.method !== 'GRPC' && (
             <button
               onClick={() => setShowCodeGen(true)}
@@ -3601,7 +3621,20 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         );
       })()}
 
-      {showCodeGen && (
+      {showCodeGen && edit.method === 'GRPC' && (
+        <Suspense fallback={null}>
+          <GrpcurlModal
+            command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars), {
+              verifyCertificates: state.settings.sslVerification === true,
+              defaultTimeoutMs: state.settings.requestTimeout ?? 30000,
+              extraHeaders: authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars),
+            })}
+            shortService={!resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).service.includes('.')}
+            onClose={() => setShowCodeGen(false)}
+          />
+        </Suspense>
+      )}
+      {showCodeGen && edit.method !== 'GRPC' && (
         <Suspense fallback={null}>
           <CodeGenModal
             params={buildResolvedCodeGenParams(edit, allVars)}

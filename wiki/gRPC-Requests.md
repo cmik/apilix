@@ -33,6 +33,14 @@ A call that never reaches the server (connection refused, nothing listening) is 
 
 ## Limits
 
-The `.proto` is parsed in memory with limits (1 MB of text in all, 50 imports, nesting depth). Mock server, Hurl/HAR export and load tests leave gRPC requests out.
+The `.proto` is parsed in memory with limits (1 MB of text in all, 50 imports, nesting depth). Mock server, Hurl/HAR export, API documentation export and load tests leave gRPC requests out (the documentation export lists them in its warnings).
 
-Not available yet: server reflection, `grpcurl` code generation, API documentation of gRPC requests, cURL import.
+## Command line and Runner
+
+gRPC requests run in the Runner and with `apilix run collection.json` like any other request: the result line shows `GRPC:<method>`, tests and assertions apply, and the report has `protocol: "grpc"` with `grpcCode` / `grpcStatus`. The `.proto` is in the collection, so nothing else has to be shipped with it.
+
+## grpcurl
+
+The **grpcurl** button of a gRPC request shows the equivalent `grpcurl` command (variables resolved, certificates by file name). Save the Proto tab under the file name used after `-proto`.
+
+Not available yet: server reflection, importing a `grpcurl` command, client and bidirectional streaming.
