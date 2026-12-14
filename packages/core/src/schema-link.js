@@ -6,6 +6,21 @@
  */
 
 const { validateWithTimeout } = require('./schema-guard');
+const { xmlToObject, looksLikeXml } = require('./xml-object');
+
+// Results of the database requests: their `status` is 2200 (success) or 2400 (cut at the size limit), not an HTTP code.
+const DATABASE_PROTOCOLS = ['sql', 'redis', 'dynamodb', 'mongodb'];
+
+/**
+ * The status a schema link is matched against: the HTTP status, or 200 for a database request that succeeded.
+ * null when there is nothing to check (failed request, other protocol, a database result cut at the size limit).
+ */
+function schemaStatus(result) {
+  if (!result || result.error) return null;
+  if (!result.protocol || result.protocol === 'http') return Number.isInteger(result.status) ? result.status : null;
+  if (DATABASE_PROTOCOLS.includes(result.protocol)) return result.status === 2200 ? 200 : null;
+  return null;
+}
 
 const SCHEMA_MODES = ['off', 'warn', 'strict'];
 
@@ -46,14 +61,14 @@ function resolveSchemaLink(links, status) {
  */
 function buildSchemaTest(result, links, schemas, runMode, ctx) {
   if (runMode === 'off') return null;
-  if (!result || result.error || !Number.isInteger(result.status)) return null;
-  if (result.protocol && result.protocol !== 'http') return null;
-  const link = resolveSchemaLink(links, result.status);
+  const status = schemaStatus(result);
+  if (status === null) return null;
+  const link = resolveSchemaLink(links, status);
   if (!link) return null;
   const mode = effectiveSchemaMode(runMode, link.mode);
   if (mode === 'off') return null;
 
-  const name = `Schema: ${result.status}`;
+  const name = `Schema: ${status}`;
   const severity = mode === 'strict' ? 'fail' : 'warn';
   const violation = (message) => ({
     name, passed: severity === 'fail' ? false : true, error: message, synthetic: true, schemaSeverity: severity,
@@ -71,7 +86,11 @@ function buildSchemaTest(result, links, schemas, runMode, ctx) {
   try {
     data = JSON.parse(body);
   } catch (_) {
-    return violation('Response body is not valid JSON');
+    if (!looksLikeXml(body)) return violation('Response body is not valid JSON');
+    // An XML response is checked as the object it converts to (see xml-object).
+    const xml = xmlToObject(body);
+    if (!xml.ok) return violation(`Response body is neither JSON nor valid XML (${xml.error})`);
+    data = xml.data;
   }
 
   const cacheKey = String(link.schemaId);
@@ -119,5 +138,5 @@ function createSchemaChecker({ schemas, links, mode, ctx } = {}) {
 }
 
 module.exports = {
-  SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker,
+  SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker, schemaStatus,
 };

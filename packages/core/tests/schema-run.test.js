@@ -350,3 +350,64 @@ test('child request called from a pre-request script that then skips the request
     assert.equal(t.passed, false);
   });
 });
+
+// ─── Database results and XML responses ─────────────────────────────────────────
+
+const ROWS = { id: 's1', name: 'Rows', schema: { type: 'object', required: ['rowCount', 'rows'], properties: { rowCount: { type: 'integer' }, rows: { type: 'array', items: { type: 'object', required: ['id'], properties: { id: { type: 'integer' } } } } } } };
+const dbResult = (protocol, payload, over = {}) => ({ protocol, status: 2200, statusText: 'X_SUCCESS', body: JSON.stringify(payload, null, 2), ...over });
+
+test('database results: a success is checked as status 200, whatever the engine', () => {
+  const { schemaStatus } = require('../src/schema-link');
+  const links = [{ schemaId: 's1', match: '200' }];
+  for (const protocol of ['sql', 'redis', 'dynamodb', 'mongodb']) {
+    assert.equal(schemaStatus(dbResult(protocol, {})), 200, protocol);
+  }
+  const good = buildSchemaTest(dbResult('sql', { rowCount: 1, rows: [{ id: 1 }] }), links, [ROWS], 'strict');
+  assert.deepEqual(good, { name: 'Schema: 200', passed: true, error: null, synthetic: true });
+  const bad = buildSchemaTest(dbResult('sql', { rowCount: 1, rows: [{ id: 'x' }] }), links, [ROWS], 'strict');
+  assert.equal(bad.passed, false);
+  assert.match(bad.error, /Does not match schema "Rows"/);
+  assert.ok(!bad.error.includes('"x"'));
+});
+
+test('database results: default and 2xx links apply; a result cut at the size limit, a failure or another protocol is not checked', () => {
+  const { schemaStatus } = require('../src/schema-link');
+  assert.equal(buildSchemaTest(dbResult('redis', { result: 'OK' }), [{ schemaId: 's1', match: 'default' }], [ROWS], 'strict').name, 'Schema: 200');
+  assert.equal(buildSchemaTest(dbResult('mongodb', { rows: [] }), [{ schemaId: 's1', match: '2xx' }], [ROWS], 'warn').name, 'Schema: 200');
+  assert.equal(schemaStatus(dbResult('mongodb', {}, { status: 2400 })), null);
+  assert.equal(schemaStatus(dbResult('sql', {}, { error: 'boom' })), null);
+  assert.equal(schemaStatus({ protocol: 'websocket', status: 200 }), null);
+  assert.equal(schemaStatus({ status: 404 }), 404);
+  assert.equal(buildSchemaTest(dbResult('sql', {}, { status: 2400 }), [{ schemaId: 's1', match: 'default' }], [ROWS], 'strict'), null);
+});
+
+const ORDER = { id: 's2', name: 'Order', schema: { type: 'object', required: ['order'], properties: { order: { type: 'object', required: ['id', 'item'], properties: { id: { type: 'string', pattern: '^[0-9]+$' }, '@status': { enum: ['new', 'paid'] }, item: { type: 'array', items: { type: 'string' } } } } } } };
+const xmlResult = (body) => ({ status: 200, body, headers: { 'content-type': 'application/xml' } });
+
+test('XML responses are checked as the object they convert to', () => {
+  const links = [{ schemaId: 's2', match: '2xx' }];
+  const ok = buildSchemaTest(xmlResult('<?xml version="1.0"?><order status="paid"><id>42</id><item>a</item><item>b</item></order>'), links, [ORDER], 'strict');
+  assert.equal(ok.passed, true, JSON.stringify(ok));
+  const bad = buildSchemaTest(xmlResult('<order status="gone"><id>x</id><item>a</item></order>'), links, [ORDER], 'strict');
+  assert.equal(bad.passed, false);
+  assert.match(bad.error, /\/order\/@status|\/order\/id/);
+});
+
+test('XML responses: a bad document and a DOCTYPE are violations that say why; JSON and plain text keep their message', () => {
+  const links = [{ schemaId: 's2', match: '2xx' }];
+  const t = (body) => buildSchemaTest(xmlResult(body), links, [ORDER], 'strict');
+  assert.match(t('<order><id>1</order>').error, /neither JSON nor valid XML \(.*does not match/);
+  assert.match(t('<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><order/>').error, /DOCTYPE or an entity declaration is not allowed/);
+  assert.equal(t('not json at all').error, 'Response body is not valid JSON');
+  assert.equal(t('{"order":{"id":"1","item":["a"]}}').passed, true);
+});
+
+test('XML through the Runner: a server answering XML is validated end to end', async () => {
+  const handler = (_req, res) => { res.writeHead(200, { 'content-type': 'application/xml' }); res.end('<order><id>7</id><item>a</item><item>b</item></order>'); };
+  await withServer(handler, async base => {
+    const p = payload(base, {}, [{ schemaId: 's2', match: '2xx' }]);
+    p.collection.apilix.schemas = [ORDER];
+    const out = await run({ ...p, schemaMode: 'strict' });
+    assert.deepEqual(out.iterations[0].results[0].testResults, [{ name: 'Schema: 200', passed: true, error: null, synthetic: true }]);
+  });
+});

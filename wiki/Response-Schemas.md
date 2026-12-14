@@ -25,6 +25,8 @@ A response schema is a named [JSON Schema](https://json-schema.org/) that descri
     - [The Schema Mode Ceiling](#the-schema-mode-ceiling)
     - [What Counts as a Violation](#what-counts-as-a-violation)
     - [Child Requests](#child-requests)
+    - [Database Results](#database-results)
+    - [XML Responses](#xml-responses)
   - [Schema Checks in the CLI](#schema-checks-in-the-cli)
     - [Flags and Environment Variable](#flags-and-environment-variable)
     - [Where the CLI Reads Schemas and Links](#where-the-cli-reads-schemas-and-links)
@@ -239,6 +241,40 @@ A request that a script launches with `apx.executeRequest("Name", ...)` is check
 - The links come from the run's `links` when given, otherwise from the child request itself.
 - It counts from test scripts and from pre-request scripts alike.
 - The violation is counted where the call is made. If the same request also runs on its own in the collection, a mismatch is reported once there and once per call.
+
+
+### Database Results
+
+The result of a database request (SQL, Redis, DynamoDB, MongoDB) is checked like an HTTP response. A result that succeeded counts as status **`200`**, so a link set to `200`, `2xx` or `default` applies, and the test is named `Schema: 200`. The schema is checked against the JSON shown in the result view, for example:
+
+| Engine | What the schema describes |
+|---|---|
+| SQL | `{ "rowCount": 2, "columns": [...], "rows": [ {...}, {...} ] }` |
+| Redis, DynamoDB | `{ "result": ... }` |
+| MongoDB | The result document or array, as the JSON view shows it. |
+
+**Infer from the last response** works on these results too. A failed request is not checked, and neither is a MongoDB result cut at the 10 MB limit (its JSON is incomplete).
+
+### XML Responses
+
+A response whose body is XML (it starts with `<` and is not JSON) is converted to an object, then checked with the same JSON Schema. In the app, the CLI and the Runner alike. **Infer from the last response** accepts an XML body as well.
+
+| XML | Object |
+|---|---|
+| `<order><id>7</id></order>` | `{ "order": { "id": "7" } }`: the root element name is kept. |
+| `<id>7</id>` | `"7"`: an element with only text is a **string** (XML has no numbers or booleans). |
+| `<empty/>` | `""` |
+| `<a id="1"/>` | `{ "a": { "@id": "1" } }`: attributes are keys starting with `@`. |
+| `<b n="2">hi</b>` | `{ "b": { "@n": "2", "#text": "hi" } }`: text next to attributes or children is `#text`. |
+| `<l><i>1</i><i>2</i></l>` | `{ "l": { "i": ["1", "2"] } }`: repeated elements become an array. |
+| `<l><i>1</i></l>` | `{ "l": { "i": "1" } }`: **one** element stays a value, not an array. |
+| `<s:Body>` | `"s:Body"`: namespace prefixes are kept as written, `xmlns` attributes are `@xmlns:s`. |
+
+Because of the last two rows, a schema for an element that may repeat should accept both forms, for example `{ "anyOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ] }`.
+
+Comments, the XML declaration and processing instructions are ignored; CDATA is text. The five predefined entities (`&lt;` `&gt;` `&amp;` `&quot;` `&apos;`) and numeric references are decoded.
+
+For safety a document with a **DOCTYPE or an entity declaration is refused** (it is reported as a violation with the reason), so no external entity is read and no entity expands. Documents over 5 MB, nested more than 100 levels, or with more than 50,000 elements are refused too.
 
 ---
 
@@ -471,7 +507,7 @@ Both routes accept a JSON body of up to 2 MB (`413` above that, `400` for malfor
 
 ## Limits and Known Gaps
 
-- **JSON only.** XML responses and database results are not validated yet; they are planned for a later version.
+- **No XSD.** XML is checked as the object it converts to (see [XML Responses](#xml-responses)), with a JSON Schema, not with an XSD. XML has no types, so every value is a string.
 - **Dialect.** The validator is Ajv in non-strict mode with draft-07 behavior plus the standard formats. JSON Schema 2019/2020 keywords it does not know are ignored without error (the editor shows a note). A root `$schema` URI is dropped before validation.
 - **Renaming.** Renaming a schema does not rewrite scripts that call `matchSchema("<name>")` or `$ref`s in other schemas.
 - **Blocking validation.** Validation is synchronous and blocks the server thread for up to the [time limit](#validation-time-limit).
