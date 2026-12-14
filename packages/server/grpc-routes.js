@@ -7,24 +7,12 @@
  * A `.proto` and what a server answers are untrusted: parsed in memory with the limits of the engine, nothing is read from disk.
  */
 
-const { loadProtoConfig, listServices, exampleMessage, GrpcError } = require('@apilix/core/grpc-engine');
+const { loadProtoConfig, describeBundle, GrpcError } = require('@apilix/core/grpc-engine');
 const { reflect, describeDescriptor } = require('@apilix/core/grpc-reflection');
 
-function describeBundle(bundle) {
-  const services = listServices(bundle);
-  const examples = {};
-  for (const svc of services) {
-    for (const m of svc.methods) {
-      if (Object.prototype.hasOwnProperty.call(examples, m.requestType)) continue;
-      try { examples[m.requestType] = exampleMessage(bundle, m.requestType); } catch (_) { examples[m.requestType] = {}; }
-    }
-  }
-  return { services, examples };
-}
-
-function fail(res, e) {
+function fail(res, e, what) {
   if (e instanceof GrpcError) return res.status(400).json({ error: e.message });
-  return res.status(500).json({ error: 'The gRPC request could not be handled' });
+  return res.status(500).json({ error: what });
 }
 
 function registerGrpcRoutes(app) {
@@ -32,10 +20,10 @@ function registerGrpcRoutes(app) {
     const proto = req.body && req.body.proto;
     const hasSource = proto && typeof proto === 'object' && typeof proto.source === 'string';
     const hasDescriptor = proto && typeof proto === 'object' && typeof proto.descriptor === 'string';
-    if (!hasSource && !hasDescriptor) return res.status(400).json({ error: 'proto.source (the .proto text) is required' });
+    if (!hasSource && !hasDescriptor) return res.status(400).json({ error: 'proto.source (the .proto text) or proto.descriptor (a schema read by reflection) is required' });
     try {
       return res.json(describeBundle(loadProtoConfig({ source: hasSource ? proto.source : '', imports: proto.imports || {}, descriptor: hasDescriptor ? proto.descriptor : undefined })));
-    } catch (e) { return fail(res, e); }
+    } catch (e) { return fail(res, e, 'Could not read the .proto'); }
   });
 
   app.post('/api/grpc/reflect', async (req, res) => {
@@ -62,7 +50,7 @@ function registerGrpcRoutes(app) {
         signal: controller.signal,
       });
       return res.json({ descriptor: result.descriptor, services: result.services, description: describeDescriptor(result.descriptor) });
-    } catch (e) { return fail(res, e); }
+    } catch (e) { return fail(res, e, 'Reflection failed'); }
   });
 }
 

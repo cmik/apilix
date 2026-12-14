@@ -70,3 +70,15 @@ test('a TLS reflection server needs the CA, like a call', async () => {
     await assert.rejects(reflect({ target: `localhost:${port}`, tls: { mode: 'tls', rejectUnauthorized: true }, timeoutMs: 3000 }), /Could not reach|did not answer|failed/);
   } finally { server.forceShutdown(); }
 });
+
+test('mTLS without a certificate and key is refused before connecting; a stream closed cleanly says so', async () => {
+  const { reflect: r } = require('../src/grpc-reflection');
+  await assert.rejects(r({ target: 'localhost:1', tls: { mode: 'mtls', cert: 'x' } }), /needs a client certificate and its key/);
+  // a server that accepts the reflection call and closes it with OK, answering nothing
+  const server = new grpc.Server();
+  server.addService({ ServerReflectionInfo: { path: '/grpc.reflection.v1.ServerReflection/ServerReflectionInfo', requestStream: true, responseStream: true, requestSerialize: b => b, requestDeserialize: b => b, responseSerialize: b => b, responseDeserialize: b => b } }, { ServerReflectionInfo: (call) => { call.on('data', () => call.end()); } });
+  const port = await new Promise((res, rej) => server.bindAsync('127.0.0.1:0', grpc.ServerCredentials.createInsecure(), (e, p) => e ? rej(e) : res(p)));
+  try {
+    await assert.rejects(r({ target: `127.0.0.1:${port}`, timeoutMs: 3000 }), /closed the reflection stream without answering/);
+  } finally { server.forceShutdown(); }
+});

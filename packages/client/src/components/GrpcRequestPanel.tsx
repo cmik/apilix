@@ -25,6 +25,8 @@ export interface GrpcRequestPanelProps {
   requestItems: Array<{ id: string; name: string }>;
   /** merged variables, to resolve the target and the metadata before asking the server */
   resolvedVars?: Record<string, string>;
+  /** metadata the app adds from the inherited authorization (sent with the call, so also with the reflection) */
+  authMetadata?: Array<{ key: string; value: string }>;
   onBodyChange: (v: string) => void;
   onPreRequestChange: (v: string) => void;
   onTestChange: (v: string) => void;
@@ -48,7 +50,13 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   const { state } = useApp();
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // the latest config, for results that arrive later (reflection): they must not overwrite what was edited meanwhile
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
+  const bodyRef = useRef(onBodyChange);
+  bodyRef.current = onBodyChange;
   const update = (patch: Partial<GrpcRequestConfig>) => onBodyChange(stringifyGrpcConfig({ ...cfg, ...patch }));
+  const updateLatest = (patch: Partial<GrpcRequestConfig>) => bodyRef.current(stringifyGrpcConfig({ ...cfgRef.current, ...patch }));
   const setTls = (patch: NonNullable<GrpcRequestConfig['tls']>) => update({ tls: { ...cfg.tls, ...patch } });
 
   // The .proto is read again (by the server, in memory) whenever its text changes: services, methods, starter messages.
@@ -99,17 +107,23 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   async function onReflect() {
     setReflecting(true); setNotice(null); setDescError(null);
     const resolved = resolveGrpcConfig(cfg, props.resolvedVars ?? {});
+    const asked = { target: cfg.target, source: cfg.proto.source };
+    // the headers of the call: inherited authorization first, the metadata of the request win
+    const metadata = [...(props.authMetadata ?? []).filter(a => !(resolved.metadata ?? []).some(m => m.key.toLowerCase() === a.key.toLowerCase())), ...(resolved.metadata ?? [])];
     const r = await reflectGrpc({
       target: resolved.target,
       tls: resolved.tls,
-      metadata: resolved.metadata,
+      metadata,
       timeoutMs: Number(resolved.timeoutMs) > 0 ? Number(resolved.timeoutMs) : undefined,
       sslVerification: state.settings?.sslVerification === true,
     });
     setReflecting(false);
     if (!r.ok) { setDescError(r.error); return; }
+    // edited meanwhile (another target, a .proto typed): this answer is stale
+    if (cfgRef.current.target !== asked.target || cfgRef.current.proto.source !== asked.source) { setNotice('The request changed while the server was being asked: the answer was left out.'); return; }
+    const stillThere = r.description.services.some(s => s.name === cfgRef.current.service && s.methods.some(m => m.name === cfgRef.current.method));
     // the schema replaces the .proto text (a text, when there is one, wins over a descriptor)
-    update({ proto: { name: `Reflection of ${resolved.target}`, source: '', descriptor: r.descriptor }, service: '', method: '' });
+    updateLatest({ proto: { name: `Reflection of ${resolved.target}`, source: '', descriptor: r.descriptor }, ...(stillThere ? {} : { service: '', method: '' }) });
     setDesc(r.description);
     setNotice(`Schema read from the server: ${r.services.join(', ')}.`);
   }

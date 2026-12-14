@@ -8,7 +8,7 @@
 
 const grpc = require('@grpc/grpc-js');
 const protobuf = require('protobufjs');
-const { GrpcError, parseTarget, buildMetadata, buildCredentials, loadDescriptor, listServices, exampleMessage, statusName, DEFAULT_TIMEOUT_MS, MAX_DESCRIPTOR_BYTES } = require('./grpc-engine');
+const { GrpcError, parseTarget, buildMetadata, buildCredentials, loadDescriptor, describeBundle, statusName, DEFAULT_TIMEOUT_MS, MAX_DESCRIPTOR_BYTES } = require('./grpc-engine');
 
 const MAX_SERVICES = 50;
 const MAX_FILES = 200;
@@ -57,7 +57,7 @@ function openSession(client, path, metadata, deadline) {
   const fail = (err) => { ended = err; while (waiting.length) waiting.shift().reject(err); };
   call.on('data', (res) => { const w = waiting.shift(); if (w) w.resolve(res); });
   call.on('error', () => { /* 'status' carries the outcome */ });
-  call.on('status', (st) => fail(Object.assign(new Error(st.details || statusName(st.code)), { grpcCode: st.code })));
+  call.on('status', (st) => fail(Object.assign(new Error(st.code === grpc.status.OK ? 'The server closed the reflection stream without answering' : (st.details || statusName(st.code))), { grpcCode: st.code })));
   return {
     ask(request) {
       if (ended) return Promise.reject(ended);
@@ -104,6 +104,7 @@ async function reflect(options) {
   const secure = mode === 'tls' || mode === 'mtls' ? true : (mode === 'none' ? false : schemeSecure === true);
   const address = `${host}:${port === null ? (secure ? 443 : 80) : port}`;
   const metadata = buildMetadata(options.metadata);
+  if (mode === 'mtls' && !(options.tls.cert && options.tls.key)) throw new GrpcError('mTLS needs a client certificate and its key');
   const { creds, options: credOptions } = buildCredentials(secure, options.tls, host);
   const timeoutMs = Math.max(1, Math.min(MAX_TIMEOUT_MS, Number(options.timeoutMs) > 0 ? Math.round(Number(options.timeoutMs)) : DEFAULT_TIMEOUT_MS));
   const client = new grpc.Client(address, creds, { 'grpc.max_receive_message_length': 16 * 1024 * 1024, 'grpc.primary_user_agent': 'apilix', 'grpc.enable_retries': 0, 'grpc.enable_http_proxy': 0, ...credOptions });
@@ -129,6 +130,7 @@ async function reflect(options) {
     if (code === grpc.status.DEADLINE_EXCEEDED) throw new GrpcError('The server did not answer in time');
     throw new GrpcError(`Reflection failed: ${String((lastError && lastError.message) || lastError).slice(0, 200)}`);
   } finally {
+    if (options.signal) options.signal.removeEventListener('abort', abort);
     client.close();
   }
 }
@@ -183,14 +185,7 @@ async function collect(session, onlyService) {
 
 /** Services, methods and starter messages of a base64 FileDescriptorSet, in the shape of the .proto describe. */
 function describeDescriptor(descriptor) {
-  const bundle = loadDescriptor(descriptor);
-  const services = listServices(bundle);
-  const examples = {};
-  for (const svc of services) for (const m of svc.methods) {
-    if (Object.prototype.hasOwnProperty.call(examples, m.requestType)) continue;
-    try { examples[m.requestType] = exampleMessage(bundle, m.requestType); } catch (_) { examples[m.requestType] = {}; }
-  }
-  return { services, examples };
+  return describeBundle(loadDescriptor(descriptor));
 }
 
 module.exports = { reflect, describeDescriptor, MAX_SERVICES };

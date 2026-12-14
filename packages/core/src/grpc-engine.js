@@ -243,6 +243,19 @@ function convertWellKnown(root, type, value, dir, depth = 0) {
   return out;
 }
 
+/** What an editor needs from a schema: the services and a starter message per request type. */
+function describeBundle(bundle) {
+  const services = listServices(bundle);
+  const examples = {};
+  for (const svc of services) {
+    for (const m of svc.methods) {
+      if (Object.prototype.hasOwnProperty.call(examples, m.requestType)) continue;
+      try { examples[m.requestType] = exampleMessage(bundle, m.requestType); } catch (_) { examples[m.requestType] = {}; }
+    }
+  }
+  return { services, examples };
+}
+
 /** A JSON message to start from for a message type (full name), made from the schema. Depth and size are bounded. */
 function exampleMessage(bundle, typeName, depth = 0) {
   const type = bundle.root.lookupType(typeName.startsWith('.') ? typeName : `.${typeName}`);
@@ -465,5 +478,5 @@ async function callGrpc(options) {
 
 module.exports = {
   GrpcError, STATUS_NAMES, MAX_PROTO_CHARS, MAX_STREAM_MESSAGES, DEFAULT_TIMEOUT_MS,
-  statusName, httpStatusFor, loadProto, loadDescriptor, loadProtoConfig, buildCredentials, metadataToObject, MAX_DESCRIPTOR_BYTES, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
+  statusName, httpStatusFor, loadProto, loadDescriptor, loadProtoConfig, describeBundle, buildCredentials, metadataToObject, MAX_DESCRIPTOR_BYTES, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
 };

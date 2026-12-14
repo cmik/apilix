@@ -23,11 +23,11 @@ const DESC = {
 };
 
 let latest = '';
-function Harness({ initial, resolvedVars }: { initial: string; resolvedVars?: Record<string, string> }) {
+function Harness({ initial, resolvedVars, authMetadata }: { initial: string; resolvedVars?: Record<string, string>; authMetadata?: Array<{ key: string; value: string }> }) {
   const [body, setBody] = useState(initial);
   latest = body;
   return <GrpcRequestPanel bodyRaw={body} preRequestScript="" testScript="" description="" variableSuggestions={[]} preRequestHasError={false} testHasError={false}
-    activeTabId="t" resolvedVars={resolvedVars} requestNames={[]} requestItems={[]} onBodyChange={setBody} onPreRequestChange={() => undefined} onTestChange={() => undefined}
+    activeTabId="t" resolvedVars={resolvedVars} authMetadata={authMetadata} requestNames={[]} requestItems={[]} onBodyChange={setBody} onPreRequestChange={() => undefined} onTestChange={() => undefined}
     onDescriptionChange={() => undefined} onPreRequestSyntaxCheck={() => undefined} onTestSyntaxCheck={() => undefined} />;
 }
 
@@ -140,5 +140,20 @@ describe('GrpcRequestPanel', () => {
     fireEvent.click(screen.getByText('Reflection (ask the server)'));
     expect(await screen.findByRole('alert')).toHaveTextContent('does not offer reflection');
     expect(parseGrpcConfig(latest).proto.descriptor).toBeUndefined();
+  });
+
+  it('reflection: sends the inherited authorization, resolves the PEM fields, and leaves a stale answer out', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    reflectGrpc.mockReturnValue(new Promise(r => { release = r; }));
+    render(<Harness initial={stringifyGrpcConfig({ ...defaultGrpcConfig(), target: 'h:9', tls: { mode: 'tls', caCert: '{{ca}}' } })} resolvedVars={{ ca: 'PEM' }} authMetadata={[{ key: 'authorization', value: 'Bearer t' }]} />);
+    fireEvent.click(screen.getByText('Proto'));
+    fireEvent.click(screen.getByText('Reflection (ask the server)'));
+    expect(reflectGrpc).toHaveBeenCalledWith(expect.objectContaining({ metadata: [{ key: 'authorization', value: 'Bearer t' }], tls: expect.objectContaining({ caCert: 'PEM' }) }));
+    // the user edits the .proto while the server is being asked
+    fireEvent.change(screen.getByLabelText('.proto source'), { target: { value: 'syntax = "proto3";' } });
+    release({ ok: true, descriptor: 'LATE', services: ['demo.Greeter'], description: DESC });
+    expect(await screen.findByRole('status')).toHaveTextContent('left out');
+    expect(parseGrpcConfig(latest).proto.descriptor).toBeUndefined();
+    expect(parseGrpcConfig(latest).proto.source).toBe('syntax = "proto3";');
   });
 });

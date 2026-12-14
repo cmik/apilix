@@ -144,7 +144,14 @@ export function resolveGrpcConfig(cfg: GrpcRequestConfig, vars: Record<string, s
     method: r(cfg.method),
     message: r(typeof cfg.message === 'string' ? cfg.message : JSON.stringify(cfg.message ?? {})),
     metadata: (cfg.metadata ?? []).map(m => ({ ...m, key: r(m.key), value: r(m.value) })),
-    tls: cfg.tls ? { ...cfg.tls, servername: cfg.tls.servername ? r(cfg.tls.servername) : cfg.tls.servername } : cfg.tls,
+    tls: cfg.tls ? {
+      ...cfg.tls,
+      servername: cfg.tls.servername ? r(cfg.tls.servername) : cfg.tls.servername,
+      caCert: cfg.tls.caCert ? r(cfg.tls.caCert) : cfg.tls.caCert,
+      clientCert: cfg.tls.clientCert ? r(cfg.tls.clientCert) : cfg.tls.clientCert,
+      clientKey: cfg.tls.clientKey ? r(cfg.tls.clientKey) : cfg.tls.clientKey,
+      passphrase: cfg.tls.passphrase ? r(cfg.tls.passphrase) : cfg.tls.passphrase,
+    } : cfg.tls,
     timeoutMs: cfg.timeoutMs === undefined ? undefined : r(String(cfg.timeoutMs)),
   };
 }

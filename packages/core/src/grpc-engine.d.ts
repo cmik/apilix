@@ -35,6 +35,7 @@ export const MAX_STREAM_MESSAGES: number;
 export const DEFAULT_TIMEOUT_MS: number;
 export function statusName(code: number): string;
 export function httpStatusFor(code: number): number;
+export function describeBundle(bundle: GrpcBundle): { services: GrpcServiceInfo[]; examples: Record<string, unknown> };
 export function loadDescriptor(base64: string): GrpcBundle;
 export function loadProtoConfig(proto: GrpcCallOptions['proto']): GrpcBundle;
 export function loadProto(source: string, imports?: Record<string, string>): GrpcBundle;
