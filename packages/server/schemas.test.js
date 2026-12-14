@@ -108,7 +108,11 @@ test('infer: bodies may be XML', async () => {
     assert.equal(r.status, 200);
     const { schema } = await r.json();
     assert.ok(schema.properties.order.properties['@id']);
-    assert.equal(schema.properties.order.properties.item.type, 'array');
+    assert.ok(schema.properties.order.properties.item.anyOf, 'a child element accepts one value or a list');
+    assert.equal(schema.properties.order.properties.item.anyOf[1].type, 'array');
+    assert.equal(schema.properties.order.properties['@id'].type, 'string');
+    const json = await (await post('/infer', { bodies: ['{"a":[1]}'] })).json();
+    assert.equal(json.schema.properties.a.type, 'array');
     const bad = await post('/infer', { bodies: ['<a><b></a>'] });
     assert.equal(bad.status, 400);
     assert.match((await bad.json()).error, /XML/);

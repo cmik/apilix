@@ -81,3 +81,30 @@ test('looksLikeXml', () => {
   assert.equal(looksLikeXml('hello <b>'), false);
   assert.equal(looksLikeXml(undefined), false);
 });
+
+test('review: HTML pages are not XML; CDATA and character-reference whitespace is kept; names are checked', () => {
+  assert.equal(looksLikeXml('<!DOCTYPE html><html></html>'), false);
+  assert.equal(looksLikeXml('  <HTML lang="en">'), false);
+  assert.equal(looksLikeXml('<?xml version="1.0"?><a/>'), true);
+  assert.deepEqual(ok('<a><![CDATA[  x  ]]></a>'), { a: '  x  ' });
+  assert.deepEqual(ok('<a>&#32;x&#32;</a>'), { a: ' x ' });
+  assert.deepEqual(ok('<a>  x  </a>'), { a: 'x' });
+  assert.deepEqual(ok('<a>  <![CDATA[ y ]]>  </a>'), { a: ' y ' });
+  assert.deepEqual(ok('<a> </a>'), { a: '' });
+  for (const doc of ['<1a/>', '<-x/>', '<a;b/>', '<a[b]/>', '<a b;c="1"/>', '<.x/>']) assert.equal(xmlToObject(doc).ok, false, doc);
+  for (const doc of ['<_a/>', '<a-b.c_d/>', '<ns:a/>', '<é/>', '<a é="1"/>']) assert.equal(xmlToObject(doc).ok, true, doc);
+});
+
+test('widenInferredSchema: child elements accept one value or a list; root, attributes and text do not', () => {
+  const { widenInferredSchema } = require('../src/xml-object');
+  const inferred = { type: 'object', properties: { orders: { type: 'object', properties: { '@n': { type: 'string' }, order: { type: 'object', properties: { id: { type: 'string' }, tag: { type: 'array', items: { type: 'string' } } } } } } } };
+  const w = widenInferredSchema(inferred);
+  assert.deepEqual(w.properties.orders.type, 'object');
+  assert.deepEqual(w.properties.orders.properties['@n'], { type: 'string' });
+  const order = w.properties.orders.properties.order;
+  assert.equal(order.anyOf.length, 2);
+  assert.equal(order.anyOf[1].type, 'array');
+  assert.deepEqual(order.anyOf[0].properties.id.anyOf[0], { type: 'string' });
+  assert.deepEqual(order.anyOf[0].properties.tag.anyOf[0], { type: 'string' }); // an array is not wrapped twice
+  assert.equal(order.anyOf[0].properties.tag.anyOf[1].type, 'array');
+});

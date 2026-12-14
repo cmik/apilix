@@ -78,7 +78,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
     setBusy(true); setError(null);
     try {
       const draft = await inferSchema({ bodies: [response.body] }, { formats: true });
-      setEditor({ initial: null, draft, name: `${item.name} ${schemaStatus(response) ?? response.status}`.trim(), linkStatus: String(schemaStatus(response) ?? response.status) });
+      setEditor({ initial: null, draft, name: `${item.name} ${schemaStatus(response) ?? ''}`.trim(), linkStatus: schemaStatus(response) === null ? undefined : String(schemaStatus(response)) });
     } catch (e) {
       setError(`Could not infer a schema: ${(e as Error).message}`);
     } finally { setBusy(false); }

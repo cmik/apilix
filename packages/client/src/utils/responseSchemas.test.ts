@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   schemaStatus, looksLikeXml,
   addSchema, updateSchema, isSchemaNameTaken, validateSchemaName, uniqueSchemaName, stripSchemaLinks,
@@ -233,5 +235,14 @@ describe('schemaStatus and looksLikeXml', () => {
     expect(looksLikeXml('{"a":1}')).toBe(false);
     expect(looksLikeXml('hi <b>')).toBe(false);
     expect(looksLikeXml(undefined)).toBe(false);
+    expect(looksLikeXml('<!DOCTYPE html><html></html>')).toBe(false);
+    expect(looksLikeXml('<HTML>')).toBe(false);
+  });
+  it('lists the same database protocols as the runner', () => {
+    const core = readFileSync(resolve(__dirname, '../../../core/src/schema-link.js'), 'utf8');
+    const listed = /DATABASE_PROTOCOLS = \[([^\]]*)\]/.exec(core)![1].split(',').map(x => x.trim().replace(/'/g, '')).filter(Boolean).sort();
+    expect(listed).toEqual(['dynamodb', 'mongodb', 'redis', 'sql']);
+    for (const protocol of listed) expect(schemaStatus({ status: 2200, protocol })).toBe(200);
+    expect(schemaStatus({ status: 2200, protocol: 'cassandra' })).toBeNull();
   });
 });

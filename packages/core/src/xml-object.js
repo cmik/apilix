@@ -33,8 +33,11 @@ const NAME_STOP = ' \t\r\n<>&\'"=/!?';
 function looksLikeXml(text) {
   if (typeof text !== 'string') return false;
   let i = 0;
-  while (i < text.length && (isSpace(text[i]) || text[i] === '﻿')) i++;
-  return text[i] === '<';
+  while (i < text.length && (isSpace(text[i]) || text.charCodeAt(i) === 0xFEFF)) i++;
+  if (text[i] !== '<') return false;
+  // An HTML page (an error page from a proxy, for example) is not XML: say "not JSON", not "DOCTYPE refused".
+  const head = text.slice(i, i + 15).toLowerCase();
+  return !(head.startsWith('<!doctype html') || head.startsWith('<html'));
 }
 
 function decodeText(raw, at) {
@@ -73,13 +76,21 @@ function decodeText(raw, at) {
   return out;
 }
 
+// XML names: a letter, "_" or ":" first, then also digits, "-" and ".". Anything above ASCII is accepted as a letter.
+function isNameStart(c) { return c > 127 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58; }
+function isNameChar(c) { return isNameStart(c) || (c >= 48 && c <= 57) || c === 45 || c === 46; }
+
 function readName(text, i) {
   let j = i;
   while (j < text.length && !NAME_STOP.includes(text[j])) j++;
   if (j === i) throw new XmlError(`A name is expected at position ${i}`);
   if (j - i > MAX_NAME) throw new XmlError('A name is too long');
-  // "@" and "#" start the keys this shape uses for attributes and text.
-  if (text[i] === '@' || text[i] === '#') throw new XmlError(`A name cannot start with "${text[i]}"`);
+  if (!isNameStart(text.charCodeAt(i))) {
+    // "@" and "#" start the keys this shape uses for attributes and text.
+    if (text[i] === '@' || text[i] === '#') throw new XmlError(`A name cannot start with "${text[i]}"`);
+    throw new XmlError(`"${text.slice(i, i + 1)}" cannot start a name`);
+  }
+  for (let k = i + 1; k < j; k++) if (!isNameChar(text.charCodeAt(k))) throw new XmlError(`"${text[k]}" is not allowed in a name`);
   return [text.slice(i, j), j];
 }
 
@@ -107,16 +118,36 @@ function xmlToObject(text) {
     let elements = 0;
     let root = null;
 
+    // Whitespace that was literal text around the content is dropped; what came from CDATA or a character
+    // reference (`&#32;`) is kept as written. Each part says how much literal whitespace sits at each end.
+    const trimmed = (parts) => {
+      const list = parts.map(p => ({ ...p }));
+      for (const p of list) {
+        if (p.lead === undefined) break; // CDATA: stops the trim
+        if (p.lead >= p.s.length) { p.s = ''; continue; }
+        p.s = p.s.slice(p.lead);
+        break;
+      }
+      for (let k = list.length - 1; k >= 0; k--) {
+        const p = list[k];
+        if (p.lead === undefined) break;
+        if (p.s === '') continue;
+        if (p.trail >= p.s.length) { p.s = ''; continue; }
+        p.s = p.s.slice(0, p.s.length - p.trail);
+        break;
+      }
+      return list.map(p => p.s).join('');
+    };
+
     const finish = (frame) => {
       const { node, attrs, textParts, hasChildren } = frame;
-      const joined = textParts.join('');
+      const joined = trimmed(textParts);
       const hasAttrs = Object.keys(attrs).length > 0;
-      if (!hasChildren && !hasAttrs) return joined.trim();
+      if (!hasChildren && !hasAttrs) return joined;
       const out = Object.create(null);
       for (const k of Object.keys(attrs)) out[`@${k}`] = attrs[k];
       for (const k of Object.keys(node)) out[k] = node[k];
-      const t = joined.trim();
-      if (t !== '') out['#text'] = t;
+      if (joined.trim() !== '') out['#text'] = joined;
       return out;
     };
 
@@ -127,7 +158,13 @@ function xmlToObject(text) {
         if (stack.length === 0) {
           if (chunk.trim() !== '') throw new XmlError('Text outside the root element');
         } else {
-          stack[stack.length - 1].textParts.push(decodeText(chunk, i));
+          const raw = chunk;
+          let lead = 0;
+          while (lead < raw.length && isSpace(raw[lead])) lead++;
+          let trail = 0;
+          while (trail < raw.length - lead && isSpace(raw[raw.length - 1 - trail])) trail++;
+          if (lead === raw.length) trail = raw.length; // only whitespace: it can go from either end
+          stack[stack.length - 1].textParts.push({ s: decodeText(raw, i), lead, trail });
         }
       }
       if (lt < 0) break;
@@ -140,7 +177,7 @@ function xmlToObject(text) {
         const end = text.indexOf(']]>', i + 9);
         if (end < 0) throw new XmlError('A CDATA section is not closed');
         if (stack.length === 0) throw new XmlError('Text outside the root element');
-        stack[stack.length - 1].textParts.push(text.slice(i + 9, end));
+        stack[stack.length - 1].textParts.push({ s: text.slice(i + 9, end) });
         i = end + 3;
       } else if (text.startsWith('<?', i)) {
         const end = text.indexOf('?>', i + 2);
@@ -219,4 +256,28 @@ function xmlToObject(text) {
   }
 }
 
-module.exports = { xmlToObject, looksLikeXml, MAX_CHARS };
+/**
+ * A schema inferred from XML samples, made to accept an element once or repeated. In the converted object one
+ * `<item>` is a value and two are an array, so a schema inferred from a response with one of them would
+ * reject the next response with two. Every child element (not the root, not `@attributes`, not `#text`)
+ * becomes `anyOf: [T, { type: 'array', items: T }]`.
+ */
+function widenInferredSchema(schema, depth = 0) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema) || depth > MAX_DEPTH + 2) return schema;
+  const out = { ...schema };
+  if (out.properties && typeof out.properties === 'object') {
+    const props = {};
+    for (const [key, sub] of Object.entries(out.properties)) {
+      const inner = widenInferredSchema(sub, depth + 1);
+      const isElement = depth > 0 && key[0] !== '@' && key[0] !== '#';
+      if (!isElement) { props[key] = inner; continue; }
+      const item = inner && inner.type === 'array' && inner.items ? inner.items : inner;
+      props[key] = { anyOf: [item, { type: 'array', items: item }] };
+    }
+    out.properties = props;
+  }
+  if (out.items) out.items = widenInferredSchema(out.items, depth + 1);
+  return out;
+}
+
+module.exports = { xmlToObject, looksLikeXml, widenInferredSchema, MAX_CHARS };

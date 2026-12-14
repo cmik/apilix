@@ -164,7 +164,10 @@ export function saveSchemaRunMode(mode: SchemaRunMode): void {
 export function looksLikeXml(text: string | undefined | null): boolean {
   if (typeof text !== 'string') return false;
   const t = text.startsWith('\uFEFF') ? text.slice(1) : text;
-  return t.trimStart().startsWith('<');
+  const rest = t.trimStart();
+  if (!rest.startsWith('<')) return false;
+  const head = rest.slice(0, 15).toLowerCase(); // an HTML page is not XML
+  return !(head.startsWith('<!doctype html') || head.startsWith('<html'));
 }
 
 /**

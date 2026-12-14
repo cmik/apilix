@@ -253,7 +253,7 @@ The result of a database request (SQL, Redis, DynamoDB, MongoDB) is checked like
 | Redis, DynamoDB | `{ "result": ... }` |
 | MongoDB | The result document or array, as the JSON view shows it. |
 
-**Infer from the last response** works on these results too. A failed request is not checked, and neither is a MongoDB result cut at the 10 MB limit (its JSON is incomplete).
+**Infer from the last response** works on these results too. A failed request is not checked. A MongoDB result cut at the 10 MB limit (its JSON is incomplete) is reported as skipped: `Schema: 200`, "result cut at the size limit, not checked".
 
 ### XML Responses
 
@@ -262,7 +262,7 @@ A response whose body is XML (it starts with `<` and is not JSON) is converted t
 | XML | Object |
 |---|---|
 | `<order><id>7</id></order>` | `{ "order": { "id": "7" } }`: the root element name is kept. |
-| `<id>7</id>` | `"7"`: an element with only text is a **string** (XML has no numbers or booleans). |
+| `<order><id>7</id></order>` | The value of `id` is `"7"`: an element with only text is a **string** (XML has no numbers or booleans). |
 | `<empty/>` | `""` |
 | `<a id="1"/>` | `{ "a": { "@id": "1" } }`: attributes are keys starting with `@`. |
 | `<b n="2">hi</b>` | `{ "b": { "@n": "2", "#text": "hi" } }`: text next to attributes or children is `#text`. |
@@ -270,7 +270,9 @@ A response whose body is XML (it starts with `<` and is not JSON) is converted t
 | `<l><i>1</i></l>` | `{ "l": { "i": "1" } }`: **one** element stays a value, not an array. |
 | `<s:Body>` | `"s:Body"`: namespace prefixes are kept as written, `xmlns` attributes are `@xmlns:s`. |
 
-Because of the last two rows, a schema for an element that may repeat should accept both forms, for example `{ "anyOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ] }`.
+Because of the last two rows, a schema for an element that may repeat should accept both forms, for example `{ "anyOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ] }`. **Infer from the last response** does this for you: every child element of an XML sample gets that `anyOf` (the root, attributes and `#text` do not).
+
+Text is trimmed where it is plain text in the document. Whitespace written in a CDATA section or as a character reference (`&#32;`) is kept. A body that is an HTML page (`<!DOCTYPE html>`, `<html>`) is not XML: it is reported as not valid JSON.
 
 Comments, the XML declaration and processing instructions are ignored; CDATA is text. The five predefined entities (`&lt;` `&gt;` `&amp;` `&quot;` `&apos;`) and numeric references are decoded.
 

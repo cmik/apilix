@@ -15,6 +15,10 @@ const DATABASE_PROTOCOLS = ['sql', 'redis', 'dynamodb', 'mongodb'];
  * The status a schema link is matched against: the HTTP status, or 200 for a database request that succeeded.
  * null when there is nothing to check (failed request, other protocol, a database result cut at the size limit).
  */
+function isTruncatedDatabaseResult(result) {
+  return !!result && !result.error && DATABASE_PROTOCOLS.includes(result.protocol) && result.status === 2400;
+}
+
 function schemaStatus(result) {
   if (!result || result.error) return null;
   if (!result.protocol || result.protocol === 'http') return Number.isInteger(result.status) ? result.status : null;
@@ -61,12 +65,15 @@ function resolveSchemaLink(links, status) {
  */
 function buildSchemaTest(result, links, schemas, runMode, ctx) {
   if (runMode === 'off') return null;
-  const status = schemaStatus(result);
+  // A database result cut at the size limit has no valid JSON to check: it is matched as a 200 and reported as skipped.
+  const truncated = isTruncatedDatabaseResult(result);
+  const status = truncated ? 200 : schemaStatus(result);
   if (status === null) return null;
   const link = resolveSchemaLink(links, status);
   if (!link) return null;
   const mode = effectiveSchemaMode(runMode, link.mode);
   if (mode === 'off') return null;
+  if (truncated) return { name: `Schema: ${status}`, passed: null, error: 'result cut at the size limit, not checked', synthetic: true, skipped: true };
 
   const name = `Schema: ${status}`;
   const severity = mode === 'strict' ? 'fail' : 'warn';

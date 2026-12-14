@@ -25,5 +25,5 @@ export { inferSchema, inferFromSamples, mergeSchemas, detectFormat, isVolatileKe
 export { validateAgainstSchema, createSchemaValidator, SchemaValidator } from './schema-validator';
 export { validateWithTimeout, setSchemaValidationTimeoutMs, getSchemaValidationTimeoutMs, getTimeoutWarning as getSchemaTimeoutWarning } from './schema-guard';
 export { buildMockRoutes } from './openapi-mock';
-export { xmlToObject, looksLikeXml } from './xml-object';
-export { createSchemaChecker, buildSchemaTest, resolveSchemaLink, effectiveSchemaMode, normalizeSchemaMode } from './schema-link';
+export { xmlToObject, looksLikeXml, widenInferredSchema } from './xml-object';
+export { schemaStatus, createSchemaChecker, buildSchemaTest, resolveSchemaLink, effectiveSchemaMode, normalizeSchemaMode } from './schema-link';

@@ -117,6 +117,8 @@ module.exports = {
   buildMockRoutes: openapiMock.buildMockRoutes,
   xmlToObject: xmlObject.xmlToObject,
   looksLikeXml: xmlObject.looksLikeXml,
+  widenInferredSchema: xmlObject.widenInferredSchema,
+  schemaStatus: schemaLink.schemaStatus,
 
   // API documentation export
   generateDocs: docs.generateDocs,

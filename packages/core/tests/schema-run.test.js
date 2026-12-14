@@ -378,7 +378,7 @@ test('database results: default and 2xx links apply; a result cut at the size li
   assert.equal(schemaStatus(dbResult('sql', {}, { error: 'boom' })), null);
   assert.equal(schemaStatus({ protocol: 'websocket', status: 200 }), null);
   assert.equal(schemaStatus({ status: 404 }), 404);
-  assert.equal(buildSchemaTest(dbResult('sql', {}, { status: 2400 }), [{ schemaId: 's1', match: 'default' }], [ROWS], 'strict'), null);
+  assert.equal(buildSchemaTest(dbResult('sql', {}, { status: 2400 }), [{ schemaId: 's1', match: 'default' }], [ROWS], 'strict').skipped, true);
 });
 
 const ORDER = { id: 's2', name: 'Order', schema: { type: 'object', required: ['order'], properties: { order: { type: 'object', required: ['id', 'item'], properties: { id: { type: 'string', pattern: '^[0-9]+$' }, '@status': { enum: ['new', 'paid'] }, item: { type: 'array', items: { type: 'string' } } } } } } };
@@ -410,4 +410,28 @@ test('XML through the Runner: a server answering XML is validated end to end', a
     const out = await run({ ...p, schemaMode: 'strict' });
     assert.deepEqual(out.iterations[0].results[0].testResults, [{ name: 'Schema: 200', passed: true, error: null, synthetic: true }]);
   });
+});
+
+test('a schema inferred from one XML element also accepts the same element repeated', () => {
+  const { xmlToObject, widenInferredSchema } = require('../src/xml-object');
+  const { inferFromSamples } = require('../src/schema-inference');
+  const one = xmlToObject('<orders><order><id>1</id></order></orders>').data;
+  const schema = widenInferredSchema(inferFromSamples([one], {}));
+  const entry = { id: 's3', name: 'Orders', schema };
+  const links = [{ schemaId: 's3', match: '2xx' }];
+  const check = (body) => buildSchemaTest({ status: 200, body }, links, [entry], 'strict');
+  assert.equal(check('<orders><order><id>1</id></order></orders>').passed, true);
+  assert.equal(check('<orders><order><id>1</id></order><order><id>2</id></order></orders>').passed, true);
+  assert.equal(check('<orders><order><id>1</id></order><order><name>x</name></order></orders>').passed, false);
+});
+
+test('a database result cut at the size limit is reported as skipped, not silently passed', () => {
+  const t = buildSchemaTest({ protocol: 'mongodb', status: 2400, body: '[{"a":1}\n/* truncated */' }, [{ schemaId: 's1', match: '2xx' }], [ROWS], 'strict');
+  assert.deepEqual(t, { name: 'Schema: 200', passed: null, error: 'result cut at the size limit, not checked', synthetic: true, skipped: true });
+  assert.equal(buildSchemaTest({ protocol: 'mongodb', status: 2400, body: 'x' }, [], [ROWS], 'strict'), null);
+});
+
+test('an HTML error page under a linked schema is "not valid JSON", not a DOCTYPE complaint', () => {
+  const t = buildSchemaTest({ status: 200, body: '<!DOCTYPE html><html><body>502</body></html>' }, [{ schemaId: 's1', match: '2xx' }], [ROWS], 'strict');
+  assert.equal(t.error, 'Response body is not valid JSON');
 });
