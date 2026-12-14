@@ -147,6 +147,7 @@ The Apilix UI is divided into five main zones:
 
 ### Advanced Workflows
 - [Collection Runner](Collection-Runner) — Data-driven runs, pause/resume/stop, performance metrics, headless CLI
+- [Load Testing](Load-Testing) — `apilix load`: virtual users, constant/ramp/steps profiles, latency percentiles, thresholds, safety guard-rails
 - [Response Schemas](Response-Schemas) — JSON Schema library, inference from a response, per-status links, runner/CLI `--schema-mode`, `matchSchema()`
 - [Mock Server](Mock-Server) — Routes, dynamic responses, WebSocket support, traffic inspector
 - [Request History](Request-History) — Automatic per-workspace request log, day-grouped, snapshot re-open

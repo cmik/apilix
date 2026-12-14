@@ -650,6 +650,12 @@ node bin/apilix.js run ./collection.json --budget-max-ms 800 --budget-p95-ms 400
 - The JSON report gets a `budgets` section (`maxMs`, `p95Ms`, `p95ValueMs`, `maxBreaches`, `p95Breached`) and `summary.budgetFailed`. The run summary line on stderr adds a `Budgets:` line.
 - Budget tests count as failed tests, so `--rerun-failed` runs the slow requests again too.
 
+### Load Testing from the CLI
+
+`apilix load <collection>` runs the collection with several virtual users in a loop and reports throughput, latency percentiles (p50 to p99) and errors, with thresholds (`--budget-p95-ms`, `--budget-max-ms`, `--max-error-rate`, exit code `3`). It is limited to 50 users and 60 s unless `--allow-large` is given, and asks for `--i-own-this-target` for a host that is neither local nor private. See [Load Testing](Load-Testing).
+
+---
+
 ### Run Presets from the CLI
 
 A preset is a named run configuration stored in the collection file, under `apilix.presets`:

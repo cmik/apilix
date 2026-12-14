@@ -32,8 +32,9 @@ const { runSpecDiff } = require('./spec-diff');
 const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
+const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 
-const { normalizeBudgets, evaluateBudgets } = require('@apilix/core');
+const { normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
 function collectOption(value, previous) {
@@ -61,6 +62,7 @@ function usage() {
     '  apilix run <collection-file> [options]',
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
+    '  apilix load <collection> [--users <n>] [--duration <time>] [--ramp <time>] [--steps <u:d,...>] [--budget-p95-ms <ms>] [--reporter table|json|html|all]   Load test with virtual users (50 users / 60 s by default; see: apilix load --help)',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
     '  apilix conformance <run.json> --spec <openapi.json|yaml> [--fail-on-violation] [--format text|json] [--out <file>]   Do the responses of a run match the schemas of an OpenAPI spec',
     '  apilix spec-diff <old-spec> <new-spec> [--fail-on breaking|warning] [--format text|json] [--out <file>]   What changed between two versions of an OpenAPI spec and what would break a client',
@@ -826,6 +828,43 @@ function createProgram(io) {
     });
 
   program
+    .command('load <collection>')
+    .description('Load test: virtual users run the collection in a loop (constant, ramp or steps) and the command reports throughput, latency percentiles and errors. Up to 50 users and 60 s by default; HTTP requests only. Exit code 3 when a threshold is breached')
+    .option('-e, --environment <file>', 'Environment JSON file with values[]')
+    .option('--globals <file>', 'Globals JSON file or key/value map')
+    .option('--collection-vars <file>', 'Collection variables JSON file or key/value map')
+    .option('--csv <file>', 'CSV data file: its rows are shared out between the iterations')
+    .option('--data <file>', 'JSON data file (array of objects), same use')
+    .option('--folder <folder>', 'Load only this folder (id, name or A/B path)')
+    .option('--request <request>', 'Load only this request (id or name)')
+    .option('--users <n>', 'Virtual users (peak, with --ramp). Default 10')
+    .option('--duration <time>', 'Length of the test: 30s, 2m, 1h. Default 30s')
+    .option('--ramp <time>', 'Climb from 1 user to --users over this time, then hold until --duration')
+    .option('--steps <list>', 'Steps instead of --users/--duration: <users>:<duration>,... for example 10:20s,50:30s,0:10s')
+    .option('--delay <ms>', 'Think time between the requests of an iteration (max 5000)')
+    .option('--no-scripts', 'Run without scripts, assertions and schema checks: measures the server, not the script sandbox')
+    .option('--budget-p95-ms <ms>', 'Threshold: exit code 3 when the p95 latency is above this')
+    .option('--budget-max-ms <ms>', 'Threshold: exit code 3 when the slowest response is above this')
+    .option('--max-error-rate <pct>', 'Threshold: exit code 3 when more than this percentage of the requests fail (status 400 and above, or no response)')
+    .option('--abort-error-rate <pct>', 'Circuit breaker: stop when at least this percentage of the last 50 requests fail (default 50, 0 turns it off)', '50')
+    .option('--allow-large', 'Allow more than 50 users or more than 60 s')
+    .option('--i-own-this-target', 'Confirm that you own, or may test, a host that is neither local nor on a private network')
+    .option('--timeout <ms>', 'Request timeout in milliseconds', String(DEFAULT_REQUEST_TIMEOUT))
+    .option('--ssl-verification', 'Enable TLS certificate verification')
+    .option('--http-proxy <url>', 'HTTP proxy URL')
+    .option('--https-proxy <url>', 'HTTPS proxy URL')
+    .option('--proxy-bypass <hosts>', 'Comma-separated hosts to bypass proxy')
+    .option('--reporter <table|json|html|all>', 'Report: table (text summary, default), json, html, or all (json + html, needs --out-dir)', 'table')
+    .option('--out <file>', 'Output file for the json or html report')
+    .option('--out-dir <dir>', 'Output directory for --reporter all')
+    .option('--report-theme <dark|light|auto>', 'Theme of the html report', 'dark')
+    .option('--no-progress', 'Do not print a progress line every 5 seconds')
+    .action((collection, opts) => {
+      parsed.command = 'load';
+      parsed.load = { collectionPath: collection, ...opts };
+    });
+
+  program
     .command('report <report>')
     .description('Build the HTML report of a run from its JSON report (apilix run --reporter json). Credentials are masked unless --include-credentials')
     .option('--theme <dark|light|auto>', 'Report theme', 'dark')
@@ -1342,6 +1381,125 @@ async function runMonitorCommand(args, io) {
   }
 }
 
+async function runLoadCommand(args, io) {
+  const l = args.load;
+  const reporter = ['table', 'json', 'html', 'all'].includes(l.reporter) ? l.reporter : null;
+  if (!reporter) throw new Error('Reporter must be one of: table, json, html, all');
+  if (!['dark', 'light', 'auto'].includes(l.reportTheme)) throw new Error(`Invalid --report-theme "${l.reportTheme}": expected dark, light or auto`);
+  if (reporter === 'all' && !l.outDir) throw new Error('The --out-dir option is required when --reporter all is used');
+  if (l.out && l.outDir) throw new Error('Use either --out or --out-dir, not both');
+  if (l.out && reporter === 'all') throw new Error('The --out option only supports a single reporter; use --out-dir for reporter=all');
+  if (reporter === 'table' && (l.out || l.outDir)) throw new Error('The table reporter writes to the terminal only; choose json, html or all to write a file');
+  if (l.folder !== undefined && l.request !== undefined) throw new Error('Use either --folder or --request, not both');
+  if (l.csv && l.data) throw new Error('Use either --csv or --data, not both');
+
+  let profile;
+  if (l.steps !== undefined) {
+    if (l.ramp !== undefined || l.users !== undefined || l.duration !== undefined) throw new Error('--steps sets the users and the duration of each step: do not combine it with --users, --duration or --ramp');
+    profile = { type: 'steps', steps: parseSteps(l.steps) };
+  } else if (l.ramp !== undefined) {
+    profile = { type: 'ramp', users: l.users === undefined ? '10' : l.users, ramp: l.ramp, duration: l.duration === undefined ? '30s' : l.duration };
+  } else {
+    profile = { type: 'constant', users: l.users === undefined ? '10' : l.users, duration: l.duration === undefined ? '30s' : l.duration };
+  }
+
+  const collection = normalizeCollection(await readJsonFile(io, l.collectionPath, 'collection'));
+  const environment = normalizeEnvironment(l.environment ? await readJsonFile(io, l.environment, 'environment') : null);
+  const globals = normalizeVariableMap(l.globals ? await readJsonFile(io, l.globals, 'globals') : null, 'globals');
+  const collectionVariables = normalizeVariableMap(l.collectionVars ? await readJsonFile(io, l.collectionVars, 'collection variables') : null, 'collection variables');
+  const csvText = l.csv ? await readTextFile(io, l.csv, 'csv') : null;
+  let jsonRows = null;
+  if (l.data) {
+    try {
+      jsonRows = JSON.parse(await readTextFile(io, l.data, 'data'));
+      if (!Array.isArray(jsonRows)) throw new Error('must be an array of objects');
+    } catch (e) { throw new Error(`Invalid JSON data file: ${e.message}`); }
+  }
+  const selected = selectLoadItems(collection.item, { folder: l.folder, request: l.request });
+  if (!selected || selected.length === 0) throw new Error(l.folder !== undefined ? `Folder "${l.folder}" not found or empty` : `Request "${l.request}" not found`);
+
+  const rawTimeout = parseInt(l.timeout, 10);
+  setExecutorConfig({
+    followRedirects: true,
+    requestTimeout: Number.isNaN(rawTimeout) ? DEFAULT_REQUEST_TIMEOUT : Math.max(0, rawTimeout),
+    sslVerification: l.sslVerification === true,
+    proxyEnabled: !!(l.httpProxy || l.httpsProxy),
+    httpProxy: l.httpProxy || '',
+    httpsProxy: l.httpsProxy || '',
+    noProxy: l.proxyBypass || '',
+    customCAs: '',
+    clientCertificates: [],
+  });
+
+  const payload = {
+    collection: { ...collection, item: selected },
+    allCollectionItems: collection.item,
+    environment: environment.vars,
+    collectionVariables,
+    globals,
+    cookies: {},
+    delay: Math.max(0, parseInt(l.delay, 10) || 0),
+    conditionalExecution: true,
+    schemaMode: 'warn',
+    mockBase: null,
+    profile,
+    noScripts: l.scripts === false,
+    abortErrorRatePct: l.abortErrorRate,
+    thresholds: { p95Ms: l.budgetP95Ms, maxMs: l.budgetMaxMs, maxErrorRatePct: l.maxErrorRate },
+  };
+
+  const hooks = io.load || {};
+  const controller = new AbortController();
+  const onSignal = () => controller.abort();
+  if (!hooks.noSignals) { process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal); }
+  let lastPrinted = -1;
+  const onProgress = l.progress === false ? undefined : (s) => {
+    const slot = Math.floor(s.elapsedMs / 5000);
+    if (slot !== lastPrinted && s.elapsedMs >= 1000) { lastPrinted = slot; io.stderr.write(`${formatProgress(s)}\n`); }
+  };
+
+  let report;
+  try {
+    report = await runLoad(payload, { confirmLarge: l.allowLarge === true, confirmHosts: l.iOwnThisTarget === true, signal: controller.signal, onProgress, csvText, jsonRows });
+  } catch (e) {
+    if (e instanceof LoadGuardError) {
+      io.stderr.write(`${e.message}.\n`);
+      io.stderr.write(e.code === 'limits' ? 'Add --allow-large to run it anyway.\n' : 'Add --i-own-this-target to confirm.\n');
+      return 2;
+    }
+    if (e instanceof LoadInputError) throw new Error(e.message);
+    throw e;
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+  }
+
+  // the table is the output of the table reporter: stdout, so it can be redirected; with a file reporter it stays on stderr
+  (reporter === 'table' ? io.stdout : io.stderr).write(`${formatLoadSummary(report)}\n`);
+  const json = `${JSON.stringify(report, null, 2)}\n`;
+  const html = () => buildLoadReportHtml(report, { theme: l.reportTheme });
+  if (reporter === 'json' || reporter === 'html') {
+    const content = reporter === 'json' ? json : html();
+    if (l.out) {
+      const target = resolvePath(io, l.out);
+      if (target === resolvePath(io, l.collectionPath)) throw new Error('--out is the collection file; refusing to overwrite it');
+      await writeOutputFile(target, content);
+      io.stderr.write(`${reporter.toUpperCase()} report written to ${target}\n`);
+    } else {
+      io.stdout.write(content);
+    }
+  } else if (reporter === 'all') {
+    const dir = resolvePath(io, l.outDir);
+    await writeOutputFile(path.join(dir, 'load-report.json'), json);
+    await writeOutputFile(path.join(dir, 'load-report.html'), html());
+    io.stderr.write(`Reports written to ${dir}\n`);
+  }
+
+  if (report.stopReason === 'circuit-breaker' || report.stopReason === 'unconfirmed-host' || report.stopReason === 'error') return 1;
+  if (report.thresholds && !report.thresholds.passed) return 3;
+  return 0;
+}
+
 async function runReport(args, io) {
   const r = args.report;
   if (!['dark', 'light', 'auto'].includes(r.theme)) throw new Error(`Invalid --theme "${r.theme}": expected dark, light or auto`);
@@ -1423,6 +1581,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'monitor') {
       return await runMonitorCommand(args, io);
+    }
+
+    if (args.command === 'load') {
+      return await runLoadCommand(args, io);
     }
 
     if (args.command === 'report') {

@@ -25,5 +25,7 @@ export { inferSchema, inferFromSamples, mergeSchemas, detectFormat, isVolatileKe
 export { validateAgainstSchema, createSchemaValidator, SchemaValidator } from './schema-validator';
 export { validateWithTimeout, setSchemaValidationTimeoutMs, getSchemaValidationTimeoutMs, getTimeoutWarning as getSchemaTimeoutWarning } from './schema-guard';
 export { buildMockRoutes } from './openapi-mock';
+export { runLoad, buildProfile as buildLoadProfile, parseDuration as parseLoadDuration, classifyHost as classifyLoadHost, selectItems as selectLoadItems, evaluateLoadThresholds, LoadInputError, LoadGuardError } from './load-runner';
+export { buildLoadReportHtml } from './load-report-html';
 export { xmlToObject, looksLikeXml, widenInferredSchema } from './xml-object';
 export { schemaStatus, createSchemaChecker, buildSchemaTest, resolveSchemaLink, effectiveSchemaMode, normalizeSchemaMode } from './schema-link';
