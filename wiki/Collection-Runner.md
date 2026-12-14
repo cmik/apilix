@@ -652,7 +652,7 @@ node bin/apilix.js run ./collection.json --budget-max-ms 800 --budget-p95-ms 400
 
 ### Load Testing from the CLI
 
-`apilix load <collection>` runs the collection with several virtual users in a loop and reports throughput, latency percentiles (p50 to p99) and errors, with thresholds (`--budget-p95-ms`, `--budget-max-ms`, `--max-error-rate`, exit code `3`). It is limited to 50 users and 60 s unless `--allow-large` is given, and asks for `--i-own-this-target` for a host that is neither local nor private. See [Load Testing](Load-Testing).
+`apilix load <collection>` runs the collection with several virtual users in a loop and reports throughput, latency percentiles (p50 to p99) and errors, with thresholds (`--budget-p95-ms`, `--budget-max-ms`, `--max-error-rate`, exit code `3`). It is limited to 50 users and 60 s unless `--allow-large` is given, and asks for `--i-own-this-target` for a host that is neither local nor private. The Runner has a **Load test** mode too (switch at the top of the panel) with live curves. See [Load Testing](Load-Testing).
 
 ---
 

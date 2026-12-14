@@ -39,7 +39,7 @@ const COLORS = { accent: 'var(--accent)', info: 'var(--info)', bad: 'var(--bad)'
 
 /** One line chart. `lines`: [{ key, label, color }]. Returns an <svg> string, '' when there is nothing to draw. */
 function lineChartSvg(series, lines, unit) {
-  const pts = downsample(series || []);
+  const pts = downsample((series || []).filter(p => !p.partial)); // the last second is only partly elapsed
   if (pts.length < 2) return '';
   const W = 560, H = 150, L = 44, R = 8, T = 8, B = 20;
   const yMax = niceMax(Math.max(...lines.flatMap(l => pts.map(p => p[l.key] || 0))));

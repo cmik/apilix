@@ -451,3 +451,28 @@ test('review: the real timer of the drain wait does not keep the process alive',
     assert.ok(Date.now() - t0 < 5000);
   });
 });
+
+test('onReady is called once the input and the guard-rails are settled, never for a refusal', async () => {
+  const ready = [];
+  await load([req('a')], { users: 2, duration: '1s' }, { options: { onReady: (info) => ready.push(info) } });
+  assert.equal(ready.length, 1);
+  assert.equal(ready[0].profile.maxUsers, 2);
+  assert.deepEqual(ready[0].hosts, [{ host: 'localhost', kind: 'local' }]);
+  const refused = [];
+  await assert.rejects(load([req('a')], { users: 51, duration: '1s' }, { options: { onReady: (i) => refused.push(i) } }), lr.LoadGuardError);
+  await assert.rejects(load([req('a')], { users: 0, duration: '1s' }, { options: { onReady: (i) => refused.push(i) } }), lr.LoadInputError);
+  assert.equal(refused.length, 0);
+});
+
+test('the last, partly elapsed second is marked and left out of the curves', async () => {
+  const { lineChartSvg } = require('../src/load-report-html');
+  const report = await load([req('a')], { users: 2, duration: '3s' });
+  const last = report.series[report.series.length - 1];
+  assert.equal(last.partial, true);
+  assert.ok(report.series.slice(0, -1).every(p => !p.partial));
+  const lines = [{ key: 'requests', label: 'r' }];
+  const full = lineChartSvg(report.series, lines);
+  const without = lineChartSvg(report.series.slice(0, -1), lines);
+  assert.equal(full, without, 'the partial point is not drawn');
+  assert.equal(lineChartSvg([{ t: 0, users: 1, requests: 1, errors: 0, avgMs: 1, p95Ms: 1, maxMs: 1 }, { t: 1, users: 1, requests: 1, errors: 0, avgMs: 1, p95Ms: 1, maxMs: 1, partial: true }], lines), '');
+});

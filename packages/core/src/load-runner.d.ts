@@ -15,7 +15,7 @@ export interface LoadProfile {
 }
 export interface LoadThresholds { maxMs?: number; p95Ms?: number; maxErrorRatePct?: number }
 export interface LatencySummary { count: number; min?: number; mean?: number; p50?: number; p90?: number; p95?: number; p99?: number; max?: number }
-export interface LoadSeriesPoint { t: number; users: number; requests: number; errors: number; avgMs: number; p95Ms: number; maxMs: number }
+export interface LoadSeriesPoint { t: number; users: number; requests: number; errors: number; avgMs: number; p95Ms: number; maxMs: number; partial?: boolean }
 export type LoadStopReason = 'completed' | 'stopped' | 'circuit-breaker' | 'unconfirmed-host' | 'error';
 export interface LoadReport {
   version: 1;
@@ -38,6 +38,7 @@ export interface LoadOptions {
   confirmLarge?: boolean;
   confirmHosts?: boolean;
   signal?: AbortSignal;
+  onReady?(info: { hosts: Array<{ host: string; kind: HostKind }>; profile: { type: string; maxUsers: number; plannedDurationMs: number } }): void;
   onProgress?(snapshot: LoadProgress): void;
   csvText?: string | null;
   jsonRows?: unknown[] | null;
