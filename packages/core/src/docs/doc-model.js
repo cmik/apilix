@@ -8,7 +8,7 @@
 const redact = require('./doc-redact');
 const { neutralizeAiText } = require('./doc-ai-text');
 
-const NON_HTTP_TYPES = new Set(['mongodb', 'sql', 'database']);
+const NON_HTTP_TYPES = new Set(['mongodb', 'sql', 'database', 'grpc']);
 const NON_HTTP_METHODS = new Set(['MONGO', 'MYSQL', 'POSTGRESQL', 'SQLITE', 'CASSANDRA', 'ORACLE', 'MSSQL', 'REDIS', 'DYNAMODB']);
 
 function descText(d) {

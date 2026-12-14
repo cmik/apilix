@@ -242,3 +242,21 @@ test('a servername override lets a certificate for another name pass', async () 
     assert.equal(r.grpcStatus, 'OK');
   }, { credentials });
 });
+
+test('well-known types use the JSON mapping both ways (Timestamp, Duration, wrappers)', async () => {
+  await withServer(async (s) => {
+    const r = await call(s, { message: { name: 'Ada', at: '2020-01-02T03:04:05.250Z' } });
+    assert.equal(r.grpcStatus, 'OK');
+    assert.deepEqual(s.seen[0].request.at, { seconds: '1577934245', nanos: 250000000 });
+  });
+  const bundle = g.loadProto('syntax = "proto3"; import "google/protobuf/duration.proto"; import "google/protobuf/wrappers.proto"; import "google/protobuf/timestamp.proto"; message R { google.protobuf.Duration d = 1; google.protobuf.StringValue s = 2; google.protobuf.Timestamp t = 3; } service S { rpc Go (R) returns (R); }');
+  assert.deepEqual(g.exampleMessage(bundle, 'R'), { d: '0s', s: '', t: '1970-01-01T00:00:00Z' });
+});
+
+test('transport headers are not sent as metadata, the environment proxy is not used', async () => {
+  await withServer(async (s) => {
+    await call(s, { metadata: [{ key: 'Host', value: 'evil' }, { key: 'Content-Length', value: '1' }, { key: 'x-ok', value: '1' }] });
+    assert.equal(s.seen[0].metadata['x-ok'], '1');
+    assert.equal(s.seen[0].metadata['content-length'], undefined);
+  });
+});

@@ -1937,7 +1937,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
     rejectUnauthorized: cfg.sslVerification === true,
     ca: tlsCfg.caCert ? resolve(tlsCfg.caCert) : extra.ca,
     servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
-    ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key } : {}),
+    ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
   };
   if (mode === 'mtls' && (!tls.cert || !tls.key)) throw new GrpcError('mTLS needs a client certificate and its key');
   // HTTP-style headers (the Headers tab, authentication, headers set by a script) travel as metadata; the metadata of the request win

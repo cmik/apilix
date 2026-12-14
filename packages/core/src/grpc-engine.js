@@ -117,7 +117,7 @@ function listServices(bundle) {
   return out;
 }
 
-const WELL_KNOWN_EXAMPLE = {
+const WELL_KNOWN_EXAMPLE = { // JSON mapping
   'google.protobuf.Timestamp': '1970-01-01T00:00:00Z',
   'google.protobuf.Duration': '0s',
   'google.protobuf.Empty': {},
@@ -139,6 +139,68 @@ function scalarExample(type) {
     case 'int64': case 'uint64': case 'sint64': case 'fixed64': case 'sfixed64': return '0';
     default: return 0;
   }
+}
+
+// protobufjs takes the well-known types as plain messages ({seconds,nanos}, {value}); the protobuf JSON mapping writes them as
+// "2020-01-01T00:00:00Z", "1.5s", or the bare value. Requests are converted in, responses back out, so users see the JSON mapping.
+const WRAPPERS = new Set(['StringValue', 'BytesValue', 'BoolValue', 'Int32Value', 'UInt32Value', 'Int64Value', 'UInt64Value', 'FloatValue', 'DoubleValue']);
+
+function wellKnownName(type) {
+  const full = type.fullName.replace(/^\./, '');
+  return full.startsWith('google.protobuf.') ? full.slice('google.protobuf.'.length) : null;
+}
+
+function toTimestamp(text) {
+  const ms = Date.parse(text);
+  if (!Number.isFinite(ms)) return text;
+  const frac = /\.(\d{1,9})/.exec(text);
+  return { seconds: String(Math.floor(ms / 1000)), nanos: frac ? Number(frac[1].padEnd(9, '0')) : 0 };
+}
+function fromTimestamp(v) {
+  if (!v || typeof v !== 'object') return v;
+  const ms = Number(v.seconds) * 1000 + Math.floor((v.nanos || 0) / 1e6);
+  if (!Number.isFinite(ms)) return v;
+  return new Date(ms).toISOString().replace(/\.000Z$/, 'Z');
+}
+function toDuration(text) {
+  const m = /^(-?)(\d{1,12})(?:\.(\d{1,9}))?s$/.exec(String(text));
+  if (!m) return text;
+  const sign = m[1] ? -1 : 1;
+  return { seconds: String(sign * Number(m[2])), nanos: sign * Number((m[3] || '').padEnd(9, '0') || 0) };
+}
+function fromDuration(v) {
+  if (!v || typeof v !== 'object') return v;
+  const nanos = Number(v.nanos) || 0;
+  const frac = nanos === 0 ? '' : `.${String(Math.abs(nanos)).padStart(9, '0').replace(/0+$/, '')}`;
+  return `${v.seconds}${frac}s`;
+}
+
+/** Walk a value against its message type. dir 'in' (JSON mapping -> protobufjs) or 'out' (the other way). Bounded depth. */
+function convertWellKnown(root, type, value, dir, depth = 0) {
+  if (depth > 20 || value === null || typeof value !== 'object' && !(dir === 'in')) return value;
+  const wk = wellKnownName(type);
+  if (wk === 'Timestamp') return dir === 'in' ? (typeof value === 'string' ? toTimestamp(value) : value) : fromTimestamp(value);
+  if (wk === 'Duration') return dir === 'in' ? (typeof value === 'string' ? toDuration(value) : value) : fromDuration(value);
+  if (wk && WRAPPERS.has(wk)) return dir === 'in' ? (value !== null && typeof value === 'object' ? value : { value }) : (value && typeof value === 'object' && 'value' in value ? value.value : value);
+  if (wk) return value; // Struct, Value, Any, Empty...: left as they are
+  if (Array.isArray(value) || typeof value !== 'object') return value;
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (key === '__proto__') continue;
+    const field = type.fields[key];
+    let v = value[key];
+    if (field) {
+      field.resolve();
+      const sub = field.resolvedType instanceof protobuf.Type ? field.resolvedType : null;
+      if (sub) {
+        if (field.map && v && typeof v === 'object') { const m = {}; for (const k of Object.keys(v)) m[k] = convertWellKnown(root, sub, v[k], dir, depth + 1); v = m; }
+        else if (field.repeated && Array.isArray(v)) v = v.map(x => convertWellKnown(root, sub, x, dir, depth + 1));
+        else v = convertWellKnown(root, sub, v, dir, depth + 1);
+      }
+    }
+    out[key] = v;
+  }
+  return out;
 }
 
 /** A JSON message to start from for a message type (full name), made from the schema. Depth and size are bounded. */
@@ -214,6 +276,8 @@ function parseTarget(text) {
   return { host, port: port === '' ? null : Number(port), secure };
 }
 
+const FORBIDDEN_METADATA = new Set(['host', 'content-length', 'content-type', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'user-agent', 'accept-encoding', 'content-encoding']);
+
 function buildMetadata(pairs) {
   const metadata = new grpc.Metadata();
   const list = Array.isArray(pairs) ? pairs : Object.entries(pairs || {}).map(([key, value]) => ({ key, value }));
@@ -221,7 +285,7 @@ function buildMetadata(pairs) {
   for (const entry of list) {
     if (!entry || entry.disabled === true || entry.key === undefined || entry.key === '') continue;
     const key = String(entry.key).trim().toLowerCase();
-    if (key.startsWith(':') || key.startsWith('grpc-')) continue; // reserved: set by the transport
+    if (key.startsWith(':') || key.startsWith('grpc-') || FORBIDDEN_METADATA.has(key)) continue; // reserved: set by the transport / HTTP-2
     try {
       if (key.endsWith('-bin')) metadata.add(key, Buffer.from(String(entry.value ?? ''), 'base64'));
       else metadata.add(key, String(entry.value ?? ''));
@@ -241,7 +305,12 @@ function buildCredentials(secure, tls, host) {
   if (!secure) return { creds: grpc.credentials.createInsecure(), options: {} };
   const t = tls || {};
   const rootCerts = t.ca ? Buffer.from(Array.isArray(t.ca) ? t.ca.join('\n') : String(t.ca)) : undefined;
-  const key = t.key ? Buffer.from(String(t.key)) : undefined;
+  let keyText = t.key ? String(t.key) : undefined;
+  if (keyText && t.passphrase) {
+    try { keyText = crypto.createPrivateKey({ key: keyText, passphrase: String(t.passphrase) }).export({ type: 'pkcs8', format: 'pem' }); }
+    catch (_) { throw new GrpcError('The client key could not be decrypted with its passphrase'); }
+  }
+  const key = keyText ? Buffer.from(keyText) : undefined;
   const cert = t.cert ? Buffer.from(String(t.cert)) : undefined;
   if (!!key !== !!cert) throw new GrpcError('A client certificate needs both the certificate and the key');
   const verify = t.rejectUnauthorized === true;
@@ -285,7 +354,9 @@ async function callGrpc(options) {
   const unknown = unknownFields(bundle, requestFull, message);
   if (unknown.length) warnings.push(`Fields the message type does not have, left out: ${unknown.join(', ')}`);
   let payload;
-  try { payload = def.requestSerialize(message); } catch (e) { throw new GrpcError(`The message does not fit ${requestFull}: ${String(e.message).slice(0, 200)}`); }
+  const reqType = bundle.root.lookupType(`.${requestFull}`);
+  const respType = bundle.root.lookupService(`.${service}`).methods[String(options.method)].resolvedResponseType;
+  try { payload = def.requestSerialize(convertWellKnown(bundle.root, reqType, message, 'in')); } catch (e) { throw new GrpcError(`The message does not fit ${requestFull}: ${String(e.message).slice(0, 200)}`); }
   const metadata = buildMetadata(options.metadata);
   const timeoutMs = Math.max(1, Math.min(MAX_TIMEOUT_MS, Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? Math.round(options.timeoutMs) : DEFAULT_TIMEOUT_MS));
 
@@ -295,6 +366,7 @@ async function callGrpc(options) {
     'grpc.max_send_message_length': MAX_MESSAGE_BYTES,
     'grpc.primary_user_agent': 'apilix',
     'grpc.enable_retries': 0,
+    'grpc.enable_http_proxy': 0, // the app's proxy settings do not apply, and the environment's proxy must not either
     ...credOptions,
   });
   const callOptions = { deadline: Date.now() + timeoutMs };
@@ -318,16 +390,19 @@ async function callGrpc(options) {
       const call = stream
         ? client.makeServerStreamRequest(def.path, () => payload, def.responseDeserialize, message, metadata, callOptions)
         : client.makeUnaryRequest(def.path, () => payload, def.responseDeserialize, message, metadata, callOptions, (err, value) => {
-          if (!err && value !== undefined) { result.messages.push(value); bytes += Buffer.byteLength(JSON.stringify(value)); }
+          if (!err && value !== undefined) result.messages.push(convertWellKnown(bundle.root, respType, value, 'out'));
         });
       call.on('metadata', (md) => { result.headers = metadataToObject(md); result.connected = true; });
       if (stream) {
         call.on('data', (value) => {
           if (cancelledByUs) return;
           result.connected = true;
-          result.messages.push(value);
-          bytes += Buffer.byteLength(JSON.stringify(value));
-          if (result.messages.length >= MAX_STREAM_MESSAGES || bytes > MAX_RESPONSE_BYTES) {
+          const converted = convertWellKnown(bundle.root, respType, value, 'out');
+          const size = Buffer.byteLength(JSON.stringify(converted));
+          if (bytes + size > MAX_RESPONSE_BYTES) { result.truncated = true; cancelledByUs = true; call.cancel(); return; }
+          result.messages.push(converted);
+          bytes += size;
+          if (result.messages.length >= MAX_STREAM_MESSAGES) {
             result.truncated = true;
             cancelledByUs = true;
             call.cancel();
