@@ -20,6 +20,7 @@ const {
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
+const { registerLoadRoutes } = require('./load-routes');
 const { createConformanceRouter } = require('./conformance-routes');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
@@ -106,6 +107,7 @@ app.use('/api/conformance', createConformanceRouter());
 app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: process.env.APILIX_DATA_DIR }));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+registerLoadRoutes(app, { upload });
 
 const MONGO_CONNECTION_ID_RE = /^[a-z0-9_-]{1,64}$/i;
 const MONGO_RESERVED_CONNECTION_IDS = new Set(['__proto__', 'prototype', 'constructor']);

@@ -281,10 +281,10 @@ class LoadMetrics {
     this.recent = [];
     this._second = 0; this._hist = new Histogram(); this._secErrors = 0; this._secRequests = 0; this._users = 0;
   }
-  _closeSecond() {
+  _closeSecond(partial = false) {
     if (this.series.length < HARD_LIMITS.durationMs / 1000 + 2) {
       const h = this._hist;
-      this.series.push({ t: this._second, users: this._users, requests: this._secRequests, errors: this._secErrors, avgMs: h.count ? Math.round(h.sum / h.count * 10) / 10 : 0, p95Ms: h.count ? Math.round(h.percentile(95) * 10) / 10 : 0, maxMs: h.count ? Math.round(h.max * 10) / 10 : 0 });
+      this.series.push({ t: this._second, users: this._users, requests: this._secRequests, errors: this._secErrors, avgMs: h.count ? Math.round(h.sum / h.count * 10) / 10 : 0, p95Ms: h.count ? Math.round(h.percentile(95) * 10) / 10 : 0, maxMs: h.count ? Math.round(h.max * 10) / 10 : 0, ...(partial ? { partial: true } : {}) });
     }
     this._hist = new Histogram(); this._secErrors = 0; this._secRequests = 0;
   }
@@ -322,7 +322,8 @@ class LoadMetrics {
     const last = this.series.length ? this.series[this.series.length - 1] : null;
     return { elapsedMs: Math.round(tMs), users: this._users, requests: this.requests, errors: this.errors, p95Ms: this.overall.count ? Math.round(this.overall.percentile(95)) : 0, last };
   }
-  finish(tMs) { this._advance(tMs); this._closeSecond(); }
+  /** The last second is only partly elapsed: it is kept, marked `partial`, and charts leave it out. */
+  finish(tMs) { this._advance(tMs); this._closeSecond(true); }
 }
 
 function errorRatePct(report) {
@@ -371,7 +372,7 @@ function stripScripts(item) {
  *   thresholds?    { maxMs?, p95Ms?, maxErrorRatePct? }
  *   abortErrorRatePct?  circuit breaker on the last 50 requests (default 50, 0 = off)
  *   noScripts?     run without scripts, assertions and schema checks: measures the server, not the sandbox
- * `options`: { confirmLarge, confirmHosts, signal, onProgress(snapshot), csvText, jsonRows, now, sleep, runIteration }
+ * `options`: { confirmLarge, confirmHosts, signal, onReady(info), onProgress(snapshot), csvText, jsonRows, now, sleep, runIteration }
  * Throws LoadInputError (bad input) or LoadGuardError (a confirmation is needed). Resolves to the report.
  */
 async function runLoad(payload, options = {}) {
@@ -415,6 +416,8 @@ async function runLoad(payload, options = {}) {
     throw new LoadGuardError('hosts', `The load targets ${outside.map(h => h.host).join(', ')}, which ${outside.length === 1 ? 'is' : 'are'} neither local nor on a private network: confirm that you own or may test ${outside.length === 1 ? 'it' : 'them'}`, { hosts: outside });
   }
   const allowedHosts = new Set(hosts.map(h => h.host));
+  // The input and the guard-rails are settled: the caller can now tell its user that the load starts.
+  if (typeof options.onReady === 'function') options.onReady({ hosts, profile: { type: profile.type, maxUsers: profile.maxUsers, plannedDurationMs: profile.durationMs } });
 
   const metrics = new LoadMetrics();
   const runState = { paused: false, stopped: false };

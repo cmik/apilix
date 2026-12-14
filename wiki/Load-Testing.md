@@ -10,6 +10,7 @@
 
 - [Load Testing](#load-testing)
   - [Table of Contents](#table-of-contents)
+  - [In the App](#in-the-app)
   - [Quick Start](#quick-start)
   - [What Runs](#what-runs)
   - [Load Profiles](#load-profiles)
@@ -23,6 +24,19 @@
   - [CLI Reference](#cli-reference)
   - [The JSON Report](#the-json-report)
   - [Limits and Known Gaps](#limits-and-known-gaps)
+
+---
+
+## In the App
+
+In the **Runner** panel, switch from **Run** to **Load test** (the switch is at the top; it is disabled while a collection run is going). Choose a collection, then what to load (the whole collection, a folder or one request), the profile (**Constant**, **Ramp up** or **Steps**) and the thresholds, and press **Start load test**.
+
+- The three curves (latency, throughput and errors, virtual users) are drawn **live**, one point per second, with a line of figures above the button.
+- **Stop** ends the run early; the report of what was measured still appears.
+- Above 50 users or 60 s, and for a host that is neither local nor on a private network, a dialog asks for a confirmation before anything is sent (the same rules as the CLI flags `--allow-large` and `--i-own-this-target`, see [Safety Guard-rails](#safety-guard-rails)). The two confirmations can follow one another.
+- The report shows the figures, the status codes, the table by request and the thresholds, and can be downloaded as JSON. Use the CLI for the HTML report.
+- One load test runs at a time. The variables are the active environment, the collection variables and the globals, as for a normal run. A data file (CSV or JSON) can be added.
+- The Run / Load test switch is disabled while a load runs. Leaving the Runner (another view, or closing the window) stops the load.
 
 ---
 
@@ -195,7 +209,7 @@ apilix load <collection> [options]
 }
 ```
 
-`stopReason` is `completed`, `stopped` (you), `circuit-breaker`, `unconfirmed-host` or `error`. `series` has one entry per second.
+`stopReason` is `completed`, `stopped` (you), `circuit-breaker`, `unconfirmed-host` or `error`. `series` has one entry per second. The last entry covers only part of a second and carries `"partial": true`: leave it out when you average the requests per second (the curves in the app and in the HTML report do).
 
 ---
 
@@ -203,6 +217,6 @@ apilix load <collection> [options]
 
 - **Indicative figures.** The load generator is a single Node.js thread: at a high request rate it becomes the bottleneck and the latency it measures includes its own queueing. Use k6 or wrk for precise or heavy tests.
 - **HTTP only.** No database requests; gRPC and WebSocket are not loaded.
-- **Not in the app yet, not over MCP.** The Collection Runner view and the MCP server do not start load tests.
+- **Not over MCP.** The MCP server does not start load tests: an agent cannot aim a load at a server.
 - **Cookies are not shared** between virtual users, and each iteration starts without the cookies of the previous one.
 - **Hosts are classified by name,** without a DNS lookup: a public name that resolves to a private address still asks for confirmation, and a private-looking name that resolves to a public address does not.

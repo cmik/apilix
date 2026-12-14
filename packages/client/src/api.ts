@@ -4,6 +4,7 @@ import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValid
 import type { DatabaseConnection } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
+import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
 // The preload script exposes the dynamic server port via window.electronAPI.
@@ -294,6 +295,75 @@ export async function runCollectionStream(
       }
     }
   }
+}
+
+/** A load test the server did not start: a confirmation is needed (409 limits / hosts), another one runs (409 busy) or the input is wrong (400). */
+export class LoadRefusal extends Error {
+  status: number;
+  code?: 'limits' | 'hosts' | 'busy';
+  details?: unknown;
+  constructor(message: string, status: number, code?: 'limits' | 'hosts' | 'busy', details?: unknown) {
+    super(message);
+    this.name = 'LoadRefusal';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface LoadStreamCallbacks {
+  onLoadId?: (info: { loadId: string; hosts: Array<{ host: string; kind: string }>; profile: { type: string; maxUsers: number; plannedDurationMs: number } }) => void;
+  onProgress?: (snapshot: LoadProgress) => void;
+  onReport?: (report: LoadReport) => void;
+  onError?: (message: string) => void;
+}
+
+export async function runLoadStream(
+  payload: Record<string, unknown>,
+  csvFile: File | undefined,
+  callbacks: LoadStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const formData = new FormData();
+  formData.append('data', JSON.stringify(payload));
+  if (csvFile) formData.append('csvFile', csvFile);
+  const response = await apiFetch(`${API_BASE}/load`, { method: 'POST', body: formData, signal });
+  if (!response.ok) {
+    const text = await response.text();
+    let body: { error?: string; code?: 'limits' | 'hosts' | 'busy'; details?: unknown } = {};
+    try { body = JSON.parse(text); } catch { /* not JSON */ }
+    throw new LoadRefusal(body.error || `HTTP ${response.status}`, response.status, body.code, body.details);
+  }
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop()!;
+    for (const part of parts) {
+      let eventType = 'message';
+      let data = '';
+      for (const line of part.split('\n')) {
+        if (line.startsWith('event: ')) eventType = line.slice(7);
+        else if (line.startsWith('data: ')) data = line.slice(6);
+      }
+      if (!data) continue;
+      const parsed = JSON.parse(data);
+      switch (eventType) {
+        case 'load-id': callbacks.onLoadId?.(parsed); break;
+        case 'progress': callbacks.onProgress?.(parsed); break;
+        case 'report': callbacks.onReport?.(parsed.report); break;
+        case 'error': callbacks.onError?.(parsed.error); break;
+      }
+    }
+  }
+}
+
+export async function stopLoad(loadId: string): Promise<void> {
+  await api.post(`/load/${loadId}/stop`);
 }
 
 export async function pauseRun(runId: string): Promise<void> {
