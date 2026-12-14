@@ -25,6 +25,7 @@ export { inferSchema, inferFromSamples, mergeSchemas, detectFormat, isVolatileKe
 export { validateAgainstSchema, createSchemaValidator, SchemaValidator } from './schema-validator';
 export { validateWithTimeout, setSchemaValidationTimeoutMs, getSchemaValidationTimeoutMs, getTimeoutWarning as getSchemaTimeoutWarning } from './schema-guard';
 export { buildMockRoutes } from './openapi-mock';
+export { reflect as reflectGrpc } from './grpc-reflection';
 export { callGrpc, loadProto as loadGrpcProto, listServices as listGrpcServices, exampleMessage as grpcExampleMessage, GrpcError } from './grpc-engine';
 export { runLoad, buildProfile as buildLoadProfile, parseDuration as parseLoadDuration, classifyHost as classifyLoadHost, selectItems as selectLoadItems, evaluateLoadThresholds, LoadInputError, LoadGuardError } from './load-runner';
 export { buildLoadReportHtml } from './load-report-html';

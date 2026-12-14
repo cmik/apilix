@@ -109,6 +109,10 @@
       "require": "./src/openapi-mock.js",
       "default": "./src/openapi-mock.js"
     },
+    "./grpc-reflection": {
+      "require": "./src/grpc-reflection.js",
+      "default": "./src/grpc-reflection.js"
+    },
     "./grpc-engine": {
       "require": "./src/grpc-engine.js",
       "default": "./src/grpc-engine.js"
@@ -182,5 +186,8 @@
   },
   "overrides": {
     "fast-uri": "^3.1.2"
+  },
+  "devDependencies": {
+    "@grpc/reflection": "^1.0.4"
   }
 }

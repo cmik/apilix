@@ -13,8 +13,10 @@ const crypto = require('node:crypto');
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 const protobuf = require('protobufjs');
+require('protobufjs/ext/descriptor'); // Root.fromDescriptor, for the schema a server gives by reflection
 
 const MAX_PROTO_CHARS = 1_000_000;
+const MAX_DESCRIPTOR_BYTES = 4 * 1024 * 1024;
 const MAX_IMPORTS = 50;
 const MAX_STREAM_MESSAGES = 1000;
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -92,6 +94,44 @@ function loadProto(source, imports = {}) {
   bundleCache.set(key, bundle);
   if (bundleCache.size > CACHE_SIZE) bundleCache.delete(bundleCache.keys().next().value);
   return bundle;
+}
+
+/**
+ * The schema as a FileDescriptorSet (base64), what server reflection gives. Untrusted like a .proto: bounded, parsed in memory.
+ * Returns the same `{ root, definition }` as loadProto. Throws GrpcError.
+ */
+function loadDescriptor(base64) {
+  if (typeof base64 !== 'string' || base64 === '') throw new GrpcError('The schema is empty');
+  if (base64.length > Math.ceil(MAX_DESCRIPTOR_BYTES * 4 / 3) + 4) throw new GrpcError('The schema is too large');
+  const key = 'd:' + crypto.createHash('sha256').update(base64).digest('hex');
+  const hit = bundleCache.get(key);
+  if (hit) { bundleCache.delete(key); bundleCache.set(key, hit); return hit; }
+  let root;
+  try {
+    root = protobuf.Root.fromDescriptor(Buffer.from(base64, 'base64'));
+    root.resolveAll();
+  } catch (e) {
+    if (e instanceof RangeError) throw new GrpcError('The schema is nested too deeply');
+    throw new GrpcError(`Invalid schema: ${String(e && e.message || e).slice(0, 300)}`);
+  }
+  let definition;
+  try {
+    definition = protoLoader.fromJSON(root.toJSON(), { keepCase: true, longs: String, enums: String, bytes: String, defaults: true, oneofs: true });
+  } catch (e) {
+    throw new GrpcError(`Invalid schema: ${String(e && e.message || e).slice(0, 300)}`);
+  }
+  const bundle = { root, definition };
+  bundleCache.set(key, bundle);
+  if (bundleCache.size > CACHE_SIZE) bundleCache.delete(bundleCache.keys().next().value);
+  return bundle;
+}
+
+/** The bundle of a request's `proto`: its text (with imports), or, when there is no text, the schema got by reflection. */
+function loadProtoConfig(proto) {
+  if (proto && typeof proto.descriptor === 'string' && proto.descriptor !== '' && !(typeof proto.source === 'string' && proto.source.trim() !== '')) {
+    return loadDescriptor(proto.descriptor);
+  }
+  return loadProto(proto && proto.source, proto && proto.imports);
 }
 
 /** [{ name, methods: [{ name, requestType, responseType, clientStreaming, serverStreaming }] }], services of the file and its imports. */
@@ -339,7 +379,7 @@ function findMethod(bundle, service, method) {
  * Throws GrpcError for input the call cannot start with.
  */
 async function callGrpc(options) {
-  const bundle = loadProto(options.proto && options.proto.source, options.proto && options.proto.imports);
+  const bundle = loadProtoConfig(options.proto);
   if (!options.service || !options.method) throw new GrpcError('The service and the method are required');
   const { service, def } = findMethod(bundle, String(options.service), String(options.method));
   if (def.requestStream) throw new GrpcError('Client streaming and bidirectional streaming are not supported yet');
@@ -425,5 +465,5 @@ async function callGrpc(options) {
 
 module.exports = {
   GrpcError, STATUS_NAMES, MAX_PROTO_CHARS, MAX_STREAM_MESSAGES, DEFAULT_TIMEOUT_MS,
-  statusName, httpStatusFor, loadProto, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
+  statusName, httpStatusFor, loadProto, loadDescriptor, loadProtoConfig, buildCredentials, metadataToObject, MAX_DESCRIPTOR_BYTES, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
 };

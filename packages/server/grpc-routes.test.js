@@ -7,13 +7,13 @@ const { registerGrpcRoutes } = require('./grpc-routes');
 
 const PROTO = 'syntax = "proto3"; package demo; message Req { string name = 1; } message Res { string msg = 1; } service Greeter { rpc Hi (Req) returns (Res); rpc Many (Req) returns (stream Res); }';
 
-async function post(body) {
+async function post(body, path = '/api/grpc/describe') {
   const app = express();
   app.use(express.json());
   registerGrpcRoutes(app);
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   try {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/grpc/describe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return { status: res.status, json: await res.json() };
   } finally { server.closeAllConnections?.(); await new Promise(r => server.close(r)); }
 }
@@ -42,4 +42,28 @@ test('describe: refuses bad input with a 400', async () => {
   const bad = await post({ proto: { source: 'not a proto {' } });
   assert.equal(bad.status, 400);
   assert.match(bad.json.error, /Invalid \.proto/);
+});
+
+test('describe: a schema got by reflection (descriptor) works like a .proto', async () => {
+  const { startReflectionServer } = require('../core/tests/grpc-helpers');
+  const s = await startReflectionServer();
+  try {
+    const reflected = await post({ target: `127.0.0.1:${s.port}` }, '/api/grpc/reflect');
+    assert.equal(reflected.status, 200);
+    assert.deepEqual(reflected.json.services, ['demo.Greeter']);
+    assert.equal(reflected.json.description.services[0].name, 'demo.Greeter');
+    const again = await post({ proto: { descriptor: reflected.json.descriptor } });
+    assert.equal(again.status, 200);
+    assert.deepEqual(again.json, reflected.json.description);
+    const bad = await post({ proto: { descriptor: 'AAAA' } });
+    assert.equal(bad.status, 400);
+  } finally { s.forceStop(); }
+});
+
+test('reflect: refuses bad input and says why a server cannot be asked', async () => {
+  assert.equal((await post({}, '/api/grpc/reflect')).status, 400);
+  assert.equal((await post({ target: 'ftp://x:1' }, '/api/grpc/reflect')).status, 400);
+  const down = await post({ target: '127.0.0.1:1', timeoutMs: 2000 }, '/api/grpc/reflect');
+  assert.equal(down.status, 400);
+  assert.match(down.json.error, /Could not reach/);
 });

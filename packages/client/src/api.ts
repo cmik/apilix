@@ -372,13 +372,32 @@ export interface GrpcDescription {
 }
 
 /** The services, methods and starter messages of a .proto (the server parses it; nothing is read from disk). */
-export async function describeGrpc(proto: { source: string; imports?: Record<string, string> }): Promise<{ ok: true; description: GrpcDescription } | { ok: false; error: string }> {
+export async function describeGrpc(proto: { source: string; imports?: Record<string, string>; descriptor?: string }): Promise<{ ok: true; description: GrpcDescription } | { ok: false; error: string }> {
   try {
     const { data } = await api.post('/grpc/describe', { proto });
     return { ok: true, description: data as GrpcDescription };
   } catch (e) {
     const msg = (e as { response?: { data?: { error?: string } }; message?: string });
     return { ok: false, error: msg.response?.data?.error ?? msg.message ?? 'Could not read the .proto' };
+  }
+}
+
+export interface GrpcReflectionInput {
+  target: string;
+  tls?: { mode?: 'none' | 'tls' | 'mtls'; caCert?: string; clientCert?: string; clientKey?: string; passphrase?: string; servername?: string };
+  metadata?: Array<{ key: string; value: string; disabled?: boolean }>;
+  timeoutMs?: number;
+  sslVerification?: boolean;
+}
+
+/** Ask a gRPC server for its schema (server reflection): a base64 descriptor to store in the request, and what the editor lists. */
+export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: true; descriptor: string; services: string[]; description: GrpcDescription } | { ok: false; error: string }> {
+  try {
+    const { data } = await api.post('/grpc/reflect', input);
+    return { ok: true, descriptor: data.descriptor, services: data.services, description: data.description };
+  } catch (e) {
+    const msg = (e as { response?: { data?: { error?: string } }; message?: string });
+    return { ok: false, error: msg.response?.data?.error ?? msg.message ?? 'Reflection failed' };
   }
 }
 
