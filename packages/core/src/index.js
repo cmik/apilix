@@ -18,6 +18,7 @@ const docs = require('./docs');
 const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
 const schemaGuard = require('./schema-guard');
+const schemaLink = require('./schema-link');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
 const assertions = require('./assertions');
@@ -110,6 +111,7 @@ module.exports = {
   setSchemaValidationTimeoutMs: schemaGuard.setSchemaValidationTimeoutMs,
   getSchemaTimeoutWarning: schemaGuard.getTimeoutWarning,
   getSchemaValidationTimeoutMs: schemaGuard.getSchemaValidationTimeoutMs,
+  createSchemaChecker: schemaLink.createSchemaChecker,
 
   // API documentation export
   generateDocs: docs.generateDocs,

@@ -529,7 +529,7 @@ apx.test("Error body is not a User", () => {
 - Named schemas can `$ref` each other by name (`{ "$ref": "Address" }`). Names are case-sensitive.
 - An unknown name throws `matchSchema: unknown schema "Name". Available schemas: ...` (inside `apx.test()` this fails the test).
 - A schema that cannot be compiled, or a validation that exceeds the [validation time limit](Response-Schemas#validation-time-limit), throws an error starting with `matchSchema:`.
-- Named schemas are not available to requests run with `apx.executeRequest()`; inline schema objects still work there.
+- Requests run with `apx.executeRequest()` receive the named schemas too, and are checked against their linked schema (see [Child requests](Response-Schemas#child-requests)).
 
 See [Response Schemas](Response-Schemas) for linking schemas to requests so the Runner and CLI check responses without a script.
 

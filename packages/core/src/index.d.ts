@@ -24,3 +24,4 @@ export { generateDocs, buildDocModel } from './docs';
 export { inferSchema, inferFromSamples, mergeSchemas, detectFormat, isVolatileKey, isSecretKey } from './schema-inference';
 export { validateAgainstSchema, createSchemaValidator, SchemaValidator } from './schema-validator';
 export { validateWithTimeout, setSchemaValidationTimeoutMs, getSchemaValidationTimeoutMs, getTimeoutWarning as getSchemaTimeoutWarning } from './schema-guard';
+export { createSchemaChecker, buildSchemaTest, resolveSchemaLink, effectiveSchemaMode, normalizeSchemaMode } from './schema-link';

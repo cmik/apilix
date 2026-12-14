@@ -22,6 +22,7 @@ const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
 const { createConformanceRouter } = require('./conformance-routes');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
+const { createSchemaChecker } = require('@apilix/core/schema-link');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -693,7 +694,10 @@ app.post('/api/settings', (req, res) => {
 
 app.post('/api/execute', async (req, res) => {
   try {
-    const { item, environment, collectionVariables, globals, dataRow, collVars, cookies, collectionItems, mockBase, requestSettings, mongoConnections, databases, schemas } = req.body;
+    const { item, environment, collectionVariables, globals, dataRow, collVars, cookies, collectionItems, mockBase, requestSettings, mongoConnections, databases, schemas, schemaMode } = req.body;
+    if (schemaMode !== undefined && !['off', 'warn', 'strict'].includes(schemaMode)) {
+      return res.status(400).json({ error: "schemaMode must be 'off', 'warn' or 'strict'" });
+    }
     if (!item || !item.request) {
       return res.status(400).json({ error: 'Missing item.request in body' });
     }
@@ -719,6 +723,9 @@ app.post('/api/execute', async (req, res) => {
       schemaRegistry: Array.isArray(schemas)
         ? schemas.filter(s => s && typeof s.name === 'string' && s.schema && typeof s.schema === 'object').map(s => ({ name: s.name, schema: s.schema }))
         : [],
+      // Child requests (apx.executeRequest) are checked against their linked schema; the request itself is
+      // checked by the app. Off unless the app sends a mode.
+      schemaCheck: schemaMode ? createSchemaChecker({ schemas, mode: schemaMode }) : null,
       dbQueryFn: makeDatabaseQueryFn(dbList, runtimeVars),
       dbMongoQueryFn: makeDatabaseMongoQueryFn(dbList, runtimeVars),
       dbRedisCommandFn: makeDatabaseRedisCommandFn(dbList, runtimeVars),

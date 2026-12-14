@@ -39,6 +39,8 @@ export interface ExecutePayload {
   databases?: DatabaseConnection[];
   /** Named response schemas, so scripts can call matchSchema('name'). */
   schemas?: ResponseSchema[];
+  /** Check the responses of child requests (apx.executeRequest) against their linked schema: off | warn | strict. */
+  schemaMode?: SchemaRunMode;
 }
 
 export interface ChildRequestLog {

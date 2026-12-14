@@ -39,6 +39,7 @@ import { buildBodyPreview, highlightUnresolved } from '../utils/bodyPreview';
 import { INJECT_TEST_SNIPPET } from '../utils/appEvents';
 import { resolveFixScriptTab, useAiFixScriptListener, clearConsumedFix } from '../utils/ai/fixScript';
 import { mergeTestSnippet } from '../utils/testSnippetUtils';
+import { loadSchemaRunMode } from '../utils/responseSchemas';
 import type { InjectTestSnippetDetail } from '../utils/appEvents';
 import { handleAiShortcut } from '../utils/ai/aiShortcut';
 
@@ -1537,6 +1538,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         requestSettings: item.request?.requestSettings,
         databases: state.databases,
         schemas: state.responseSchemas,
+        schemaMode: loadSchemaRunMode(),
       });
 
       dispatch({ type: 'SET_TAB_RESPONSE', payload: { tabId, response: result } });
@@ -1749,6 +1751,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         mockBase,
         databases: state.databases,
         schemas: state.responseSchemas,
+        schemaMode: loadSchemaRunMode(),
       });
       dispatch({ type: 'SET_TAB_RESPONSE', payload: { tabId, response: result } });
 

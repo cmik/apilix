@@ -1264,6 +1264,7 @@ async function executeRequestCore(item, context) {
       const scriptDeps = {
         collectionItems,
         schemaRegistry: context.schemaRegistry || [],
+        schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
         context: {
           environment,
@@ -1434,6 +1435,7 @@ async function executeRequestCore(item, context) {
           const scriptDeps = {
             collectionItems,
             schemaRegistry: context.schemaRegistry || [],
+            schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
             context: {
               environment,
@@ -1544,6 +1546,7 @@ async function executeRequestCore(item, context) {
           const scriptDeps = {
             collectionItems,
             schemaRegistry: context.schemaRegistry || [],
+            schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
             context: {
               environment,
@@ -1749,6 +1752,7 @@ async function executeRequestCore(item, context) {
         const scriptDeps = {
           collectionItems,
           schemaRegistry: context.schemaRegistry || [],
+          schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
           context: {
             environment,
