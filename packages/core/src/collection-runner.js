@@ -158,10 +158,13 @@ function prepareCollectionRun(payload, options = {}) {
 
 function toResultData(item, result, iteration) {
   const isMongo = result.protocol === 'mongodb' || item.request?.requestType === 'mongodb' || !!item.request?.mongodb;
+  const isGrpc = result.protocol === 'grpc' || item.request?.requestType === 'grpc';
   const isSql = result.protocol === 'sql' || item.request?.requestType === 'sql' || !!item.request?.sql || item.request?.method === 'MYSQL' || item.request?.method === 'POSTGRESQL';
   const mongoOperation = item.request?.mongodb?.operation || result.mongoOperation;
   const sqlDialect = result.sqlDialect || item.request?.sql?.dialect || (item.request?.method === 'POSTGRESQL' ? 'postgres' : item.request?.method === 'MYSQL' ? 'mysql' : undefined);
-  const methodLabel = isMongo
+  const methodLabel = isGrpc
+    ? `GRPC:${String(item.request?.grpc?.method || 'call')}`
+    : isMongo
     ? `MONGO:${String(mongoOperation || 'op').toUpperCase()}`
     : isSql
       ? `SQL:${String(sqlDialect || 'dialect').toUpperCase()}`
@@ -173,9 +176,10 @@ function toResultData(item, result, iteration) {
     requestId: item.id || undefined,
     name: item.name,
     method: methodLabel,
-    protocol: isMongo ? 'mongodb' : isSql ? 'sql' : 'http',
+    protocol: isGrpc ? 'grpc' : isMongo ? 'mongodb' : isSql ? 'sql' : 'http',
     mongoOperation,
     mongoStatus: result.mongoStatus,
+    ...(isGrpc ? { grpcCode: result.grpcCode, grpcStatus: result.grpcStatus, grpcMessage: result.grpcMessage, grpcStream: result.grpcStream, grpcMessageCount: result.grpcMessageCount } : {}),
     sqlDialect,
     sqlConnectionId: result.sqlConnectionId || item.request?.sql?.connectionId,
     url: typeof item.request?.url === 'string'

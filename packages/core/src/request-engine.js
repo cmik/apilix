@@ -1344,13 +1344,16 @@ async function executeRequestCore(item, context) {
     ...(typeof rawRequestSettings.httpsProxy === 'string' ? { httpsProxy: rawRequestSettings.httpsProxy } : {}),
     ...(typeof rawRequestSettings.noProxy === 'string' ? { noProxy: rawRequestSettings.noProxy } : {}),
   };
-  const method = (req.method || 'GET').toUpperCase();
-  const isMongo = req?.requestType === 'mongodb' || !!req?.mongodb || method === 'MONGO';
-  const databaseCfg = isMongo ? null : normalizeDatabaseRequest(req, method, context);
+  const isGrpc = req?.requestType === 'grpc' && !!req.grpc && typeof req.grpc === 'object';
+  const method = isGrpc ? 'GRPC' : (req.method || 'GET').toUpperCase();
+  const isMongo = !isGrpc && (req?.requestType === 'mongodb' || !!req?.mongodb || method === 'MONGO');
+  const databaseCfg = isMongo || isGrpc ? null : normalizeDatabaseRequest(req, method, context);
   const isDatabase = !!databaseCfg;
   const isSql = !!databaseCfg && SQL_DATABASE_TYPES.has(databaseCfg.databaseType);
   const sqlDialect = isSql ? inferSqlDialect(databaseCfg || {}, method, context) : undefined;
-  let url = isMongo
+  let url = isGrpc
+    ? buildGrpcUrl(req.grpc, vars)
+    : isMongo
     ? `mongodb://${resolveVariables(req.mongodb?.database || '', vars)}/${resolveVariables(req.mongodb?.collection || '', vars)}`
     : isDatabase
       ? buildDatabaseRequestUrl(databaseCfg, vars)
@@ -1359,7 +1362,7 @@ async function executeRequestCore(item, context) {
   // Rewrite to mock server base AFTER variable resolution so that URLs like
   // {{baseUrl}}/path resolve to https://real.host/path first, then become
   // http://localhost:PORT/path — not http://localhost:PORT/https://real.host/path.
-  if (mockBase && !isMongo && !isDatabase) {
+  if (mockBase && !isMongo && !isDatabase && !isGrpc) {
     try {
       const parsed = new URL(url);
       url = mockBase.replace(/\/$/, '') + parsed.pathname + parsed.search + parsed.hash;
@@ -1383,7 +1386,7 @@ async function executeRequestCore(item, context) {
   }
 
   // Inject cookies from cookie jar
-  if (!isMongo && !isDatabase) {
+  if (!isMongo && !isDatabase && !isGrpc) {
     const cookieHeader = getCookiesForRequest(cookies, url);
     if (cookieHeader) headers['Cookie'] = cookieHeader;
   }
@@ -1401,7 +1404,7 @@ async function executeRequestCore(item, context) {
   }
 
   const buildWarnings = [];
-  const data = (isMongo || isDatabase) ? undefined : buildBody(req.body, headers, vars, buildWarnings);
+  const data = (isMongo || isDatabase || isGrpc) ? undefined : buildBody(req.body, headers, vars, buildWarnings);
   const allWarnings = [...authWarnings, ...buildWarnings];
 
   // Capture request body as a loggable string
@@ -1411,6 +1414,8 @@ async function executeRequestCore(item, context) {
   } else if (data && typeof data.toString === 'function' && !(data instanceof FormData)) {
     try { requestBodyStr = data.toString(); } catch (_) {}
   }
+
+  if (isGrpc) requestBodyStr = resolveVariables(typeof req.grpc.message === 'string' ? req.grpc.message : JSON.stringify(req.grpc.message ?? {}), vars);
 
   // Per-request agent with timing and TLS capture
   const _tc = makeTimingAndCertContext(effectiveConfig.sslVerification === true, url, effectiveConfig, vars);
@@ -1663,7 +1668,7 @@ async function executeRequestCore(item, context) {
         return p ? { proxy: p } : { proxy: false };
       })();
       const hopStart = Date.now();
-      axiosResponse = await httpClient.request({
+      axiosResponse = isGrpc ? await runGrpcAsResponse(req.grpc, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
         responseType: 'arraybuffer',
         maxRedirects: 0,
@@ -1839,6 +1844,7 @@ async function executeRequestCore(item, context) {
     }
 
     return withWireText({
+      ...(isGrpc ? { protocol: 'grpc', grpcCode: axiosResponse.grpc.code, grpcStatus: axiosResponse.grpc.status, grpcMessage: axiosResponse.grpc.message, grpcStream: axiosResponse.grpc.stream, grpcMessageCount: axiosResponse.grpc.count } : {}),
       status: axiosResponse.status,
       statusText: axiosResponse.statusText,
       responseTime,
@@ -1868,7 +1874,7 @@ async function executeRequestCore(item, context) {
   } catch (err) {
     const errorResponseTime = Date.now() - startTime;
     return {
-      protocol: isMongo ? 'mongodb' : isDatabase ? getDatabaseProtocol(databaseCfg) : 'http',
+      protocol: isGrpc ? 'grpc' : isMongo ? 'mongodb' : isDatabase ? getDatabaseProtocol(databaseCfg) : 'http',
       mongoStatus: isMongo ? 'error' : undefined,
       mongoOperation: isMongo ? (req.mongodb?.operation || 'find') : undefined,
       sqlDialect: isSql ? sqlDialect : undefined,
@@ -1897,6 +1903,87 @@ async function executeRequestCore(item, context) {
       error: err.message,
     };
   }
+}
+
+// ─── gRPC ────────────────────────────────────────────────────────────────────
+
+function buildGrpcUrl(grpcCfg, vars) {
+  let target = resolveVariables(String(grpcCfg.target || ''), vars).trim();
+  const schemeEnd = target.indexOf('://');
+  if (schemeEnd > 0 && schemeEnd <= 12) target = target.slice(schemeEnd + 3);
+  let end = target.length;
+  while (end > 0 && target[end - 1] === '/') end--;
+  target = target.slice(0, end);
+  const service = resolveVariables(String(grpcCfg.service || ''), vars).trim();
+  const method = resolveVariables(String(grpcCfg.method || ''), vars).trim();
+  return `grpc://${target}/${service}/${method}`;
+}
+
+/**
+ * Run a gRPC call and give it the shape of an HTTP response, so that tests, assertions, schema checks and the Runner
+ * need nothing new: status = the HTTP status that matches the gRPC code, the JSON of the message (a server stream: the
+ * array of messages) as body, the metadata as headers. A call that never reached the server is thrown, like a refused
+ * connection of an HTTP request.
+ */
+async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageText, warnings) {
+  const { callGrpc, GrpcError, httpStatusFor, statusName } = require('./grpc-engine');
+  const resolve = (v) => resolveVariables(String(v ?? ''), vars);
+  let message = {};
+  if (messageText.trim() !== '') {
+    try { message = JSON.parse(messageText); } catch (e) { throw new Error(`The gRPC message is not valid JSON: ${e.message}`); }
+  }
+  const target = resolve(grpcCfg.target);
+  const tlsCfg = grpcCfg.tls && typeof grpcCfg.tls === 'object' ? grpcCfg.tls : {};
+  const mode = ['none', 'tls', 'mtls'].includes(tlsCfg.mode) ? tlsCfg.mode : undefined;
+  const hostForCerts = (() => { try { return new URL(`https://${target.slice(target.indexOf('://') > 0 && target.indexOf('://') <= 12 ? target.indexOf('://') + 3 : 0)}`).hostname; } catch { return ''; } })();
+  const extra = hostForCerts ? buildAgentExtra(`https://${hostForCerts}/`, cfg, vars) : {};
+  const tls = {
+    mode,
+    rejectUnauthorized: cfg.sslVerification === true,
+    ca: tlsCfg.caCert ? resolve(tlsCfg.caCert) : extra.ca,
+    servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
+    ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
+  };
+  if (mode === 'mtls' && (!tls.cert || !tls.key)) throw new GrpcError('mTLS needs a client certificate and its key');
+  // HTTP-style headers (the Headers tab, authentication, headers set by a script) travel as metadata; the metadata of the request win
+  const metadata = new Map();
+  for (const [k, v] of Object.entries(metadataHeaders || {})) metadata.set(String(k).toLowerCase(), { key: k, value: String(v) });
+  for (const m of Array.isArray(grpcCfg.metadata) ? grpcCfg.metadata : []) {
+    if (!m || m.disabled === true || !m.key) continue;
+    metadata.set(String(resolve(m.key)).toLowerCase(), { key: resolve(m.key), value: resolve(m.value) });
+  }
+  const timeoutMs = Number(resolve(grpcCfg.timeoutMs)) > 0 ? Number(resolve(grpcCfg.timeoutMs)) : (cfg.requestTimeout > 0 ? cfg.requestTimeout : undefined);
+  const result = await callGrpc({
+    target,
+    tls,
+    proto: { source: grpcCfg.proto && grpcCfg.proto.source, imports: grpcCfg.proto && grpcCfg.proto.imports },
+    service: resolve(grpcCfg.service).trim(),
+    method: resolve(grpcCfg.method).trim(),
+    message,
+    metadata: [...metadata.values()],
+    timeoutMs,
+  });
+  if (!result.connected) throw new Error(`gRPC ${result.grpcStatus}: ${result.grpcMessage || 'the server could not be reached'}`);
+  for (const w of result.warnings) warnings.push(w);
+  const code = result.grpcCode;
+  const payload = code === 0
+    ? (result.stream ? result.messages : (result.messages[0] !== undefined ? result.messages[0] : {}))
+    : { code, status: result.grpcStatus, message: result.grpcMessage, ...(result.messages.length ? { messages: result.messages } : {}) };
+  const headers = {
+    'grpc-status': String(code),
+    'grpc-status-name': result.grpcStatus,
+    ...(result.grpcMessage ? { 'grpc-message': result.grpcMessage } : {}),
+    ...result.headers,
+    ...result.trailers,
+    'content-type': 'application/json', // the body is the message as JSON
+  };
+  return {
+    status: httpStatusFor(code),
+    statusText: statusName(code),
+    headers,
+    data: Buffer.from(JSON.stringify(payload)),
+    grpc: { code, status: result.grpcStatus, message: result.grpcMessage, stream: result.stream, count: result.messages.length },
+  };
 }
 
 // ─── Flatten collection items ────────────────────────────────────────────────

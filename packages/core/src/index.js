@@ -22,6 +22,14 @@ const schemaLink = require('./schema-link');
 const openapiMock = require('./openapi-mock');
 const xmlObject = require('./xml-object');
 const loadRunner = require('./load-runner');
+// the gRPC libraries load on first use, not at every start of the CLI / server
+const grpcEngine = {
+  callGrpc: (...a) => require('./grpc-engine').callGrpc(...a),
+  loadProto: (...a) => require('./grpc-engine').loadProto(...a),
+  listServices: (...a) => require('./grpc-engine').listServices(...a),
+  exampleMessage: (...a) => require('./grpc-engine').exampleMessage(...a),
+  get GrpcError() { return require('./grpc-engine').GrpcError; },
+};
 const loadReportHtml = require('./load-report-html');
 const runDiff = require('./run-diff');
 const runFlaky = require('./run-flaky');
@@ -117,6 +125,11 @@ module.exports = {
   getSchemaValidationTimeoutMs: schemaGuard.getSchemaValidationTimeoutMs,
   createSchemaChecker: schemaLink.createSchemaChecker,
   buildMockRoutes: openapiMock.buildMockRoutes,
+  callGrpc: grpcEngine.callGrpc,
+  loadGrpcProto: grpcEngine.loadProto,
+  listGrpcServices: grpcEngine.listServices,
+  grpcExampleMessage: grpcEngine.exampleMessage,
+  get GrpcError() { return grpcEngine.GrpcError; },
   runLoad: loadRunner.runLoad,
   selectLoadItems: loadRunner.selectItems,
   buildLoadProfile: loadRunner.buildProfile,

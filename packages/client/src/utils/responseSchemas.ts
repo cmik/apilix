@@ -176,7 +176,7 @@ export function looksLikeXml(text: string | undefined | null): boolean {
  */
 export function schemaStatus(response: { status: number; protocol?: string; error?: unknown }): number | null {
   if (response.error) return null;
-  if (!response.protocol || response.protocol === 'http') return Number.isInteger(response.status) ? response.status : null;
+  if (!response.protocol || response.protocol === 'http' || response.protocol === 'grpc') return Number.isInteger(response.status) ? response.status : null;
   if (response.protocol === 'sql' || response.protocol === 'redis' || response.protocol === 'dynamodb' || response.protocol === 'mongodb') {
     return response.status === 2200 ? 200 : null;
   }

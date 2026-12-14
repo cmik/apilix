@@ -21,7 +21,7 @@ function isTruncatedDatabaseResult(result) {
 
 function schemaStatus(result) {
   if (!result || result.error) return null;
-  if (!result.protocol || result.protocol === 'http') return Number.isInteger(result.status) ? result.status : null;
+  if (!result.protocol || result.protocol === 'http' || result.protocol === 'grpc') return Number.isInteger(result.status) ? result.status : null;
   if (DATABASE_PROTOCOLS.includes(result.protocol)) return result.status === 2200 ? 200 : null;
   return null;
 }
