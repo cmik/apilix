@@ -537,7 +537,6 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
               ) : (
                 <div
                   className="markdown-preview bg-slate-800 border border-slate-600 rounded px-4 py-3 min-h-[200px] text-sm text-slate-200 overflow-auto"
-                  // Content is always user-authored, never from external sources
                   dangerouslySetInnerHTML={{ __html: description ? renderMarkdown(description) : EMPTY_PREVIEW_HTML }}
                 />
               )}
