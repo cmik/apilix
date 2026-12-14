@@ -63,7 +63,12 @@ const baseName = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndex
  */
 export function matchImports(mainSource: string, files: Array<{ name: string; text: string }>): { imports: Record<string, string>; missing: string[] } {
   const byName = new Map<string, string>();
-  for (const f of files) byName.set(baseName(f.name), f.text);
+  const ambiguous = new Set<string>();
+  for (const f of files) {
+    const n = baseName(f.name);
+    if (byName.has(n) && byName.get(n) !== f.text) ambiguous.add(n);
+    byName.set(n, f.text);
+  }
   const imports: Record<string, string> = {};
   const missing: string[] = [];
   const queue = protoImportPaths(mainSource);
@@ -75,6 +80,7 @@ export function matchImports(mainSource: string, files: Array<{ name: string; te
     if (path.startsWith('google/protobuf/')) continue;
     const text = byName.get(baseName(path));
     if (text === undefined) { missing.push(path); continue; }
+    if (ambiguous.has(baseName(path))) { missing.push(`${path} (several different files are named ${baseName(path)})`); continue; }
     imports[path] = text;
     queue.push(...protoImportPaths(text));
   }

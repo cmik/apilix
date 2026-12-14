@@ -588,6 +588,7 @@ export function exportWorkflowCollection(
   // Flatten all iterations and their results in order
   for (const iteration of iterations) {
     for (const result of iteration.results) {
+      if (result.protocol === 'grpc') continue; // a gRPC call cannot be rebuilt from its result: left out
       const isMongo = result.protocol === 'mongodb' || result.method?.startsWith('MONGO');
 
       if (isMongo) {

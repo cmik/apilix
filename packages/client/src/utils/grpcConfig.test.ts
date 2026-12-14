@@ -40,3 +40,12 @@ describe('proto imports', () => {
     expect(Object.keys(matchImports(many, Array.from({ length: 300 }, (_, i) => ({ name: `f${i}.proto`, text: '' }))).imports).length).toBeLessThanOrEqual(50);
   });
 });
+
+describe('same file name in two folders', () => {
+  it('reports the import instead of silently using one of the files', () => {
+    const main = 'import "a/types.proto";';
+    const { imports, missing } = matchImports(main, [{ name: 'types.proto', text: 'message A {}' }, { name: 'types.proto', text: 'message B {}' }]);
+    expect(imports).toEqual({});
+    expect(missing[0]).toMatch(/several different files/);
+  });
+});

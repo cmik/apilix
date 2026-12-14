@@ -251,6 +251,8 @@ function buildEditStateForMethod(edit: ReturnType<typeof itemToEditState>, metho
   if (isDatabaseMethod(method)) {
     return { ...edit, method, bodyMode: 'raw', bodyRaw: JSON.stringify(defaultDatabaseConfigForMethod(method), null, 2) };
   }
+  // leaving a gRPC request: its config (with TLS keys) must not become the body of the new request
+  if (edit.method === 'GRPC') return { ...edit, method, bodyMode: 'none', bodyRaw: '' };
   return { ...edit, method };
 }
 
@@ -456,6 +458,15 @@ function buildRequestSettings(edit: EditState): CollectionRequest['requestSettin
       noProxy: edit.reqNoProxy,
     } : {}),
   };
+}
+
+/** The URL shown in the console and the history: for gRPC, grpc://target/service/method. */
+function displayUrl(edit: { method: string; url: string; bodyRaw: string }, vars: Record<string, string>): string {
+  if (edit.method === 'GRPC') {
+    const g = parseGrpcConfig(edit.bodyRaw);
+    return resolveVariables(`grpc://${g.target}/${g.service}/${g.method}`, vars);
+  }
+  return resolveVariables(edit.url, vars);
 }
 
 function buildUpdatedRequestItem(item: CollectionItem, edit: EditState): CollectionItem {
@@ -1501,7 +1512,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     const col = state.collections.find(c => c._id === activeReq.collectionId);
     const authResolvedItems = col ? applyInheritedAuth(col.item, col.auth) : [];
     // Resolve auth — 'inherit' walks up the collection tree to find the effective parent auth
-    const resolvedAuth = edit.authType === 'inherit'
+    // (a gRPC request has no Authorization tab: it only uses the inherited one, as saved)
+    const resolvedAuth = (edit.authType === 'inherit' || edit.method === 'GRPC')
       ? resolveInheritedAuth(col?.item ?? [], activeReq.item.id ?? '', col?.auth)
       : buildAuth(edit);
 
@@ -1540,7 +1552,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           }
         ) : undefined,
         auth: (isMongo || isDatabase) ? undefined : resolvedAuth,
-        requestSettings: (!isMongo && !isDatabase) ? buildRequestSettings(edit) : undefined,
+        requestSettings: (!isMongo && !isDatabase && !isGrpc) ? buildRequestSettings(edit) : undefined,
         grpc: isGrpc ? parseGrpcConfig(edit.bodyRaw) : undefined,
         mongodb: isMongo ? (() => {
           try { return JSON.parse(edit.bodyRaw || '{}'); } catch { return undefined; }
@@ -1610,7 +1622,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           id: (logBase + logSeq).toString(36) + Math.random().toString(36).slice(2),
           timestamp: logBase + logSeq++,
           method: edit.method,
-          url: result.resolvedUrl ?? resolveVariables(edit.url, allVars),
+          url: result.resolvedUrl ?? displayUrl(edit, allVars),
           requestHeaders: result.requestHeaders
             ? Object.entries(result.requestHeaders).map(([key, value]) => ({ key, value }))
             : edit.headers.map(h => ({ ...h, value: resolveVariables(h.value, allVars) })),
@@ -1629,7 +1641,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             id: Date.now().toString(36) + Math.random().toString(36).slice(2),
             timestamp: logBase,
             method: edit.method,
-            url: result.resolvedUrl ?? resolveVariables(edit.url, allVars),
+            url: result.resolvedUrl ?? displayUrl(edit, allVars),
             collectionId: activeReq.collectionId,
             itemId: activeReq.item.id ?? '',
             requestSnapshot: buildUpdatedRequestItem(activeTab.item, edit),
@@ -1682,9 +1694,9 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           id: Date.now().toString(36) + Math.random().toString(36).slice(2),
           timestamp: Date.now(),
           method: edit.method,
-          url: resolveVariables(edit.url, allVars),
+          url: displayUrl(edit, allVars),
           requestHeaders: edit.headers.map(h => ({ ...h, value: resolveVariables(h.value, allVars) })),
-          requestBody: edit.bodyMode === 'raw' ? resolveVariables(edit.bodyRaw, allVars) : undefined,
+          requestBody: edit.method === 'GRPC' ? resolveVariables(parseGrpcConfig(edit.bodyRaw).message, allVars) : edit.bodyMode === 'raw' ? resolveVariables(edit.bodyRaw, allVars) : undefined,
           tabId,
           response: errPayload,
         },
@@ -1696,7 +1708,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             id: Date.now().toString(36) + Math.random().toString(36).slice(2),
             timestamp: Date.now(),
             method: edit.method,
-            url: resolveVariables(edit.url, allVars),
+            url: displayUrl(edit, allVars),
             collectionId: activeReq.collectionId,
             itemId: activeReq.item.id ?? '',
             requestSnapshot: buildUpdatedRequestItem(activeTab.item, edit),
@@ -2326,7 +2338,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               <IconSparkle className="w-4 h-4" />
             </button>
           )}
-          {edit.method !== 'WS' && (
+          {edit.method !== 'WS' && edit.method !== 'GRPC' && (
             <button
               onClick={() => setShowCodeGen(true)}
               title="Generate code snippet"
@@ -2372,7 +2384,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
                     <button
                       onClick={() => { setShowSendMenu(false); handleSendToMock(); }}
                       disabled={!state.mockServerRunning || edit.method === 'GRPC' || edit.method === 'MONGO' || isDatabaseMethod(edit.method)}
-                      title={(edit.method === 'MONGO' || isDatabaseMethod(edit.method)) ? 'Database requests cannot be sent to mock server' : (state.mockServerRunning ? `Send to mock server on port ${state.mockPort}` : 'Start the mock server first')}
+                      title={edit.method === 'GRPC' ? 'gRPC requests cannot be sent to the mock server' : (edit.method === 'MONGO' || isDatabaseMethod(edit.method)) ? 'Database requests cannot be sent to mock server' : (state.mockServerRunning ? `Send to mock server on port ${state.mockPort}` : 'Start the mock server first')}
                       className="w-full text-left flex items-center gap-2.5 px-3 py-1.5 text-xs transition-colors hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                     >
                       <span className="w-4 shrink-0 text-center">🎭</span>

@@ -53,7 +53,11 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
     const t = setTimeout(async () => {
       const r = await describeGrpc({ source: cfg.proto.source, imports: cfg.proto.imports });
       if (cancelled) return;
-      if (r.ok) { setDesc(r.description); setDescError(null); } else { setDesc(null); setDescError(r.error); }
+      if (r.ok) {
+        setDesc(r.description); setDescError(null);
+        // the chosen method is gone from the .proto: do not keep calling a stale name
+        if (cfg.method && !r.description.services.some(s => s.name === cfg.service && s.methods.some(m => m.name === cfg.method))) update({ service: '', method: '' });
+      } else { setDesc(null); setDescError(r.error); }
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,7 +71,10 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
     const m = methods.find(x => `${x.service}/${x.name}` === key);
     if (!m) { update({ service: '', method: '' }); return; }
     const example = desc?.examples[m.requestType];
-    const keepMessage = cfg.message.trim() !== '' && cfg.message.trim() !== '{}';
+    // keep what the user typed; replace an empty message or the example of the previous method
+    const previousExample = choice ? desc?.examples[choice.requestType] : undefined;
+    const autoFilled = previousExample !== undefined && cfg.message.trim() === JSON.stringify(previousExample, null, 2);
+    const keepMessage = cfg.message.trim() !== '' && cfg.message.trim() !== '{}' && !autoFilled;
     update({ service: m.service, method: m.name, ...(keepMessage || example === undefined ? {} : { message: JSON.stringify(example, null, 2) }) });
   }
 
@@ -140,7 +147,7 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
 
         {tab === 'Metadata' && (
           <div className="flex flex-col gap-2 p-3">
-            <p className="text-xs text-slate-500">gRPC metadata (the headers of the call). Keys ending in <code className="text-orange-400">-bin</code> take base64. The Authorization tab and collection headers are sent as metadata too.</p>
+            <p className="text-xs text-slate-500">gRPC metadata (the headers of the call). Keys ending in <code className="text-orange-400">-bin</code> take base64. The authorization inherited from the collection and the collection headers are sent as metadata too.</p>
             {metadata.map((m, i) => (
               <div key={i} className="flex gap-2 items-center">
                 <input type="checkbox" aria-label="Enabled" checked={!m.disabled} onChange={e => setMetadata(metadata.map((x, j) => j === i ? { ...x, disabled: !e.target.checked } : x))} />
@@ -178,7 +185,7 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
                 <option value="tls">TLS</option>
                 <option value="mtls">Mutual TLS (client certificate)</option>
               </select>
-              <p className="text-xs text-slate-500 mt-1">Certificate checking follows the SSL verification setting of the app.</p>
+              <p className="text-xs text-slate-500 mt-1">Certificate checking follows the SSL verification setting of the app. Keys are saved with the request: prefer variables such as <code className="text-orange-400">{'{{clientKey}}'}</code>.</p>
             </div>
             {tlsOn && (
               <>

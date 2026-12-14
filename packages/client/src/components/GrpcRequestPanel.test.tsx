@@ -99,4 +99,19 @@ describe('GrpcRequestPanel', () => {
     expect(parseGrpcConfig(latest).tls?.mode).toBe('mtls');
     expect(screen.getByLabelText('Client key')).toBeInTheDocument();
   });
+
+  it('replaces the example of the previous method, and drops a method that left the .proto', async () => {
+    describeGrpc.mockResolvedValue({ ok: true, description: { ...DESC, services: [{ name: 'demo.Greeter', methods: [...DESC.services[0].methods, { name: 'Other', requestType: 'demo.Other', responseType: 'demo.Res', clientStreaming: false, serverStreaming: false }] }], examples: { ...DESC.examples, 'demo.Other': { n: 0 } } } });
+    render(<Harness initial={withProto()} />);
+    await waitFor(() => expect(screen.getByLabelText('Service and method')).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText('Service and method'), { target: { value: 'demo.Greeter/Hi' } });
+    fireEvent.change(screen.getByLabelText('Service and method'), { target: { value: 'demo.Greeter/Other' } });
+    expect(JSON.parse(parseGrpcConfig(latest).message)).toEqual({ n: 0 });
+    // the proto changes and no longer has the method
+    describeGrpc.mockResolvedValue({ ok: true, description: { services: [], examples: {} } });
+    fireEvent.click(screen.getByText('Proto'));
+    fireEvent.change(screen.getByLabelText('.proto source'), { target: { value: 'syntax = "proto3"; // changed' } });
+    await waitFor(() => expect(parseGrpcConfig(latest).method).toBe(''));
+    expect(parseGrpcConfig(latest).service).toBe('');
+  });
 });

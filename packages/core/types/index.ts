@@ -489,7 +489,7 @@ export interface NetworkTimings {
 }
 
 export interface RequestResponse {
-  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb';
+  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb' | 'grpc';
   status: number;
   statusText: string;
   mongoStatus?: 'success' | 'partial' | 'error';
@@ -520,7 +520,7 @@ export interface RunnerIterationResult {
   requestId?: string;
   name: string;
   method: string;
-  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb';
+  protocol?: 'http' | 'mongodb' | 'sql' | 'redis' | 'dynamodb' | 'grpc';
   mongoOperation?: MongoRequestOperation;
   mongoStatus?: 'success' | 'partial' | 'error';
   sqlDialect?: SqlDialect;
