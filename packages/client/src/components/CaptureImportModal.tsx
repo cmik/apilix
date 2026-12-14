@@ -64,6 +64,10 @@ export default function CaptureImportModal({ entries, collections, environments,
   };
   const invalid = candidates.some(c => nameError(c) !== null);
   const needsEnv = enabled.some(c => c.mode !== 'capture');
+  const targetEnv = environments.find(e => e._id === environmentId);
+  const collisions = needsEnv && targetEnv
+    ? enabled.filter(c => c.mode !== 'capture' && targetEnv.values.some(v => v.key === c.name && v.value !== c.value)).map(c => c.name)
+    : [];
 
   const patch = (id: string, change: Partial<Candidate>) => setCandidates(list => list.map(c => (c.id === id ? { ...c, ...change } : c)));
 
@@ -153,6 +157,11 @@ export default function CaptureImportModal({ entries, collections, environments,
                     className="bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500" />
                 )}
               </div>
+              {collisions.length > 0 && (
+                <p className="text-[11px] text-amber-400 mt-1.5" role="alert">
+                  This environment already has {collisions.map(n => `“${n}”`).join(', ')} with another value: importing replaces it. Rename the variable or pick another environment to keep it.
+                </p>
+              )}
             </section>
           )}
 

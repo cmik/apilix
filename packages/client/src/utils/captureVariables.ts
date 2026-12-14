@@ -83,7 +83,9 @@ function hostName(origin: string): string {
     const hostname = new URL(origin).hostname;
     if (hostname === 'localhost' || /^[0-9.]+$/.test(hostname) || hostname.includes(':')) return 'baseUrl';
     const parts = hostname.split('.').filter(p => p && !/^(www|api)$/i.test(p));
-    const base = parts.length > 1 ? parts[parts.length - 2] : parts[0] ?? 'base';
+    const generic = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+    const labels = parts.length > 2 && generic.has(parts[parts.length - 2]) ? parts.slice(0, -1) : parts;
+    const base = labels.length > 1 ? labels[labels.length - 2] : labels[0] ?? 'base';
     return sanitizeVarName(`${base} url`);
   } catch { return 'baseUrl'; }
 }
@@ -266,16 +268,48 @@ function forms(value: string): string[] {
   return [...set].filter(Boolean).sort((a, b) => b.length - a.length);
 }
 
-function replaceAllText(text: string, value: string, ref: string): { text: string; count: number } {
-  let count = 0;
-  let out = text;
-  for (const f of forms(value)) {
-    if (!out.includes(f)) continue;
-    const parts = out.split(f);
-    count += parts.length - 1;
-    out = parts.join(ref);
+/** Ranges of `{{...}}` references already in the text: never rewritten. */
+function referenceRanges(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let i = text.indexOf('{{');
+  while (i !== -1) {
+    const end = text.indexOf('}}', i + 2);
+    if (end === -1) break;
+    out.push([i, end + 2]);
+    i = text.indexOf('{{', end + 2);
   }
-  return { text: out, count };
+  return out;
+}
+
+/** All replacements in one pass over the text: the longest match wins and a replacement is never searched again. */
+function substitute(text: string, reps: Replacement[]): { text: string; count: number } {
+  if (!text || reps.length === 0) return { text, count: 0 };
+  const protectedRanges = referenceRanges(text);
+  const hits: Array<{ start: number; end: number; ref: string }> = [];
+  const seenForms = new Set<string>();
+  for (const r of reps) {
+    for (const f of forms(r.value)) {
+      if (seenForms.has(f)) continue;
+      seenForms.add(f);
+      let at = text.indexOf(f);
+      while (at !== -1) {
+        const end = at + f.length;
+        if (!protectedRanges.some(([a, b]) => at < b && end > a)) hits.push({ start: at, end, ref: r.ref });
+        at = text.indexOf(f, at + 1);
+      }
+    }
+  }
+  hits.sort((x, y) => x.start - y.start || (y.end - y.start) - (x.end - x.start));
+  let out = '';
+  let pos = 0;
+  let count = 0;
+  for (const h of hits) {
+    if (h.start < pos) continue;
+    out += text.slice(pos, h.start) + h.ref;
+    pos = h.end;
+    count++;
+  }
+  return { text: out + text.slice(pos), count };
 }
 
 /** Number of places in a request where the value would be replaced (the figure the review shows). */
@@ -289,11 +323,7 @@ function rewriteItem(item: CollectionItem, reps: Replacement[]): { item: Collect
   const req = item.request;
   if (!req) return { item, count: 0 };
   let count = 0;
-  const sub = (text: string): string => {
-    let cur = text;
-    for (const r of reps) { const x = replaceAllText(cur, r.value, r.ref); cur = x.text; count += x.count; }
-    return cur;
-  };
+  const sub = (text: string): string => { const x = substitute(text, reps); count += x.count; return x.text; };
   let urlOut: typeof req.url = req.url;
   if (typeof req.url === 'string') {
     urlOut = sub(req.url);
@@ -311,7 +341,7 @@ function rewriteItem(item: CollectionItem, reps: Replacement[]): { item: Collect
   let body = req.body;
   if (body?.mode === 'raw' && typeof body.raw === 'string') body = { ...body, raw: sub(body.raw) };
   else if (body?.mode === 'urlencoded' && body.urlencoded) body = { ...body, urlencoded: body.urlencoded.map(p => ({ ...p, value: typeof p.value === 'string' ? sub(p.value) : p.value })) };
-  return { item: { ...item, request: { ...req, url: urlOut, header, body } }, count };
+  return { item: { ...item, name: sub(item.name), request: { ...req, url: urlOut, header, body } }, count };
 }
 
 export interface AppliedVariables {
@@ -354,7 +384,14 @@ function withCaptureScripts(item: CollectionItem, scripts: string[][]): Collecti
 export function applyVariables(entries: CaptureEntry[], items: CollectionItem[], chosen: Candidate[]): AppliedVariables {
   const order = entries.map((e, i) => ({ e, i })).sort((a, b) => a.e.timestamp - b.e.timestamp || a.i - b.i).map(x => x.i);
   const rank = new Map(order.map((i, r) => [entries[i].id, r]));
-  const kept = chosen.filter(c => c.enabled && c.name && c.value);
+  const inSet = new Set(entries.map(e => e.id));
+  const usedNames = new Set<string>();
+  const kept = chosen
+    .filter(c => c.enabled && c.name && c.value)
+    // A capture needs its source among the imported requests; otherwise keep the value as an environment one
+    .map(c => (c.mode === 'capture' && !(c.source && inSet.has(c.source.entryId)) ? { ...c, mode: 'env' as const, source: undefined } : c))
+    // One variable per name: the first wins
+    .filter(c => { const n = c.name.toLowerCase(); if (usedNames.has(n)) return false; usedNames.add(n); return true; });
   const envValues: AppliedVariables['envValues'] = [];
   const captured: string[] = [];
   const scripts = new Map<string, string[][]>();

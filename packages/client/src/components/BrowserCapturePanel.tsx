@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { IconSignal } from './Icons';
-import { API_BASE } from '../api';
+import { API_BASE, inferSchema } from '../api';
 import { apiFetch, openEventStream } from '../utils/serverAuth';
 import type { EventStream } from '../utils/serverAuth';
 import { useApp, generateId } from '../store';
 import { buildImport } from '../utils/captureImport';
+import { normalizeMethod } from '../utils/captureConvert';
 import CaptureImportModal, { type CaptureImportChoice } from './CaptureImportModal';
-import { inferSchema } from '../api';
 import * as StorageDriver from '../utils/storageDriver';
 import { useToast } from './Toast';
 import type {
@@ -14,8 +14,6 @@ import type {
   CaptureEntry,
   CaptureSortDirection,
   CaptureSortKey,
-  CollectionItem,
-  CollectionBody,
 } from '../types';
 
 type CaptureContentCategory = 'all' | 'xhr' | 'html' | 'js' | 'css' | 'img' | 'other';
@@ -28,10 +26,6 @@ function defaultChromePath(): string {
   if (p.includes('mac')) return '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   if (p.includes('win')) return 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   return '/usr/bin/google-chrome';
-}
-
-function normalizeMethod(method?: string): string {
-  return String(method || 'GET').trim().toUpperCase();
 }
 
 // ─── Content-type category ────────────────────────────────────────────────────
@@ -436,7 +430,7 @@ export default function BrowserCapturePanel() {
 
   // Import
   const [importTargetId, setImportTargetId] = useState('');
-  const [importDialog, setImportDialog] = useState<{ target: string } | null>(null);
+  const [importDialog, setImportDialog] = useState<{ target: string; entries: CaptureEntry[] } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
 
   const esRef = useRef<EventStream | null>(null);
@@ -658,8 +652,10 @@ export default function BrowserCapturePanel() {
   // ── Import ────────────────────────────────────────────────────────────────
 
   async function runImport(choice: CaptureImportChoice) {
-    const entries = selectedEntries;
+    const entries = importDialog?.entries ?? [];
     if (!entries.length) { setImportDialog(null); return; }
+    const targetCol = choice.targetCollectionId ? state.collections.find(c => c._id === choice.targetCollectionId) : undefined;
+    if (choice.targetCollectionId && !targetCol) { toast.error('The target collection no longer exists.'); return; }
     setImportBusy(true);
     try {
       const result = await buildImport(entries, {
@@ -687,10 +683,8 @@ export default function BrowserCapturePanel() {
         }
       }
 
-      if (choice.targetCollectionId) {
-        const col = state.collections.find(c => c._id === choice.targetCollectionId);
-        if (!col) return;
-        dispatch({ type: 'UPDATE_COLLECTION', payload: { ...col, item: [...col.item, ...result.items] } });
+      if (targetCol) {
+        dispatch({ type: 'UPDATE_COLLECTION', payload: { ...targetCol, item: [...targetCol.item, ...result.items] } });
       } else {
         dispatch({
           type: 'ADD_COLLECTION',
@@ -964,7 +958,7 @@ export default function BrowserCapturePanel() {
             {selectedEntries.length} selected
           </span>
           <button
-            onClick={() => setImportDialog({ target: '' })}
+            onClick={() => setImportDialog({ target: '', entries: selectedEntries })}
             className="px-3 py-1 bg-orange-600 hover:bg-orange-500 text-white text-xs rounded font-medium transition-colors"
           >
             Import to new collection
@@ -974,7 +968,7 @@ export default function BrowserCapturePanel() {
               value={importTargetId}
               onChange={e => {
                 if (e.target.value) {
-                  setImportDialog({ target: e.target.value });
+                  setImportDialog({ target: e.target.value, entries: selectedEntries });
                   setImportTargetId('');
                 }
               }}
@@ -990,7 +984,7 @@ export default function BrowserCapturePanel() {
       )}
       {importDialog && (
         <CaptureImportModal
-          entries={selectedEntries}
+          entries={importDialog.entries}
           collections={state.collections}
           environments={state.environments}
           activeEnvironmentId={state.activeEnvironmentId}

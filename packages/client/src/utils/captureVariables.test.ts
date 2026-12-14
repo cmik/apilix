@@ -157,3 +157,42 @@ describe('helpers', () => {
     expect(opaqueShape('8c3f0a52-1b2d-4e5f-9a6b-7c8d9e0f1a2b')).toBe('uuid');
   });
 });
+
+describe('review fixes', () => {
+  const cand = (over: object) => ({ id: 'x', value: 'v', name: 'v', kind: 'custom' as const, reason: '', occurrences: [], secret: false, mode: 'env' as const, enabled: true, ...over });
+
+  it('rewrites the request name too', () => {
+    const e = entry({ url: 'https://h.io/data?api_key=sk_live_abc123' });
+    const out = applyVariables([e], [entryToCollectionItem(e, e.id)], [cand({ value: 'sk_live_abc123', name: 'apiKey' })]);
+    expect(out.items[0].name).toBe('GET /data?api_key={{apiKey}}');
+  });
+
+  it('replaces in one pass: never inside a reference it just wrote', () => {
+    const e = entry({ url: 'https://h.io/p?a=user12345&b=user' });
+    const out = applyVariables([e], [entryToCollectionItem(e, e.id)], [cand({ value: 'user12345', name: 'userId' }), cand({ id: 'y', value: 'user', name: 'u' })]);
+    expect(JSON.stringify(out.items[0].request?.url)).toContain('a={{userId}}&b={{u}}');
+    expect(JSON.stringify(out.items[0].request?.url)).not.toContain('{{{{');
+  });
+
+  it('leaves existing {{references}} alone', () => {
+    const e = entry({ url: 'https://h.io/p?a={{user}}&b=user' });
+    const out = applyVariables([e], [entryToCollectionItem(e, e.id)], [cand({ value: 'user', name: 'u' })]);
+    expect(out.items[0].request?.url && (out.items[0].request.url as { raw: string }).raw).toBe('https://h.io/p?a={{user}}&b={{u}}');
+  });
+
+  it('keeps one variable per name and falls back to an environment value when the source is not imported', () => {
+    const e = entry({ url: 'https://h.io/p?a=tokenvalue1&b=tokenvalue2' });
+    const out = applyVariables([e], [entryToCollectionItem(e, e.id)], [
+      cand({ value: 'tokenvalue1', name: 'token', mode: 'capture', source: { entryId: 'elsewhere', path: ['t'] } }),
+      cand({ id: 'z', value: 'tokenvalue2', name: 'Token' }),
+    ]);
+    expect(out.captured).toEqual([]);
+    expect(out.envValues).toEqual([{ key: 'token', value: 'tokenvalue1', secret: false }]);
+    expect(out.items[0].event).toBeUndefined();
+  });
+
+  it('names a host under a two-part suffix after the site', () => {
+    const e = entry({ url: 'https://api.shop.co.uk/x' });
+    expect(detectCandidates([e]).find(c => c.kind === 'host')?.name).toBe('shopUrl');
+  });
+});
