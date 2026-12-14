@@ -836,7 +836,9 @@ export interface MockRouteRule {
 
 export interface MockRouteChaos {
   enabled: boolean;
-  errorRate: number;    // 0–100 — % chance to inject a 500 error response
+  errorRate: number;    // 0–100 — % chance to inject an error response
+  errorStatus?: number; // 400–599, status of the injected error (default 500)
+  jitterMs?: number;    // 0–10000 — adds a random 0..jitterMs to the route delay
   dropRate: number;     // 0–100 — % chance to destroy the socket (no response)
   throttleKbps: number; // 0 = unlimited; >0 = max KB/s for the response body
 }

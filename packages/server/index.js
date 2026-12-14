@@ -1397,7 +1397,7 @@ function runMockScript(script, ctx) {
  * @param {number} status           - resolved HTTP status code
  * @param {string} body             - resolved response body string
  * @param {object} headers          - resolved response headers object
- * @param {number} delay            - base route delay in ms (applied before send)
+ * @param {number} delay            - base route delay in ms (applied before send); chaos.jitterMs adds 0..jitterMs to it
  * @returns {null|{responseDropped:boolean,responseStatus:number,responseBody:string}}
  *   - null → chaos not active; caller should send normally
  *   - object → chaos handled response/send path and includes final logged outcome
@@ -1405,7 +1405,10 @@ function runMockScript(script, ctx) {
 function applyChaos(chaos, req, res, status, body, headers, delay) {
   if (!chaos || !chaos.enabled) return null;
 
-  const safeDelay = Math.min(parseInt(delay, 10) || 0, 30000);
+  // Routes come from files and imports: the numbers are checked here, not trusted.
+  const jitterMs = Math.min(Math.max(parseInt(chaos.jitterMs, 10) || 0, 0), 10000);
+  const safeDelay = Math.min((parseInt(delay, 10) || 0) + (jitterMs > 0 ? Math.floor(Math.random() * (jitterMs + 1)) : 0), 30000);
+  const errorStatus = Number.isInteger(chaos.errorStatus) && chaos.errorStatus >= 400 && chaos.errorStatus <= 599 ? chaos.errorStatus : 500;
 
   // 1. Connection drop — checked first; if it fires we never send a response
   if (chaos.dropRate > 0 && Math.random() * 100 < chaos.dropRate) {
@@ -1426,7 +1429,7 @@ function applyChaos(chaos, req, res, status, body, headers, delay) {
   let finalBody = typeof body === 'string' ? body : String(body ?? '');
   let finalHeaders = { ...headers };
   if (chaos.errorRate > 0 && Math.random() * 100 < chaos.errorRate) {
-    finalStatus = 500;
+    finalStatus = errorStatus;
     finalBody = JSON.stringify({ error: 'Chaos: injected error' });
     finalHeaders = { ...finalHeaders, 'Content-Type': 'application/json' };
   }
