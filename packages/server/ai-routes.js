@@ -17,7 +17,9 @@ const path = require('path');
 const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary, generateData, describeDataGen, importDocs, describeImportDocs } = require('@apilix/ai');
 const { buildDocModel } = require('@apilix/core/docs');
 
-const PROVIDERS = ['anthropic', 'openai-compat'];
+const PROVIDERS = ['anthropic', 'openai-compat', 'azure-openai'];
+const AZURE_DEPLOYMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const AZURE_API_VERSION_RE = /^\d{4}-\d{2}-\d{2}(-preview)?$/;
 const FEATURE_KEYS = ['nlGenerate', 'assertSuggest', 'diagnose', 'scriptAssist', 'docDescribe', 'dataGen', 'smartImport'];
 const DEFAULT_BASES = { anthropic: 'https://api.anthropic.com', 'openai-compat': 'https://api.openai.com/v1' };
 const MAX_LOG_ENTRIES = 200;
@@ -55,6 +57,15 @@ function isHttpUrl(value) {
   } catch { return false; }
 }
 
+/** https, or plain http to this machine only (a gateway or a test double). */
+function isHttpsOrLoopbackHttp(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  } catch { return false; }
+}
+
 /**
  * Validate and normalise AiSettings coming from the client.
  * @returns {{ settings?: object, error?: string }}
@@ -70,6 +81,20 @@ function validateSettings(input) {
       return { error: 'settings.baseUrl must be an http(s) URL' };
     }
     baseUrl = input.baseUrl.trim();
+  }
+  let apiVersion;
+  if (input.provider === 'azure-openai') {
+    // The resource endpoint has no default, and the model is the deployment name, which ends up in the URL path.
+    if (!baseUrl || !isHttpsOrLoopbackHttp(baseUrl)) return { error: 'settings.baseUrl must be the https endpoint of your Azure OpenAI resource' };
+    if (input.model.trim() !== '' && !AZURE_DEPLOYMENT_RE.test(input.model.trim())) {
+      return { error: 'settings.model must be the name of an Azure OpenAI deployment (letters, digits, dot, dash, underscore)' };
+    }
+    if (input.apiVersion !== undefined && input.apiVersion !== null && input.apiVersion !== '') {
+      if (typeof input.apiVersion !== 'string' || !AZURE_API_VERSION_RE.test(input.apiVersion.trim())) {
+        return { error: 'settings.apiVersion must look like 2024-10-21 or 2025-03-01-preview' };
+      }
+      apiVersion = input.apiVersion.trim();
+    }
   }
   const max = input.maxContextTokens === undefined ? 8000 : input.maxContextTokens;
   if (!Number.isInteger(max) || max < 500 || max > 200000) return { error: 'settings.maxContextTokens must be an integer between 500 and 200000' };
@@ -91,6 +116,7 @@ function validateSettings(input) {
       provider: input.provider,
       model: input.model.trim(),
       ...(baseUrl ? { baseUrl } : {}),
+      ...(apiVersion ? { apiVersion } : {}),
       maxContextTokens: max,
       redactSecrets,
       sendResponseBodies,
@@ -194,9 +220,9 @@ function createAiRouter(deps = {}) {
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     try {
-      if (settings.provider === 'anthropic' && !apiKey) throw new AiError('NO_PROVIDER', 'No API key is configured');
+      if (settings.provider !== 'openai-compat' && !apiKey) throw new AiError('NO_PROVIDER', 'No API key is configured');
       const provider = createProviderImpl(
-        { kind: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey },
+        { kind: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey, ...(settings.apiVersion ? { apiVersion: settings.apiVersion } : {}) },
         getTransport(settings.baseUrl || DEFAULT_BASES[settings.provider]),
       );
       const r = await fn({ provider, settings, signal: ac.signal });

@@ -205,4 +205,19 @@ describe('AiSettingsTab', () => {
     fireEvent.click(switches[3]);
     expect(dispatch).toHaveBeenCalledWith({ type: 'AI_SET_SETTINGS', payload: { features: { nlGenerate: true } } });
   });
+
+  it('Azure OpenAI: asks for a deployment, an endpoint and an API version, and stores the version', () => {
+    ai = makeAi({ provider: 'azure-openai' });
+    render(<AiSettingsTab />);
+    expect(screen.getByText('Deployment name')).toBeInTheDocument();
+    expect(screen.getByText('Endpoint')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('2024-10-21'), { target: { value: '2025-03-01-preview' } });
+    expect(dispatch).toHaveBeenCalledWith({ type: 'AI_SET_SETTINGS', payload: { apiVersion: '2025-03-01-preview' } });
+  });
+
+  it('the API version field is only shown for Azure OpenAI', () => {
+    render(<AiSettingsTab />);
+    expect(screen.queryByPlaceholderText('2024-10-21')).toBeNull();
+    expect(screen.getByText('Model')).toBeInTheDocument();
+  });
 });

@@ -12,6 +12,7 @@ type AiSettingsPatch = Extract<AppAction, { type: 'AI_SET_SETTINGS' }>['payload'
 const PROVIDERS: { key: AiProviderKind; label: string }[] = [
   { key: 'anthropic', label: 'Anthropic' },
   { key: 'openai-compat', label: 'OpenAI-compatible' },
+  { key: 'azure-openai', label: 'Azure OpenAI' },
 ];
 
 const FEATURES: { key: AiFeatureKey; label: string; hint?: string }[] = [
@@ -41,7 +42,7 @@ export default function AiSettingsTab() {
   const validationError = validateAiSettings(s);
   const electron = isElectron();
   const testing = inFlight.test === true;
-  const destination = s.baseUrl || (s.provider === 'anthropic' ? 'Anthropic' : 'the configured OpenAI-compatible endpoint');
+  const destination = s.baseUrl || (s.provider === 'anthropic' ? 'Anthropic' : s.provider === 'azure-openai' ? 'your Azure OpenAI resource' : 'the configured OpenAI-compatible endpoint');
 
   function update(patch: AiSettingsPatch) {
     dispatch({ type: 'AI_SET_SETTINGS', payload: patch });
@@ -127,16 +128,25 @@ export default function AiSettingsTab() {
           ))}
         </div>
         <div>
-          <Label>Model</Label>
-          <TextInput value={s.model} onChange={v => update({ model: v })} placeholder={s.provider === 'anthropic' ? 'e.g. claude-sonnet-5-5' : 'e.g. llama3.1'} />
+          <Label>{s.provider === 'azure-openai' ? 'Deployment name' : 'Model'}</Label>
+          <TextInput value={s.model} onChange={v => update({ model: v })} placeholder={s.provider === 'anthropic' ? 'e.g. claude-sonnet-5-5' : s.provider === 'azure-openai' ? 'e.g. my-gpt-deployment' : 'e.g. llama3.1'} />
         </div>
         <div>
-          <Label>Base URL (optional)</Label>
-          <TextInput value={s.baseUrl ?? ''} onChange={v => update({ baseUrl: v })} placeholder={AI_PROVIDER_DEFAULT_BASE[s.provider]} />
+          <Label>{s.provider === 'azure-openai' ? 'Endpoint' : 'Base URL (optional)'}</Label>
+          <TextInput value={s.baseUrl ?? ''} onChange={v => update({ baseUrl: v })} placeholder={s.provider === 'azure-openai' ? 'https://my-resource.openai.azure.com' : AI_PROVIDER_DEFAULT_BASE[s.provider]} />
+          {s.provider === 'azure-openai' && (
+            <p className="text-[11px] text-slate-600 mt-1">The endpoint of your Azure OpenAI resource. The model field above is the name of a deployment, not of a model.</p>
+          )}
           {s.provider === 'openai-compat' && (
             <p className="text-[11px] text-slate-600 mt-1">Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1</p>
           )}
         </div>
+        {s.provider === 'azure-openai' && (
+          <div>
+            <Label>API version (optional)</Label>
+            <TextInput value={s.apiVersion ?? ''} onChange={v => update({ apiVersion: v })} placeholder="2024-10-21" />
+          </div>
+        )}
         <div>
           <Label>API key</Label>
           <div className="flex gap-2">

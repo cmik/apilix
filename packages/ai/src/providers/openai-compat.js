@@ -27,6 +27,17 @@ function usesCompletionTokens(baseUrl) {
 const TOKEN_PARAM = new Map();
 const tokenKey = (config) => `${String(config.baseUrl || DEFAULT_BASE).replace(/\/+$/, '')}|${config.model}`;
 
+/**
+ * What differs between OpenAI-style services: the URL, the credential header, and whether the model goes in
+ * the body. Azure OpenAI reuses the rest (body, structured output, token-limit retry, parsing).
+ */
+const OPENAI_TARGET = {
+  url: (config) => chatUrl(config.baseUrl),
+  authHeaders: (config) => (config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+  sendsModel: true,
+  completionTokensFirst: (config) => usesCompletionTokens(config.baseUrl),
+};
+
 function rejectsParam(err, name) {
   const status = err && err.response && err.response.status;
   if (status !== 400 && status !== 422) return false;
@@ -35,25 +46,24 @@ function rejectsParam(err, name) {
 }
 
 /** POST with the right output-limit parameter; on a 400 naming it, swaps it and retries once. */
-async function postLimited(http, config, transport, body, limit, signal) {
+async function postLimited(http, config, transport, body, limit, signal, target) {
   const key = tokenKey(config);
-  const first = TOKEN_PARAM.get(key) || (usesCompletionTokens(config.baseUrl) ? 'max_completion_tokens' : 'max_tokens');
+  const first = TOKEN_PARAM.get(key) || (target.completionTokensFirst(config) ? 'max_completion_tokens' : 'max_tokens');
   const other = first === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
   try {
-    const res = await post(http, config, transport, { ...body, [first]: limit }, signal);
+    const res = await post(http, config, transport, { ...body, [first]: limit }, signal, target);
     return res;
   } catch (err) {
     if (!rejectsParam(err, first)) throw err;
-    const res = await post(http, config, transport, { ...body, [other]: limit }, signal);
+    const res = await post(http, config, transport, { ...body, [other]: limit }, signal, target);
     TOKEN_PARAM.set(key, other);
     return res;
   }
 }
 
-async function post(http, config, transport, body, signal) {
-  const headers = { 'content-type': 'application/json' };
-  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-  return http.post(chatUrl(config.baseUrl), body, {
+async function post(http, config, transport, body, signal, target) {
+  const headers = { 'content-type': 'application/json', ...target.authHeaders(config) };
+  return http.post(target.url(config), body, {
     headers,
     timeout: config.timeoutMs,
     signal,
@@ -70,11 +80,11 @@ async function post(http, config, transport, body, signal) {
  * server rejects it (older Ollama / LM Studio answer 400) it asks again with the
  * schema spelled out in the prompt. Output is validated by the caller.
  */
-async function call({ config, transport = {}, system, messages, schema, schemaName = 'respond', signal, maxTokens }) {
+async function callWith(target, { config, transport = {}, system, messages, schema, schemaName = 'respond', signal, maxTokens }) {
   const http = transport.axiosInstance || axios;
   const limit = maxTokens || 1024;
-  const baseBody = { model: config.model };
-  const send = (body) => postLimited(http, config, transport, body, limit, signal);
+  const baseBody = target.sendsModel ? { model: config.model } : {};
+  const send = (body) => postLimited(http, config, transport, body, limit, signal, target);
   const withSystem = (sys) => (sys ? [{ role: 'system', content: sys }, ...messages] : messages);
   let res;
   try {
@@ -112,4 +122,6 @@ async function call({ config, transport = {}, system, messages, schema, schemaNa
   return schema ? { data: parseJsonLoose(text), text, usage, truncated } : { text, usage, truncated };
 }
 
-module.exports = { call, chatUrl, parseJsonLoose, usesCompletionTokens };
+const call = (args) => callWith(OPENAI_TARGET, args);
+
+module.exports = { call, callWith, chatUrl, parseJsonLoose, usesCompletionTokens };

@@ -656,3 +656,40 @@ test('/preview explain: the test script appears once in full mode and nowhere in
     assert.equal(full.json.sections.filter(sec => sec.label === 'Test script').length, 1);
   });
 });
+
+// ─── Azure OpenAI ───────────────────────────────────────────────────────────────
+
+test('azure-openai: PUT /config needs an https endpoint, a plain deployment name and a valid API version', async () => {
+  await withAiServer({}, async ({ call }) => {
+    const az = (extra = {}) => settings({ provider: 'azure-openai', model: 'my-gpt', baseUrl: 'https://res.openai.azure.com', ...extra });
+    assert.equal((await call('PUT', '/config', { settings: az(), apiKey: KEY })).status, 200);
+    assert.equal((await call('PUT', '/config', { settings: az({ apiVersion: '2025-03-01-preview' }) })).status, 200);
+    for (const bad of [
+      az({ baseUrl: undefined }),
+      az({ baseUrl: 'http://res.openai.azure.com' }),
+      az({ model: '../admin' }),
+      az({ model: 'a/b' }),
+      az({ apiVersion: 'latest' }),
+      az({ apiVersion: '2024-10-21&x=1' }),
+    ]) assert.equal((await call('PUT', '/config', { settings: bad })).status, 400, JSON.stringify(bad));
+  });
+});
+
+test('azure-openai: /test calls the deployment with api-key, and refuses to run without a key', async () => {
+  const fake = await startFakeProvider((_c, res) => okReply(res));
+  try {
+    await withAiServer({}, async ({ call }) => {
+      const s = settings({ provider: 'azure-openai', model: 'my-gpt', baseUrl: fake.url, apiVersion: '2025-03-01-preview' });
+      await call('PUT', '/config', { settings: s });
+      assert.equal((await call('POST', '/test')).json.code, 'NO_PROVIDER');
+      await call('PUT', '/config', { settings: s, apiKey: KEY });
+      const r = await call('POST', '/test');
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.model, 'my-gpt');
+      assert.equal(fake.calls[0].url, '/openai/deployments/my-gpt/chat/completions?api-version=2025-03-01-preview');
+      assert.equal(fake.calls[0].headers['api-key'], KEY);
+      assert.equal(fake.calls[0].headers.authorization, undefined);
+      assert.ok(!r.text.includes(KEY));
+    });
+  } finally { await fake.close(); }
+});

@@ -91,3 +91,19 @@ describe('markAiContent setting', () => {
     expect(later.markAiContent).toBe(false);
   });
 });
+
+describe('validateAiSettings for Azure OpenAI', () => {
+  const az = { ...DEFAULT_AI_SETTINGS, provider: 'azure-openai' as const, model: 'my-gpt', baseUrl: 'https://res.openai.azure.com' };
+  it('accepts a resource endpoint, a deployment name and an API version', () => {
+    expect(validateAiSettings({ ...az, enabled: true, apiVersion: '2025-03-01-preview' })).toBeNull();
+  });
+  it('asks for the endpoint when enabled, and refuses http, odd deployment names and odd versions', () => {
+    expect(validateAiSettings({ ...az, enabled: true, baseUrl: undefined })).toMatch(/endpoint/);
+    expect(validateAiSettings({ ...az, baseUrl: 'http://res.openai.azure.com' })).toMatch(/https/);
+    expect(validateAiSettings({ ...az, model: '../x' })).toMatch(/deployment/);
+    expect(validateAiSettings({ ...az, apiVersion: 'latest' })).toMatch(/API version/);
+  });
+  it('has no default endpoint, so the destination is the endpoint typed', () => {
+    expect(aiDestination({ provider: 'azure-openai', baseUrl: 'https://a.openai.azure.com/' })).toBe('azure-openai|https://a.openai.azure.com');
+  });
+});

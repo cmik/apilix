@@ -26,6 +26,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
 export const AI_PROVIDER_DEFAULT_BASE: Record<AiSettings['provider'], string> = {
   anthropic: 'https://api.anthropic.com',
   'openai-compat': 'https://api.openai.com/v1',
+  // No public endpoint: every Azure OpenAI resource has its own.
+  'azure-openai': '',
 };
 
 /** Trim and drop trailing slashes; returns '' for blank input. */
@@ -42,6 +44,16 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+/** https, or plain http to this machine only (a gateway or a test double). */
+function isHttpsOrLoopbackHttp(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
 /** Returns an error message, or null when the settings can be saved and sent to the server. */
 export function validateAiSettings(s: AiSettings): string | null {
   if (s.baseUrl && !isHttpUrl(s.baseUrl)) return 'Base URL must start with http:// or https://';
@@ -51,7 +63,13 @@ export function validateAiSettings(s: AiSettings): string | null {
   if (s.outputLanguage && !/^[\p{L}\p{M} ()-]{1,40}$/u.test(s.outputLanguage.trim())) {
     return 'Output language must be a language name such as "English" (letters, spaces, parentheses, hyphens; max 40)';
   }
-  if (s.enabled && !s.model.trim()) return 'Enter a model name to enable AI features';
+  if (s.provider === 'azure-openai') {
+    if (s.enabled && !s.baseUrl) return 'Enter the endpoint of your Azure OpenAI resource, for example https://my-resource.openai.azure.com';
+    if (s.baseUrl && isHttpUrl(s.baseUrl) && !isHttpsOrLoopbackHttp(s.baseUrl)) return 'The Azure OpenAI endpoint must start with https://';
+    if (s.model.trim() && !/^[A-Za-z0-9._-]{1,128}$/.test(s.model.trim())) return 'The deployment name can only hold letters, digits, dot, dash and underscore';
+    if (s.apiVersion && !/^\d{4}-\d{2}-\d{2}(-preview)?$/.test(s.apiVersion.trim())) return 'The API version must look like 2024-10-21 or 2025-03-01-preview';
+  }
+  if (s.enabled && !s.model.trim()) return s.provider === 'azure-openai' ? 'Enter the name of your deployment to enable AI features' : 'Enter a model name to enable AI features';
   return null;
 }
 

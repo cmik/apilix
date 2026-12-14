@@ -1273,7 +1273,7 @@ export interface WorkspaceSnapshot {
 
 // ─── AI (global, not per workspace; the API key is never part of this state) ───
 
-export type AiProviderKind = 'anthropic' | 'openai-compat';
+export type AiProviderKind = 'anthropic' | 'openai-compat' | 'azure-openai';
 export type AiFeatureKey =
   | 'nlGenerate' | 'assertSuggest' | 'diagnose' | 'scriptAssist' | 'docDescribe' | 'dataGen' | 'smartImport';
 export type AiRequestKey = AiFeatureKey | 'test' | 'preview';
@@ -1286,6 +1286,8 @@ export interface AiSettings {
   /** Optional. Defaults to the provider's public endpoint. Use e.g. http://localhost:11434/v1 for Ollama. */
   baseUrl?: string;
   model: string;
+  /** Azure OpenAI only: the `api-version` query value. Defaults to a stable version when unset. */
+  apiVersion?: string;
   maxContextTokens: number;
   /** Mask credential-looking values by name. Known secret values are ALWAYS masked regardless. */
   redactSecrets: boolean;
