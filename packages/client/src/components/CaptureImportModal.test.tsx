@@ -62,4 +62,35 @@ describe('CaptureImportModal', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalled();
   });
+
+  it('remembers a proposal as a rule, lists and deletes rules', () => {
+    const onRulesChange = vi.fn();
+    const { rerender } = render(<CaptureImportModal entries={entries} collections={[]} environments={[]} activeEnvironmentId={null} initialTarget="" rules={[]} onRulesChange={onRulesChange} onCancel={() => {}} onConfirm={() => {}} />);
+    fireEvent.click(screen.getAllByText('Remember')[0]);
+    expect(onRulesChange).toHaveBeenCalledTimes(1);
+    const saved = onRulesChange.mock.calls[0][0][0];
+    expect(saved).toMatchObject({ enabled: true });
+    expect(typeof saved.key).toBe('string');
+    rerender(<CaptureImportModal entries={entries} collections={[]} environments={[]} activeEnvironmentId={null} initialTarget="" rules={[saved]} onRulesChange={onRulesChange} onCancel={() => {}} onConfirm={() => {}} />);
+    fireEvent.click(screen.getByText(/Saved rules \(1\)/));
+    fireEvent.click(screen.getByRole('button', { name: /Delete rule/ }));
+    expect(onRulesChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('collection mode: no target or response options, and the drop-headers choice is sent in capture mode', () => {
+    const onConfirm = vi.fn();
+    render(<CaptureImportModal mode="collection" title="Replace here" entries={entries} collections={[]} environments={[]} activeEnvironmentId={null} initialTarget="" onCancel={() => {}} onConfirm={onConfirm} />);
+    expect(screen.getByText('Replace here')).toBeTruthy();
+    expect(screen.queryByLabelText('Target collection')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Add assertions/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Replace in 2 requests/ }));
+    expect(onConfirm).toHaveBeenCalled();
+  });
+
+  it('sends dropBrowserHeaders when ticked', () => {
+    const { onConfirm } = setup();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Remove browser headers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Import 2 requests/ }));
+    expect(onConfirm.mock.calls[0][0].dropBrowserHeaders).toBe(true);
+  });
 });

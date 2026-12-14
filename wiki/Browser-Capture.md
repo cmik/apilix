@@ -287,6 +287,14 @@ Secrets are masked in the list until you click **Show secrets**. Use the field a
 - **Assertions**: status, content type, a time limit and the type of each field. Values are never copied, so tokens and personal data do not end up in the collection.
 - **Response schema**: one schema per endpoint and status (calls to `/users/1` and `/users/2` feed the same schema), linked to each request.
 
+**Saved rules.** Click **Remember** on a proposal to keep it as a rule: next time, a field with that name (in a header, a query parameter, the body or a path segment) is proposed with the same variable name and mode, even for short values no heuristic would catch (`X-Tenant: acme`). Rules are listed under **Saved rules** in the review window, where you can switch them off or delete them. The field name is case-insensitive and `*` is a wildcard (`x-*-token`). Rules are stored in the settings of the app and never contain the value.
+
+**Browser headers.** Tick **Remove browser headers** to drop what a browser adds on its own (`User-Agent`, `Accept-*`, `Sec-*`, `Referer`, `Origin`, `Connection`…). `Content-Type`, `Authorization` and custom headers stay.
+
+### Replace values by variables in a collection that is already imported
+
+The same review works on saved requests: open the menu of a collection or a folder and choose **Replace values by variables…**. It looks through the HTTP requests of that collection or folder (gRPC, database and WebSocket requests are skipped), proposes the same values and applies your choices in place. Use the field at the bottom to find and replace any other value everywhere. There is no response to read a value from here, so the modes are environment or secret variable. Open tabs of the changed requests are refreshed.
+
 ### What gets imported
 
 Each captured entry becomes a `CollectionItem` with:

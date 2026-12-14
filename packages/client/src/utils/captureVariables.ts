@@ -7,7 +7,8 @@
  */
 import { buildJsonAccessExpression } from './testSnippetUtils';
 import { isSecretKey } from '@apilix/core/schema-rules';
-import type { CaptureEntry, CollectionItem, CollectionEvent } from '../types';
+import { globMatch } from './captureRules';
+import type { CaptureEntry, CollectionItem, CollectionEvent, CaptureRule } from '../types';
 
 export type CandidateKind = 'host' | 'token' | 'id' | 'param' | 'custom';
 /** What to do with a value: keep it in an environment variable, keep it as a secret one, or read it from the earlier response. */
@@ -120,8 +121,11 @@ function requestLeaves(entry: CaptureEntry): { leaves: Leaf[]; origin: string | 
   const leaves: Leaf[] = [];
   let origin: string | null = null;
   try {
-    const u = new URL(entry.url);
-    origin = u.origin;
+    let u: URL;
+    try { u = new URL(entry.url); origin = u.origin; } catch {
+      // A saved request may start with a {{variable}}: read the path and query after it
+      u = new URL(entry.url.replace(/^\{\{[^}]*\}\}/, ''), 'http://placeholder.invalid');
+    }
     const segs = u.pathname.split('/');
     segs.forEach((seg, i) => {
       if (!seg) return;
@@ -191,7 +195,8 @@ function judge(leaf: Leaf, repeated: boolean): { kind: CandidateKind; reason: st
 }
 
 /** Propose the values that should be variables, with a suggested name and, when an earlier response returned them, where. */
-export function detectCandidates(allEntries: CaptureEntry[]): Candidate[] {
+export function detectCandidates(allEntries: CaptureEntry[], rules: CaptureRule[] = []): Candidate[] {
+  const activeRules = rules.filter(r => r.enabled);
   const entries = [...allEntries].filter(e => e.state !== 'failed').sort((a, b) => a.timestamp - b.timestamp).slice(0, MAX_ENTRIES);
   const walked = entries.map(e => requestLeaves(e));
 
@@ -227,13 +232,16 @@ export function detectCandidates(allEntries: CaptureEntry[]): Candidate[] {
 
   for (const w of walked) for (const leaf of w.leaves) {
     const repeated = (seenIn.get(leaf.value)?.size ?? 0) > 1;
-    const verdict = judge(leaf, repeated);
+    const rule = activeRules.find(r => (r.where === 'any' || r.where === leaf.place) && leaf.value.length > 0 && leaf.value.length <= MAX_VALUE_LEN && globMatch(r.key, lastKey(leaf.key)));
+    const verdict = rule
+      ? { kind: 'custom' as CandidateKind, reason: `rule: ${rule.key} → ${rule.variable}`, secret: rule.secret }
+      : judge(leaf, repeated);
     if (!verdict) continue;
     let cand = byValue.get(leaf.value);
     if (!cand) {
       if (byValue.size >= MAX_CANDIDATES) continue;
       const key = lastKey(leaf.key);
-      const base = /^authorization$/i.test(leaf.key) ? 'token' : (leaf.place === 'path' && /^[A-Za-z]/.test(leaf.key) ? `${leaf.key.replace(/s$/i, '')} id` : key || 'value');
+      const base = rule ? rule.variable : /^authorization$/i.test(leaf.key) ? 'token' : (leaf.place === 'path' && /^[A-Za-z]/.test(leaf.key) ? `${leaf.key.replace(/s$/i, '')} id` : key || 'value');
       cand = {
         id: `c${byValue.size}`, value: leaf.value, name: uniqueName(base), kind: verdict.kind, reason: verdict.reason,
         occurrences: [], secret: verdict.secret, mode: verdict.secret ? 'secret' : 'env', enabled: true,

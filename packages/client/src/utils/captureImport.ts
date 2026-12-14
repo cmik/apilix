@@ -1,4 +1,4 @@
-import { entryToCollectionItem } from './captureConvert';
+import { entryToCollectionItem, withoutBrowserHeaders } from './captureConvert';
 import { applyVariables, type Candidate } from './captureVariables';
 import { schemaGroups, withCapturedAssertions } from './captureEnrich';
 import { uniqueSchemaName, withSchemaLinks } from './responseSchemas';
@@ -6,6 +6,8 @@ import type { CaptureEntry, CollectionItem, ResponseSchema } from '../types';
 
 export interface ImportOptions {
   candidates: Candidate[];
+  /** Remove the headers a browser adds on its own (User-Agent, Accept-*, Sec-*, Referer, Origin…). */
+  dropBrowserHeaders?: boolean;
   /** Add declarative assertions built from each captured response. */
   assertions: boolean;
   /** Add (and link) a response schema inferred from the captured responses. */
@@ -28,7 +30,10 @@ export interface ImportResult {
 
 /** Convert the selected entries into requests, with the chosen variables, assertions and schemas. */
 export async function buildImport(entries: CaptureEntry[], opts: ImportOptions): Promise<ImportResult> {
-  const converted = entries.map(e => entryToCollectionItem(e, opts.newId()));
+  const converted = entries.map(e => {
+    const item = entryToCollectionItem(e, opts.newId());
+    return opts.dropBrowserHeaders ? withoutBrowserHeaders(item) : item;
+  });
   const applied = applyVariables(entries, converted, opts.candidates);
   let items = applied.items;
   const warnings: string[] = [];
