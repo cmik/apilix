@@ -250,7 +250,7 @@ function collectionItemToHarEntry(item: CollectionItem): HarExportEntry | null {
   const req = item.request;
 
   // MongoDB requests are not HTTP — skip them in HAR export
-  if (req.requestType === 'mongodb' || req.method === 'MONGO') return null;
+  if (req.requestType === 'mongodb' || req.method === 'MONGO' || req.requestType === 'grpc') return null;
 
   const rawUrl = typeof req.url === 'string' ? req.url : (req.url?.raw ?? '');
   const method = (req.method ?? 'GET').toUpperCase();

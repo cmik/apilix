@@ -366,6 +366,22 @@ export async function stopLoad(loadId: string): Promise<void> {
   await api.post(`/load/${loadId}/stop`);
 }
 
+export interface GrpcDescription {
+  services: Array<{ name: string; methods: Array<{ name: string; requestType: string; responseType: string; clientStreaming: boolean; serverStreaming: boolean }> }>;
+  examples: Record<string, unknown>;
+}
+
+/** The services, methods and starter messages of a .proto (the server parses it; nothing is read from disk). */
+export async function describeGrpc(proto: { source: string; imports?: Record<string, string> }): Promise<{ ok: true; description: GrpcDescription } | { ok: false; error: string }> {
+  try {
+    const { data } = await api.post('/grpc/describe', { proto });
+    return { ok: true, description: data as GrpcDescription };
+  } catch (e) {
+    const msg = (e as { response?: { data?: { error?: string } }; message?: string });
+    return { ok: false, error: msg.response?.data?.error ?? msg.message ?? 'Could not read the .proto' };
+  }
+}
+
 export async function pauseRun(runId: string): Promise<void> {
   await api.post(`/run/${runId}/pause`);
 }

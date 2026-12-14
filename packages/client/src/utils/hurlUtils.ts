@@ -554,7 +554,7 @@ function collectHurlEntries(items: CollectionItem[], out: string[]): void {
       const req = item.request;
 
       // MongoDB requests are not HTTP — skip them in Hurl export
-      if (req.requestType === 'mongodb' || req.method === 'MONGO') continue;
+      if (req.requestType === 'mongodb' || req.method === 'MONGO' || req.requestType === 'grpc') continue;
 
       const method = req.method?.toUpperCase() ?? 'GET';
       const url = typeof req.url === 'string' ? req.url : (req.url?.raw ?? '');

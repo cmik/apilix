@@ -57,7 +57,7 @@ function flattenMockItems(items: CollectionItem[]): CollectionItem[] {
     if (Array.isArray(item.item)) result.push(...flattenMockItems(item.item));
     else if (item.request) {
       // Skip MongoDB requests — they don't have HTTP semantics the mock server can handle
-      if (item.request.requestType === 'mongodb' || item.request.method === 'MONGO') continue;
+      if (item.request.requestType === 'mongodb' || item.request.method === 'MONGO' || item.request.requestType === 'grpc') continue;
       result.push(item);
     }
   }
@@ -244,6 +244,7 @@ const METHOD_COLORS: Record<string, string> = {
   DELETE: 'text-red-400',
   HEAD: 'text-purple-400',
   OPTIONS: 'text-slate-400',
+  GRPC: 'text-violet-400',
 };
 
 function getUrlShort(url: NonNullable<CollectionItem['request']>['url'] | undefined): string {
@@ -793,7 +794,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
     },
     ...(() => {
       // Hide "Add to Mock Server" for database-type requests
-      const isMongo = item.request?.requestType === 'mongodb' || item.request?.method === 'MONGO';
+      const isMongo = item.request?.requestType === 'mongodb' || item.request?.method === 'MONGO' || item.request?.requestType === 'grpc';
       const isDatabaseMethod = ['MYSQL', 'POSTGRESQL', 'SQLITE', 'CASSANDRA', 'ORACLE', 'MSSQL', 'REDIS', 'DYNAMODB'].includes(item.request?.method ?? '');
       const isDatabase = isMongo || isDatabaseMethod;
       
