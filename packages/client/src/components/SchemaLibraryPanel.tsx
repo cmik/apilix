@@ -6,7 +6,7 @@ import {
   parseSchemaImport, validateSchemaName,
 } from '../utils/responseSchemas';
 import {
-  DEFAULT_SCHEMA_FILTERS, countSchemaUsage, filterSchemas, hasActiveSchemaFilters,
+  DEFAULT_SCHEMA_FILTERS, countSchemaUsage, filterSchemas, schemasInUse, hasActiveSchemaFilters,
   type SchemaLibraryFilters, type SchemaSort, type SchemaSourceFilter, type SchemaUsageFilter,
 } from '../utils/schemaLibraryFilter';
 import SchemaEditorModal from './SchemaEditorModal';
@@ -42,10 +42,12 @@ export default function SchemaLibraryPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const usageCounts = useMemo(() => countSchemaUsage(state.collections), [state.collections]);
-  const filtered = useMemo(() => filterSchemas(schemas, filters, usageCounts), [schemas, filters, usageCounts]);
+  const inUse = useMemo(() => schemasInUse(state.collections, schemas), [state.collections, schemas]);
+  const filtered = useMemo(() => filterSchemas(schemas, filters, usageCounts, inUse), [schemas, filters, usageCounts, inUse]);
   const filtering = hasActiveSchemaFilters(filters);
 
-  const selected = schemas.find(s => s.id === selectedId) ?? null;
+  // a schema the filters hide is not shown in the detail pane either (no Delete on something out of the list)
+  const selected = filtered.find(s => s.id === selectedId) ?? null;
   const usage = useMemo(() => (selected ? findSchemaUsage(state.collections, selected.id) : []), [state.collections, selected]);
   const referrers = useMemo(() => (selected ? findSchemaReferrers(schemas, selected) : []), [schemas, selected]);
   const deletingUsage = useMemo(() => (deleting ? findSchemaUsage(state.collections, deleting.id) : []), [state.collections, deleting]);
@@ -59,6 +61,7 @@ export default function SchemaLibraryPanel() {
       const id = generateId();
       dispatch({ type: 'SCHEMA_ADD', payload: { id, name: value.name, description: value.description || undefined, schema: value.schema, version: 1, source: 'manual' } });
       setSelectedId(id);
+      setFilters(DEFAULT_SCHEMA_FILTERS); // a new schema must not vanish behind the current filters
     }
     setEditor(null);
   }
@@ -77,6 +80,7 @@ export default function SchemaLibraryPanel() {
     const copy = duplicateSchema(schemas, s, generateId());
     dispatch({ type: 'SCHEMA_ADD', payload: copy });
     setSelectedId(copy.id);
+    setFilters(DEFAULT_SCHEMA_FILTERS);
   }
 
   function restoreVersion(s: ResponseSchema, schema: Record<string, unknown>) {
@@ -124,8 +128,8 @@ export default function SchemaLibraryPanel() {
         </select>
         <select aria-label="Filter by usage" value={filters.usage} onChange={e => setFilters(f => ({ ...f, usage: e.target.value as SchemaUsageFilter }))} className={selectCls}>
           <option value="all">Used or not</option>
-          <option value="used">Used by requests</option>
-          <option value="unused">Unused</option>
+          <option value="used">In use</option>
+          <option value="unused">Not in use</option>
         </select>
         <select aria-label="Sort schemas" value={filters.sort} onChange={e => setFilters(f => ({ ...f, sort: e.target.value as SchemaSort }))} className={selectCls}>
           <option value="name">Sort: name</option>

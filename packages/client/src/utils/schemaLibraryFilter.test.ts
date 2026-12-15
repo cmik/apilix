@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ResponseSchema } from '../types';
-import { filterSchemas, schemaKeywords, countSchemaUsage, DEFAULT_SCHEMA_FILTERS, hasActiveSchemaFilters } from './schemaLibraryFilter';
+import { filterSchemas, schemaKeywords, countSchemaUsage, schemasInUse, DEFAULT_SCHEMA_FILTERS, hasActiveSchemaFilters } from './schemaLibraryFilter';
 
 const s = (id: string, name: string, extra: Partial<ResponseSchema> = {}): ResponseSchema =>
   ({ id, name, schema: { type: 'object' }, version: 1, ...extra });
@@ -47,17 +47,52 @@ describe('schemaKeywords', () => {
     let deep: Record<string, unknown> = { type: 'string' };
     for (let i = 0; i < 5000; i++) deep = { type: 'array', items: deep };
     expect(() => schemaKeywords(deep)).not.toThrow();
-    const wide = { properties: Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`p${i}`, { type: 'string' }])) };
-    expect(schemaKeywords(wide).split(' ').length).toBeLessThanOrEqual(5001);
+    const wide = { properties: Object.fromEntries(Array.from({ length: 50000 }, (_, i) => [`p${i}`, { type: 'string' }])) };
+    expect(schemaKeywords(wide).length).toBeLessThanOrEqual(2002);
     expect(schemaKeywords(JSON.parse('{"properties":{"__proto__":{"properties":{"x":{}}}}}'))).toContain('x');
+  });
+
+  it('finds properties under $defs and if/then, skips local pointers, keeps names apart', () => {
+    const schema = { $defs: { Item: { properties: { sku: {} } } }, if: { properties: { kind: {} } }, then: { $ref: '#/$defs/Item' }, properties: { email: {}, address: { $ref: 'Address' } } };
+    expect(schemaKeywords(schema).sort()).toEqual(['address', 'address', 'email', 'kind', 'sku']);
+    const hit = (q: string) => filterSchemas([s('1', 'X', { schema })], { ...DEFAULT_SCHEMA_FILTERS, query: q }, none).length;
+    expect(hit('sku')).toBe(1);
+    expect(hit('email address')).toBe(0);
+    expect(hit('defs')).toBe(0);
+  });
+
+  it('caches the words of a schema object', () => {
+    const schema = { properties: { a: {} } };
+    expect(schemaKeywords(schema)).toBe(schemaKeywords(schema));
   });
 });
 
 describe('countSchemaUsage', () => {
-  it('counts links at any depth', () => {
-    const link = (id: string) => ({ request: { apilix: { schemaLinks: [{ schemaId: id }] } } });
-    const counts = countSchemaUsage([{ item: [link('a'), { item: [link('a'), link('b')] }] }]);
+  it('counts links at any depth, skips items without an id and malformed entries', () => {
+    const link = (id: string, itemId = 'r') => ({ id: itemId, request: { apilix: { schemaLinks: [{ schemaId: id }] } } });
+    const counts = countSchemaUsage([{ item: [link('a'), { item: [link('a'), link('b'), link('c', '')] }, null, { id: 'x', request: { apilix: { schemaLinks: 'nope' } } }] }]);
     expect(counts.get('a')).toBe(2);
     expect(counts.get('b')).toBe(1);
+    expect(counts.has('c')).toBe(false);
+  });
+});
+
+describe('schemasInUse', () => {
+  it('counts a schema referenced by a used one, or named in a matchSchema script', () => {
+    const schemas = [
+      s('u', 'User', { schema: { properties: { address: { $ref: 'Address' } } } }),
+      s('a', 'Address'),
+      s('s', 'Scripted'),
+      s('x', 'Orphan'),
+    ];
+    const col = {
+      item: [
+        { id: 'r1', request: { apilix: { schemaLinks: [{ schemaId: 'u' }] } } },
+        { id: 'r2', event: [{ listen: 'test', script: { exec: ["apx.expect(apx.response.json()).to.matchSchema('Scripted')"] } }] },
+      ],
+    };
+    expect([...schemasInUse([col], schemas)].sort()).toEqual(['a', 's', 'u']);
+    const unused = filterSchemas(schemas, { ...DEFAULT_SCHEMA_FILTERS, usage: 'unused' }, countSchemaUsage([col]), schemasInUse([col], schemas));
+    expect(unused.map(x => x.id)).toEqual(['x']);
   });
 });

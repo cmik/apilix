@@ -63,6 +63,14 @@ describe('SchemaLibraryPanel', () => {
     expect(rows()[0]).toHaveTextContent('User'); // the only one a request links to
   });
 
+  it('does not keep showing the detail of a schema the filters hide', () => {
+    render(<SchemaLibraryPanel />);
+    fireEvent.click(rows()[1]); // Pet
+    expect(screen.getByTestId('library-detail')).toHaveTextContent('Pet');
+    fireEvent.change(screen.getByLabelText('Filter by usage'), { target: { value: 'used' } });
+    expect(screen.queryByTestId('library-detail')).toBeNull();
+  });
+
   it('searches the property names of a schema and Escape clears the search', () => {
     schemas[2] = { ...schemas[2], schema: { type: 'object', properties: { trackingNumber: { type: 'string' } } } };
     render(<SchemaLibraryPanel />);
