@@ -78,6 +78,10 @@ describe('suggestAssertions on other results', () => {
     expect(tests.every(t => t.passed)).toBe(true);
   });
 
+  it('a database result cut at the size limit suggests nothing: the engine does not check it', () => {
+    expect(suggestAssertions({ status: 2400, protocol: 'mongodb', headers: {}, body: '[1,2' })).toEqual([]);
+  });
+
   it('a broken XML body gives no field assertion and no error', () => {
     const out = suggestAssertions({ status: 200, headers: {}, body: '<user><id>7</user>' });
     expect(out.every(a => a.type !== 'json')).toBe(true);

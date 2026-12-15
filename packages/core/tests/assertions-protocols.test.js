@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { executeRequest } = require('../src/request-engine');
 const { startServer, PROTO } = require('./grpc-helpers');
+const { isTruncatedDatabaseResult, schemaStatus } = require('../src/schema-link');
 
 const outcomes = (r) => (r.testResults || []).map(t => t.passed);
 
@@ -71,5 +72,36 @@ test('json assertions read an XML response as the object it converts to', async 
     const bad = await get('/bad', [{ type: 'json', path: 'user.id', op: 'exists' }]);
     assert.equal(bad.testResults[0].passed, false);
     assert.match(bad.testResults[0].error || bad.testResults[0].message || JSON.stringify(bad.testResults[0]), /not valid XML/);
+  } finally { await new Promise(r => server.close(r)); }
+});
+
+test('a Redis result is checked like the others', async () => {
+  const ctx = { environment: {}, dbRedisCommandFn: async () => ({ result: '{"id":1}' }), databases: [{ _id: 'r1', type: 'redis' }] };
+  const r = await executeRequest({
+    id: 'r', name: 'Redis',
+    request: { requestType: 'database', method: 'REDIS', url: { raw: '' }, database: { connectionId: 'r1', databaseType: 'redis', operation: 'command', command: 'GET', args: '["k"]', resultView: 'json' } },
+    apilix: { assertions: [{ type: 'status', op: 'equals', value: 200 }, { type: 'json', path: 'result', op: 'exists' }] },
+  }, ctx);
+  assert.deepEqual(outcomes(r), [true, true], JSON.stringify(r.testResults));
+});
+
+test('a truncated database result is recognised, and has no status to check', () => {
+  for (const protocol of ['sql', 'mongodb', 'redis', 'dynamodb']) {
+    const cut = { protocol, status: 2400 };
+    assert.equal(isTruncatedDatabaseResult(cut), true);
+    assert.equal(schemaStatus(cut), null);
+    assert.equal(isTruncatedDatabaseResult({ protocol, status: 2200 }), false);
+  }
+  assert.equal(isTruncatedDatabaseResult({ protocol: 'http', status: 2400 }), false);
+  assert.equal(isTruncatedDatabaseResult({ protocol: 'mongodb', status: 2400, error: 'x' }), false);
+});
+
+test('an XML document that parses but lacks the path fails the path check, not the parse', async () => {
+  const server = http.createServer((_req, res) => { res.setHeader('content-type', 'application/xml'); res.end('<user><id>7</id></user>'); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const r = await executeRequest({ id: 'x', name: 'x', request: { method: 'GET', url: `http://127.0.0.1:${server.address().port}/` }, apilix: { assertions: [{ type: 'json', path: 'user.name', op: 'exists' }] } }, { environment: {} });
+    assert.equal(r.testResults[0].passed, false);
+    assert.doesNotMatch(JSON.stringify(r.testResults[0]), /not valid/);
   } finally { await new Promise(r => server.close(r)); }
 });

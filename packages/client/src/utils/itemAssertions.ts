@@ -63,7 +63,10 @@ function jsonTypeOf(v: unknown): string {
  * A database result is checked as status 200 (its own status is 2200), and an XML body as the object it converts to.
  */
 export function suggestAssertions(response: ResponseLike): DeclarativeAssertion[] {
-  const out: DeclarativeAssertion[] = [{ type: 'status', op: 'equals', value: String(schemaStatus(response) ?? response.status) }];
+  // A database result cut at the size limit is not checked by the engine: nothing to suggest from it.
+  const status = schemaStatus(response);
+  if (status === null && response.protocol && response.protocol !== 'http' && response.protocol !== 'grpc') return [];
+  const out: DeclarativeAssertion[] = [{ type: 'status', op: 'equals', value: String(status ?? response.status) }];
   const contentType = Object.entries(response.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1];
   if (contentType) {
     const main = contentType.split(';')[0].trim();

@@ -145,5 +145,5 @@ function createSchemaChecker({ schemas, links, mode, ctx } = {}) {
 }
 
 module.exports = {
-  SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker, schemaStatus,
+  SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker, schemaStatus, isTruncatedDatabaseResult,
 };

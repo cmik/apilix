@@ -11,7 +11,7 @@ const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
-const { schemaStatus } = require('./schema-link');
+const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
 
 const MAX_RESULT_BYTES = 10 * 1024 * 1024;
 const MAX_RUNTIME_MS = 1800 * 1000;
@@ -2083,6 +2083,10 @@ async function executeRequest(item, context) {
   // HTTP and gRPC carry a real status; a database result counts as 200 when it succeeded (its own is 2200).
   // A result cut at the size limit is not a document to check.
   const status = schemaStatus(result);
+  if (isTruncatedDatabaseResult(result)) {
+    // say so, as the schema check does: a green run must not hide checks that did not run
+    return { ...result, testResults: [...(result.testResults || []), { name: 'Assertions', passed: null, error: 'result cut at the size limit, not checked', synthetic: true, skipped: true }] };
+  }
   if (status === null) return result;
   const c = context || {};
   const vars = buildVariables(
