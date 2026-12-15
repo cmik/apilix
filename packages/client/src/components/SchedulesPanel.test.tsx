@@ -50,7 +50,8 @@ describe('SchedulesPanel', () => {
     fireEvent.change(screen.getByLabelText('Run preset'), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText('Environment'), { target: { value: 'e1' } });
     fireEvent.click(screen.getByText('Create'));
-    expect(screen.getByText('Shop health')).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-list')).getByText('Shop health')).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-detail')).getByText('Shop health')).toBeInTheDocument(); // and it is the one shown
     expect(stored()).toEqual([expect.objectContaining({ name: 'Shop health', collectionId: 'c1', presetId: 'p1', environmentId: 'e1', every: '30m', enabled: true, alertAfter: 1, onRecovery: true })]);
   });
 
@@ -100,13 +101,12 @@ describe('SchedulesPanel', () => {
       alertState: { status: 'fail', consecutive: 3, since: now - 3_600_000, alerting: true, undelivered: true },
       history: [{ at: now - 60_000, durationMs: 120, manual: false, status: 'fail', requests: 2, failedRequests: 1, alert: 'failing', failures: [{ request: 'A', method: 'GET', url: 'https://x/a', status: 500, failedTests: ['is 200'] }] }],
     }] }));
-    expect(screen.getByText('fail')).toBeInTheDocument();
-    expect(screen.getByText(/every 15m/)).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-detail')).getByLabelText('Status: fail')).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-detail')).getByText(/every 15m/)).toBeInTheDocument();
     expect(screen.getByText(/next run in 4m/)).toBeInTheDocument();
     expect(screen.getByText(/alerts to hooks.slack.com/)).toBeInTheDocument();
     expect(screen.getByText(/Failing since 1h ago \(3 runs\)/)).toBeInTheDocument();
     expect(screen.getByText(/could not be delivered to every webhook/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Show history'));
     expect(screen.getByText(/GET https:\/\/x\/a → 500 · is 200/)).toBeInTheDocument();
   });
 
@@ -164,7 +164,8 @@ describe('SchedulesPanel', () => {
     withOne();
     fireEvent.click(screen.getByText('Pause'));
     expect(stored()[0].enabled).toBe(false);
-    expect(screen.getByText('paused')).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-detail')).getByText('paused')).toBeInTheDocument();
+    expect(within(screen.getByTestId('schedule-list')).getByText('paused')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Resume'));
     expect(stored()[0].enabled).toBe(true);
     fireEvent.click(screen.getByText('Delete'));
@@ -228,5 +229,61 @@ describe('SchedulesPanel', () => {
     setSchedules([{ id: 's1', name: 'Idle', collectionId: 'c1', every: '15m', enabled: false, webhooks: [], alertAfter: 1, onRecovery: true }]);
     render(<SchedulesPanel />);
     expect(screen.getByLabelText('Status: no result yet')).toHaveAttribute('title', expect.stringContaining('Paused'));
+  });
+
+  describe('list on the left, detail and editor on the right', () => {
+    const two = () => setSchedules([
+      { id: 's1', name: 'Alpha', collectionId: 'c1', every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true },
+      { id: 's2', name: 'Beta', collectionId: 'c1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true },
+    ]);
+    const detail = () => within(screen.getByTestId('schedule-detail'));
+    const rows = () => screen.getAllByTestId('schedule-row');
+
+    it('lists every schedule, shows the first one, and shows the one clicked', () => {
+      two(); render(<SchedulesPanel />);
+      expect(rows().map(r => r.textContent)).toEqual([expect.stringContaining('Alpha'), expect.stringContaining('Beta')]);
+      expect(detail().getByRole('heading', { name: 'Alpha' })).toBeInTheDocument();
+      fireEvent.click(rows()[1]);
+      expect(detail().getByRole('heading', { name: 'Beta' })).toBeInTheDocument();
+      expect(rows()[1]).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('edits in the right pane while the list stays, locked, and shows the saved schedule afterwards', () => {
+      two(); render(<SchedulesPanel />);
+      fireEvent.click(rows()[1]);
+      fireEvent.click(detail().getByText('Edit'));
+      expect(screen.getByLabelText('Edit schedule')).toBeInTheDocument();
+      expect(screen.queryByTestId('schedule-detail')).toBeNull();
+      expect(rows()).toHaveLength(2);
+      rows().forEach(r => expect(r).toBeDisabled());
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta renamed' } });
+      fireEvent.click(screen.getByText('Save'));
+      expect(detail().getByRole('heading', { name: 'Beta renamed' })).toBeInTheDocument();
+      rows().forEach(r => expect(r).toBeEnabled());
+      expect(stored().map((x: { name: string }) => x.name)).toEqual(['Alpha', 'Beta renamed']);
+    });
+
+    it('opens a new schedule in the right pane and selects it once created; cancelling keeps what was shown', () => {
+      two(); render(<SchedulesPanel />);
+      fireEvent.click(rows()[1]);
+      fireEvent.click(screen.getByText('+ New schedule'));
+      expect(screen.getByLabelText('New schedule')).toBeInTheDocument();
+      fireEvent.click(screen.getByText('Cancel'));
+      expect(detail().getByRole('heading', { name: 'Beta' })).toBeInTheDocument();
+      fireEvent.click(screen.getByText('+ New schedule'));
+      fillValid();
+      fireEvent.click(screen.getByText('Create'));
+      expect(rows()).toHaveLength(3);
+      expect(detail().getByRole('heading', { name: 'Shop health' })).toBeInTheDocument();
+    });
+
+    it('shows the next schedule when the shown one is deleted', () => {
+      two(); render(<SchedulesPanel />);
+      fireEvent.click(rows()[1]);
+      fireEvent.click(detail().getByText('Delete'));
+      fireEvent.click(within(screen.getByText('Delete this schedule?').closest('div')!.parentElement!).getByText('Delete'));
+      expect(rows()).toHaveLength(1);
+      expect(detail().getByRole('heading', { name: 'Alpha' })).toBeInTheDocument();
+    });
   });
 });
