@@ -5,11 +5,16 @@ import {
   buildSchemaExport, duplicateSchema, findSchemaReferrers, findSchemaUsage, mergeImportedSchemas,
   parseSchemaImport, validateSchemaName,
 } from '../utils/responseSchemas';
+import {
+  DEFAULT_SCHEMA_FILTERS, countSchemaUsage, filterSchemas, hasActiveSchemaFilters,
+  type SchemaLibraryFilters, type SchemaSort, type SchemaSourceFilter, type SchemaUsageFilter,
+} from '../utils/schemaLibraryFilter';
 import SchemaEditorModal from './SchemaEditorModal';
 import type { SchemaEditorSave } from './SchemaEditorModal';
 import ConfirmModal from './ConfirmModal';
 
 const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
+const selectCls = 'bg-slate-700 border border-slate-600 rounded px-1.5 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500';
 const btnPrimary = 'px-2 py-1 bg-orange-600 hover:bg-orange-500 text-white text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
 
 function download(filename: string, data: unknown) {
@@ -26,7 +31,9 @@ function download(filename: string, data: unknown) {
 export default function SchemaLibraryPanel() {
   const { state, dispatch } = useApp();
   const schemas = state.responseSchemas ?? [];
-  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<SchemaLibraryFilters>(DEFAULT_SCHEMA_FILTERS);
+  const query = filters.query;
+  const setQuery = (q: string) => setFilters(f => ({ ...f, query: q }));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ initial: ResponseSchema | null } | null>(null);
   const [deleting, setDeleting] = useState<ResponseSchema | null>(null);
@@ -34,17 +41,15 @@ export default function SchemaLibraryPanel() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q ? schemas.filter(s => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q)) : schemas;
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [schemas, query]);
+  const usageCounts = useMemo(() => countSchemaUsage(state.collections), [state.collections]);
+  const filtered = useMemo(() => filterSchemas(schemas, filters, usageCounts), [schemas, filters, usageCounts]);
+  const filtering = hasActiveSchemaFilters(filters);
 
   const selected = schemas.find(s => s.id === selectedId) ?? null;
   const usage = useMemo(() => (selected ? findSchemaUsage(state.collections, selected.id) : []), [state.collections, selected]);
   const referrers = useMemo(() => (selected ? findSchemaReferrers(schemas, selected) : []), [schemas, selected]);
   const deletingUsage = useMemo(() => (deleting ? findSchemaUsage(state.collections, deleting.id) : []), [state.collections, deleting]);
-  const usageCount = (id: string) => findSchemaUsage(state.collections, id).length;
+  const usageCount = (id: string) => usageCounts.get(id) ?? 0;
 
   function handleSave(value: SchemaEditorSave) {
     if (!editor) return;
@@ -102,15 +107,33 @@ export default function SchemaLibraryPanel() {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-slate-950" data-testid="schema-library">
-      <div className="flex items-center gap-2 px-4 py-2 border-b border-slate-700 bg-slate-900 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-slate-700 bg-slate-900 shrink-0">
         <h2 className="text-sm font-semibold text-slate-200 mr-2">Schema library</h2>
         <input
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="Search schemas"
+          placeholder="Search name, description, property"
           aria-label="Search schemas"
-          className="w-56 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500"
+          onKeyDown={e => { if (e.key === 'Escape') setQuery(''); }}
+          className="w-64 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500"
         />
+        <select aria-label="Filter by source" value={filters.source} onChange={e => setFilters(f => ({ ...f, source: e.target.value as SchemaSourceFilter }))} className={selectCls}>
+          <option value="all">All sources</option>
+          <option value="manual">Manual</option>
+          <option value="inferred">Inferred</option>
+        </select>
+        <select aria-label="Filter by usage" value={filters.usage} onChange={e => setFilters(f => ({ ...f, usage: e.target.value as SchemaUsageFilter }))} className={selectCls}>
+          <option value="all">Used or not</option>
+          <option value="used">Used by requests</option>
+          <option value="unused">Unused</option>
+        </select>
+        <select aria-label="Sort schemas" value={filters.sort} onChange={e => setFilters(f => ({ ...f, sort: e.target.value as SchemaSort }))} className={selectCls}>
+          <option value="name">Sort: name</option>
+          <option value="updated">Sort: last updated</option>
+          <option value="usage">Sort: most used</option>
+        </select>
+        {schemas.length > 0 && <span className="text-[11px] text-slate-500" data-testid="library-count">{filtering ? `${filtered.length} of ${schemas.length}` : `${schemas.length}`}</span>}
+        {filtering && <button onClick={() => setFilters(f => ({ ...DEFAULT_SCHEMA_FILTERS, sort: f.sort }))} className="text-[11px] text-orange-400 hover:text-orange-300 underline underline-offset-2">Clear filters</button>}
         <div className="ml-auto flex items-center gap-2">
           <button onClick={() => fileRef.current?.click()} className={btn}>Import</button>
           <button onClick={() => download('apilix-schemas.json', buildSchemaExport(schemas))} disabled={schemas.length === 0} className={btn}>Export all</button>
@@ -125,7 +148,7 @@ export default function SchemaLibraryPanel() {
       <div className="flex flex-1 min-h-0">
         <div className="w-80 shrink-0 border-r border-slate-700 overflow-y-auto">
           {schemas.length === 0 && <p className="p-4 text-xs text-slate-500">No schema yet. Create one, import a file, or infer one from a response.</p>}
-          {schemas.length > 0 && filtered.length === 0 && <p className="p-4 text-xs text-slate-500">No schema matches &quot;{query}&quot;.</p>}
+          {schemas.length > 0 && filtered.length === 0 && <p className="p-4 text-xs text-slate-500">{query.trim() ? <>No schema matches &quot;{query}&quot;{filters.source !== 'all' || filters.usage !== 'all' ? ' with these filters' : ''}.</> : 'No schema matches these filters.'}</p>}
           {filtered.map(s => {
             const n = usageCount(s.id);
             return (
