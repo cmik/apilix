@@ -40,8 +40,9 @@ export function useAgentAccess(): { available: boolean; enabled: boolean; known:
   useEffect(() => {
     const a = api();
     if (!a) return undefined;
-    a.mcpGetAccess().then((s) => { setOn(s.enabled); setKnown(true); }).catch(() => {});
-    return a.mcpOnState((s) => { setOn(s.enabled); setKnown(true); });
+    let pushed = false; // a state event is newer than the answer to the first question
+    a.mcpGetAccess().then((s) => { if (!pushed) setOn(s.enabled); setKnown(true); }).catch(() => setKnown(true));
+    return a.mcpOnState((s) => { pushed = true; setOn(s.enabled); setKnown(true); });
   }, []);
   const setEnabled = useCallback(async (v: boolean) => { const a = api(); if (a) setOn(await a.mcpSetAccess(v)); }, []);
   return { available, enabled, known, setEnabled };

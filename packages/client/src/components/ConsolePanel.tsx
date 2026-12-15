@@ -1035,6 +1035,8 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
   useEffect(() => { if (mode === 'agent' && access.known && !agentAvailable) onModeChange('console'); }, [mode, access.known, agentAvailable, onModeChange]);
   const [agentWin, setAgentWin] = useState<Window | null>(null);
   const agentWinClosed = useCallback(() => setAgentWin(null), []);
+  // ... and the separate Agent window goes with it
+  useEffect(() => { if (access.known && !agentAvailable && agentWin) { if (!agentWin.closed) agentWin.close(); setAgentWin(null); } }, [access.known, agentAvailable, agentWin]);
 
   function openAgentWindow() {
     if (agentWin && !agentWin.closed) agentWin.focus();

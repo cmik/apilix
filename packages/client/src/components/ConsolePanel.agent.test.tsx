@@ -54,6 +54,30 @@ describe('ConsolePanel Agent tab', () => {
     expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
   });
 
+  it('a failed answer counts as off, and the Agent view falls back to the console', async () => {
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      mcpGetAccess: () => Promise.reject(new Error('no channel')), mcpSetAccess: () => Promise.resolve(false),
+      mcpOnRequest: () => () => {}, mcpRespond: () => {}, mcpOnState: () => () => {},
+    };
+    const onModeChange = vi.fn();
+    render(panel('agent', onModeChange));
+    await act(async () => {});
+    expect(onModeChange).toHaveBeenCalledWith('console');
+  });
+
+  it('a state event that arrives before the first answer wins over that answer', async () => {
+    let push: StateCb = () => {};
+    let answer: (v: { enabled: boolean }) => void = () => {};
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      mcpGetAccess: () => new Promise(r => { answer = r; }), mcpSetAccess: () => Promise.resolve(false),
+      mcpOnRequest: () => () => {}, mcpRespond: () => {}, mcpOnState: (cb: StateCb) => { push = cb; return () => {}; },
+    };
+    render(panel('console'));
+    act(() => push({ enabled: false }));
+    await act(async () => { answer({ enabled: true }); });
+    expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+  });
+
   it('is not there in the web app', () => {
     render(panel('console'));
     expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
