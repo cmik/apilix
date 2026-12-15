@@ -1,11 +1,12 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
 import VarInput from './VarInput';
 import { useApp, generateId } from '../store';
+import { duplicateEnvironment } from '../utils/duplicateEnvironment';
 import type { AppEnvironment } from '../types';
 import ConfirmModal from './ConfirmModal';import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
 
 import { normalizeVariableName, storageKeyError } from '../utils/variableUtils';
-import { IconEnvironments, IconGlobals, IconScopeInspector, IconSearch, IconClose, IconPlus, IconDownload, IconDelete } from './Icons';
+import { IconEnvironments, IconGlobals, IconScopeInspector, IconSearch, IconClose, IconPlus, IconDownload, IconDelete, IconDuplicate } from './Icons';
 
 interface EnvEditorProps {
   env: AppEnvironment;
@@ -245,6 +246,10 @@ export default function EnvironmentPanel() {
     setCreating(false);
   }
 
+  function handleDuplicate(env: AppEnvironment) {
+    dispatch({ type: 'ADD_ENVIRONMENT', payload: duplicateEnvironment(state.environments, env, generateId()) });
+  }
+
   function handleDelete(id: string) {
     const env = state.environments.find(e => e._id === id);
     if (!env) return;
@@ -374,6 +379,14 @@ export default function EnvironmentPanel() {
                   className="px-2 py-1 text-xs text-slate-400 hover:text-white bg-slate-700 hover:bg-slate-600 rounded transition-colors"
                 >
                   Edit
+                </button>
+                <button
+                  onClick={() => handleDuplicate(env)}
+                  className="px-2 py-1 text-xs text-slate-400 hover:text-white bg-slate-700 hover:bg-slate-600 rounded transition-colors"
+                  title="Duplicate environment and its variables"
+                  aria-label={`Duplicate ${env.name}`}
+                >
+                  <IconDuplicate className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => {
