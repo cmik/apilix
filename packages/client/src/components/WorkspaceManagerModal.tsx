@@ -15,7 +15,7 @@ import {
 } from '../utils/workspaceExportUtils';
 import { quarantineWorkspaceData } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
-import { workspaceDataFromState } from '../utils/workspaceDataFromState';
+import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
 import * as StorageDriver from '../utils/storageDriver';
 import {
   requestWorkspaceSwitchGuard,
@@ -323,21 +323,7 @@ function WorkspacesTab({ onClose }: { onClose: () => void }) {
   async function doExportWorkspace(w: Workspace) {
     let data: WorkspaceData;
     if (w.id === state.activeWorkspaceId) {
-      data = {
-        collections: state.collections,
-        environments: state.environments,
-        activeEnvironmentId: state.activeEnvironmentId,
-        databases: state.databases,
-        activeDatabaseId: state.activeDatabaseId,
-        collectionVariables: state.collectionVariables,
-        globalVariables: state.globalVariables,
-        globalVariableMeta: state.globalVariableMeta,
-        cookieJar: state.cookieJar,
-        mockCollections: state.mockCollections,
-        mockRoutes: state.mockRoutes,
-        mockPort: state.mockPort,
-        responseSchemas: state.responseSchemas,
-      };
+      data = workspaceDataFromState(state, state.collections);
     } else {
       try {
         data = await StorageDriver.readWorkspace(w.id) ?? {
@@ -1325,19 +1311,7 @@ function SyncTab() {
   }
 
   function getCurrentWorkspaceData(): WorkspaceData {
-    return {
-      collections: state.collections,
-      environments: state.environments,
-      activeEnvironmentId: state.activeEnvironmentId,
-      databases: state.databases,
-      collectionVariables: state.collectionVariables,
-      globalVariables: state.globalVariables,
-      cookieJar: state.cookieJar,
-      mockCollections: state.mockCollections,
-      mockRoutes: state.mockRoutes,
-      mockPort: state.mockPort,
-      responseSchemas: state.responseSchemas,
-    };
+    return workspaceDataForSync(state, state.collections);
   }
 
   async function prepareCollectionsForPush(): Promise<typeof state.collections | null> {

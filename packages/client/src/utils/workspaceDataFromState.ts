@@ -26,3 +26,10 @@ export function workspaceDataFromState(
     responseSchemas: state.responseSchemas,
   };
 }
+
+/** The same for sync: the open database is a choice of this device, it is neither pushed nor compared. */
+export function workspaceDataForSync(state: Parameters<typeof workspaceDataFromState>[0], collections: AppCollection[]): WorkspaceData {
+  const { activeDatabaseId: _local, ...data } = workspaceDataFromState(state, collections);
+  void _local;
+  return data;
+}

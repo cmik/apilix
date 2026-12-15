@@ -1,4 +1,4 @@
-import { workspaceDataFromState } from './utils/workspaceDataFromState';
+import { workspaceDataForSync } from './utils/workspaceDataFromState';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import VarInput from './components/VarInput';
@@ -811,7 +811,7 @@ export default function App() {
   }, [isBrowserMode, state.activeWorkspaceId, state.syncConfigVersion]);
 
   function getCurrentWorkspaceData(): WorkspaceData {
-    return workspaceDataFromState(state, state.collections);
+    return workspaceDataForSync(state, state.collections);
   }
 
   async function loadCurrentSyncConfig(): Promise<SyncConfig | null> {

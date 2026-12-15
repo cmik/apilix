@@ -23,3 +23,13 @@ describe('workspaceDataFromState', () => {
       'environments', 'globalVariableMeta', 'globalVariables', 'mockCollections', 'mockPort', 'mockRoutes', 'responseSchemas']);
   });
 });
+
+describe('workspaceDataForSync', () => {
+  it('leaves out the open database, a choice of this device, and keeps the rest', async () => {
+    const { workspaceDataForSync } = await import('./workspaceDataFromState');
+    const data = workspaceDataForSync({ ...initialState, activeDatabaseId: 'd1' }, []);
+    expect('activeDatabaseId' in data).toBe(false);
+    expect(data.responseSchemas).toBeDefined();
+    expect(data.databases).toBeDefined();
+  });
+});

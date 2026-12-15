@@ -70,6 +70,9 @@ export function mergeWorkspaces(
     ...(base.responseSchemas || local.responseSchemas || remote.responseSchemas
       ? { responseSchemas: mergeResponseSchemas(base.responseSchemas ?? [], local.responseSchemas ?? [], remote.responseSchemas ?? base.responseSchemas ?? [], conflicts, () => autoMergedCount++) }
       : {}),
+    // Connections are not merged field by field: this device's list stays (a base saved before the fix has none).
+    ...(local.databases ? { databases: local.databases } : {}),
+    ...(local.activeDatabaseId !== undefined ? { activeDatabaseId: local.activeDatabaseId } : {}),
     cookieJar: local.cookieJar, // session-local; don't merge
     activeEnvironmentId: local.activeEnvironmentId,
   };
