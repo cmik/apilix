@@ -11,6 +11,7 @@ const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
+const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
 
 const MAX_RESULT_BYTES = 10 * 1024 * 1024;
 const MAX_RUNTIME_MS = 1800 * 1000;
@@ -2079,8 +2080,14 @@ async function executeRequest(item, context) {
   const result = await executeRequestCore(item, context);
   const assertions = readAssertions(item);
   if (assertions.length === 0 || !result || result.error || result.skipped) return result;
-  if (result.protocol && result.protocol !== 'http') return result;
-  if (!Number.isInteger(result.status)) return result;
+  // HTTP and gRPC carry a real status; a database result counts as 200 when it succeeded (its own is 2200).
+  // A result cut at the size limit is not a document to check.
+  const status = schemaStatus(result);
+  if (isTruncatedDatabaseResult(result)) {
+    // say so, as the schema check does: a green run must not hide checks that did not run
+    return { ...result, testResults: [...(result.testResults || []), { name: 'Assertions', passed: null, error: 'result cut at the size limit, not checked', synthetic: true, skipped: true }] };
+  }
+  if (status === null) return result;
   const c = context || {};
   const vars = buildVariables(
     result.updatedEnvironment ?? c.environment ?? {},
@@ -2090,7 +2097,7 @@ async function executeRequest(item, context) {
     c.collVars || [],
   );
   const wire = result[WIRE_TEXT];
-  const response = { status: result.status, headers: result.headers, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
+  const response = { status, headers: result.headers || {}, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
   const tests = evaluateAssertions(assertions, response, { resolve: (t) => resolveVariables(t, vars) });
   return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
 }

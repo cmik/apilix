@@ -19,6 +19,7 @@ export default defineConfig({
       { find: '@apilix/core/openapi-diff', replacement: resolve(__dirname, '../core/src/openapi-diff.js') },
       { find: '@apilix/core/openapi-mock', replacement: resolve(__dirname, '../core/src/openapi-mock.js') },
       { find: '@apilix/core/assertions', replacement: resolve(__dirname, '../core/src/assertions.js') },
+      { find: '@apilix/core/xml-object', replacement: resolve(__dirname, '../core/src/xml-object.js') },
       { find: '@apilix/core/assertion-convert', replacement: resolve(__dirname, '../core/src/assertion-convert.js') },
       { find: '@apilix/core/monitor-alerts', replacement: resolve(__dirname, '../core/src/monitor-alerts.js') },
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
