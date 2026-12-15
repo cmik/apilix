@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import type { Workspace, WorkspaceData } from '../types';
 import { useApp } from '../store';
 import { generateId } from '../store';
+import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import * as StorageDriver from '../utils/storageDriver';
 import { requestWorkspaceSwitchGuard, saveExistingRequestTabs } from '../utils/requestTabSyncGuard';
 
@@ -58,17 +59,7 @@ export default function WorkspaceSwitcher({ onManage }: Props) {
       // Flush updated collections to disk immediately — the debounced persist effect
       // fires after SWITCH_WORKSPACE changes activeWorkspaceId, so without this write
       // the saved data would be written to the new workspace's slot instead.
-      await StorageDriver.writeWorkspace(state.activeWorkspaceId, {
-        collections: saveResult.updatedCollections,
-        environments: state.environments,
-        activeEnvironmentId: state.activeEnvironmentId,
-        collectionVariables: state.collectionVariables,
-        globalVariables: state.globalVariables,
-        cookieJar: state.cookieJar,
-        mockCollections: state.mockCollections,
-        mockRoutes: state.mockRoutes,
-        mockPort: state.mockPort,
-      });
+      await StorageDriver.writeWorkspace(state.activeWorkspaceId, workspaceDataFromState(state, saveResult.updatedCollections));
     }
     const data = await StorageDriver.readWorkspace(workspace.id) ?? emptyWorkspaceData();
     dispatch({ type: 'SWITCH_WORKSPACE', payload: { workspace, data } });
