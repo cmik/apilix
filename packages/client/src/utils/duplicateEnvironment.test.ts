@@ -33,5 +33,6 @@ describe('duplicateEnvironment', () => {
     expect(copyEnvironmentName([env('1', 'A'), env('2', 'a (copy)')], 'A')).toBe('A (Copy 2)');
     expect(copyEnvironmentName([env('1', 'A'), env('2', 'A (Copy)'), env('3', 'A (Copy 2)')], 'A')).toBe('A (Copy 3)');
     expect(copyEnvironmentName([env('1', 'A (Copy)')], 'A (Copy)')).toBe('A (Copy) (Copy)');
+    expect(copyEnvironmentName([env('1', 'Prod '), env('2', 'Prod (Copy)')], 'Prod ')).toBe('Prod (Copy 2)');
   });
 });

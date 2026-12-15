@@ -247,7 +247,10 @@ export default function EnvironmentPanel() {
   }
 
   function handleDuplicate(env: AppEnvironment) {
-    dispatch({ type: 'ADD_ENVIRONMENT', payload: duplicateEnvironment(state.environments, env, generateId()) });
+    const copy = duplicateEnvironment(state.environments, env, generateId());
+    dispatch({ type: 'ADD_ENVIRONMENT', payload: copy });
+    setFilter('');
+    setEditingId(copy._id); // opens the copy, so the click is never silent and the name can be changed
   }
 
   function handleDelete(id: string) {

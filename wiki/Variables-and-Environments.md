@@ -120,7 +120,7 @@ Local       →  baseUrl = http://localhost:8080
 
 ### Duplicating an Environment
 
-Click the **Duplicate** button on an environment's row to copy it with all its variables (values, enabled state, type and the **secret** flag). The copy is named `Name (Copy)`, then `Name (Copy 2)`, and so on, and is not activated. Secret values are copied too, and stay encrypted at rest.
+Click the **Duplicate** button on an environment's row to copy it with all its variables (values, enabled state, type and the **secret** flag). The copy is named `Name (Copy)`, then `Name (Copy 2)`, and so on, and is not activated; it opens in the editor so you can rename it. Secret values are copied too, and stay encrypted at rest.
 
 ### Switching the Active Environment
 

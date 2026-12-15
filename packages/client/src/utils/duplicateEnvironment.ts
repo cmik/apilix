@@ -3,7 +3,7 @@ import type { AppEnvironment } from '../types';
 /** A name that no environment has yet: "Name (Copy)", then "Name (Copy 2)", "Name (Copy 3)"... (case-insensitive). */
 export function copyEnvironmentName(environments: AppEnvironment[], name: string): string {
   const taken = new Set(environments.map(e => e.name.trim().toLowerCase()));
-  const base = `${name} (Copy`;
+  const base = `${name.trim()} (Copy`;
   let candidate = `${base})`;
   for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${base} ${n})`;
   return candidate;
