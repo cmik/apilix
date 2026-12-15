@@ -9,7 +9,7 @@ import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
 import Sidebar from './components/Sidebar';
 import ActivityBar from './components/ActivityBar';
 import { IconSidebar } from './components/Icons';
-import { useSidebarCollapsed } from './utils/useSidebarCollapsed';
+import { useSidebarCollapsed, SHOW_SIDEBAR_EVENT } from './utils/useSidebarCollapsed';
 import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
@@ -626,6 +626,11 @@ export default function App() {
 
   const toggleSidebar = sidebar.toggle;
   const sidebarSetCollapsed = sidebar.setCollapsed;
+  useEffect(() => {
+    const open = () => sidebarSetCollapsed(false);
+    document.addEventListener(SHOW_SIDEBAR_EVENT, open);
+    return () => document.removeEventListener(SHOW_SIDEBAR_EVENT, open);
+  }, [sidebarSetCollapsed]);
 
   // ── Global keyboard shortcuts ──────────────────────────────────────────────
   useEffect(() => {

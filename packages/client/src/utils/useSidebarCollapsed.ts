@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
+/** Dispatched on `document` to open the side panel when it is folded (e.g. by "Show in tree view"). */
+export const SHOW_SIDEBAR_EVENT = 'apilix:show-sidebar';
+
 export const SIDEBAR_COLLAPSED_KEY = 'apilix_sidebar_collapsed';
 
 function read(): boolean {
