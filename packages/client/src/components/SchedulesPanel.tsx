@@ -8,6 +8,7 @@ import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblem
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
+import SchedulePresetCreator from './SchedulePresetCreator';
 import { useToast } from './Toast';
 
 const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
@@ -20,6 +21,14 @@ const BADGE: Record<string, string> = {
   fail: 'bg-red-900/50 text-red-300 border-red-700',
   error: 'bg-amber-900/50 text-amber-300 border-amber-700',
   unknown: 'bg-slate-800 text-slate-400 border-slate-700',
+};
+
+const BADGE_HELP: Record<string, string> = {
+  unknown: 'No run has finished since the server started (results are kept in memory), or the server has not received this schedule yet. It will show pass or fail after the next run.',
+  pass: 'The last run passed.',
+  fail: 'The last run had failing requests or assertions, or went over a performance budget.',
+  error: 'The last run could not be carried out (an input or usage error), as opposed to a failing request.',
+  running: 'Running now.',
 };
 
 function blank(collectionId: string): Schedule {
@@ -35,8 +44,9 @@ function ago(ms: number, now: number): string {
 }
 
 function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew: boolean; onSave: (s: Schedule) => void; onCancel: () => void }) {
-  const { state } = useApp();
+  const { state, dispatch } = useApp();
   const [s, setS] = useState<Schedule>(initial);
+  const [creatingPreset, setCreatingPreset] = useState(false);
   const [reveal, setReveal] = useState(false);
   const problems = scheduleProblems(s, state.collections);
   const collection = state.collections.find(c => c._id === s.collectionId);
@@ -61,7 +71,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
         </div>
         <div>
           <label className={label} htmlFor="sch-collection">Collection</label>
-          <select id="sch-collection" className={input} value={s.collectionId} onChange={e => set({ collectionId: e.target.value, presetId: undefined })}>
+          <select id="sch-collection" className={input} value={s.collectionId} onChange={e => { set({ collectionId: e.target.value, presetId: undefined }); setCreatingPreset(false); }}>
             <option value="">Select a collection…</option>
             {state.collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
           </select>
@@ -73,7 +83,23 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
             <option value="">{presets.length === 0 ? 'No preset (every request)' : 'Every request'}</option>
             {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          <button type="button" className="mt-1 text-[11px] text-orange-400 hover:text-orange-300 underline underline-offset-2 disabled:opacity-40 disabled:no-underline" disabled={!collection} onClick={() => setCreatingPreset(true)}>
+            or create a preset…
+          </button>
         </div>
+        {creatingPreset && collection && (
+          <SchedulePresetCreator
+            key={collection._id}
+            collection={collection}
+            newId={generateId}
+            onCreate={(updated, preset) => {
+              dispatch({ type: 'UPDATE_COLLECTION', payload: updated });
+              set({ presetId: preset.id });
+              setCreatingPreset(false);
+            }}
+            onCancel={() => setCreatingPreset(false)}
+          />
+        )}
         <div>
           <label className={label} htmlFor="sch-env">Environment</label>
           <select id="sch-env" className={input} value={s.environmentId ?? ''} onChange={e => set({ environmentId: e.target.value || undefined })}>
@@ -232,7 +258,7 @@ export default function SchedulesPanel() {
           return (
             <li key={s.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3">
               <div className="flex items-center gap-2">
-                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`}>{badge}</span>
+                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`} title={BADGE_HELP[badge]}>{badge === 'unknown' ? 'no result yet' : badge}</span>
                 <span className="text-sm font-medium text-slate-100">{s.name}</span>
                 {!s.enabled && <span className="text-[11px] text-slate-500">paused</span>}
                 <div className="ml-auto flex gap-2">
