@@ -10,6 +10,7 @@ import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
 import SchedulePresetCreator from './SchedulePresetCreator';
+import { useResizableWidth } from '../utils/useResizableWidth';
 import { useToast } from './Toast';
 
 const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
@@ -197,6 +198,7 @@ export default function SchedulesPanel() {
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
   const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const list = useResizableWidth('apilix_schedules_list_width', 340, 220, 640);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
   const now = Date.now();
 
@@ -300,7 +302,7 @@ export default function SchedulesPanel() {
       </div>
 
       <div className="flex flex-1 min-h-0 border-t border-slate-800">
-        <div className="w-64 shrink-0 border-r border-slate-800 overflow-y-auto" data-testid="schedule-list">
+        <div style={{ width: list.width }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
           {snap.schedules.length === 0 && (
             <p className="p-4 text-xs text-slate-500">{state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
           )}
@@ -332,6 +334,13 @@ export default function SchedulesPanel() {
             );
           })}
         </div>
+
+        <div
+          {...list.handleProps}
+          aria-label="Resize the list of schedules"
+          title="Drag to resize (double click to reset)"
+          className="w-1 shrink-0 cursor-col-resize bg-slate-800 hover:bg-orange-500 focus:bg-orange-500 focus:outline-none transition-colors"
+        />
 
         <div className="flex-1 min-w-0 overflow-y-auto p-4">
           {editing
