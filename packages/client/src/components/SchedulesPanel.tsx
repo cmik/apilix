@@ -68,8 +68,8 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
   const err = (m?: string) => (m ? <p className="text-[11px] text-red-400 mt-0.5">{m}</p> : null);
 
   return (
-    <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
-      <div className="grid grid-cols-2 gap-3">
+    <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3 max-w-3xl" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3">
         <div>
           <label className={label} htmlFor="sch-name">Name</label>
           <input id="sch-name" className={input} value={s.name} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Shop health check" />
@@ -129,7 +129,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
 
       <fieldset className="border border-slate-800 rounded p-3 space-y-2">
         <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">Alerts</legend>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
           <div>
             <label className={label} htmlFor="sch-after">Alert after N failed runs</label>
             <input id="sch-after" type="number" min={1} max={100} className={input} value={s.alertAfter} onChange={e => set({ alertAfter: Number(e.target.value) })} />
@@ -256,7 +256,7 @@ export default function SchedulesPanel() {
     const skipped = snap.skipped[s.id];
     const missing = !collectionName(s.collectionId);
     return (
-      <div className="bg-slate-900 border border-slate-800 rounded-lg p-4" data-testid="schedule-detail">
+      <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 max-w-3xl" data-testid="schedule-detail">
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`px-1.5 py-0.5 rounded border text-[11px] ${cls}`} title={help} aria-label={`Status: ${text}`}>{text}</span>
           <h2 className="text-sm font-medium text-slate-100">{s.name}</h2>
@@ -285,7 +285,7 @@ export default function SchedulesPanel() {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden" data-testid="schedules-panel">
-      <div className="px-6 pt-5 pb-3 shrink-0">
+      <div className="px-6 pt-5 pb-3 shrink-0 max-h-[40%] overflow-y-auto">
         <div className="flex items-center justify-between mb-1">
           <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>
           <div className="flex gap-2">
@@ -300,7 +300,7 @@ export default function SchedulesPanel() {
       </div>
 
       <div className="flex flex-1 min-h-0 border-t border-slate-800">
-        <div className="w-80 shrink-0 border-r border-slate-800 overflow-y-auto" data-testid="schedule-list">
+        <div className="w-64 shrink-0 border-r border-slate-800 overflow-y-auto" data-testid="schedule-list">
           {snap.schedules.length === 0 && (
             <p className="p-4 text-xs text-slate-500">{state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
           )}
@@ -319,15 +319,15 @@ export default function SchedulesPanel() {
                 onClick={() => setSelectedId(s.id)}
                 className={`w-full text-left px-3 py-2 border-b border-slate-800 transition-colors disabled:cursor-not-allowed ${active ? 'bg-slate-800' : 'hover:bg-slate-900 disabled:hover:bg-transparent'}`}
               >
-                <div className="flex items-center gap-2">
-                  <span className={`px-1.5 rounded border text-[10px] shrink-0 ${cls}`} title={help}>{text}</span>
+                <span className="flex items-center gap-2">
+                  <span className={`px-1.5 rounded border text-[10px] shrink-0 ${cls}`} title={help} aria-label={`Status: ${text}`}>{text}</span>
                   <span className="text-xs text-slate-200 font-medium truncate">{s.name}</span>
                   {!s.enabled && <span className="ml-auto text-[10px] text-slate-500">paused</span>}
-                </div>
-                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                </span>
+                <span className="block text-[11px] text-slate-500 truncate mt-0.5">
                   {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
                   {s.enabled && st ? ` · next ${untilLabel(st.nextRunAt, now)}` : ''}
-                </div>
+                </span>
               </button>
             );
           })}
@@ -344,7 +344,14 @@ export default function SchedulesPanel() {
 
       {toDelete && (
         <ConfirmModal title="Delete this schedule?" message={<>"{toDelete.name}" will stop running and its history is lost.</>} confirmLabel="Delete"
-          onConfirm={() => { setSchedules(snap.schedules.filter(x => x.id !== toDelete.id)); if (selectedId === toDelete.id) setSelectedId(null); setToDelete(null); }} onCancel={() => setToDelete(null)} />
+          onConfirm={() => {
+            const i = snap.schedules.findIndex(x => x.id === toDelete.id);
+            const rest = snap.schedules.filter(x => x.id !== toDelete.id);
+            // the one shown goes: show its neighbour (the next one, else the previous one)
+            if (selected?.id === toDelete.id) setSelectedId(rest[Math.min(i, rest.length - 1)]?.id ?? null);
+            setSchedules(rest);
+            setToDelete(null);
+          }} onCancel={() => setToDelete(null)} />
       )}
     </div>
   );

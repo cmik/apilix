@@ -228,7 +228,7 @@ describe('SchedulesPanel', () => {
   it('a paused schedule that never ran says it is paused', () => {
     setSchedules([{ id: 's1', name: 'Idle', collectionId: 'c1', every: '15m', enabled: false, webhooks: [], alertAfter: 1, onRecovery: true }]);
     render(<SchedulesPanel />);
-    expect(screen.getByLabelText('Status: no result yet')).toHaveAttribute('title', expect.stringContaining('Paused'));
+    expect(within(screen.getByTestId('schedule-detail')).getByLabelText('Status: no result yet')).toHaveAttribute('title', expect.stringContaining('Paused'));
   });
 
   describe('list on the left, detail and editor on the right', () => {
@@ -275,6 +275,30 @@ describe('SchedulesPanel', () => {
       fireEvent.click(screen.getByText('Create'));
       expect(rows()).toHaveLength(3);
       expect(detail().getByRole('heading', { name: 'Shop health' })).toBeInTheDocument();
+    });
+
+    it('shows the neighbour of a deleted schedule: the next one, else the previous one', () => {
+      setSchedules([
+        { id: 's1', name: 'Alpha', collectionId: 'c1', every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true },
+        { id: 's2', name: 'Beta', collectionId: 'c1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true },
+        { id: 's3', name: 'Gamma', collectionId: 'c1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true },
+      ]);
+      render(<SchedulesPanel />);
+      const del = () => { fireEvent.click(detail().getByText('Delete')); fireEvent.click(within(screen.getByText('Delete this schedule?').closest('div')!.parentElement!).getByText('Delete')); };
+      fireEvent.click(rows()[1]); del(); // Beta goes: Gamma is shown, not Alpha
+      expect(detail().getByRole('heading', { name: 'Gamma' })).toBeInTheDocument();
+      del(); // Gamma, the last one, goes: the previous one is shown
+      expect(detail().getByRole('heading', { name: 'Alpha' })).toBeInTheDocument();
+    });
+
+    it('falls back to the first schedule when the shown one disappears from the list', () => {
+      two(); render(<SchedulesPanel />);
+      fireEvent.click(rows()[1]);
+      act(() => setSchedules([{ id: 's1', name: 'Alpha', collectionId: 'c1', every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true }]));
+      expect(detail().getByRole('heading', { name: 'Alpha' })).toBeInTheDocument();
+      act(() => setSchedules([]));
+      expect(screen.queryByTestId('schedule-detail')).toBeNull();
+      expect(screen.getByText(/Select a schedule/)).toBeInTheDocument();
     });
 
     it('shows the next schedule when the shown one is deleted', () => {

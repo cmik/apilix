@@ -42,8 +42,8 @@ export default function SchedulePresetCreator({ collection, newId, onCreate, onC
         else if (e.key === 'Enter' && (e.target as HTMLElement).id === 'preset-name') { e.preventDefault(); submit(); }
       }}
     >
-      <div className="grid grid-cols-3 gap-3">
-        <div className="col-span-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
+        <div className="col-span-full">
           <label className={label} htmlFor="preset-name">Preset name</label>
           <input id="preset-name" className={input} value={name} maxLength={MAX_NAME} onChange={e => { setName(e.target.value); setError(null); }} placeholder="Smoke tests" autoFocus />
         </div>
