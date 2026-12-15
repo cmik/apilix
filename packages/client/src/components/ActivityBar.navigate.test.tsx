@@ -28,3 +28,12 @@ describe('ActivityBar onNavigate', () => {
     expect(() => fireEvent.click(screen.getByTitle('Runner'))).not.toThrow();
   });
 });
+
+describe('ActivityBar onNavigate on the current view', () => {
+  it('does not fire when the clicked view is already the active one', () => {
+    const onNavigate = vi.fn();
+    render(<ActivityBar {...props} onNavigate={onNavigate} />);
+    fireEvent.click(screen.getByTitle('Requests'));
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+});
