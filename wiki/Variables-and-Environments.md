@@ -13,6 +13,7 @@ Apilix supports `{{variable}}` substitution everywhere — in URLs, query parame
   - [Scope Hierarchy](#scope-hierarchy)
   - [Environments](#environments)
     - [Creating an Environment](#creating-an-environment)
+    - [Duplicating an Environment](#duplicating-an-environment)
     - [Switching the Active Environment](#switching-the-active-environment)
     - [Editing Variables](#editing-variables)
     - [Enabling and Disabling Variables](#enabling-and-disabling-variables)
@@ -116,6 +117,10 @@ Local       →  baseUrl = http://localhost:8080
 4. The environment editor opens — add variables as described below.
 
 ![Create new environment](images/variables-new-environment.png)
+
+### Duplicating an Environment
+
+Click the **Duplicate** button on an environment's row to copy it with all its variables (values, enabled state, type and the **secret** flag). The copy is named `Name (Copy)`, then `Name (Copy 2)`, and so on, and is not activated; it opens in the editor so you can rename it. Secret values are copied too, and stay encrypted at rest.
 
 ### Switching the Active Environment
 
