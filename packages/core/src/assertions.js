@@ -9,6 +9,7 @@
 // The collection and the response are untrusted.
 
 const { FORMATS } = require('./schema-rules');
+const { xmlToObject, looksLikeXml } = require('./xml-object');
 
 const MAX_ASSERTIONS = 100;
 const MAX_TEXT = 2000;
@@ -291,9 +292,13 @@ function evalBody(a, res, name, resolve) {
 function evalJson(a, res, name, resolve, cache) {
   if (cache.data === undefined) {
     const body = typeof res.body === 'string' ? res.body : '';
-    try { cache.data = { value: JSON.parse(body) }; } catch { cache.data = { error: true }; }
+    try { cache.data = { value: JSON.parse(body) }; } catch {
+      // An XML response is read as the object it converts to (same conversion, same limits as the schema check).
+      const xml = looksLikeXml(body) ? xmlToObject(body) : null;
+      cache.data = xml && xml.ok ? { value: xml.data } : { error: true, xml: !!xml };
+    }
   }
-  if (cache.data.error) return fail(name, 'The body is not valid JSON');
+  if (cache.data.error) return fail(name, cache.data.xml ? 'The body is not valid XML' : 'The body is not valid JSON');
   const steps = parsePath(a.path);
   if (steps === null) return fail(name, `"${a.path}" is not a valid path`);
   const hit = readPath(cache.data.value, steps);

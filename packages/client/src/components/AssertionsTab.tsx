@@ -135,6 +135,7 @@ export default function AssertionsTab({ collectionId, item, response }: Props) {
     <div className="flex flex-col gap-3 text-xs" data-testid="assertions-tab">
       <p className="text-slate-500">
         Checks on the response, without a script. They run with the request (Send and Runner) and are listed with the tests.
+        A database result counts as status 200, a gRPC call has its HTTP-like status, and an XML response is read as the object it converts to (<code className="text-orange-400">user.name</code>).
       </p>
 
       {rows.length === 0 && <p className="text-slate-500">No assertion yet.</p>}

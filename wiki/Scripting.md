@@ -213,6 +213,8 @@ Key rules:
 
 A request can carry checks that are data, not code: `item.apilix.assertions` in the collection. They run after the request, in the Runner, the CLI, the MCP server and a single send, and their results are ordinary test results (they appear next to your script tests, count in the summary, trigger retries and `--bail`, and are tracked by flaky detection). You build them in the **Assertions** tab of the request (no script): pick the check, the condition and the value; a row is saved as soon as it is complete (an incomplete one says what is missing), can be switched off with its checkbox, and shows whether it passed on the last response. **Suggest from the last response** adds a starting set: the status, the content type, a time limit with room to spare, and the type (or format: UUID, e-mail, date) of each JSON field, without copying any value. They are stored in the collection file as below, so they can also be written by hand.
 
+They also run on other results: a **gRPC call** (checked like an HTTP response, with its HTTP-like status and `grpc-status` header), a **database result** (SQL, MongoDB, Redis, DynamoDB: the `json` check reads the result, for example `rows[0].name`, and the status counts as **200**, not its own 2200; a result cut at the size limit is not checked), and an **XML response**, which the `json` check reads as the object it converts to (`user.name`, `user.tag` for repeated elements), with the same size and depth limits as the schema check.
+
 ```json
 "apilix": { "assertions": [
   { "type": "status", "op": "class", "value": "2xx" },

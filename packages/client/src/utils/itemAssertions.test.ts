@@ -61,3 +61,25 @@ describe('item helpers', () => {
     expect(itemAssertions(null)).toEqual([]);
   });
 });
+
+describe('suggestAssertions on other results', () => {
+  it('a database result is checked as status 200, not its own 2200', () => {
+    const out = suggestAssertions({ status: 2200, protocol: 'sql', headers: {}, body: JSON.stringify({ rowCount: 1, rows: [{ id: 1 }] }), responseTime: 10 });
+    expect(out[0]).toEqual({ type: 'status', op: 'equals', value: '200' });
+    expect(out.some(a => a.type === 'json' && a.path === 'rowCount' && a.value === 'number')).toBe(true);
+  });
+
+  it('an XML body is described through the object it converts to', () => {
+    const body = '<user><id>7</id><name>Ada</name></user>';
+    const out = suggestAssertions({ status: 200, headers: {}, body });
+    expect(out.some(a => a.type === 'json' && a.path === 'user')).toBe(true);
+    // what is suggested holds on the same response, as the engine reads it
+    const tests = evaluateAssertions(out, { status: 200, headers: {}, body, responseTime: 1 }, { resolve: (t: string) => t });
+    expect(tests.every(t => t.passed)).toBe(true);
+  });
+
+  it('a broken XML body gives no field assertion and no error', () => {
+    const out = suggestAssertions({ status: 200, headers: {}, body: '<user><id>7</user>' });
+    expect(out.every(a => a.type !== 'json')).toBe(true);
+  });
+});

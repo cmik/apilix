@@ -1,5 +1,7 @@
 import { readAssertions, sanitizeAssertions, sanitizeAssertion, describeAssertion, parsePath, OPS } from '@apilix/core/assertions';
 import { detectFormatName } from '@apilix/core/schema-rules';
+import { xmlToObject, looksLikeXml } from '@apilix/core/xml-object';
+import { schemaStatus } from './responseSchemas';
 import type { CollectionItem, DeclarativeAssertion } from '../types';
 
 export { sanitizeAssertion, describeAssertion, parsePath, OPS };
@@ -41,6 +43,8 @@ const MAX_SUGGESTIONS = 25;
 
 interface ResponseLike {
   status: number;
+  protocol?: string;
+  error?: unknown;
   headers?: Record<string, string>;
   body?: string;
   responseTime?: number;
@@ -56,9 +60,10 @@ function jsonTypeOf(v: unknown): string {
  * Assertions that describe a response without pinning volatile values: its status, content type, a time limit with
  * room to spare, and for a JSON body the type of each field (and the format of recognised strings), one level into
  * nested objects. Values are never copied, so nothing secret ends up in the collection.
+ * A database result is checked as status 200 (its own status is 2200), and an XML body as the object it converts to.
  */
 export function suggestAssertions(response: ResponseLike): DeclarativeAssertion[] {
-  const out: DeclarativeAssertion[] = [{ type: 'status', op: 'equals', value: String(response.status) }];
+  const out: DeclarativeAssertion[] = [{ type: 'status', op: 'equals', value: String(schemaStatus(response) ?? response.status) }];
   const contentType = Object.entries(response.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1];
   if (contentType) {
     const main = contentType.split(';')[0].trim();
@@ -70,7 +75,11 @@ export function suggestAssertions(response: ResponseLike): DeclarativeAssertion[
     out.push({ type: 'time', op: 'lt', value: String(limit) });
   }
   let data: unknown;
-  try { data = JSON.parse(response.body ?? ''); } catch { return out; }
+  try { data = JSON.parse(response.body ?? ''); } catch {
+    const xml = looksLikeXml(response.body) ? xmlToObject(response.body as string) : null;
+    if (!xml || !xml.ok) return out;
+    data = xml.data;
+  }
 
   const describe = (value: unknown, path: string, depth: number) => {
     if (out.length >= MAX_SUGGESTIONS) return;
