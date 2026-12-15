@@ -1,3 +1,4 @@
+import { workspaceDataForSync } from './utils/workspaceDataFromState';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import VarInput from './components/VarInput';
@@ -810,20 +811,7 @@ export default function App() {
   }, [isBrowserMode, state.activeWorkspaceId, state.syncConfigVersion]);
 
   function getCurrentWorkspaceData(): WorkspaceData {
-    return {
-      collections: state.collections,
-      environments: state.environments,
-      activeEnvironmentId: state.activeEnvironmentId,
-      databases: state.databases,
-      collectionVariables: state.collectionVariables,
-      globalVariables: state.globalVariables,
-      globalVariableMeta: state.globalVariableMeta,
-      cookieJar: state.cookieJar,
-      mockCollections: state.mockCollections,
-      mockRoutes: state.mockRoutes,
-      mockPort: state.mockPort,
-      responseSchemas: state.responseSchemas,
-    };
+    return workspaceDataForSync(state, state.collections);
   }
 
   async function loadCurrentSyncConfig(): Promise<SyncConfig | null> {

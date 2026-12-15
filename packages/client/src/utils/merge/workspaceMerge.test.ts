@@ -376,3 +376,14 @@ describe('mergeWorkspaces — env value metadata (secret, enabled) preservation'
     expect(val?.secret).toBeFalsy();
   });
 });
+
+describe('mergeWorkspaces: database connections', () => {
+  it('keeps this device\'s connections when the base was saved without any', () => {
+    const base = makeWorkspace({});
+    const db = { id: 'd1', name: 'db' } as never;
+    const local = makeWorkspace({ databases: [db], activeDatabaseId: 'd1' });
+    const result = mergeWorkspaces(base, local, makeWorkspace({}));
+    expect(result.merged.databases).toEqual([db]);
+    expect(result.merged.activeDatabaseId).toBe('d1');
+  });
+});

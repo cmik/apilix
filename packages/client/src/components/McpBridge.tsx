@@ -1,3 +1,4 @@
+import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
@@ -121,12 +122,7 @@ async function runWorkspaceOp(op: string, p: Record<string, any>, getState: () =
   return { deleted: true };
 }
 
-const dataOf = (s: AppState): WorkspaceData => ({
-  collections: s.collections, environments: s.environments, activeEnvironmentId: s.activeEnvironmentId, databases: s.databases,
-  activeDatabaseId: s.activeDatabaseId,
-  collectionVariables: s.collectionVariables, globalVariables: s.globalVariables, globalVariableMeta: s.globalVariableMeta,
-  cookieJar: s.cookieJar, mockCollections: s.mockCollections, mockRoutes: s.mockRoutes, mockPort: s.mockPort, responseSchemas: s.responseSchemas,
-});
+const dataOf = (s: AppState): WorkspaceData => workspaceDataFromState(s, s.collections);
 
 interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; query?: { connection: string; sql: string }; decide: (ok: boolean) => void; deadline: number }
 interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }

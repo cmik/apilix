@@ -1,3 +1,4 @@
+import { workspaceDataFromState } from './utils/workspaceDataFromState';
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import apilixLogo from './assets/apilix2.svg';
 import type { AppState, AppAction, AppSettings, AppCollection, AppEnvironment, CollectionItem, RequestTab, CookieJar, Cookie, MockRoute, MockCollection, Workspace, WorkspaceData, HistoryRequest, SavedRunnerRun, MongoQueryTab, AiKeyStatus, ResponseSchema } from './types';
@@ -1423,21 +1424,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!state.storageReady) return;
     if (saveTimer) clearTimeout(saveTimer);
     const t = setTimeout(async () => {
-      const workspaceData: WorkspaceData = {
-        collections: state.collections,
-        environments: state.environments,
-        activeEnvironmentId: state.activeEnvironmentId,
-        databases: state.databases,
-        activeDatabaseId: state.activeDatabaseId,
-        collectionVariables: state.collectionVariables,
-        globalVariables: state.globalVariables,
-        globalVariableMeta: state.globalVariableMeta,
-        cookieJar: state.cookieJar,
-        mockCollections: state.mockCollections,
-        mockRoutes: state.mockRoutes,
-        mockPort: state.mockPort,
-        responseSchemas: state.responseSchemas,
-      };
+      const workspaceData: WorkspaceData = workspaceDataFromState(state, state.collections);
       await StorageDriver.writeWorkspace(state.activeWorkspaceId, workspaceData);
       await StorageDriver.writeManifest({ workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId });
       // Create a snapshot for history
