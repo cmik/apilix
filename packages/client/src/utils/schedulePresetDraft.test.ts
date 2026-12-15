@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AppCollection } from '../types';
-import { addPresetToCollection, listRequestChoices } from './schedulePresetDraft';
+import { addPresetToCollection, listRequestChoices, removePresets } from './schedulePresetDraft';
 import { presetsOf } from './runPresets';
 
 const req = (id: string, name: string) => ({ id, name, request: { method: 'GET', url: { raw: '/' } } });
@@ -57,5 +57,25 @@ describe('addPresetToCollection', () => {
     const c = col();
     addPresetToCollection(c, { name: 'Z', requestIds: ['a'], iterations: 1, delay: 0 }, 'p1');
     expect(presetsOf(c)).toEqual([]);
+  });
+});
+
+describe('stored presets are kept as they are', () => {
+  it('appends to the stored list, extra fields and odd entries included', () => {
+    const odd = { id: 'x', name: 'Odd', requestIds: ['a'], futureField: 42 };
+    const c = col({ apilix: { presets: [odd, { id: 'y', name: 'Odd' }] } } as never);
+    const res = addPresetToCollection(c, { name: 'New', requestIds: ['a'], iterations: 1, delay: 0 }, 'p1');
+    expect(res.ok && (res.collection.apilix!.presets as unknown[]).length).toBe(3);
+    expect(res.ok && (res.collection.apilix!.presets as unknown[])[0]).toEqual(odd);
+  });
+
+  it('removePresets takes out only the given ids, and drops the apilix key when none is left', () => {
+    const one = addPresetToCollection(col(), { name: 'A', requestIds: ['a'], iterations: 1, delay: 0 }, 'p1');
+    if (!one.ok) throw new Error('setup');
+    const two = addPresetToCollection(one.collection, { name: 'B', requestIds: ['d'], iterations: 1, delay: 0 }, 'p2');
+    if (!two.ok) throw new Error('setup');
+    expect(presetsOf(removePresets(two.collection, new Set(['p2']))).map(p => p.id)).toEqual(['p1']);
+    expect(removePresets(one.collection, new Set(['p1'])).apilix).toBeUndefined();
+    expect(removePresets(one.collection, new Set(['nope']))).toBe(one.collection);
   });
 });

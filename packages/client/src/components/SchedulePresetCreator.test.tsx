@@ -50,4 +50,25 @@ describe('SchedulePresetCreator', () => {
     expect(onCancel).toHaveBeenCalled();
     expect(onCreate).not.toHaveBeenCalled();
   });
+
+  it('Enter in the name field saves, Escape cancels', () => {
+    const { onCreate, onCancel } = setup();
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Smoke' } });
+    fireEvent.click(screen.getByLabelText(/Health/));
+    fireEvent.keyDown(screen.getByLabelText('Preset name'), { key: 'Enter' });
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByLabelText('Preset name'), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a number field be emptied while typing, and reads an empty one as its default', () => {
+    const { onCreate } = setup();
+    const iterations = screen.getByLabelText('Iterations') as HTMLInputElement;
+    fireEvent.change(iterations, { target: { value: '' } });
+    expect(iterations.value).toBe('');
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Smoke' } });
+    fireEvent.click(screen.getByLabelText(/Health/));
+    fireEvent.click(screen.getByText('Save preset'));
+    expect(onCreate.mock.calls[0][1]).toMatchObject({ name: 'Smoke' });
+  });
 });

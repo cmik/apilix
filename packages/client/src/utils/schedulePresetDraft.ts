@@ -45,9 +45,18 @@ export function addPresetToCollection(collection: AppCollection, input: NewPrese
   };
   const preset = buildPreset(id, name, collection, ordered, options);
   if (!preset) return { ok: false, error: 'The preset could not be created.' };
-  return { ok: true, collection: withPresets(collection, [...presets, preset]), preset };
+  // append to what is stored: presets the sanitiser would not keep (and their extra fields) are left as they are
+  const stored = Array.isArray(collection.apilix?.presets) ? (collection.apilix!.presets as RunPreset[]) : [];
+  return { ok: true, collection: withPresets(collection, [...stored, preset]), preset };
 }
 
 function clampInt(v: number, min: number, max: number, fallback: number): number {
   return Number.isFinite(v) ? Math.min(max, Math.max(min, Math.trunc(v))) : fallback;
+}
+
+/** The collection without these presets (used to undo a preset made in a schedule form that was then cancelled). */
+export function removePresets(collection: AppCollection, ids: ReadonlySet<string>): AppCollection {
+  const stored = Array.isArray(collection.apilix?.presets) ? (collection.apilix!.presets as RunPreset[]) : [];
+  const kept = stored.filter(p => !ids.has(p.id));
+  return kept.length === stored.length ? collection : withPresets(collection, kept);
 }

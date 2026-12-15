@@ -20,8 +20,8 @@ export default function SchedulePresetCreator({ collection, newId, onCreate, onC
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState('');
-  const [iterations, setIterations] = useState(1);
-  const [delay, setDelay] = useState(0);
+  const [iterations, setIterations] = useState('1');
+  const [delay, setDelay] = useState('0');
   const [error, setError] = useState<string | null>(null);
 
   const q = filter.trim().toLowerCase();
@@ -29,13 +29,19 @@ export default function SchedulePresetCreator({ collection, newId, onCreate, onC
   const toggle = (id: string) => setPicked(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   function submit() {
-    const res = addPresetToCollection(collection, { name, requestIds: [...picked], iterations, delay }, newId());
+    const res = addPresetToCollection(collection, { name, requestIds: [...picked], iterations: Number(iterations === '' ? 1 : iterations), delay: Number(delay === '' ? 0 : delay) }, newId());
     if (!res.ok) { setError(res.error); return; }
     onCreate(res.collection, res.preset);
   }
 
   return (
-    <div className="col-span-2 border border-slate-700 rounded p-3 space-y-2 bg-slate-950/50" aria-label="New run preset" data-testid="preset-creator">
+    <div
+      className="col-span-2 border border-slate-700 rounded p-3 space-y-2 bg-slate-950/50" role="group" aria-label="New run preset" data-testid="preset-creator"
+      onKeyDown={e => {
+        if (e.key === 'Escape') { e.stopPropagation(); onCancel(); }
+        else if (e.key === 'Enter' && (e.target as HTMLElement).id === 'preset-name') { e.preventDefault(); submit(); }
+      }}
+    >
       <div className="grid grid-cols-3 gap-3">
         <div className="col-span-3">
           <label className={label} htmlFor="preset-name">Preset name</label>
@@ -43,11 +49,11 @@ export default function SchedulePresetCreator({ collection, newId, onCreate, onC
         </div>
         <div>
           <label className={label} htmlFor="preset-iterations">Iterations</label>
-          <input id="preset-iterations" type="number" min={1} max={100} className={input} value={iterations} onChange={e => setIterations(Number(e.target.value))} />
+          <input id="preset-iterations" type="number" min={1} max={100} className={input} value={iterations} onChange={e => setIterations(e.target.value)} />
         </div>
         <div>
           <label className={label} htmlFor="preset-delay">Delay between requests (ms)</label>
-          <input id="preset-delay" type="number" min={0} max={5000} className={input} value={delay} onChange={e => setDelay(Number(e.target.value))} />
+          <input id="preset-delay" type="number" min={0} max={5000} className={input} value={delay} onChange={e => setDelay(e.target.value)} />
         </div>
       </div>
 
@@ -72,7 +78,7 @@ export default function SchedulePresetCreator({ collection, newId, onCreate, onC
       </div>
 
       {error && <p className="text-[11px] text-red-400" role="alert">{error}</p>}
-      <p className="text-[11px] text-slate-500">The preset is saved in the collection, so the Runner and the CLI can use it too. Requests run in the order of the collection.</p>
+      <p className="text-[11px] text-slate-500">The preset is stored in the collection when you save the schedule, so the Runner and the CLI can use it too. Requests run in the order of the collection.</p>
       <div className="flex justify-end gap-2">
         <button type="button" className={btn} onClick={onCancel}>Cancel</button>
         <button type="button" className={btnPrimary} onClick={submit}>Save preset</button>

@@ -9,7 +9,8 @@ const state = {
   environments: [{ _id: 'e1', name: 'Prod', values: [] }],
   globalVariables: {}, collectionVariables: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
 };
-vi.mock('../store', () => ({ useApp: () => ({ state, dispatch: vi.fn() }), generateId: () => 'abc123' }));
+const dispatch = vi.hoisted(() => vi.fn());
+vi.mock('../store', () => ({ useApp: () => ({ state, dispatch }), generateId: () => 'abc123' }));
 const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
 vi.mock('./Toast', () => ({ useToast: () => toast }));
 const runScheduleNow = vi.fn();
@@ -22,7 +23,15 @@ import { loadSchedulesFor, resetScheduleStore, getScheduleSnapshot, setServerSta
 
 const stored = () => JSON.parse(localStorage.getItem('apilix_schedules_w1') ?? '[]');
 
-beforeEach(() => { localStorage.clear(); resetScheduleStore(); loadSchedulesFor('w1'); runScheduleNow.mockReset(); saveFile.mockReset(); Object.values(toast).forEach(f => f.mockReset()); });
+const initialCollections = JSON.parse(JSON.stringify(state.collections));
+beforeEach(() => {
+  // a store that applies UPDATE_COLLECTION, so what the panel changes in the collection can be read back
+  state.collections = JSON.parse(JSON.stringify(initialCollections));
+  dispatch.mockReset();
+  dispatch.mockImplementation((a: { type: string; payload: typeof state.collections[number] }) => {
+    if (a.type === 'UPDATE_COLLECTION') state.collections = state.collections.map(c => (c._id === a.payload._id ? a.payload : c));
+  });
+  localStorage.clear(); resetScheduleStore(); loadSchedulesFor('w1'); runScheduleNow.mockReset(); saveFile.mockReset(); Object.values(toast).forEach(f => f.mockReset()); });
 afterEach(() => cleanup());
 
 function fillValid() {
@@ -171,5 +180,53 @@ describe('SchedulesPanel', () => {
     render(<SchedulesPanel />);
     expect(screen.getByText('No schedule yet.')).toBeInTheDocument();
     loadSchedulesFor('w1');
+  });
+
+  it('creates a preset from the form, uses it, and takes it back out of the collection when the schedule is cancelled', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('or create a preset…'));
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Nightly' } });
+    fireEvent.click(screen.getByLabelText(/^A$/));
+    fireEvent.click(screen.getByText('Save preset'));
+    const added = dispatch.mock.calls.map(c => c[0]).find(a => a.type === 'UPDATE_COLLECTION');
+    expect(added.payload.apilix.presets.map((p: { name: string }) => p.name)).toEqual(['Smoke', 'Nightly']);
+    expect(screen.getByLabelText('Run preset')).toHaveValue('abc123');
+    fireEvent.click(screen.getAllByText('Cancel').at(-1)!);
+    expect((state.collections[0].apilix.presets as Array<{ name: string }>).map(p => p.name)).toEqual(['Smoke']);
+  });
+
+  it('keeps the preset the saved schedule uses, and drops the other ones made in the form', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('or create a preset…'));
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Nightly' } });
+    fireEvent.click(screen.getByLabelText(/^A$/));
+    fireEvent.click(screen.getByText('Save preset'));
+    fireEvent.change(screen.getByLabelText('Run preset'), { target: { value: 'p1' } }); // finally the existing one
+    fireEvent.click(screen.getByText('Create'));
+    expect((state.collections[0].apilix.presets as Array<{ name: string }>).map(p => p.name)).toEqual(['Smoke']);
+    expect(stored()[0].presetId).toBe('p1');
+  });
+
+  it('keeps the new preset once the schedule using it is saved', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('or create a preset…'));
+    fireEvent.change(screen.getByLabelText('Preset name'), { target: { value: 'Nightly' } });
+    fireEvent.click(screen.getByLabelText(/^A$/));
+    fireEvent.click(screen.getByText('Save preset'));
+    fireEvent.click(screen.getByText('Create'));
+    expect((state.collections[0].apilix.presets as Array<{ name: string }>).map(p => p.name)).toEqual(['Smoke', 'Nightly']);
+    expect(stored()[0].presetId).toBe('abc123');
+  });
+
+  it('a paused schedule that never ran says it is paused', () => {
+    setSchedules([{ id: 's1', name: 'Idle', collectionId: 'c1', every: '15m', enabled: false, webhooks: [], alertAfter: 1, onRecovery: true }]);
+    render(<SchedulesPanel />);
+    expect(screen.getByLabelText('Status: no result yet')).toHaveAttribute('title', expect.stringContaining('Paused'));
   });
 });
