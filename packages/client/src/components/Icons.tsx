@@ -378,3 +378,12 @@ export function IconSchedule({ className = 'w-5 h-5' }: { className?: string }) 
     </svg>
   );
 }
+
+/** A window with its left panel: shows or hides the side panel. */
+export function IconSidebar({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 5.25h16.5v13.5H3.75zM9 5.25v13.5" />
+    </svg>
+  );
+}

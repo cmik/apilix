@@ -731,6 +731,7 @@ const SHORTCUTS_LIST: { keys: string[]; description: string; condition?: string 
   { keys: ['Ctrl', 'N'],          description: 'New request',               condition: '' },
   { keys: ['Ctrl', 'W'],          description: 'Close active tab',          condition: '' },
   { keys: ['Ctrl', 'E'],          description: 'Open environments panel',   condition: '' },
+  { keys: ['Ctrl', 'B'],          description: 'Show or hide the side panel', condition: '' },
   { keys: ['Ctrl', 'Shift', 'M'], description: 'Open workspace manager',    condition: '' },
   { keys: ['Ctrl', 'Shift', 'K'], description: 'Open keyboard shortcuts',   condition: '' },
 ];

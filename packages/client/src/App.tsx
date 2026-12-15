@@ -8,6 +8,8 @@ import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMet
 import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
 import Sidebar from './components/Sidebar';
 import ActivityBar from './components/ActivityBar';
+import { IconSidebar } from './components/Icons';
+import { useSidebarCollapsed } from './utils/useSidebarCollapsed';
 import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
@@ -529,6 +531,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR);
+  const sidebar = useSidebarCollapsed();
   const [envQuickOpen, setEnvQuickOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleHeight, setConsoleHeight] = useState(() => {
@@ -621,6 +624,8 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
+  const toggleSidebar = sidebar.toggle;
+
   // ── Global keyboard shortcuts ──────────────────────────────────────────────
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -689,6 +694,11 @@ export default function App() {
             dispatch({ type: 'SET_VIEW', payload: 'request' });
           }
           break;
+        case 'b':
+          if (e.shiftKey || e.altKey || inInput) return;
+          e.preventDefault();
+          toggleSidebar();
+          break;
         case 'e':
           if (inInput) return;
           e.preventDefault();
@@ -719,7 +729,7 @@ export default function App() {
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [state.view, state.activeTabId, state.collections, dispatch, syncConfigured, syncBusy, openSettings]);
+  }, [state.view, state.activeTabId, state.collections, dispatch, syncConfigured, syncBusy, openSettings, toggleSidebar]);
 
   useEffect(() => {
     function onGuardRequest(e: Event) {
@@ -1190,25 +1200,39 @@ export default function App() {
           dispatch({ type: 'UPDATE_SETTINGS', payload: { theme: next } });
         }}
         onOpenSettings={() => openSettings()}
+        onNavigate={() => sidebar.setCollapsed(false)}
       />
 
-      {/* Left sidebar – width controlled by drag */}
-      <div style={{ width: sidebarWidth, minWidth: sidebarWidth }} className="shrink-0 h-full overflow-hidden">
-        <Sidebar />
-      </div>
+      {/* Left sidebar – width controlled by drag; folded away with the button in the top bar (Ctrl/Cmd+B) */}
+      {!sidebar.collapsed && (
+        <>
+          <div style={{ width: sidebarWidth, minWidth: sidebarWidth }} className="shrink-0 h-full overflow-hidden" data-testid="app-sidebar">
+            <Sidebar />
+          </div>
 
-      {/* Resize handle */}
-      <div
-        onMouseDown={onHandleMouseDown}
-        className="w-0.5 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 transition-colors"
-        title="Drag to resize sidebar"
-      />
+          {/* Resize handle */}
+          <div
+            onMouseDown={onHandleMouseDown}
+            className="w-0.5 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 transition-colors"
+            title="Drag to resize sidebar"
+          />
+        </>
+      )}
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-700 bg-slate-900 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
+            <button
+              onClick={sidebar.toggle}
+              aria-label={sidebar.collapsed ? 'Show side panel' : 'Hide side panel'}
+              aria-pressed={!sidebar.collapsed}
+              title={`${sidebar.collapsed ? 'Show' : 'Hide'} side panel (${navigator.platform.toUpperCase().startsWith('MAC') ? '⌘' : 'Ctrl+'}B)`}
+              className={`p-1 rounded transition-colors ${sidebar.collapsed ? 'text-orange-400 hover:text-orange-300' : 'text-slate-400 hover:text-white'} hover:bg-slate-700`}
+            >
+              <IconSidebar className="w-4 h-4" />
+            </button>
             {syncConfigured && !syncReadOnly && (
               <div className="flex items-center gap-1.5" title={quickSyncTooltip}>
                 <button
