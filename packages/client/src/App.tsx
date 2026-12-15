@@ -1,4 +1,4 @@
-import McpBridge from './components/McpBridge';
+import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import VarInput from './components/VarInput';
 import { API_BASE } from './api';
@@ -536,6 +536,7 @@ export default function App() {
     return Math.min(MAX_CONSOLE_PANEL_HEIGHT, Math.max(MIN_CONSOLE_PANEL_HEIGHT, saved));
   });
   const [consolePanelMode, setConsolePanelMode] = useState<'console' | 'terminal' | 'agent'>('console');
+  const agentAccess = useAgentAccess();
   const [responsePanelHeight, setResponsePanelHeight] = useState(() => {
     const saved = Number(localStorage.getItem('apilix_response_panel_height'));
     return Number.isFinite(saved) && saved > 0 ? saved : DEFAULT_RESPONSE_PANEL_HEIGHT;
@@ -1401,7 +1402,7 @@ export default function App() {
         latestVersion={latestVersion}
         terminalSessionActive={state.terminalSession.connected}
         onSwitchToTerminal={() => { setConsoleOpen(true); setConsolePanelMode('terminal'); }}
-        onSwitchToAgent={(window as unknown as { electronAPI?: { mcpOnRequest?: unknown } }).electronAPI?.mcpOnRequest
+        onSwitchToAgent={agentAccess.available && agentAccess.enabled
           ? () => { if (consoleOpen && consolePanelMode === 'agent') setConsoleOpen(false); else { setConsoleOpen(true); setConsolePanelMode('agent'); } }
           : undefined}
         agentActive={consoleOpen && consolePanelMode === 'agent'}

@@ -33,17 +33,18 @@ class BridgeError extends Error {
 }
 
 /** Whether agent access is on, and a way to change it (null when the app has no channel: web mode). */
-export function useAgentAccess(): { available: boolean; enabled: boolean; setEnabled: (v: boolean) => Promise<void> } {
+export function useAgentAccess(): { available: boolean; enabled: boolean; known: boolean; setEnabled: (v: boolean) => Promise<void> } {
   const [enabled, setOn] = useState(false);
+  const [known, setKnown] = useState(false); // false until the app has answered: "off" is not yet "known to be off"
   const available = !!api();
   useEffect(() => {
     const a = api();
     if (!a) return undefined;
-    a.mcpGetAccess().then((s) => setOn(s.enabled)).catch(() => {});
-    return a.mcpOnState((s) => setOn(s.enabled));
+    a.mcpGetAccess().then((s) => { setOn(s.enabled); setKnown(true); }).catch(() => {});
+    return a.mcpOnState((s) => { setOn(s.enabled); setKnown(true); });
   }, []);
   const setEnabled = useCallback(async (v: boolean) => { const a = api(); if (a) setOn(await a.mcpSetAccess(v)); }, []);
-  return { available, enabled, setEnabled };
+  return { available, enabled, known, setEnabled };
 }
 
 const COLORS = ['#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ef4444', '#eab308', '#14b8a6', '#ec4899'];
