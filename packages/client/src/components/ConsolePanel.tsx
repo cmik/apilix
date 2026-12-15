@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../store';
 import AgentJournal from './AgentJournal';
+import { useAgentAccess } from './McpBridge';
 import DetachedWindow from './DetachedWindow';
 import type { ConsoleEntry } from '../types';
 import { maskSecrets } from '../utils/secretMask';
@@ -1027,10 +1028,15 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
     };
   }, [onHeightChange]);
 
-  // Agent activity: only the desktop app has agents
-  const agentAvailable = !!(window as unknown as { electronAPI?: { mcpOnRequest?: unknown } }).electronAPI?.mcpOnRequest;
+  // Agent activity: only the desktop app has agents, and only while agent access is on (Settings → Agent)
+  const access = useAgentAccess();
+  const agentAvailable = access.available && access.enabled;
+  // Switching the access off while the Agent view is open: go back to the console
+  useEffect(() => { if (mode === 'agent' && access.known && !agentAvailable) onModeChange('console'); }, [mode, access.known, agentAvailable, onModeChange]);
   const [agentWin, setAgentWin] = useState<Window | null>(null);
   const agentWinClosed = useCallback(() => setAgentWin(null), []);
+  // ... and the separate Agent window goes with it
+  useEffect(() => { if (access.known && !agentAvailable && agentWin) { if (!agentWin.closed) agentWin.close(); setAgentWin(null); } }, [access.known, agentAvailable, agentWin]);
 
   function openAgentWindow() {
     if (agentWin && !agentWin.closed) agentWin.focus();
