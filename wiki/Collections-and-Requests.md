@@ -493,6 +493,12 @@ Each tab maintains its own state independently — you can configure a POST requ
 
 ---
 
+## Hiding the Side Panel
+
+The left panel (workspace switcher, collection tree, history) can be folded away to give the request more room. Click the panel button at the left of the top bar, or press `Cmd+B` / `Ctrl+B`; the same button opens it again. Picking another view in the menu on the far left, pressing `Cmd+E` / `Ctrl+E`, or choosing **Show in tree view** on a request tab, also opens it. The panel keeps its open folders and filter while hidden. Apilix remembers the choice between sessions. The width you dragged is kept.
+
+---
+
 ## Collection Tree Actions
 
 Right-clicking any item in the collection tree reveals a context menu:

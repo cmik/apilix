@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../store';
 import type { RequestTab } from '../types';
 import { renameItemById, findItemInTree, REVEAL_IN_TREE_EVENT } from '../utils/treeHelpers';
+import { SHOW_SIDEBAR_EVENT } from '../utils/useSidebarCollapsed';
 import ConfirmModal from './ConfirmModal';
 
 const METHOD_COLORS: Record<string, string> = {
@@ -537,9 +538,10 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
     const tab = tabs.find(t => t.id === tabId);
     if (!tab?.collectionId || !tab?.item.id) return;
     dispatch({ type: 'SET_VIEW', payload: 'request' });
-    document.dispatchEvent(
-      new CustomEvent(REVEAL_IN_TREE_EVENT, { detail: { collectionId: tab.collectionId, itemId: tab.item.id } })
-    );
+    // A folded side panel opens first; the reveal waits for it to be on screen, or the row cannot scroll into view.
+    document.dispatchEvent(new CustomEvent(SHOW_SIDEBAR_EVENT));
+    const detail = { collectionId: tab.collectionId, itemId: tab.item.id };
+    requestAnimationFrame(() => document.dispatchEvent(new CustomEvent(REVEAL_IN_TREE_EVENT, { detail })));
   }
 
   function handleMenuCloseAll() {

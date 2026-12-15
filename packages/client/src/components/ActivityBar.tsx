@@ -46,6 +46,8 @@ interface Props {
   onToggleCookieManager: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  /** The user picked a view in the menu (the side panel opens again if it was folded away). */
+  onNavigate?: () => void;
 }
 
 export default function ActivityBar({
@@ -54,6 +56,7 @@ export default function ActivityBar({
   onToggleCookieManager,
   onToggleTheme,
   onOpenSettings,
+  onNavigate,
 }: Props) {
   const { state, dispatch } = useApp();
   const [manageOpen, setManageOpen] = useState(false);
@@ -86,7 +89,7 @@ export default function ActivityBar({
           return (
             <button
               key={key}
-              onClick={() => startTransition(() => dispatch({ type: 'SET_VIEW', payload: key }))}
+              onClick={() => { if (key !== state.view) onNavigate?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
               title={label}
               className={`relative w-full flex flex-col items-center justify-center gap-0.5 py-2.5 rounded transition-colors ${
                 active
