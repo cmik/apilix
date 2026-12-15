@@ -1,13 +1,15 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
-import { presetsOf } from '../utils/runPresets';
+import { MAX_PRESETS, presetsOf } from '../utils/runPresets';
+import { removePresets } from '../utils/schedulePresetDraft';
 import { buildMonitorBundleTar } from '../utils/monitorBundle';
 import { saveResponseToFile } from '../utils/responseFileSave';
 import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, untilLabel } from '../utils/schedules';
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
+import SchedulePresetCreator from './SchedulePresetCreator';
 import { useToast } from './Toast';
 
 const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
@@ -20,6 +22,14 @@ const BADGE: Record<string, string> = {
   fail: 'bg-red-900/50 text-red-300 border-red-700',
   error: 'bg-amber-900/50 text-amber-300 border-amber-700',
   unknown: 'bg-slate-800 text-slate-400 border-slate-700',
+};
+
+const BADGE_HELP: Record<string, string> = {
+  unknown: 'No run has finished since the server started (results are kept in memory), or the server has not received this schedule yet. It will show pass or fail after the next run.',
+  pass: 'The last run passed.',
+  fail: 'The last run had failing requests or assertions, or went over a performance budget.',
+  error: 'The last run could not be carried out (an input or usage error), as opposed to a failing request.',
+  running: 'Running now.',
 };
 
 function blank(collectionId: string): Schedule {
@@ -35,14 +45,26 @@ function ago(ms: number, now: number): string {
 }
 
 function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew: boolean; onSave: (s: Schedule) => void; onCancel: () => void }) {
-  const { state } = useApp();
+  const { state, dispatch } = useApp();
   const [s, setS] = useState<Schedule>(initial);
+  const [creatingPreset, setCreatingPreset] = useState(false);
+  // presets made in this form: kept when the schedule is saved (the one it uses), removed again on Cancel
+  const [made, setMade] = useState<Array<{ collectionId: string; id: string }>>([]);
   const [reveal, setReveal] = useState(false);
   const problems = scheduleProblems(s, state.collections);
   const collection = state.collections.find(c => c._id === s.collectionId);
   const presets = collection ? presetsOf(collection) : [];
   const set = (patch: Partial<Schedule>) => setS(prev => ({ ...prev, ...patch }));
   const hasProblems = Object.keys(problems).length > 0;
+  // drop the presets made here that the schedule does not use (all of them when it is cancelled)
+  function dropMade(keep?: string) {
+    for (const col of state.collections) {
+      const ids = new Set(made.filter(m => m.collectionId === col._id && m.id !== keep).map(m => m.id));
+      if (ids.size === 0) continue;
+      const next = removePresets(col, ids);
+      if (next !== col) dispatch({ type: 'UPDATE_COLLECTION', payload: next });
+    }
+  }
   const err = (m?: string) => (m ? <p className="text-[11px] text-red-400 mt-0.5">{m}</p> : null);
 
   return (
@@ -61,7 +83,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
         </div>
         <div>
           <label className={label} htmlFor="sch-collection">Collection</label>
-          <select id="sch-collection" className={input} value={s.collectionId} onChange={e => set({ collectionId: e.target.value, presetId: undefined })}>
+          <select id="sch-collection" className={input} value={s.collectionId} onChange={e => { set({ collectionId: e.target.value, presetId: undefined }); setCreatingPreset(false); }}>
             <option value="">Select a collection…</option>
             {state.collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
           </select>
@@ -73,7 +95,24 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
             <option value="">{presets.length === 0 ? 'No preset (every request)' : 'Every request'}</option>
             {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          <button type="button" className="mt-1 text-[11px] text-orange-400 hover:text-orange-300 underline underline-offset-2 disabled:opacity-40 disabled:no-underline" disabled={!collection || presets.length >= MAX_PRESETS} title={presets.length >= MAX_PRESETS ? `A collection holds at most ${MAX_PRESETS} presets` : undefined} onClick={() => setCreatingPreset(true)}>
+            or create a preset…
+          </button>
         </div>
+        {creatingPreset && collection && (
+          <SchedulePresetCreator
+            key={collection._id}
+            collection={collection}
+            newId={generateId}
+            onCreate={(updated, preset) => {
+              dispatch({ type: 'UPDATE_COLLECTION', payload: updated });
+              setMade(prev => [...prev, { collectionId: updated._id, id: preset.id }]);
+              set({ presetId: preset.id });
+              setCreatingPreset(false);
+            }}
+            onCancel={() => setCreatingPreset(false)}
+          />
+        )}
         <div>
           <label className={label} htmlFor="sch-env">Environment</label>
           <select id="sch-env" className={input} value={s.environmentId ?? ''} onChange={e => set({ environmentId: e.target.value || undefined })}>
@@ -126,8 +165,8 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
       </fieldset>
 
       <div className="flex justify-end gap-2">
-        <button type="button" className={btn} onClick={onCancel}>Cancel</button>
-        <button type="button" className={btnPrimary} disabled={hasProblems} onClick={() => onSave({ ...s, name: s.name.trim() })}>{isNew ? 'Create' : 'Save'}</button>
+        <button type="button" className={btn} onClick={() => { dropMade(); onCancel(); }}>Cancel</button>
+        <button type="button" className={btnPrimary} disabled={hasProblems} onClick={() => { dropMade(s.presetId); onSave({ ...s, name: s.name.trim() }); }}>{isNew ? 'Create' : 'Save'}</button>
       </div>
     </div>
   );
@@ -232,7 +271,7 @@ export default function SchedulesPanel() {
           return (
             <li key={s.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3">
               <div className="flex items-center gap-2">
-                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`}>{badge}</span>
+                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`} title={badge === 'unknown' && !s.enabled ? 'Paused: this schedule does not run until it is resumed.' : BADGE_HELP[badge]} aria-label={`Status: ${badge === 'unknown' ? 'no result yet' : badge}`}>{badge === 'unknown' ? 'no result yet' : badge}</span>
                 <span className="text-sm font-medium text-slate-100">{s.name}</span>
                 {!s.enabled && <span className="text-[11px] text-slate-500">paused</span>}
                 <div className="ml-auto flex gap-2">
