@@ -45,6 +45,43 @@ describe('SchemaLibraryPanel', () => {
     expect(screen.getByText(/No schema matches/)).toBeInTheDocument();
   });
 
+  it('filters on usage and source, sorts, shows the count and clears the filters', () => {
+    schemas[1] = { ...schemas[1], source: 'inferred' };
+    render(<SchemaLibraryPanel />);
+    expect(screen.getByTestId('library-count')).toHaveTextContent('3');
+    fireEvent.change(screen.getByLabelText('Filter by usage'), { target: { value: 'unused' } });
+    expect(rows().map(r => r.textContent)).toEqual([expect.stringContaining('Order'), expect.stringContaining('Pet')]);
+    expect(screen.getByTestId('library-count')).toHaveTextContent('2 of 3');
+    fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'inferred' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Pet');
+    fireEvent.change(screen.getByLabelText('Filter by usage'), { target: { value: 'used' } });
+    expect(screen.getByText('No schema matches these filters.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Clear filters'));
+    expect(rows()).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText('Sort schemas'), { target: { value: 'usage' } });
+    expect(rows()[0]).toHaveTextContent('User'); // the only one a request links to
+  });
+
+  it('does not keep showing the detail of a schema the filters hide', () => {
+    render(<SchemaLibraryPanel />);
+    fireEvent.click(rows()[1]); // Pet
+    expect(screen.getByTestId('library-detail')).toHaveTextContent('Pet');
+    fireEvent.change(screen.getByLabelText('Filter by usage'), { target: { value: 'used' } });
+    expect(screen.queryByTestId('library-detail')).toBeNull();
+  });
+
+  it('searches the property names of a schema and Escape clears the search', () => {
+    schemas[2] = { ...schemas[2], schema: { type: 'object', properties: { trackingNumber: { type: 'string' } } } };
+    render(<SchemaLibraryPanel />);
+    const input = screen.getByLabelText('Search schemas');
+    fireEvent.change(input, { target: { value: 'tracking' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Order');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(rows()).toHaveLength(3);
+  });
+
   it('shows used-by requests and the version history; restoring dispatches an update', () => {
     render(<SchemaLibraryPanel />);
     fireEvent.click(rows()[2]);
