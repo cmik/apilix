@@ -109,7 +109,8 @@ export default function WorkspaceManagerModal({ onClose }: Props) {
     if (file) setDroppedFile(file);
   }
 
-  return (
+  // Rendered in <body>: the activity bar that opens it has its own stacking context (z-10), which would keep the modal under the code editors of the request builder.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div
         className="relative bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-[640px] h-[80vh] flex flex-col overflow-hidden"
@@ -163,7 +164,8 @@ export default function WorkspaceManagerModal({ onClose }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
