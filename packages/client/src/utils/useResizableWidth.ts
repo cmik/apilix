@@ -39,14 +39,22 @@ export function useResizableWidth(storageKey: string, initial: number, min: numb
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
   const latest = useRef(width);
   latest.current = width;
+  // Only a width the user chose is kept: the default stays the default, so a later change of it reaches everyone.
+  const chosen = useRef(false);
+  const defaultWidth = clamp(initial, min, max);
 
   useEffect(() => {
-    try { localStorage.setItem(storageKey, String(Math.round(width))); } catch { /* storage blocked */ }
-  }, [storageKey, width]);
+    if (!chosen.current) return;
+    try {
+      if (Math.round(width) === defaultWidth) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, String(Math.round(width)));
+    } catch { /* storage blocked */ }
+  }, [storageKey, width, defaultWidth]);
 
   useEffect(() => {
     function onMove(e: MouseEvent) {
       if (!drag.current) return;
+      chosen.current = true;
       setWidth(clamp(drag.current.startWidth + e.clientX - drag.current.startX, min, max));
     }
     function onUp() {
@@ -72,13 +80,13 @@ export function useResizableWidth(storageKey: string, initial: number, min: numb
   }, []);
 
   const onKeyDown = useCallback((e: ReactKeyboardEvent) => {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); setWidth(w => clamp(w - KEY_STEP, min, max)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); setWidth(w => clamp(w + KEY_STEP, min, max)); }
-    else if (e.key === 'Home') { e.preventDefault(); setWidth(min); }
-    else if (e.key === 'End') { e.preventDefault(); setWidth(max); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); chosen.current = true; setWidth(w => clamp(w - KEY_STEP, min, max)); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); chosen.current = true; setWidth(w => clamp(w + KEY_STEP, min, max)); }
+    else if (e.key === 'Home') { e.preventDefault(); chosen.current = true; setWidth(min); }
+    else if (e.key === 'End') { e.preventDefault(); chosen.current = true; setWidth(max); }
   }, [min, max]);
 
-  const onDoubleClick = useCallback(() => setWidth(clamp(initial, min, max)), [initial, min, max]);
+  const onDoubleClick = useCallback(() => { chosen.current = true; setWidth(clamp(initial, min, max)); }, [initial, min, max]);
 
   return {
     width,

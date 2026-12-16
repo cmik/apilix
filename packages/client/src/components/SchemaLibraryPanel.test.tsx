@@ -30,7 +30,7 @@ beforeEach(() => {
     ],
   } as unknown as AppCollection];
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 const rows = () => screen.getAllByTestId('library-row');
 
@@ -154,5 +154,18 @@ describe('SchemaLibraryPanel', () => {
     fireEvent.change(screen.getByTestId('schema-import-input'), { target: { files: [new File(['nope'], 'x.json')] } });
     expect(await screen.findByRole('status')).toHaveTextContent('not valid JSON');
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('has a resize bar for the list: wider by default, keys and double click move it', () => {
+    render(<SchemaLibraryPanel />);
+    const list = screen.getByTestId('library-list');
+    const bar = screen.getByRole('separator', { name: 'Resize the list of schemas' });
+    expect(list.style.width).toBe('380px');
+    fireEvent.keyDown(bar, { key: 'ArrowRight' });
+    expect(list.style.width).toBe('396px');
+    fireEvent.keyDown(bar, { key: 'Home' });
+    expect(list.style.width).toBe('240px');
+    fireEvent.doubleClick(bar);
+    expect(list.style.width).toBe('380px');
   });
 });
