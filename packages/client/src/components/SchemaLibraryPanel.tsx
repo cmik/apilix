@@ -9,6 +9,7 @@ import {
   DEFAULT_SCHEMA_FILTERS, countSchemaUsage, filterSchemas, schemasInUse, hasActiveSchemaFilters,
   type SchemaLibraryFilters, type SchemaSort, type SchemaSourceFilter, type SchemaUsageFilter,
 } from '../utils/schemaLibraryFilter';
+import { useResizableWidth } from '../utils/useResizableWidth';
 import SchemaEditorModal from './SchemaEditorModal';
 import type { SchemaEditorSave } from './SchemaEditorModal';
 import ConfirmModal from './ConfirmModal';
@@ -32,6 +33,7 @@ export default function SchemaLibraryPanel() {
   const { state, dispatch } = useApp();
   const schemas = state.responseSchemas ?? [];
   const [filters, setFilters] = useState<SchemaLibraryFilters>(DEFAULT_SCHEMA_FILTERS);
+  const list = useResizableWidth('apilix_schema_list_width', 380, 240, 720);
   const query = filters.query;
   const setQuery = (q: string) => setFilters(f => ({ ...f, query: q }));
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -150,7 +152,7 @@ export default function SchemaLibraryPanel() {
       )}
 
       <div className="flex flex-1 min-h-0">
-        <div className="w-80 shrink-0 border-r border-slate-700 overflow-y-auto">
+        <div style={{ width: list.width }} className="shrink-0 overflow-y-auto" data-testid="library-list">
           {schemas.length === 0 && <p className="p-4 text-xs text-slate-500">No schema yet. Create one, import a file, or infer one from a response.</p>}
           {schemas.length > 0 && filtered.length === 0 && <p className="p-4 text-xs text-slate-500">{query.trim() ? <>No schema matches &quot;{query}&quot;{filters.source !== 'all' || filters.usage !== 'all' ? ' with these filters' : ''}.</> : 'No schema matches these filters.'}</p>}
           {filtered.map(s => {
@@ -173,6 +175,13 @@ export default function SchemaLibraryPanel() {
             );
           })}
         </div>
+
+        <div
+          {...list.handleProps}
+          aria-label="Resize the list of schemas"
+          title="Drag to resize (double click to reset)"
+          className="w-1 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 focus:bg-orange-500 focus:outline-none transition-colors"
+        />
 
         <div className="flex-1 min-w-0 overflow-y-auto p-4">
           {!selected && <p className="text-xs text-slate-500">Select a schema to see its details.</p>}

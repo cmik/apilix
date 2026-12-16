@@ -155,4 +155,18 @@ describe('SchemaLibraryPanel', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('not valid JSON');
     expect(dispatch).not.toHaveBeenCalled();
   });
+
+  it('has a resize bar for the list: wider by default, keys and double click move it', () => {
+    localStorage.clear();
+    render(<SchemaLibraryPanel />);
+    const list = screen.getByTestId('library-list');
+    const bar = screen.getByRole('separator', { name: 'Resize the list of schemas' });
+    expect(list.style.width).toBe('380px');
+    fireEvent.keyDown(bar, { key: 'ArrowRight' });
+    expect(list.style.width).toBe('396px');
+    fireEvent.keyDown(bar, { key: 'Home' });
+    expect(list.style.width).toBe('240px');
+    fireEvent.doubleClick(bar);
+    expect(list.style.width).toBe('380px');
+  });
 });
