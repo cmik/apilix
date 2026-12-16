@@ -60,7 +60,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
   const links = getSchemaLinks(item);
   const canLink = !!collectionId && !!requestId;
 
-  const [editor, setEditor] = useState<{ initial: ResponseSchema | null; draft: Record<string, unknown> | null; name: string; linkStatus?: string } | null>(null);
+  const [editor, setEditor] = useState<{ draft: Record<string, unknown> | null; name: string; linkStatus?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -76,7 +76,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
     setBusy(true); setError(null);
     try {
       const draft = await inferSchema({ bodies: [response.body] }, { formats: true });
-      setEditor({ initial: null, draft, name: `${item.name} ${schemaStatus(response) ?? ''}`.trim(), linkStatus: schemaStatus(response) === null ? undefined : String(schemaStatus(response)) });
+      setEditor({ draft, name: `${item.name} ${schemaStatus(response) ?? ''}`.trim(), linkStatus: schemaStatus(response) === null ? undefined : String(schemaStatus(response)) });
     } catch (e) {
       setError(`Could not infer a schema: ${(e as Error).message}`);
     } finally { setBusy(false); }
@@ -84,14 +84,10 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
 
   function handleSave(value: SchemaEditorSave) {
     if (!editor) return;
-    if (editor.initial) {
-      dispatch({ type: 'SCHEMA_UPDATE', payload: { id: editor.initial.id, patch: { name: value.name, description: value.description, schema: value.schema } } });
-    } else {
-      const id = generateId();
-      dispatch({ type: 'SCHEMA_ADD', payload: { id, name: value.name, description: value.description || undefined, schema: value.schema, version: 1, source: editor.draft ? 'inferred' : 'manual' } });
-      if (editor.linkStatus && canLink && !links.some(l => l.match === editor.linkStatus)) {
-        setLinks([...links, { schemaId: id, match: editor.linkStatus }]);
-      }
+    const id = generateId();
+    dispatch({ type: 'SCHEMA_ADD', payload: { id, name: value.name, description: value.description || undefined, schema: value.schema, version: 1, source: editor.draft ? 'inferred' : 'manual' } });
+    if (editor.linkStatus && canLink && !links.some(l => l.match === editor.linkStatus)) {
+      setLinks([...links, { schemaId: id, match: editor.linkStatus }]);
     }
     setEditor(null);
   }
@@ -167,7 +163,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
               Infer from last response
             </button>
             <button
-              onClick={() => setEditor({ initial: null, draft: { type: 'object', properties: {} }, name: '' })}
+              onClick={() => setEditor({ draft: { type: 'object', properties: {} }, name: '' })}
               className="px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors"
             >
               New schema
@@ -189,7 +185,6 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
 
       {editor && (
         <SchemaEditorModal
-          initial={editor.initial}
           draftSchema={editor.draft}
           suggestedName={editor.name}
           existing={schemas}
