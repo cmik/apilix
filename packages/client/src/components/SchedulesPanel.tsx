@@ -10,6 +10,7 @@ import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
 import SchedulePresetCreator from './SchedulePresetCreator';
+import { useResizableWidth } from '../utils/useResizableWidth';
 import { useToast } from './Toast';
 
 const btn = 'px-2 py-1 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed';
@@ -68,8 +69,8 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
   const err = (m?: string) => (m ? <p className="text-[11px] text-red-400 mt-0.5">{m}</p> : null);
 
   return (
-    <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
-      <div className="grid grid-cols-2 gap-3">
+    <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3 max-w-3xl" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3">
         <div>
           <label className={label} htmlFor="sch-name">Name</label>
           <input id="sch-name" className={input} value={s.name} maxLength={80} onChange={e => set({ name: e.target.value })} placeholder="Shop health check" />
@@ -129,7 +130,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
 
       <fieldset className="border border-slate-800 rounded p-3 space-y-2">
         <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">Alerts</legend>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
           <div>
             <label className={label} htmlFor="sch-after">Alert after N failed runs</label>
             <input id="sch-after" type="number" min={1} max={100} className={input} value={s.alertAfter} onChange={e => set({ alertAfter: Number(e.target.value) })} />
@@ -196,7 +197,8 @@ export default function SchedulesPanel() {
   const toast = useToast();
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
   const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean } | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const list = useResizableWidth('apilix_schedules_list_width', 340, 220, 640);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
   const now = Date.now();
 
@@ -206,6 +208,7 @@ export default function SchedulesPanel() {
   function save(next: Schedule) {
     const exists = snap.schedules.some(s => s.id === next.id);
     setSchedules(exists ? snap.schedules.map(s => (s.id === next.id ? next : s)) : [...snap.schedules, next]);
+    setSelectedId(next.id);
     setEditing(null);
   }
 
@@ -238,68 +241,126 @@ export default function SchedulesPanel() {
     }
   }
 
+  const selected = snap.schedules.find(s => s.id === selectedId) ?? snap.schedules[0] ?? null;
+
+  function badgeOf(id: string, enabled: boolean) {
+    const st = statusOf(id);
+    const badge = st?.running ? 'running' : (st?.alertState.status ?? 'unknown');
+    const cls = badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown);
+    const help = badge === 'unknown' && !enabled ? 'Paused: this schedule does not run until it is resumed.' : BADGE_HELP[badge];
+    return { badge, cls, help, text: badge === 'unknown' ? 'no result yet' : badge };
+  }
+
+  function renderDetail(s: Schedule) {
+    const st = statusOf(s.id);
+    const last = st?.history[0];
+    const { cls, help, text } = badgeOf(s.id, s.enabled);
+    const skipped = snap.skipped[s.id];
+    const missing = !collectionName(s.collectionId);
+    return (
+      <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 max-w-3xl" data-testid="schedule-detail">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className={`px-1.5 py-0.5 rounded border text-[11px] ${cls}`} title={help} aria-label={`Status: ${text}`}>{text}</span>
+          <h2 className="text-sm font-medium text-slate-100">{s.name}</h2>
+          {!s.enabled && <span className="text-[11px] text-slate-500">paused</span>}
+          <div className="ml-auto flex gap-2">
+            <button type="button" className={btn} disabled={!!skipped || missing || !st} onClick={() => runNow(s)}>Run now</button>
+            <button type="button" className={btnPrimary} onClick={() => setEditing({ schedule: s, isNew: false })}>Edit</button>
+            <button type="button" className={btn} onClick={() => setSchedules(snap.schedules.map(x => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)))}>{s.enabled ? 'Pause' : 'Resume'}</button>
+            <button type="button" className={btn} onClick={() => setToDelete(s)}>Delete</button>
+          </div>
+        </div>
+        <div className="text-xs text-slate-400 mt-2">
+          {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
+          {s.enabled && st ? ` · next run ${untilLabel(st.nextRunAt, now)}` : ''}
+          {last ? ` · last run ${ago(last.at, now)}` : ''}
+          {st && st.webhooks.length > 0 ? ` · alerts to ${st.webhooks.map(w => w.host).join(', ')}` : ' · no webhook'}
+        </div>
+        {skipped && <p className="text-xs text-amber-400 mt-1">Not running: {skipped}.</p>}
+        {st?.alertState.undelivered && <p className="text-xs text-amber-400 mt-1">An alert could not be delivered to every webhook; it will be tried again at the next run.</p>}
+        {st?.alertState.alerting && <p className="text-xs text-red-400 mt-1">Failing since {ago(st.alertState.since ?? now, now)} ({st.alertState.consecutive} run{st.alertState.consecutive === 1 ? '' : 's'}).</p>}
+        <h3 className="text-xs font-semibold text-slate-300 mt-4">History</h3>
+        {st ? <History status={st} now={now} /> : <p className="text-xs text-slate-500 mt-2">Waiting for the server…</p>}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex-1 overflow-y-auto p-6 max-w-4xl w-full mx-auto">
-      <div className="flex items-center justify-between mb-1">
-        <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>
-        <div className="flex gap-2">
-        <button type="button" className={btn} disabled={snap.schedules.length === 0} onClick={() => void exportForServer()}
-          title="Download the schedules as a folder that apilix monitor runs on a server. Webhook URLs are not included; environments are, with their secrets.">Export for a server</button>
-        <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length === 0 || !!editing}
-          onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
+    <div className="flex-1 flex flex-col overflow-hidden" data-testid="schedules-panel">
+      <div className="px-6 pt-5 pb-3 shrink-0 max-h-[40%] overflow-y-auto">
+        <div className="flex items-center justify-between mb-1">
+          <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>
+          <div className="flex gap-2">
+            <button type="button" className={btn} disabled={snap.schedules.length === 0} onClick={() => void exportForServer()}
+              title="Download the schedules as a folder that apilix monitor runs on a server. Webhook URLs are not included; environments are, with their secrets.">Export for a server</button>
+            <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length === 0 || !!editing}
+              onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
+          </div>
+        </div>
+        <p className="text-xs text-slate-500">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open, and only those of the active workspace: switching workspace stops the others, and they start over (history and alert state are lost) when you come back. For around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
+        {snap.error && <div role="alert" className="mt-3 px-3 py-2 rounded border border-red-800 bg-red-950/40 text-xs text-red-300">The schedules could not be sent to the local server: {snap.error}</div>}
+      </div>
+
+      <div className="flex flex-1 min-h-0 border-t border-slate-800">
+        <div style={{ width: list.width }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
+          {snap.schedules.length === 0 && (
+            <p className="p-4 text-xs text-slate-500">{state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
+          )}
+          {snap.schedules.map(s => {
+            const st = statusOf(s.id);
+            const { cls, help, text } = badgeOf(s.id, s.enabled);
+            const active = !editing && selected?.id === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                data-testid="schedule-row"
+                aria-current={active ? 'true' : undefined}
+                disabled={!!editing}
+                title={editing ? 'Save or cancel the schedule you are editing first' : undefined}
+                onClick={() => setSelectedId(s.id)}
+                className={`w-full text-left px-3 py-2 border-b border-slate-800 transition-colors disabled:cursor-not-allowed ${active ? 'bg-slate-800' : 'hover:bg-slate-900 disabled:hover:bg-transparent'}`}
+              >
+                <span className="flex items-center gap-2">
+                  <span className={`px-1.5 rounded border text-[10px] shrink-0 ${cls}`} title={help} aria-label={`Status: ${text}`}>{text}</span>
+                  <span className="text-xs text-slate-200 font-medium truncate">{s.name}</span>
+                  {!s.enabled && <span className="ml-auto text-[10px] text-slate-500">paused</span>}
+                </span>
+                <span className="block text-[11px] text-slate-500 truncate mt-0.5">
+                  {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
+                  {s.enabled && st ? ` · next ${untilLabel(st.nextRunAt, now)}` : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          {...list.handleProps}
+          aria-label="Resize the list of schedules"
+          title="Drag to resize (double click to reset)"
+          className="w-1 shrink-0 cursor-col-resize bg-slate-800 hover:bg-orange-500 focus:bg-orange-500 focus:outline-none transition-colors"
+        />
+
+        <div className="flex-1 min-w-0 overflow-y-auto p-4">
+          {editing
+            ? <Editor key={editing.schedule.id} initial={editing.schedule} isNew={editing.isNew} onSave={save} onCancel={() => setEditing(null)} />
+            : selected
+              ? renderDetail(selected)
+              : <p className="text-xs text-slate-500">Select a schedule to see its state and history, or create one.</p>}
         </div>
       </div>
-      <p className="text-xs text-slate-500 mb-4">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open, and only those of the active workspace: switching workspace stops the others, and they start over (history and alert state are lost) when you come back. For around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
-
-      {snap.error && <div role="alert" className="mb-3 px-3 py-2 rounded border border-red-800 bg-red-950/40 text-xs text-red-300">The schedules could not be sent to the local server: {snap.error}</div>}
-
-      {editing && <div className="mb-4"><Editor initial={editing.schedule} isNew={editing.isNew} onSave={save} onCancel={() => setEditing(null)} /></div>}
-
-      {snap.schedules.length === 0 && !editing && (
-        <div className="text-center text-sm text-slate-500 border border-dashed border-slate-700 rounded-lg py-10">
-          {state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}
-        </div>
-      )}
-
-      <ul className="space-y-3">
-        {snap.schedules.map(s => {
-          const st = statusOf(s.id);
-          const last = st?.history[0];
-          const badge = st?.running ? 'running' : (st?.alertState.status ?? 'unknown');
-          const skipped = snap.skipped[s.id];
-          const missing = !collectionName(s.collectionId);
-          return (
-            <li key={s.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3">
-              <div className="flex items-center gap-2">
-                <span className={`px-1.5 py-0.5 rounded border text-[11px] ${badge === 'running' ? 'bg-sky-900/50 text-sky-300 border-sky-700' : (BADGE[badge] ?? BADGE.unknown)}`} title={badge === 'unknown' && !s.enabled ? 'Paused: this schedule does not run until it is resumed.' : BADGE_HELP[badge]} aria-label={`Status: ${badge === 'unknown' ? 'no result yet' : badge}`}>{badge === 'unknown' ? 'no result yet' : badge}</span>
-                <span className="text-sm font-medium text-slate-100">{s.name}</span>
-                {!s.enabled && <span className="text-[11px] text-slate-500">paused</span>}
-                <div className="ml-auto flex gap-2">
-                  <button type="button" className={btn} disabled={!!skipped || missing || !st} onClick={() => runNow(s)}>Run now</button>
-                  <button type="button" className={btn} disabled={!!editing} onClick={() => setEditing({ schedule: s, isNew: false })}>Edit</button>
-                  <button type="button" className={btn} onClick={() => setSchedules(snap.schedules.map(x => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)))}>{s.enabled ? 'Pause' : 'Resume'}</button>
-                  <button type="button" className={btn} onClick={() => setToDelete(s)}>Delete</button>
-                </div>
-              </div>
-              <div className="text-xs text-slate-400 mt-1">
-                {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
-                {s.enabled && st ? ` · next run ${untilLabel(st.nextRunAt, now)}` : ''}
-                {last ? ` · last run ${ago(last.at, now)}` : ''}
-                {st && st.webhooks.length > 0 ? ` · alerts to ${st.webhooks.map(w => w.host).join(', ')}` : ' · no webhook'}
-              </div>
-              {skipped && <p className="text-xs text-amber-400 mt-1">Not running: {skipped}.</p>}
-              {st?.alertState.undelivered && <p className="text-xs text-amber-400 mt-1">An alert could not be delivered to every webhook; it will be tried again at the next run.</p>}
-              {st?.alertState.alerting && <p className="text-xs text-red-400 mt-1">Failing since {ago(st.alertState.since ?? now, now)} ({st.alertState.consecutive} run{st.alertState.consecutive === 1 ? '' : 's'}).</p>}
-              <button type="button" className="text-xs text-orange-400 hover:text-orange-300 mt-1" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? 'Hide history' : 'Show history'}</button>
-              {open === s.id && (st ? <History status={st} now={now} /> : <p className="text-xs text-slate-500 mt-2">Waiting for the server…</p>)}
-            </li>
-          );
-        })}
-      </ul>
 
       {toDelete && (
         <ConfirmModal title="Delete this schedule?" message={<>"{toDelete.name}" will stop running and its history is lost.</>} confirmLabel="Delete"
-          onConfirm={() => { setSchedules(snap.schedules.filter(x => x.id !== toDelete.id)); setToDelete(null); }} onCancel={() => setToDelete(null)} />
+          onConfirm={() => {
+            const i = snap.schedules.findIndex(x => x.id === toDelete.id);
+            const rest = snap.schedules.filter(x => x.id !== toDelete.id);
+            // the one shown goes: show its neighbour (the next one, else the previous one)
+            if (selected?.id === toDelete.id) setSelectedId(rest[Math.min(i, rest.length - 1)]?.id ?? null);
+            setSchedules(rest);
+            setToDelete(null);
+          }} onCancel={() => setToDelete(null)} />
       )}
     </div>
   );
