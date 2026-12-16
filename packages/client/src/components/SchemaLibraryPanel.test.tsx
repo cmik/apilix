@@ -30,7 +30,7 @@ beforeEach(() => {
     ],
   } as unknown as AppCollection];
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 const rows = () => screen.getAllByTestId('library-row');
 
@@ -157,7 +157,6 @@ describe('SchemaLibraryPanel', () => {
   });
 
   it('has a resize bar for the list: wider by default, keys and double click move it', () => {
-    localStorage.clear();
     render(<SchemaLibraryPanel />);
     const list = screen.getByTestId('library-list');
     const bar = screen.getByRole('separator', { name: 'Resize the list of schemas' });

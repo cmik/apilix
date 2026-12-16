@@ -152,7 +152,7 @@ export default function SchemaLibraryPanel() {
       )}
 
       <div className="flex flex-1 min-h-0">
-        <div style={{ width: list.width }} className="shrink-0 overflow-y-auto" data-testid="library-list">
+        <div style={{ width: list.width, maxWidth: 'calc(100% - 320px)' }} className="shrink-0 overflow-y-auto" data-testid="library-list">
           {schemas.length === 0 && <p className="p-4 text-xs text-slate-500">No schema yet. Create one, import a file, or infer one from a response.</p>}
           {schemas.length > 0 && filtered.length === 0 && <p className="p-4 text-xs text-slate-500">{query.trim() ? <>No schema matches &quot;{query}&quot;{filters.source !== 'all' || filters.usage !== 'all' ? ' with these filters' : ''}.</> : 'No schema matches these filters.'}</p>}
           {filtered.map(s => {
@@ -180,7 +180,7 @@ export default function SchemaLibraryPanel() {
           {...list.handleProps}
           aria-label="Resize the list of schemas"
           title="Drag to resize (double click to reset)"
-          className="w-1 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 focus:bg-orange-500 focus:outline-none transition-colors"
+          className="w-1 shrink-0 cursor-col-resize bg-slate-800 hover:bg-orange-500 focus:bg-orange-500 focus:outline-none transition-colors"
         />
 
         <div className="flex-1 min-w-0 overflow-y-auto p-4">

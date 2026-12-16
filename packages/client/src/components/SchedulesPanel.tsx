@@ -302,7 +302,7 @@ export default function SchedulesPanel() {
       </div>
 
       <div className="flex flex-1 min-h-0 border-t border-slate-800">
-        <div style={{ width: list.width }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
+        <div style={{ width: list.width, maxWidth: 'calc(100% - 320px)' }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
           {snap.schedules.length === 0 && (
             <p className="p-4 text-xs text-slate-500">{state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
           )}

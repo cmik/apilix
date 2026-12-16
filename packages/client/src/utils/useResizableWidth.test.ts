@@ -49,4 +49,13 @@ describe('useResizableWidth', () => {
     localStorage.setItem(KEY, '9000');
     expect(renderHook(() => useResizableWidth(KEY, 320, 200, 560)).result.current.width).toBe(560);
   });
+
+  it('stores nothing until the user changes the width, and forgets it again when it is back to the default', () => {
+    const { result } = renderHook(() => useResizableWidth(KEY, 320, 200, 560));
+    expect(localStorage.getItem(KEY)).toBeNull();
+    act(() => result.current.handleProps.onKeyDown({ key: 'ArrowRight', preventDefault() {} } as never));
+    expect(localStorage.getItem(KEY)).toBe('336');
+    act(() => result.current.handleProps.onDoubleClick());
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
 });
