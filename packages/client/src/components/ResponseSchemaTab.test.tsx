@@ -117,6 +117,16 @@ describe('ResponseSchemaTab', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'REQUEST_SET_SCHEMA_LINKS', payload: { collectionId: 'c1', requestId: 'r1', links: [{ schemaId: 'new-id', match: '200' }] } });
   });
 
+  it('does not list the workspace schemas: it counts them and opens the Schemas view', () => {
+    schemas = [mk('a', 'User'), mk('b', 'Order')];
+    activeItem = item();
+    render(<ResponseSchemaTab collectionId="c1" item={activeItem} response={null} />);
+    expect(screen.queryByTestId('schema-row')).toBeNull();
+    expect(screen.getByText(/2 schemas in this workspace/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage in Schemas' }));
+    expect(dispatch).toHaveBeenCalledWith({ type: 'SET_VIEW', payload: 'schemas' });
+  });
+
   it('disables inference without a JSON response and linking for unsaved requests', () => {
     render(<ResponseSchemaTab collectionId="" item={item()} response={response('not json')} />);
     expect(screen.getByRole('button', { name: 'Infer from last response' })).toBeDisabled();

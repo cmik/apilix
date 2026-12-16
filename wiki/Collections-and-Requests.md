@@ -259,7 +259,7 @@ A **Script Snippets Library** button opens a panel of reusable code snippets (HM
 
 ### Response Schemas
 
-Open the **Schema** tab to link a JSON Schema from the workspace schema library to each response status of the request (`200`, `4xx`, `default`), create a schema from the last response with **Infer from last response**, and choose a per-link mode (**Run mode**, **Off**, **Warn**, **Strict**). After you send the request, the response status bar shows a badge with the result of the check. The Collection Runner and the CLI use the same links. See [Response Schemas](Response-Schemas).
+Open the **Schema** tab to link a JSON Schema from the workspace schema library to each response status of the request (`200`, `4xx`, `default`), create a schema from the last response with **Infer from last response**, and choose a per-link mode (**Run mode**, **Off**, **Warn**, **Strict**). After you send the request, the response status bar shows a badge with the result of the check. The Collection Runner and the CLI use the same links. See [Response Schemas](Response-Schemas). The tab only lists the schemas linked to this request; to search, edit or delete schemas of the library, use **Manage in Schemas**.
 
 ### Tags
 

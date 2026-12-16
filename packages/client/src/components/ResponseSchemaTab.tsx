@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, startTransition } from 'react';
 import { useApp, generateId } from '../store';
 import type { CollectionItem, RequestResponse, ResponseSchema, ResponseSchemaLink, SchemaRunMode } from '../types';
 import { inferSchema, validateSchema } from '../api';
 import { getSchemaLinks, isValidLinkMatch, looksLikeXml, resolveSchemaLink, schemaStatus, toSchemaRegistry } from '../utils/responseSchemas';
 import SchemaEditorModal from './SchemaEditorModal';
 import type { SchemaEditorSave } from './SchemaEditorModal';
-import ConfirmModal from './ConfirmModal';
 
 interface ResponseSchemaTabProps {
   collectionId: string;
@@ -62,7 +61,6 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
   const canLink = !!collectionId && !!requestId;
 
   const [editor, setEditor] = useState<{ initial: ResponseSchema | null; draft: Record<string, unknown> | null; name: string; linkStatus?: string } | null>(null);
-  const [deleting, setDeleting] = useState<ResponseSchema | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -158,7 +156,7 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h4 className="text-xs font-semibold text-slate-300">Schemas in this workspace</h4>
+          <h4 className="text-xs font-semibold text-slate-300">New schema</h4>
           <div className="flex gap-2">
             <button
               onClick={startInfer}
@@ -177,18 +175,16 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
           </div>
         </div>
         {error && <span className="text-xs text-red-400">{error}</span>}
-        {schemas.length === 0 && <p className="text-xs text-slate-500">No schema yet.</p>}
-        {schemas.map(s => (
-          <div key={s.id} className="flex items-center gap-2 text-xs bg-slate-800 border border-slate-700 rounded px-2 py-1.5" data-testid="schema-row">
-            <span className="text-slate-200 font-medium truncate">{s.name}</span>
-            <span className="text-slate-500 font-mono">v{s.version}</span>
-            {s.source === 'inferred' && <span className="text-[10px] px-1 rounded bg-slate-700 text-slate-400 border border-slate-600">inferred</span>}
-            <span className="ml-auto flex gap-1">
-              <button onClick={() => setEditor({ initial: s, draft: null, name: s.name })} className="px-2 py-0.5 text-orange-400 hover:text-orange-300">Edit</button>
-              <button onClick={() => setDeleting(s)} className="px-2 py-0.5 text-slate-400 hover:text-red-400">Delete</button>
-            </span>
-          </div>
-        ))}
+        <p className="text-xs text-slate-500">
+          {schemas.length === 0 ? 'No schema yet.' : `${schemas.length} schema${schemas.length === 1 ? '' : 's'} in this workspace.`}{' '}
+          <button
+            onClick={() => startTransition(() => dispatch({ type: 'SET_VIEW', payload: 'schemas' }))}
+            className="text-orange-400 hover:text-orange-300 underline"
+          >
+            Manage in Schemas
+          </button>{' '}
+          to search, edit, delete or see where each one is used.
+        </p>
       </div>
 
       {editor && (
@@ -200,15 +196,6 @@ export default function ResponseSchemaTab({ collectionId, item, response }: Resp
           sampleBody={jsonReady ? response!.body : null}
           onSave={handleSave}
           onClose={() => setEditor(null)}
-        />
-      )}
-      {deleting && (
-        <ConfirmModal
-          title="Delete schema"
-          message={<>Delete <strong>{deleting.name}</strong>? Links to it are removed from every request. Scripts using <code>matchSchema(&quot;{deleting.name}&quot;)</code> will fail.</>}
-          confirmLabel="Delete"
-          onConfirm={() => { dispatch({ type: 'SCHEMA_DELETE', payload: deleting.id }); setDeleting(null); }}
-          onCancel={() => setDeleting(null)}
         />
       )}
     </div>
