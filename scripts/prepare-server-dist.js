@@ -73,6 +73,62 @@ function shouldSkipAuditFix() {
 	return false;
 }
 
+// Every dependency a copied package declares must resolve from its folder (that is, from packages/server/node_modules).
+function assertDependenciesResolve(packageDir) {
+	const pkg = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
+	for (const dep of Object.keys(pkg.dependencies || {})) {
+		try {
+			require.resolve(`${dep}/package.json`, { paths: [packageDir] });
+		} catch (error) {
+			if (error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') continue; // installed, but hides its package.json
+			throw new Error(
+				`[dist:prepare:server] ${pkg.name} needs '${dep}' but it is not installed next to it. ` +
+				'Add it to the dependencies of packages/server/package.json.'
+			);
+		}
+	}
+}
+
+// Files that Node never loads. Licences are kept. Native add-ons (build/) and our own packages (@apilix, which has a
+// source folder named docs) are not touched.
+const PRUNE_DIRS = new Set(['test', 'tests', '__tests__', 'docs', 'example', 'examples', '.github']);
+const PRUNE_FILE = /(\.map|\.d\.[cm]?ts|\.md)$/i;
+const KEEP_FILE = /^(licen[sc]e|notice|copying|patents)/i;
+
+function pruneNodeModules(root) {
+	let removed = 0;
+	const walk = (dir, depth) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				// depth 0 holds packages and scopes: only look for these folders inside a package
+				if (depth > 0 && PRUNE_DIRS.has(entry.name)) {
+					fs.rmSync(full, { recursive: true, force: true });
+					removed++;
+				} else if (entry.name !== 'build' && !(depth === 0 && entry.name === '@apilix')) {
+					walk(full, depth + 1);
+				}
+			} else if (entry.isFile() && PRUNE_FILE.test(entry.name) && !KEEP_FILE.test(entry.name)) {
+				fs.rmSync(full, { force: true });
+				removed++;
+			}
+		}
+	};
+	walk(root, 0);
+	return removed;
+}
+
+// The pure JavaScript dependencies must still load once pruned (native add-ons are built for Electron: not loadable here).
+function assertServerModulesLoad(nodeModules) {
+	const names = ['express', 'cors', 'multer', 'ws', 'axios', 'mongodb', '@grpc/grpc-js', '@grpc/proto-loader', 'protobufjs', 'ajv', 'ajv-formats', 'xpath', '@xmldom/xmldom', 'simple-git', 'mysql2', 'pg', 'mssql', 'ioredis', 'cassandra-driver', 'csv-parse', 'json5', 'form-data', '@apilix/core', '@apilix/ai'];
+	const script = `const bad = [];for (const n of ${JSON.stringify(names)}) { try { require(n); } catch (e) { bad.push(n + ': ' + e.message.split('\\n')[0]); } } if (bad.length) { console.error(bad.join('\\n')); process.exit(1); }`;
+	try {
+		cp.execFileSync(process.execPath, ['-e', script], { cwd: path.dirname(nodeModules), env: { ...process.env, NODE_PATH: nodeModules }, stdio: 'pipe' });
+	} catch (error) {
+		throw new Error(`[dist:prepare:server] A dependency does not load after pruning:\n${error.stderr ? error.stderr.toString() : error.message}`);
+	}
+}
+
 function main() {
 	const cli = parseCliArgs(process.argv.slice(2));
 	const rootPkg = require(path.join(rootDir, 'package.json'));
@@ -133,30 +189,25 @@ function main() {
 		}
 	}
 
-	console.log('[dist:prepare:server] Copying @apilix/core into packages/server/node_modules...');
-	fs.mkdirSync(coreDestDir, { recursive: true });
-	fs.cpSync(coreSrcDir, coreDestDir, {
-		recursive: true,
-		force: true,
-		filter: (source) => path.basename(source) !== 'node_modules',
-	});
+	// npm may have put a copy of the workspace packages here (with its own, possibly stale, node_modules): replace it.
+	fs.rmSync(path.join(serverNodeModules, '@apilix'), { recursive: true, force: true });
 
-	console.log('[dist:prepare:server] Installing @apilix/core production dependencies...');
-	run('npm install --omit=dev', { cwd: coreDestDir });
-
-	console.log('[dist:prepare:server] Copying @apilix/ai into packages/server/node_modules...');
-	fs.mkdirSync(aiDestDir, { recursive: true });
-	fs.cpSync(aiSrcDir, aiDestDir, {
-		recursive: true,
-		force: true,
-		filter: (source) => path.basename(source) !== 'node_modules',
-	});
-
-	// Its own axios/ajv must live under @apilix/ai/node_modules: Node would not resolve
-	// them from @apilix/core/node_modules. @apilix/core is an optional peer dependency,
-	// so this does not pull a published copy; it resolves to the sibling copy above.
-	console.log('[dist:prepare:server] Installing @apilix/ai production dependencies...');
-	run('npm install --omit=dev', { cwd: aiDestDir });
+	// @apilix/core and @apilix/ai are copied, not installed: their dependencies are all listed in the dependencies of
+	// packages/server, so they are installed once at the top of node_modules and Node resolves them from there. A second
+	// install inside each copy used to duplicate mongodb, gRPC, axios... (about 6,000 files) and to pull their build tools.
+	console.log('[dist:prepare:server] Copying @apilix/core and @apilix/ai into packages/server/node_modules...');
+	for (const [src, dest] of [[coreSrcDir, coreDestDir], [aiSrcDir, aiDestDir]]) {
+		fs.mkdirSync(dest, { recursive: true });
+		fs.cpSync(src, dest, {
+			recursive: true,
+			force: true,
+			filter: (source) => {
+				const base = path.basename(source);
+				return base !== 'node_modules' && base !== 'tests' && !base.endsWith('.test.js');
+			},
+		});
+		assertDependenciesResolve(dest);
+	}
 
 	const aiEntry = path.join(aiDestDir, 'src', 'index.js');
 	if (!fs.existsSync(aiEntry)) {
@@ -194,6 +245,10 @@ function main() {
 			}
 		);
 	}
+
+	console.log('[dist:prepare:server] Removing files that are never loaded (maps, typings, docs, tests)...');
+	console.log(`[dist:prepare:server] Removed ${pruneNodeModules(serverNodeModules)} files or folders.`);
+	assertServerModulesLoad(serverNodeModules);
 }
 
 main();
