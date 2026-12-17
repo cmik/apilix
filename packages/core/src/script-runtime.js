@@ -3,8 +3,13 @@
 const vm = require('vm');
 const axios = require('axios');
 const https = require('https');
-const xpathLib = require('xpath');
-const { DOMParser } = require('@xmldom/xmldom');
+// XML libraries are loaded on first use: most scripts never touch XML.
+let _xpath;
+const xpathLib = {
+  select: (...a) => (_xpath ||= require('xpath')).select(...a),
+  select1: (...a) => (_xpath ||= require('xpath')).select1(...a),
+};
+function DOMParser(options) { return new (require('@xmldom/xmldom').DOMParser)(options); }
 const { webcrypto } = require('crypto');
 
 const { validateWithTimeout } = require('./schema-guard');

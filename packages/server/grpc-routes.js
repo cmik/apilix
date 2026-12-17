@@ -7,11 +7,17 @@
  * A `.proto` and what a server answers are untrusted: parsed in memory with the limits of the engine, nothing is read from disk.
  */
 
-const { loadProtoConfig, describeBundle, GrpcError } = require('@apilix/core/grpc-engine');
-const { reflect, describeDescriptor } = require('@apilix/core/grpc-reflection');
+// Loaded on first use: the gRPC and protobuf libraries are only needed once a gRPC request is edited or sent.
+const engine = () => require('@apilix/core/grpc-engine');
+const reflection = () => require('@apilix/core/grpc-reflection');
+
+// Error handlers must never throw: if the gRPC library cannot be loaded, answer with a plain 500.
+function isGrpcError(e) {
+  try { return e instanceof engine().GrpcError; } catch { return false; }
+}
 
 function fail(res, e, what) {
-  if (e instanceof GrpcError) return res.status(400).json({ error: e.message });
+  if (isGrpcError(e)) return res.status(400).json({ error: e.message });
   return res.status(500).json({ error: what });
 }
 
@@ -22,7 +28,7 @@ function registerGrpcRoutes(app) {
     const hasDescriptor = proto && typeof proto === 'object' && typeof proto.descriptor === 'string';
     if (!hasSource && !hasDescriptor) return res.status(400).json({ error: 'proto.source (the .proto text) or proto.descriptor (a schema read by reflection) is required' });
     try {
-      return res.json(describeBundle(loadProtoConfig({ source: hasSource ? proto.source : '', imports: proto.imports || {}, descriptor: hasDescriptor ? proto.descriptor : undefined })));
+      return res.json(engine().describeBundle(engine().loadProtoConfig({ source: hasSource ? proto.source : '', imports: proto.imports || {}, descriptor: hasDescriptor ? proto.descriptor : undefined })));
     } catch (e) { return fail(res, e, 'Could not read the .proto'); }
   });
 
@@ -34,7 +40,7 @@ function registerGrpcRoutes(app) {
     const controller = new AbortController();
     res.on('close', () => { if (!res.writableEnded) controller.abort(); }); // the editor went away: stop asking
     try {
-      const result = await reflect({
+      const result = await reflection().reflect({
         target: b.target,
         tls: {
           mode,
@@ -49,7 +55,7 @@ function registerGrpcRoutes(app) {
         timeoutMs: Number(b.timeoutMs) > 0 ? Number(b.timeoutMs) : undefined,
         signal: controller.signal,
       });
-      return res.json({ descriptor: result.descriptor, services: result.services, description: describeDescriptor(result.descriptor) });
+      return res.json({ descriptor: result.descriptor, services: result.services, description: reflection().describeDescriptor(result.descriptor) });
     } catch (e) { return fail(res, e, 'Reflection failed'); }
   });
 }

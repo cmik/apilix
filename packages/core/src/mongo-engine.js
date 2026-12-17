@@ -3,7 +3,8 @@
  * Handles connection management, collection discovery, and query execution
  */
 
-const { MongoClient } = require('mongodb');
+// Loaded on first use (large driver).
+const mongodb = () => require('mongodb');
 const { parseExtendedJson } = require('./mongo-json');
 
 class MongoEngine {
@@ -17,7 +18,7 @@ class MongoEngine {
    * @returns {Promise<boolean>} true if connection succeeds
    */
   async testConnection(connectionUri) {
-    const client = new MongoClient(connectionUri, {
+    const client = new (mongodb().MongoClient)(connectionUri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
     });
@@ -42,7 +43,7 @@ class MongoEngine {
       return this.clients.get(connectionUri);
     }
 
-    const client = new MongoClient(connectionUri, {
+    const client = new (mongodb().MongoClient)(connectionUri, {
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,
       maxPoolSize: 5,
