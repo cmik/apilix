@@ -1,7 +1,8 @@
 'use strict';
 
 const JSON5 = require('json5');
-const { ObjectId } = require('mongodb');
+// Loaded on first use (large driver).
+const mongodb = () => require('mongodb');
 
 function looksLikeHexObjectId(value) {
   return typeof value === 'string' && /^[a-fA-F0-9]{24}$/.test(value);
@@ -30,7 +31,7 @@ function convertExtendedMongoTypes(value) {
   if (Object.keys(value).length === 1 && Object.prototype.hasOwnProperty.call(value, '$oid')) {
     const oid = value.$oid;
     if (looksLikeHexObjectId(oid)) {
-      return new ObjectId(oid);
+      return new (mongodb().ObjectId)(oid);
     }
     return value;
   }

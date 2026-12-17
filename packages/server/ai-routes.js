@@ -14,7 +14,8 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { AiError, httpStatusFor, buildPreviewContext, getPrompt, describeDocs, isValidLanguage, suggestAssertions, generateRequest, explainFailure, describeExplainEvidence, scriptAssist, describeScriptAssist, summarizeRun, describeRunSummary, generateData, describeDataGen, importDocs, describeImportDocs } = require('@apilix/ai');
+// @apilix/ai is loaded on first use (a few MB of heap that the server does not need until an AI feature is used).
+const ai = new Proxy({}, { get: (_, key) => require('@apilix/ai')[key] });
 const { buildDocModel } = require('@apilix/core/docs');
 
 const PROVIDERS = ['anthropic', 'openai-compat', 'azure-openai'];
@@ -44,8 +45,8 @@ function loopbackOnly(req, res, next) {
 }
 
 function sendError(res, err) {
-  if (err instanceof AiError) {
-    return res.status(err.status || httpStatusFor(err.code)).json({ error: err.message, code: err.code });
+  if (err instanceof ai.AiError) {
+    return res.status(err.status || ai.httpStatusFor(err.code)).json({ error: err.message, code: err.code });
   }
   return res.status(500).json({ error: 'Internal error', code: 'INTERNAL' });
 }
@@ -108,7 +109,7 @@ function validateSettings(input) {
   for (const k of FEATURE_KEYS) features[k] = !!(input.features && input.features[k] === true);
   let outputLanguage;
   if (input.outputLanguage !== undefined && input.outputLanguage !== null && input.outputLanguage !== '') {
-    if (!isValidLanguage(input.outputLanguage)) return { error: 'settings.outputLanguage must be a language name (letters, spaces, parentheses, hyphens; max 40)' };
+    if (!ai.isValidLanguage(input.outputLanguage)) return { error: 'settings.outputLanguage must be a language name (letters, spaces, parentheses, hyphens; max 40)' };
     outputLanguage = input.outputLanguage;
   }
   return {
@@ -139,7 +140,7 @@ function createAiRouter(deps = {}) {
   const {
     getTransport = () => ({}),
     dataDir,
-    createProviderImpl = require('@apilix/ai').createProvider,
+    createProviderImpl = (...a) => ai.createProvider(...a),
     logger = console,
     scriptRate = DEFAULT_SCRIPT_RATE,
     now = Date.now,
@@ -198,11 +199,11 @@ function createAiRouter(deps = {}) {
    */
   async function runAiCall(req, res, feature, fn, { featureFlag, rateLimited = false } = {}) {
     if (!config || !config.settings.enabled) {
-      return sendError(res, new AiError('DISABLED', 'AI features are disabled'));
+      return sendError(res, new ai.AiError('DISABLED', 'AI features are disabled'));
     }
     const { settings, apiKey } = config;
     if (featureFlag && settings.features[featureFlag] !== true) {
-      return sendError(res, new AiError('DISABLED', 'This AI feature is disabled in the AI settings'));
+      return sendError(res, new ai.AiError('DISABLED', 'This AI feature is disabled in the AI settings'));
     }
     // One in-flight AI call per router. The key must NOT contain anything the caller controls (an
     // x-apilix-client header would let a client open as many parallel calls as it likes); loopbackOnly has
@@ -221,7 +222,7 @@ function createAiRouter(deps = {}) {
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     try {
-      if (settings.provider !== 'openai-compat' && !apiKey) throw new AiError('NO_PROVIDER', 'No API key is configured');
+      if (settings.provider !== 'openai-compat' && !apiKey) throw new ai.AiError('NO_PROVIDER', 'No API key is configured');
       const provider = createProviderImpl(
         { kind: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey, ...(settings.apiVersion ? { apiVersion: settings.apiVersion } : {}) },
         getTransport(settings.baseUrl || DEFAULT_BASES[settings.provider]),
@@ -231,10 +232,10 @@ function createAiRouter(deps = {}) {
       logCall({ feature, model: r.model || settings.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, latencyMs: r.latencyMs, ok: true });
       return res.json(r.body);
     } catch (err) {
-      const code = err instanceof AiError ? err.code : err && err.code === 'BAD_REQUEST' ? 'BAD_REQUEST' : 'INTERNAL';
+      const code = err instanceof ai.AiError ? err.code : err && err.code === 'BAD_REQUEST' ? 'BAD_REQUEST' : 'INTERNAL';
       logCall({ feature, model: settings.model, ok: false, code });
       if (err && err.code === 'BAD_REQUEST') return res.status(400).json({ error: err.message, code: 'BAD_REQUEST' });
-      if (!(err instanceof AiError)) logger.error('AI route error:', code);
+      if (!(err instanceof ai.AiError)) logger.error('AI route error:', code);
       return sendError(res, err);
     } finally {
       busy.delete(lockKey);
@@ -242,7 +243,7 @@ function createAiRouter(deps = {}) {
   }
 
   router.post('/test', (req, res) => runAiCall(req, res, 'test', async ({ provider, signal }) => {
-    const prompt = getPrompt('connectionTest');
+    const prompt = ai.getPrompt('connectionTest');
     const r = await provider.complete({
       system: prompt.system,
       messages: [{ role: 'user', content: prompt.user }],
@@ -257,7 +258,7 @@ function createAiRouter(deps = {}) {
     const { collection, folder, language, secretValues } = req.body || {};
     if (!collection || typeof collection !== 'object' || !collection.info || !Array.isArray(collection.item)) throw bad('collection must contain info and item[]');
     if (folder !== undefined && typeof folder !== 'string') throw bad('folder must be a string');
-    if (language !== undefined && language !== null && language !== '' && !isValidLanguage(language)) throw bad('language must be a language name (letters, spaces, parentheses, hyphens; max 40)');
+    if (language !== undefined && language !== null && language !== '' && !ai.isValidLanguage(language)) throw bad('language must be a language name (letters, spaces, parentheses, hyphens; max 40)');
     if (secretValues !== undefined && !Array.isArray(secretValues)) throw bad('secretValues must be an array');
     let model;
     try {
@@ -266,7 +267,7 @@ function createAiRouter(deps = {}) {
       throw bad(e.message);
     }
     const started = Date.now();
-    const r = await describeDocs({
+    const r = await ai.describeDocs({
       provider,
       model,
       language: language ? language.trim() : settings.outputLanguage,
@@ -282,7 +283,7 @@ function createAiRouter(deps = {}) {
   const bad = (m) => Object.assign(new Error(m), { code: 'BAD_REQUEST' });
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const checkLanguage = (language) => {
-    if (language !== undefined && language !== null && language !== '' && !isValidLanguage(language)) {
+    if (language !== undefined && language !== null && language !== '' && !ai.isValidLanguage(language)) {
       throw bad('language must be a language name (letters, spaces, parentheses, hyphens; max 40)');
     }
   };
@@ -304,7 +305,7 @@ function createAiRouter(deps = {}) {
     if (existingTests !== undefined && typeof existingTests !== 'string') throw bad('existingTests must be a string');
     checkLanguage(language);
     const secrets = secretList(secretValues);
-    const r = await suggestAssertions({
+    const r = await ai.suggestAssertions({
       provider,
       request,
       name,
@@ -342,7 +343,7 @@ function createAiRouter(deps = {}) {
     if (testScript !== undefined && typeof testScript !== 'string') throw bad('testScript must be a string');
     if (variableNames !== undefined && !Array.isArray(variableNames)) throw bad('variableNames must be an array');
     checkLanguage(language);
-    const r = await explainFailure({
+    const r = await ai.explainFailure({
       provider,
       request,
       name,
@@ -371,7 +372,7 @@ function createAiRouter(deps = {}) {
     if (!Array.isArray(groups) || !groups.some(isObj)) throw bad('groups must list at least one failure group');
     if (totals !== undefined && !isObj(totals)) throw bad('totals must be an object');
     checkLanguage(language);
-    const r = await summarizeRun({
+    const r = await ai.summarizeRun({
       provider, totals,
       groups: groups.slice(0, 200),
       maxContextTokens: settings.maxContextTokens,
@@ -394,7 +395,7 @@ function createAiRouter(deps = {}) {
     if (variableNames !== undefined && !Array.isArray(variableNames)) throw bad('variableNames must be an array');
     checkLanguage(language);
     const started = Date.now();
-    const r = await scriptAssist({
+    const r = await ai.scriptAssist({
       provider, mode, kind, script, instruction, error,
       variableNames: (variableNames || []).slice(0, 500),
       maxContextTokens: settings.maxContextTokens,
@@ -422,7 +423,7 @@ function createAiRouter(deps = {}) {
     if (variables !== undefined && !Array.isArray(variables)) throw bad('variables must be an array');
     checkLanguage(language);
     const started = Date.now();
-    const r = await generateRequest({
+    const r = await ai.generateRequest({
       provider,
       instruction,
       current,
@@ -446,7 +447,7 @@ function createAiRouter(deps = {}) {
     if (count !== undefined && !Number.isInteger(count)) throw bad('count must be an integer');
     if (constraints !== undefined && typeof constraints !== 'string') throw bad('constraints must be a string');
     checkLanguage(language);
-    const r = await generateData({
+    const r = await ai.generateData({
       provider,
       fields: fields.slice(0, 100),
       categories: categories.slice(0, 10),
@@ -472,7 +473,7 @@ function createAiRouter(deps = {}) {
     if (typeof text !== 'string' || !text.trim()) throw bad('text must be a non-empty string');
     if (knownEndpoints !== undefined && !Array.isArray(knownEndpoints)) throw bad('knownEndpoints must be an array');
     checkLanguage(language);
-    const r = await importDocs({
+    const r = await ai.importDocs({
       provider, text,
       knownEndpoints: (knownEndpoints || []).slice(0, 300),
       maxContextTokens: settings.maxContextTokens,
@@ -507,7 +508,7 @@ function createAiRouter(deps = {}) {
     if (req.body && req.body.dataGen !== undefined) {
       const dg = req.body.dataGen;
       if (!isObj(dg) || !Array.isArray(dg.fields)) return res.status(400).json({ error: 'dataGen must be an object with fields[]', code: 'BAD_REQUEST' });
-      const sections = describeDataGen({
+      const sections = ai.describeDataGen({
         fields: dg.fields.slice(0, 100), categories: Array.isArray(dg.categories) ? dg.categories : [], count: dg.count,
         okStatus: dg.okStatus, invalidStatus: dg.invalidStatus, constraints: dg.constraints,
         secretValues: secrets, redactSecrets: merged.redactSecrets !== false, sendResponseBodies: merged.sendResponseBodies,
@@ -517,7 +518,7 @@ function createAiRouter(deps = {}) {
     if (req.body && req.body.importDocs !== undefined) {
       const id = req.body.importDocs;
       if (!isObj(id) || typeof id.text !== 'string') return res.status(400).json({ error: 'importDocs must be an object with text', code: 'BAD_REQUEST' });
-      const sections = describeImportDocs({
+      const sections = ai.describeImportDocs({
         text: id.text, knownEndpoints: Array.isArray(id.knownEndpoints) ? id.knownEndpoints.slice(0, 300) : [],
         secretValues: secrets, redactSecrets: merged.redactSecrets !== false,
       });
@@ -526,7 +527,7 @@ function createAiRouter(deps = {}) {
     if (req.body && req.body.runSummary !== undefined) {
       const rs = req.body.runSummary;
       if (!isObj(rs) || !Array.isArray(rs.groups)) return res.status(400).json({ error: 'runSummary must be an object with groups[]', code: 'BAD_REQUEST' });
-      const sections = describeRunSummary({
+      const sections = ai.describeRunSummary({
         totals: rs.totals, groups: rs.groups.slice(0, 200), secretValues: secrets,
         redactSecrets: merged.redactSecrets !== false, sendResponseBodies: merged.sendResponseBodies,
       });
@@ -537,7 +538,7 @@ function createAiRouter(deps = {}) {
       const sa = req.body.scriptAssist;
       if (!isObj(sa)) return res.status(400).json({ error: 'scriptAssist must be an object', code: 'BAD_REQUEST' });
       try {
-        const d = describeScriptAssist({
+        const d = ai.describeScriptAssist({
           mode: sa.mode, kind: sa.kind, script: sa.script, instruction: sa.instruction, error: sa.error,
           variableNames: Array.isArray(sa.variableNames) ? sa.variableNames.slice(0, 500) : [],
           secretValues: secrets,
@@ -552,10 +553,10 @@ function createAiRouter(deps = {}) {
       }
     }
     try {
-      const preview = buildPreviewContext({ item, response, variablesMeta, secretValues: secrets, settings: merged });
+      const preview = ai.buildPreviewContext({ item, response, variablesMeta, secretValues: secrets, settings: merged });
       if (explain && typeof explain === 'object' && Array.isArray(explain.failures)) {
         // Explain failures: also show the failure messages, test script and variable names exactly as they would be sent.
-        const extra = describeExplainEvidence({
+        const extra = ai.describeExplainEvidence({
           request: item && item.request,
           name: item && typeof item.name === 'string' ? item.name : undefined,
           response,

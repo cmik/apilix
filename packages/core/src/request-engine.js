@@ -5,7 +5,8 @@ const http = require('http');
 const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
-const { MongoClient, ObjectId } = require('mongodb');
+// Loaded on first use: the MongoDB driver is a large module that most requests never need.
+const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
@@ -281,7 +282,7 @@ function buildMongoDbApi(db, session, client) {
       }
       return buildMongoDbApi(client.db(name.trim()), session, client);
     },
-    ObjectId,
+    ObjectId: mongodb().ObjectId,
   };
 }
 
@@ -301,7 +302,7 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
   });
 
   const execPromise = (async () => {
-    client = new MongoClient(uri, {
+    client = new (mongodb().MongoClient)(uri, {
       maxPoolSize: 20,
       minPoolSize: 0,
       maxIdleTimeMS: 30000,
@@ -329,8 +330,8 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
         if (operation === 'script') {
           const sandbox = {
             db: buildMongoDbApi(db, session, client),
-            BSON: { ObjectId },
-            ObjectId,
+            BSON: { ObjectId: mongodb().ObjectId },
+            ObjectId: mongodb().ObjectId,
             result: null,
             console: { log() {}, warn() {}, error() {}, info() {} },
             // ECMAScript built-ins — not present in a blank vm.runInNewContext context by default
@@ -677,7 +678,7 @@ const httpClient = axios.create({
  */
 async function executeMongoTest(uri, database = 'admin') {
   try {
-    const client = new MongoClient(uri, {
+    const client = new (mongodb().MongoClient)(uri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,
@@ -708,7 +709,7 @@ async function executeMongoIntrospect(uri, operation, database) {
     return { error: 'database is required for collections listing' };
   }
   try {
-    const client = new MongoClient(uri, {
+    const client = new (mongodb().MongoClient)(uri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,

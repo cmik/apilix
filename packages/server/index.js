@@ -2090,15 +2090,10 @@ app.delete('/api/mock-db', (_req, res) => {
 //
 // All three routes share the same validation and git-repo bootstrap logic.
 
-let simpleGit;
-try {
-  simpleGit = require('simple-git');
-} catch {
-  // simple-git is optional — git sync routes will return 501 if missing
-}
+const { loadSimpleGit } = require('./simple-git-loader');
 
 function assertGitAvailable(res) {
-  if (!simpleGit) {
+  if (!loadSimpleGit()) {
     res.status(501).json({ error: 'simple-git package not installed. Run: npm install simple-git in the server directory.' });
     return false;
   }
@@ -2113,7 +2108,7 @@ async function ensureRepo(repoDir, config) {
   if (!fs.existsSync(repoDir)) {
     fs.mkdirSync(repoDir, { recursive: true });
   }
-  const git = simpleGit(repoDir);
+  const git = loadSimpleGit()(repoDir);
   const isRepo = await git.checkIsRepo().catch(() => false);
   if (!isRepo) {
     await git.init();
@@ -2362,7 +2357,7 @@ app.post('/api/sync/git/test-connection', async (req, res) => {
   }
   try {
     // git ls-remote authenticates and lists refs without cloning or writing anything.
-    const git = simpleGit();
+    const git = loadSimpleGit()();
     await git.listRemote(['--heads', remote]);
     return res.json({ ok: true, message: 'Connected — remote is reachable and credentials are valid' });
   } catch (err) {
@@ -2925,7 +2920,8 @@ app.use((err, _req, res, _next) => {
 
 // ─── Database Operations (MongoDB) ─────────────────────────────────────────────
 
-const mongoEngine = require('@apilix/core/mongo-engine');
+// Loaded on first use: the MongoDB driver is a large module.
+const mongoEngine = new Proxy({}, { get: (_, key) => require('@apilix/core/mongo-engine')[key] });
 
 app.post('/api/database/test-connection', async (req, res) => {
   try {
