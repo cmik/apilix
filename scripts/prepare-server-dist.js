@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
+const os = require('os');
 
 const rootDir = path.resolve(__dirname, '..');
 const serverDir = path.join(rootDir, 'packages', 'server');
@@ -73,57 +74,86 @@ function shouldSkipAuditFix() {
 	return false;
 }
 
-// Every dependency a copied package declares must resolve from its folder (that is, from packages/server/node_modules).
-function assertDependenciesResolve(packageDir) {
+// Every dependency a copied package declares must be installed in packages/server/node_modules, at a version that
+// satisfies the range it declares. Only that folder counts: the repository's own node_modules is not shipped, so a
+// package found there would hide a missing dependency.
+function assertDependenciesResolve(packageDir, nodeModules) {
+	let semver = null;
+	try { semver = require('semver'); } catch { /* not available: the ranges are not compared */ }
 	const pkg = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
-	for (const dep of Object.keys(pkg.dependencies || {})) {
-		try {
-			require.resolve(`${dep}/package.json`, { paths: [packageDir] });
-		} catch (error) {
-			if (error && error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') continue; // installed, but hides its package.json
+	for (const [dep, range] of Object.entries(pkg.dependencies || {})) {
+		const manifest = path.join(nodeModules, dep, 'package.json');
+		if (!fs.existsSync(manifest)) {
 			throw new Error(
-				`[dist:prepare:server] ${pkg.name} needs '${dep}' but it is not installed next to it. ` +
+				`[dist:prepare:server] ${pkg.name} needs '${dep}' but it is not installed in packages/server/node_modules. ` +
 				'Add it to the dependencies of packages/server/package.json.'
+			);
+		}
+		const { version } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+		if (semver && semver.validRange(range) && !semver.satisfies(version, range)) {
+			throw new Error(
+				`[dist:prepare:server] ${pkg.name} needs '${dep}' ${range} but packages/server/node_modules has ${version}. ` +
+				'Align the range in packages/server/package.json (and its lock file).'
 			);
 		}
 	}
 }
 
 // Files that Node never loads. Licences are kept. Native add-ons (build/) and our own packages (@apilix, which has a
-// source folder named docs) are not touched.
+// source folder named docs) are not touched. A folder is pruned only inside a package, never when it is a package
+// itself (a dependency may be called docs or test).
 const PRUNE_DIRS = new Set(['test', 'tests', '__tests__', 'docs', 'example', 'examples', '.github']);
 const PRUNE_FILE = /(\.map|\.d\.[cm]?ts|\.md)$/i;
 const KEEP_FILE = /^(licen[sc]e|notice|copying|patents)/i;
 
 function pruneNodeModules(root) {
 	let removed = 0;
-	const walk = (dir, depth) => {
+	// kind: 'modules' = a node_modules folder (children are packages or scopes), 'scope' = an @scope folder, 'package'
+	const walk = (dir, kind) => {
 		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 			const full = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
-				// depth 0 holds packages and scopes: only look for these folders inside a package
-				if (depth > 0 && PRUNE_DIRS.has(entry.name)) {
+				if (kind === 'modules') {
+					if (entry.name === '@apilix') continue;
+					walk(full, entry.name.startsWith('@') ? 'scope' : 'package');
+				} else if (kind === 'scope') {
+					walk(full, 'package');
+				} else if (PRUNE_DIRS.has(entry.name)) {
 					fs.rmSync(full, { recursive: true, force: true });
 					removed++;
-				} else if (entry.name !== 'build' && !(depth === 0 && entry.name === '@apilix')) {
-					walk(full, depth + 1);
+				} else if (entry.name === 'node_modules') {
+					walk(full, 'modules');
+				} else if (entry.name !== 'build') {
+					walk(full, 'package');
 				}
-			} else if (entry.isFile() && PRUNE_FILE.test(entry.name) && !KEEP_FILE.test(entry.name)) {
+			} else if (kind === 'package' && entry.isFile() && PRUNE_FILE.test(entry.name) && !KEEP_FILE.test(entry.name)) {
 				fs.rmSync(full, { force: true });
 				removed++;
 			}
 		}
 	};
-	walk(root, 0);
+	walk(root, 'modules');
 	return removed;
 }
 
 // The pure JavaScript dependencies must still load once pruned (native add-ons are built for Electron: not loadable here).
+// Resolution is restricted to packages/server/node_modules, as in the installed app.
 function assertServerModulesLoad(nodeModules) {
-	const names = ['express', 'cors', 'multer', 'ws', 'axios', 'mongodb', '@grpc/grpc-js', '@grpc/proto-loader', 'protobufjs', 'ajv', 'ajv-formats', 'xpath', '@xmldom/xmldom', 'simple-git', 'mysql2', 'pg', 'mssql', 'ioredis', 'cassandra-driver', 'csv-parse', 'json5', 'form-data', '@apilix/core', '@apilix/ai'];
-	const script = `const bad = [];for (const n of ${JSON.stringify(names)}) { try { require(n); } catch (e) { bad.push(n + ': ' + e.message.split('\\n')[0]); } } if (bad.length) { console.error(bad.join('\\n')); process.exit(1); }`;
+	const names = ['express', 'cors', 'multer', 'ws', 'axios', 'mongodb', '@grpc/grpc-js', '@grpc/proto-loader', 'protobufjs', 'ajv', 'ajv-formats', 'xpath', '@xmldom/xmldom', 'simple-git', 'mysql2', 'pg', 'mssql', 'ioredis', 'cassandra-driver', 'csv-parse', 'json5', 'form-data', '@aws-sdk/client-s3', '@aws-sdk/client-dynamodb', '@aws-sdk/s3-request-presigner', '@apilix/core', '@apilix/ai'];
+	const script = `
+const fs = require('fs'); const path = require('path'); const Module = require('module');
+const root = fs.realpathSync(process.env.NODE_PATH);
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  const file = resolve.call(this, request, ...rest);
+  if (path.isAbsolute(file) && !fs.realpathSync(file).startsWith(root)) throw new Error('resolved outside packages/server/node_modules: ' + file);
+  return file;
+};
+const bad = [];
+for (const n of ${JSON.stringify(names)}) { try { require(n); } catch (e) { bad.push(n + ': ' + e.message.split('\\n')[0]); } }
+if (bad.length) { console.error(bad.join('\\n')); process.exit(1); }`;
 	try {
-		cp.execFileSync(process.execPath, ['-e', script], { cwd: path.dirname(nodeModules), env: { ...process.env, NODE_PATH: nodeModules }, stdio: 'pipe' });
+		cp.execFileSync(process.execPath, ['-e', script], { cwd: os.tmpdir(), env: { ...process.env, NODE_PATH: nodeModules }, stdio: 'pipe' });
 	} catch (error) {
 		throw new Error(`[dist:prepare:server] A dependency does not load after pruning:\n${error.stderr ? error.stderr.toString() : error.message}`);
 	}
@@ -206,7 +236,7 @@ function main() {
 				return base !== 'node_modules' && base !== 'tests' && !base.endsWith('.test.js');
 			},
 		});
-		assertDependenciesResolve(dest);
+		assertDependenciesResolve(dest, serverNodeModules);
 	}
 
 	const aiEntry = path.join(aiDestDir, 'src', 'index.js');
