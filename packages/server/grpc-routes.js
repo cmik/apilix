@@ -11,8 +11,13 @@
 const engine = () => require('@apilix/core/grpc-engine');
 const reflection = () => require('@apilix/core/grpc-reflection');
 
+// Error handlers must never throw: if the gRPC library cannot be loaded, answer with a plain 500.
+function isGrpcError(e) {
+  try { return e instanceof engine().GrpcError; } catch { return false; }
+}
+
 function fail(res, e, what) {
-  if (e instanceof engine().GrpcError) return res.status(400).json({ error: e.message });
+  if (isGrpcError(e)) return res.status(400).json({ error: e.message });
   return res.status(500).json({ error: what });
 }
 

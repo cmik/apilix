@@ -44,11 +44,20 @@ function loopbackOnly(req, res, next) {
   return res.status(403).json({ error: 'Forbidden: loopback only', code: 'FORBIDDEN' });
 }
 
+// Error handlers must never throw: if the AI library itself cannot be loaded, answer with a plain 500.
+function isAiError(err) {
+  try { return err instanceof ai.AiError; } catch { return false; }
+}
+
 function sendError(res, err) {
-  if (err instanceof ai.AiError) {
+  if (isAiError(err)) {
     return res.status(err.status || ai.httpStatusFor(err.code)).json({ error: err.message, code: err.code });
   }
   return res.status(500).json({ error: 'Internal error', code: 'INTERNAL' });
+}
+
+function sendAiError(res, code, message) {
+  try { return sendError(res, new ai.AiError(code, message)); } catch { return res.status(500).json({ error: 'Internal error', code: 'INTERNAL' }); }
 }
 
 function isHttpUrl(value) {
@@ -199,11 +208,11 @@ function createAiRouter(deps = {}) {
    */
   async function runAiCall(req, res, feature, fn, { featureFlag, rateLimited = false } = {}) {
     if (!config || !config.settings.enabled) {
-      return sendError(res, new ai.AiError('DISABLED', 'AI features are disabled'));
+      return sendAiError(res, 'DISABLED', 'AI features are disabled');
     }
     const { settings, apiKey } = config;
     if (featureFlag && settings.features[featureFlag] !== true) {
-      return sendError(res, new ai.AiError('DISABLED', 'This AI feature is disabled in the AI settings'));
+      return sendAiError(res, 'DISABLED', 'This AI feature is disabled in the AI settings');
     }
     // One in-flight AI call per router. The key must NOT contain anything the caller controls (an
     // x-apilix-client header would let a client open as many parallel calls as it likes); loopbackOnly has
@@ -232,10 +241,10 @@ function createAiRouter(deps = {}) {
       logCall({ feature, model: r.model || settings.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, latencyMs: r.latencyMs, ok: true });
       return res.json(r.body);
     } catch (err) {
-      const code = err instanceof ai.AiError ? err.code : err && err.code === 'BAD_REQUEST' ? 'BAD_REQUEST' : 'INTERNAL';
+      const code = isAiError(err) ? err.code : err && err.code === 'BAD_REQUEST' ? 'BAD_REQUEST' : 'INTERNAL';
       logCall({ feature, model: settings.model, ok: false, code });
       if (err && err.code === 'BAD_REQUEST') return res.status(400).json({ error: err.message, code: 'BAD_REQUEST' });
-      if (!(err instanceof ai.AiError)) logger.error('AI route error:', code);
+      if (!isAiError(err)) logger.error('AI route error:', code);
       return sendError(res, err);
     } finally {
       busy.delete(lockKey);

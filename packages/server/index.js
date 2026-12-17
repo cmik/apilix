@@ -2921,7 +2921,13 @@ app.use((err, _req, res, _next) => {
 // ─── Database Operations (MongoDB) ─────────────────────────────────────────────
 
 // Loaded on first use: the MongoDB driver is a large module.
-const mongoEngine = new Proxy({}, { get: (_, key) => require('@apilix/core/mongo-engine')[key] });
+const mongoEngine = new Proxy({}, {
+  get: (_, key) => {
+    const real = require('@apilix/core/mongo-engine');
+    const value = real[key];
+    return typeof value === 'function' ? value.bind(real) : value;
+  },
+});
 
 app.post('/api/database/test-connection', async (req, res) => {
   try {
