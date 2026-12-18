@@ -676,7 +676,6 @@ function RouteEditorModal({ initial, collections, onSave, onClose }: {
                         onChange={setScript}
                         rows={8}
                         placeholder={`// Available: req.method, req.path, req.headers, req.query, req.params, req.body, req.requestCount\n// respond(status, body[, headers])\n// db.get/set/push/findById/upsertById/removeById/clear\n\nif (req.method === 'POST') {\n  const created = db.push('users', { id: Date.now().toString(), ...req.body });\n  respond(201, created);\n} else {\n  respond(200, db.list('users'));\n}`}
-                        className="w-full bg-slate-800 border border-slate-700 focus:border-blue-500 rounded px-2 py-1.5 text-xs font-mono text-slate-200 focus:outline-none resize-y"
                       />
                       {scriptError && (
                         <p className="text-xs text-red-400 bg-red-950/40 border border-red-800/50 rounded px-3 py-2 font-mono">{scriptError}</p>

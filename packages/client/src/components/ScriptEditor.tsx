@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, Fragment } from 'react';
 import { useDatabases } from '../store';
+import CodeEditor from './CodeEditor';
 
 // ─── Completion model ─────────────────────────────────────────────────────────
 
@@ -467,6 +468,7 @@ const MIRROR_PROPS = [
   'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
   'fontStyle', 'fontVariant', 'fontWeight', 'fontSize', 'lineHeight', 'fontFamily',
   'textAlign', 'textTransform', 'textIndent', 'letterSpacing', 'wordSpacing',
+  'tabSize', 'wordBreak', 'overflowWrap',
 ] as const;
 
 function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: number; left: number } {
@@ -480,9 +482,12 @@ function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: numbe
     wordWrap: 'break-word',
     top: '0',
     left: '-9999px',
-    width: el.offsetWidth + 'px',
+    // The text wraps in the content box, which a classic scrollbar narrows.
+    width: (el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)) + 'px',
   });
   MIRROR_PROPS.forEach(p => { (mirror.style as unknown as Record<string, string>)[p] = computed[p]; });
+  // 'width' was copied from the computed style above (it includes the scrollbar): set it again.
+  mirror.style.width = (el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)) + 'px';
   mirror.textContent = el.value.substring(0, pos);
   const caret = document.createElement('span');
   caret.textContent = '|';
@@ -515,7 +520,6 @@ export interface ScriptEditorProps {
   placeholder?: string;
   /** Forward an external ref so the parent can read selectionStart/End for snippet insertion */
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
-  className?: string;
   /** Request names from the current collection, for apx.executeRequest() autocomplete */
   requestNames?: string[];
   /** Request id+name pairs for setNextRequestById() autocomplete */
@@ -548,7 +552,6 @@ export default function ScriptEditor({
   fill = false,
   placeholder,
   textareaRef,
-  className,
   requestNames,
   requestItems,
   variant = 'default',
@@ -676,18 +679,18 @@ export default function ScriptEditor({
     el?.scrollIntoView({ block: 'nearest' });
   }, [ac?.selectedIdx]);
 
-  const textareaClass =
-    className ??
-    `w-full bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500 ${fill ? 'flex-1 min-h-0 resize-none' : 'resize-y'}`;
-
   const Wrapper = fill ? FillWrapper : Fragment;
 
   return (
     <Wrapper>
-      <textarea
+      {/* CodeEditor draws the Prism highlighting under a transparent textarea; the completions below work on that textarea. */}
+      <CodeEditor
         ref={ref}
+        language="javascript"
+        fill={fill}
+        className={fill ? 'flex-1 min-h-0' : undefined}
         value={value}
-        onChange={e => onChange(e.target.value)}
+        onChange={e => { onChange(e.target.value); setSyntaxError(null); setSyntaxOk(false); }}
         onInput={e => { recompute(e.currentTarget); setSyntaxError(null); setSyntaxOk(false); }}
         onKeyDown={handleKeyDown}
         onClick={e => recompute(e.currentTarget)}
@@ -699,8 +702,6 @@ export default function ScriptEditor({
           onSyntaxCheck?.(err !== null);
         }}
         rows={rows}
-        spellCheck={false}
-        className={textareaClass}
         placeholder={placeholder}
       />
 
