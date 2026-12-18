@@ -90,6 +90,8 @@ describe('ScriptSnippetsLibrary', () => {
     await user.click(screen.getByRole('button', { name: 'Database Requests' }));
     expect(screen.getByText('MySQL Query')).toBeInTheDocument();
     expect(screen.getByText('MongoDB find')).toBeInTheDocument();
+    expect(screen.getByText('MongoDB updateOne')).toBeInTheDocument();
+    expect(screen.getByText('MongoDB updateMany')).toBeInTheDocument();
 
     const dbCards = screen.getAllByText('MySQL Query');
     const dbRow = dbCards.find(el => el.closest('div')?.textContent?.includes('Run a MySQL query with positional parameters and store rows'));
