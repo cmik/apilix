@@ -13,19 +13,15 @@ export interface TextEdit {
 }
 
 function lineStart(value: string, pos: number): number {
-  return value.lastIndexOf('\n', pos - 1) + 1;
+  return pos <= 0 ? 0 : value.lastIndexOf('\n', pos - 1) + 1;
 }
 
-/** Tab / Shift+Tab. No selection (or one inside a line) inserts an indent / removes one; a selection over several lines indents / outdents each. */
+/** Tab / Shift+Tab. Tab without a selection inserts an indent at the caret; with a selection it indents each selected line (keeping the selection). Shift+Tab outdents the lines. */
 export function indentEdit(value: string, start: number, end: number, outdent: boolean): TextEdit | null {
-  const multiline = value.slice(start, end).includes('\n');
   if (!outdent && start === end) {
     return { from: start, to: end, text: INDENT, selStart: start + INDENT.length, selEnd: start + INDENT.length };
   }
-  if (!outdent && !multiline) {
-    // A selection inside one line is replaced by the indent, like most editors.
-    return { from: start, to: end, text: INDENT, selStart: start + INDENT.length, selEnd: start + INDENT.length };
-  }
+  // With a selection (one line or several) the whole lines are indented and the selection is kept.
 
   // Work on whole lines. A selection that ends at the very start of a line does not include that line.
   const first = lineStart(value, start);

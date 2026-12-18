@@ -292,8 +292,9 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
       onKeyDown?.(e);
       if (e.defaultPrevented || e.nativeEvent.isComposing || rest.readOnly) return;
       const ta = e.currentTarget;
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return; // modifiers alone change nothing
       if (e.key === 'Escape') {
-        // Escape then Tab leaves the editor (keyboard users would otherwise be trapped by Tab = indent).
+        // Escape then Tab (or Shift+Tab) leaves the editor (keyboard users would otherwise be trapped by Tab = indent).
         tabLeavesRef.current = true;
         return;
       }
@@ -318,7 +319,13 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
       let done = false;
       try { done = document.execCommand?.('insertText', false, edit.text) ?? false; } catch { done = false; }
       if (!done) callOnChange(ta.value.slice(0, edit.from) + edit.text + ta.value.slice(edit.to));
-      requestAnimationFrame(() => ta.setSelectionRange(edit.selStart, edit.selEnd));
+      if (done) {
+        // The browser already applied the edit: restore the selection right away (a later frame could clobber newer typing).
+        ta.setSelectionRange(edit.selStart, edit.selEnd);
+      } else {
+        // The controlled value changes on the next render.
+        requestAnimationFrame(() => ta.setSelectionRange(edit.selStart, edit.selEnd));
+      }
     }
 
     // Prism over the whole text only when the text changes (not on every state change of a parent).
@@ -505,6 +512,7 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
             }}
             spellCheck={false}
             {...rest}
+            onBlur={e => { tabLeavesRef.current = false; rest.onBlur?.(e); }}
             style={{
               ...EDITOR_STYLE,
               ...style,

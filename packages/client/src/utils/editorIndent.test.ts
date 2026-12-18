@@ -13,8 +13,17 @@ describe('indentEdit', () => {
     expect(r.sel).toEqual([3, 3]);
   });
 
-  it('Tab on a selection inside one line replaces it with the indent', () => {
-    expect(apply('hello', indentEdit('hello', 1, 3, false)!).v).toBe('h  lo');
+  it('Tab on a selection inside one line indents the line and keeps the selection', () => {
+    const r = apply('hello', indentEdit('hello', 1, 3, false)!);
+    expect(r.v).toBe('  hello');
+    expect(r.sel).toEqual([3, 5]);
+  });
+
+  it('a leading empty line does not shift the selection (caret at offset 0)', () => {
+    const value = '\nfoo\nbar';
+    const r = apply(value, indentEdit(value, 0, value.length, false)!);
+    expect(r.v).toBe('  \n  foo\n  bar');
+    expect(r.sel[0]).toBe(2);
   });
 
   it('Tab on several lines indents each of them and keeps the selection', () => {

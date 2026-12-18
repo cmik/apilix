@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -15,6 +15,30 @@ function Harness({ initial }: { initial: string }) {
 }
 
 describe('CodeEditor keyboard', () => {
+  it('Escape then Shift+Tab also leaves the editor', async () => {
+    render(<><button>prev</button><Harness initial="ab" /></>);
+    const ta = screen.getByLabelText('code') as HTMLTextAreaElement;
+    ta.focus();
+    await userEvent.keyboard('{Escape}{Shift>}{Tab}{/Shift}');
+    expect(ta.value).toBe('ab');
+    expect(screen.getByText('prev')).toHaveFocus();
+  });
+
+  it('applies the edit through the browser insertText command when it exists', async () => {
+    const exec = vi.fn(() => true);
+    (document as unknown as { execCommand: typeof exec }).execCommand = exec;
+    try {
+      render(<Harness initial="ab" />);
+      const ta = screen.getByLabelText('code') as HTMLTextAreaElement;
+      ta.focus();
+      ta.setSelectionRange(1, 1);
+      await userEvent.keyboard('{Tab}');
+      expect(exec).toHaveBeenCalledWith('insertText', false, '  ');
+    } finally {
+      delete (document as unknown as { execCommand?: unknown }).execCommand;
+    }
+  });
+
   it('Tab inserts an indent instead of leaving the field', async () => {
     render(<Harness initial="ab" />);
     const ta = screen.getByLabelText('code') as HTMLTextAreaElement;
