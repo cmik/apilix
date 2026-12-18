@@ -1,6 +1,7 @@
 import SQLConnectionForm from './SQLConnectionForm';
 import VarInput from './VarInput';
 import MongoDBConnectionForm from './MongoDBConnectionForm';
+import TlsTrustFields from './TlsTrustFields';
 import { makeDatabasePreset } from '../constants/databasePresets';
 import type { DatabaseConnection, DatabaseType, MongoDBConnectionConfig, SQLConnectionConfig } from '../types';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
@@ -196,6 +197,17 @@ export default function DatabaseConnectionForm({
             <label className={labelClass}>DB Index</label>
             <input type="number" value={(value as Extract<DatabaseConnection, { type: 'redis' }>).db ?? 0} onChange={e => onChange({ ...value, db: Number(e.target.value) || 0 })} placeholder="0" className={inputClass} />
           </div>
+          <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+            <input type="checkbox" className="accent-orange-500" checked={!!value.ssl} onChange={e => onChange({ ...value, ssl: e.target.checked })} />
+            <span>Use TLS <span className="text-slate-500">(a rediss:// URI also uses TLS)</span></span>
+          </label>
+          <TlsTrustFields
+            idPrefix="redis"
+            sslRejectUnauthorized={(value as Extract<DatabaseConnection, { type: 'redis' }>).sslRejectUnauthorized}
+            sslCAPath={(value as Extract<DatabaseConnection, { type: 'redis' }>).sslCAPath}
+            onChange={patch => onChange({ ...value, ...patch } as DatabaseConnection)}
+            variableSuggestions={variableSuggestions}
+          />
         </div>
       ) : value.type === 'cassandra' ? (
         <div className="space-y-3 rounded border border-slate-700 bg-slate-900/60 px-3 py-3">

@@ -928,6 +928,7 @@ export interface SQLConnectionConfig extends DatabaseConnectionBase {
   database: string;      // Schema/database name
   sslMode?: 'require' | 'prefer' | 'disable'; // PostgreSQL-specific
   sslCert?: string;      // Optional PEM certificate
+  sslCAPath?: string;    // CA file (PEM) added to the trust list
   sslRejectUnauthorized?: boolean; // Default: true
   maxConnections?: number; // Pool size, default 5
 }
@@ -993,6 +994,7 @@ export interface RedisConnectionConfig extends DatabaseConnectionBase {
   password?: string;
   connectionUri?: string;
   db?: number;
+  sslCAPath?: string;    // CA file (PEM) added to the trust list
   sslRejectUnauthorized?: boolean;
   maxConnections?: number;
 }

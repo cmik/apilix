@@ -6,6 +6,8 @@
  * Pools are keyed by connection ID and lazily created on first use.
  */
 
+const { dbTlsOptions } = require('@apilix/core/tls-utils');
+
 // Pool registry: poolId → { client, type, config }
 const pools = new Map();
 
@@ -71,7 +73,7 @@ async function createPool(poolId, config) {
       user: config.username,
       password: config.password,
       database: config.database,
-      ssl: config.ssl ? { rejectUnauthorized: config.sslRejectUnauthorized !== false } : undefined,
+      ssl: dbTlsOptions(config),
       connectTimeout: timeout,
       connectionLimit: maxConns,
       waitForConnections: true,
@@ -87,12 +89,7 @@ async function createPool(poolId, config) {
       user: config.username,
       password: config.password,
       database: config.database,
-      ssl: config.ssl
-        ? {
-            rejectUnauthorized: config.sslRejectUnauthorized !== false,
-            ca: config.sslCert || undefined,
-          }
-        : false,
+      ssl: dbTlsOptions(config) || false,
       connectionTimeoutMillis: timeout,
       max: maxConns,
     });
@@ -125,18 +122,22 @@ async function createPool(poolId, config) {
 
   } else if (config.type === 'redis') {
     const Redis = requireDriver('ioredis', 'Run: npm install ioredis in packages/server');
-    const redisOptions = config.connectionUri
-      ? config.connectionUri
-      : {
+    // With a URI the scheme decides (rediss:// is TLS, redis:// is not); without one the switch does.
+    const uri = config.connectionUri;
+    const tlsOptions = uri
+      ? dbTlsOptions({ ...config, ssl: false }, /^rediss:/i.test(uri))
+      : dbTlsOptions(config);
+    const client = uri
+      ? new Redis(uri, { connectTimeout: timeout, ...(tlsOptions ? { tls: tlsOptions } : {}) })
+      : new Redis({
           host: config.host,
           port: config.port ?? 6379,
           username: config.username || undefined,
           password: config.password || undefined,
           db: config.db ?? 0,
-          tls: config.ssl ? { rejectUnauthorized: config.sslRejectUnauthorized !== false } : undefined,
+          tls: tlsOptions,
           connectTimeout: timeout,
-        };
-    const client = new Redis(redisOptions);
+        });
     pools.set(poolId, { client, type: 'redis', config });
 
   } else if (config.type === 'cassandra') {
