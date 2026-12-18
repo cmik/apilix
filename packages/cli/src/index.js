@@ -34,6 +34,7 @@ const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 
+const { dbTlsOptions } = require('@apilix/core');
 const { normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
@@ -368,7 +369,7 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
         user: resolvedConfig.username,
         password: resolvedConfig.password,
         database: resolvedConfig.database,
-        ssl: resolvedConfig.ssl ? { rejectUnauthorized: resolvedConfig.sslRejectUnauthorized !== false } : undefined,
+        ssl: dbTlsOptions(resolvedConfig),
         connectTimeout: timeout,
         connectionLimit: maxConns,
         waitForConnections: true,
@@ -383,12 +384,7 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
         user: resolvedConfig.username,
         password: resolvedConfig.password,
         database: resolvedConfig.database,
-        ssl: resolvedConfig.ssl
-          ? {
-              rejectUnauthorized: resolvedConfig.sslRejectUnauthorized !== false,
-              ca: resolvedConfig.sslCert || undefined,
-            }
-          : false,
+        ssl: dbTlsOptions(resolvedConfig) || false,
         connectionTimeoutMillis: timeout,
         max: maxConns,
       });

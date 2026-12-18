@@ -681,8 +681,10 @@ app.post('/api/settings', (req, res) => {
       serverConfig.sslVerification = requests.sslVerification;
     }
     if (typeof requests.customCAs === 'string') {
-      // Open Mongo connections keep the trust they were created with: drop them so the next use sees the new CAs.
-      if (requests.customCAs !== serverConfig.customCAs) dbManager.closePoolsOfType('mongodb').catch(() => {});
+      // Open database connections keep the trust they were created with: drop them so the next use sees the new CAs.
+      if (requests.customCAs !== serverConfig.customCAs) {
+        for (const t of ['mongodb', 'mysql', 'postgres', 'redis']) dbManager.closePoolsOfType(t).catch(() => {});
+      }
       serverConfig.customCAs = requests.customCAs;
     }
     if (Array.isArray(requests.clientCertificates)) {

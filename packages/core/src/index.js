@@ -103,6 +103,7 @@ module.exports = {
   // TLS utils
   getSystemCAs: tlsUtils.getSystemCAs,
   makeHttpsAgent: tlsUtils.makeHttpsAgent,
+  dbTlsOptions: tlsUtils.dbTlsOptions,
 
   // runner reporters
   summarizeRun: runnerReporters.summarizeRun,

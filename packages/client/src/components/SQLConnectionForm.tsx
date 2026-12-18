@@ -1,4 +1,5 @@
 import VarInput from './VarInput';
+import TlsTrustFields from './TlsTrustFields';
 import type { SQLConnectionConfig } from '../types';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
 
@@ -101,6 +102,16 @@ export default function SQLConnectionForm({ value, onChange, variableSuggestions
           </div>
         )}
       </div>
+
+      {value.ssl && (
+        <TlsTrustFields
+          idPrefix="sql"
+          sslRejectUnauthorized={value.sslRejectUnauthorized}
+          sslCAPath={value.sslCAPath}
+          onChange={patch => onChange({ ...value, ...patch })}
+          variableSuggestions={variableSuggestions}
+        />
+      )}
     </div>
   );
 }

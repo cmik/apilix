@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const https = require('https');
 const tls = require('tls');
 
@@ -66,4 +67,61 @@ function makeHttpsAgent(rejectUnauthorized, extraOptions = {}) {
   return new https.Agent(opts);
 }
 
-module.exports = { getSystemCAs, makeHttpsAgent };
+// CA certificates from the app settings (Settings -> Requests), shared by the database connections.
+let appCAs = '';
+function setAppCAs(pem) {
+  appCAs = typeof pem === 'string' ? pem : '';
+}
+function getAppCAs() {
+  return appCAs;
+}
+
+/** Certificates from the file named by NODE_EXTRA_CA_CERTS: an explicit `ca` replaces what Node adds from it. */
+function extraCaFromEnv() {
+  const file = process.env.NODE_EXTRA_CA_CERTS;
+  if (!file) return '';
+  try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
+}
+
+/**
+ * The `ca` option of a TLS client: the system trust (Node's bundle plus, on Windows, the
+ * certificate store), NODE_EXTRA_CA_CERTS, the app's custom CAs and `extra`.
+ * Empty when there is nothing to add (other systems, no custom CA): Node's defaults apply.
+ * @param {string[]} [extra] PEM texts
+ */
+function caOption(extra = []) {
+  const custom = [...extra, ...(appCAs ? [appCAs] : [])].filter(Boolean);
+  if (!custom.length && process.platform !== 'win32') return {};
+  const env = extraCaFromEnv();
+  return { ca: [...getSystemCAs(), ...(env ? [env] : []), ...custom] };
+}
+
+function readCaFile(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    throw new Error(`Cannot read the CA file "${file}": ${e.code || e.message}`);
+  }
+}
+
+/**
+ * TLS options (node:tls) for a stored SQL/Redis connection, or undefined when TLS is off.
+ * Verification stays on unless the connection says otherwise; the trust list is completed with
+ * the connection's CA file (sslCAPath), its PEM (sslCert) and the app's CAs.
+ * @param {{ ssl?: boolean, sslRejectUnauthorized?: boolean, sslCAPath?: string, sslCert?: string }} cfg
+ * @param {boolean} [force] use TLS even when cfg.ssl is not set (e.g. a rediss:// URI)
+ */
+function dbTlsOptions(cfg, force = false) {
+  if (!cfg || (cfg.ssl !== true && !force)) return undefined;
+  const rejectUnauthorized = cfg.sslRejectUnauthorized !== false;
+  const opts = { rejectUnauthorized };
+  if (rejectUnauthorized) {
+    const extra = [];
+    if (typeof cfg.sslCAPath === 'string' && cfg.sslCAPath.trim()) extra.push(readCaFile(cfg.sslCAPath.trim()));
+    if (typeof cfg.sslCert === 'string' && cfg.sslCert.trim()) extra.push(cfg.sslCert);
+    Object.assign(opts, caOption(extra));
+  }
+  return opts;
+}
+
+module.exports = { getSystemCAs, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions };

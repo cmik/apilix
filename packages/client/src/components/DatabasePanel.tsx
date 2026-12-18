@@ -138,8 +138,8 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
   const [mongoAuthUsername, setMongoAuthUsername] = useState((initial as MongoDBConnectionConfig)?.auth?.username ?? '');
   const [mongoAuthPassword, setMongoAuthPassword] = useState((initial as MongoDBConnectionConfig)?.auth?.password ?? '');
   const [mongoAuthSource, setMongoAuthSource] = useState((initial as MongoDBConnectionConfig)?.auth?.authSource ?? '');
-  const [mongoAcceptInvalidCerts, setMongoAcceptInvalidCerts] = useState((initial as MongoDBConnectionConfig)?.sslRejectUnauthorized === false);
-  const [mongoCAPath, setMongoCAPath] = useState((initial as MongoDBConnectionConfig)?.sslCAPath ?? '');
+  const [tlsAcceptInvalid, setTlsAcceptInvalid] = useState((initial as SQLConnectionConfig)?.sslRejectUnauthorized === false);
+  const [tlsCAPath, setTlsCAPath] = useState((initial as SQLConnectionConfig)?.sslCAPath ?? '');
 
   // SQLite
   const [filePath, setFilePath] = useState((initial as SQLiteConnectionConfig)?.filePath ?? '');
@@ -212,6 +212,11 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
       queryTimeout: initial?.queryTimeout,
     };
 
+    // Trust settings, for the types that have TLS fields in this form.
+    const tlsFields = ['mongodb', 'mysql', 'postgres', 'redis'].includes(type)
+      ? { sslRejectUnauthorized: !tlsAcceptInvalid, sslCAPath: tlsCAPath.trim() || undefined }
+      : {};
+
     switch (type) {
       case 'mongodb': {
         const includePasswordCredentials = mongoAuthMode === 'scram' || mongoAuthMode === 'ldap-plain';
@@ -232,8 +237,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           connectionUri: uri,
           database: mongoDatabase || undefined,
           auth: mongoAuth,
-          sslRejectUnauthorized: !mongoAcceptInvalidCerts,
-          sslCAPath: mongoCAPath.trim() || undefined,
+          ...tlsFields,
         } as MongoDBConnectionConfig;
       }
       case 'sqlite':
@@ -248,7 +252,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           password: password || undefined,
           connectionUri: redisUri || undefined,
           db: Number(redisDb) || 0,
-          sslRejectUnauthorized: true,
+          ...tlsFields,
         } as RedisConnectionConfig;
       case 'cassandra':
         return {
@@ -306,6 +310,9 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           username,
           password,
           database,
+          // sslCert / sslMode are only editable in Settings -> Databases: keep them.
+          ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode } : {}),
+          ...tlsFields,
         } as SQLConnectionConfig;
     }
   }
@@ -666,15 +673,15 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
             <input type="checkbox" className="accent-orange-500" checked={ssl} onChange={e => setSsl(e.target.checked)} />
             <span className="text-xs text-slate-300">Enable SSL</span>
           </label>
-          {type === 'mongodb' && (
+          {['mongodb', 'mysql', 'postgres', 'redis'].includes(type) && (
             <>
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" className="accent-orange-500" checked={mongoAcceptInvalidCerts} onChange={e => setMongoAcceptInvalidCerts(e.target.checked)} />
+                <input type="checkbox" className="accent-orange-500" checked={tlsAcceptInvalid} onChange={e => setTlsAcceptInvalid(e.target.checked)} />
                 <span className="text-xs text-slate-300">Accept invalid certificates <span className="text-slate-500">(self-signed or unknown CA: prefer the CA file)</span></span>
               </label>
               <div>
                 <label className={labelClass}>CA File Path (optional)</label>
-                <input className={inputClass} value={mongoCAPath} onChange={e => setMongoCAPath(e.target.value)} placeholder="/path/to/ca.pem" />
+                <input className={inputClass} value={tlsCAPath} onChange={e => setTlsCAPath(e.target.value)} placeholder="/path/to/ca.pem" />
               </div>
             </>
           )}
