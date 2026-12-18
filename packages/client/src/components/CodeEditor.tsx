@@ -1,4 +1,4 @@
-import { useRef, forwardRef, useState, useMemo, useEffect, useCallback } from 'react';
+import { useRef, forwardRef, useState, useMemo, useEffect, useLayoutEffect, useCallback } from 'react';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-json';
 import 'prismjs/components/prism-markup';   // XML + HTML
@@ -12,6 +12,7 @@ import {
   previewVariableValue,
 } from '../utils/variableAutocomplete';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
+import { enterEdit, indentEdit, type TextEdit } from '../utils/editorIndent';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -63,6 +64,7 @@ const CARET_MIRROR_PROPS = [
   'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
   'fontStyle', 'fontVariant', 'fontWeight', 'fontSize', 'lineHeight', 'fontFamily',
   'textAlign', 'textTransform', 'textIndent', 'letterSpacing', 'wordSpacing',
+  'tabSize', 'wordBreak', 'overflowWrap',
 ] as const;
 
 function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: number; left: number } {
@@ -76,11 +78,14 @@ function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: numbe
     wordWrap: 'break-word',
     top: '0',
     left: '-9999px',
-    width: `${el.offsetWidth}px`,
+    // The text wraps in the content box, which a classic scrollbar narrows: use the width without it.
+    width: `${el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)}px`,
   });
   CARET_MIRROR_PROPS.forEach(prop => {
     (mirror.style as unknown as Record<string, string>)[prop] = computed[prop];
   });
+  // 'width' was copied from the computed style above (it includes the scrollbar): set it again.
+  mirror.style.width = `${el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)}px`;
   mirror.textContent = el.value.substring(0, pos);
   const caret = document.createElement('span');
   caret.textContent = '|';
@@ -127,6 +132,7 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
     const taRef = useRef<HTMLTextAreaElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const tabLeavesRef = useRef(false);
 
     // Combine external forwarded ref with internal ref
     const setRef = useCallback(
@@ -284,10 +290,53 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
         }
       }
       onKeyDown?.(e);
+      if (e.defaultPrevented || e.nativeEvent.isComposing || rest.readOnly) return;
+      const ta = e.currentTarget;
+      if (e.key === 'Escape') {
+        // Escape then Tab leaves the editor (keyboard users would otherwise be trapped by Tab = indent).
+        tabLeavesRef.current = true;
+        return;
+      }
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (tabLeavesRef.current) { tabLeavesRef.current = false; return; }
+        const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, e.shiftKey);
+        e.preventDefault();
+        if (edit) applyEdit(ta, edit);
+        return;
+      }
+      tabLeavesRef.current = false;
+      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        applyEdit(ta, enterEdit(ta.value, ta.selectionStart, ta.selectionEnd));
+      }
     }
 
-    // Append '\n' so the pre never collapses a trailing newline in the value
-    const highlighted = tokenize(value, language) + '\n';
+    // Replace a range through the browser's editing command (so undo keeps working); fall back to a plain change.
+    function applyEdit(ta: HTMLTextAreaElement, edit: TextEdit) {
+      ta.focus();
+      ta.setSelectionRange(edit.from, edit.to);
+      let done = false;
+      try { done = document.execCommand?.('insertText', false, edit.text) ?? false; } catch { done = false; }
+      if (!done) callOnChange(ta.value.slice(0, edit.from) + edit.text + ta.value.slice(edit.to));
+      requestAnimationFrame(() => ta.setSelectionRange(edit.selStart, edit.selEnd));
+    }
+
+    // Prism over the whole text only when the text changes (not on every state change of a parent).
+    // The '\n' keeps the overlay from collapsing a trailing newline in the value.
+    const highlighted = useMemo(() => tokenize(value, language) + '\n', [value, language]);
+
+    // A classic scrollbar narrows the textarea's content box: give the overlay the same right padding.
+    const [scrollbarW, setScrollbarW] = useState(0);
+    useLayoutEffect(() => {
+      const ta = taRef.current;
+      if (!ta) return;
+      const measure = () => setScrollbarW(Math.max(0, ta.offsetWidth - ta.clientWidth));
+      measure();
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(measure);
+      ro.observe(ta);
+      return () => ro.disconnect();
+    }, [value, fill]);
 
     function handleScroll(e: React.UIEvent<HTMLTextAreaElement>) {
       if (preRef.current) {
@@ -436,7 +485,7 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
             ref={preRef}
             aria-hidden="true"
             className="code-highlight absolute inset-0 z-0 pointer-events-none overflow-hidden select-none text-slate-100"
-            style={EDITOR_STYLE}
+            style={scrollbarW ? { ...EDITOR_STYLE, paddingRight: 12 + scrollbarW } : EDITOR_STYLE}
             dangerouslySetInnerHTML={{ __html: highlighted }}
           />
 

@@ -468,6 +468,7 @@ const MIRROR_PROPS = [
   'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
   'fontStyle', 'fontVariant', 'fontWeight', 'fontSize', 'lineHeight', 'fontFamily',
   'textAlign', 'textTransform', 'textIndent', 'letterSpacing', 'wordSpacing',
+  'tabSize', 'wordBreak', 'overflowWrap',
 ] as const;
 
 function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: number; left: number } {
@@ -481,9 +482,12 @@ function getCaretCoordinates(el: HTMLTextAreaElement, pos: number): { top: numbe
     wordWrap: 'break-word',
     top: '0',
     left: '-9999px',
-    width: el.offsetWidth + 'px',
+    // The text wraps in the content box, which a classic scrollbar narrows.
+    width: (el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)) + 'px',
   });
   MIRROR_PROPS.forEach(p => { (mirror.style as unknown as Record<string, string>)[p] = computed[p]; });
+  // 'width' was copied from the computed style above (it includes the scrollbar): set it again.
+  mirror.style.width = (el.clientWidth + (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0)) + 'px';
   mirror.textContent = el.value.substring(0, pos);
   const caret = document.createElement('span');
   caret.textContent = '|';
@@ -686,7 +690,7 @@ export default function ScriptEditor({
         fill={fill}
         className={fill ? 'flex-1 min-h-0' : undefined}
         value={value}
-        onChange={e => onChange(e.target.value)}
+        onChange={e => { onChange(e.target.value); setSyntaxError(null); setSyntaxOk(false); }}
         onInput={e => { recompute(e.currentTarget); setSyntaxError(null); setSyntaxOk(false); }}
         onKeyDown={handleKeyDown}
         onClick={e => recompute(e.currentTarget)}
