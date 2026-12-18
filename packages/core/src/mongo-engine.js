@@ -258,34 +258,35 @@ class MongoEngine {
 function applyTlsToUri(uri, cfg) {
   if (typeof uri !== 'string' || !cfg || typeof cfg !== 'object') return uri;
   const wanted = [];
-  if (cfg.ssl === true) wanted.push(['tls', 'true']);
+  const caPath = typeof cfg.sslCAPath === 'string' && cfg.sslCAPath.trim();
+  const keyPath = (typeof cfg.sslKeyPath === 'string' && cfg.sslKeyPath.trim()) || (typeof cfg.sslCertPath === 'string' && cfg.sslCertPath.trim());
+  // Certificate settings are only honoured by the driver when TLS is on: they imply it.
+  if (cfg.ssl === true || cfg.sslRejectUnauthorized === false || caPath || keyPath) wanted.push(['tls', 'true']);
   if (cfg.sslRejectUnauthorized === false) wanted.push(['tlsAllowInvalidCertificates', 'true']);
-  if (typeof cfg.sslCAPath === 'string' && cfg.sslCAPath.trim()) wanted.push(['tlsCAFile', cfg.sslCAPath.trim()]);
-  const keyFile = (typeof cfg.sslKeyPath === 'string' && cfg.sslKeyPath.trim()) || (typeof cfg.sslCertPath === 'string' && cfg.sslCertPath.trim());
-  if (keyFile) wanted.push(['tlsCertificateKeyFile', keyFile]);
+  if (caPath) wanted.push(['tlsCAFile', caPath]);
+  if (keyPath) wanted.push(['tlsCertificateKeyFile', keyPath]);
   if (!wanted.length) return uri;
 
-  // Not parsed with URL: a replica-set URI (host1,host2) is not a valid URL.
+  // Not parsed with URL (a replica-set URI is not a valid URL), and the existing query is kept
+  // byte for byte: re-serialising it would encode any {{variable}} it still contains.
   const hash = uri.indexOf('#');
   const noHash = hash < 0 ? uri : uri.slice(0, hash);
   const q = noHash.indexOf('?');
   let base = q < 0 ? noHash : noHash.slice(0, q);
-  const params = new URLSearchParams(q < 0 ? '' : noHash.slice(q + 1));
-  const lower = new Set([...params.keys()].map(k => k.toLowerCase()));
+  const query = q < 0 ? '' : noHash.slice(q + 1);
+  const keys = new Set(query.split('&').map(pair => pair.split('=')[0].toLowerCase()).filter(Boolean));
   // tls and ssl are the same option; tlsInsecure already covers invalid certificates.
-  const present = (name) => lower.has(name.toLowerCase())
-    || (name === 'tls' && lower.has('ssl'))
-    || (name === 'tlsAllowInvalidCertificates' && lower.has('tlsinsecure'));
-  let changed = false;
+  const present = (name) => keys.has(name.toLowerCase())
+    || (name === 'tls' && keys.has('ssl'))
+    || (name === 'tlsAllowInvalidCertificates' && keys.has('tlsinsecure'));
+  const add = [];
   for (const [name, value] of wanted) {
-    if (present(name)) continue;
-    params.set(name, value);
-    changed = true;
+    if (!present(name)) add.push(`${name}=${encodeURIComponent(value)}`);
   }
-  if (!changed) return uri;
+  if (!add.length) return uri;
   const authorityStart = base.indexOf('://');
   if (authorityStart >= 0 && base.indexOf('/', authorityStart + 3) < 0) base += '/';
-  return `${base}?${params.toString()}`;
+  return `${base}?${query ? `${query}&` : ''}${add.join('&')}`;
 }
 
 // Export singleton instance

@@ -43,3 +43,29 @@ test('an srv URI keeps its TLS default when "Use TLS" is off', () => {
   const o = opts('mongodb+srv://cluster.example.net/app', { ssl: false });
   assert.equal(o.tls, true);
 });
+
+test('{{variables}} already in the URI are left untouched', () => {
+  const u = applyTlsToUri('mongodb://h/app?authSource={{src}}', { ssl: true });
+  assert.equal(u, 'mongodb://h/app?authSource={{src}}&tls=true');
+});
+
+test('certificate settings imply TLS, so they are not silently ignored', () => {
+  const o = opts('mongodb://h:27017/app', { ssl: false, sslRejectUnauthorized: false });
+  assert.equal(o.tls, true);
+  assert.equal(o.rejectUnauthorized, false);
+  assert.equal(opts('mongodb://h/app', { sslCAPath: '/ca.pem' }).tls, true);
+});
+
+test('a named connection in a request gets its TLS settings after the variables are resolved', () => {
+  const { extractMongoConnection } = require('../src/request-engine');
+  const cfg = { connection: { mode: 'named', connectionId: 'c1' }, database: 'app' };
+  const context = {
+    databases: [{
+      _id: 'c1', type: 'mongodb', connectionUri: 'mongodb://h/app?authSource={{src}}',
+      ssl: true, sslRejectUnauthorized: false, sslCAPath: '{{certs}}/ca.pem',
+    }],
+  };
+  const { uri } = extractMongoConnection(cfg, { src: 'admin', certs: '/etc/ssl' }, context);
+  assert.equal(uri, 'mongodb://h/app?authSource=admin&tls=true&tlsAllowInvalidCertificates=true&tlsCAFile=%2Fetc%2Fssl%2Fca.pem');
+  assert.equal(opts(uri, {}).rejectUnauthorized, false);
+});

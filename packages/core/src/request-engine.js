@@ -195,6 +195,15 @@ function resolveMongoAuthTemplates(auth, vars) {
   };
 }
 
+function resolveMongoTlsTemplates(tls, vars) {
+  if (!tls) return tls;
+  const out = { ssl: tls.ssl, sslRejectUnauthorized: tls.sslRejectUnauthorized };
+  for (const k of ['sslCAPath', 'sslCertPath', 'sslKeyPath']) {
+    if (typeof tls[k] === 'string') out[k] = resolveVariables(tls[k], vars);
+  }
+  return out;
+}
+
 function mergeMongoAuth(baseAuth, overrideAuth) {
   if (!baseAuth && !overrideAuth) return undefined;
   const merged = { ...(baseAuth || {}) };
@@ -240,7 +249,8 @@ function extractMongoConnection(config, vars, context) {
     const dbEntry = context.databases.find(d => d && d.type === 'mongodb' && d._id === connectionId);
     if (dbEntry && dbEntry.connectionUri) {
       found = {
-        uri: require('./mongo-engine').applyTlsToUri(dbEntry.connectionUri, dbEntry),
+        uri: dbEntry.connectionUri,
+        tls: dbEntry,
         database: dbEntry.database || '',
         auth: dbEntry.auth,
       };
@@ -250,7 +260,8 @@ function extractMongoConnection(config, vars, context) {
   if (!found || !found.uri) {
     throw new Error(`MongoDB named connection "${config.connection.connectionId}" not found`);
   }
-  const uri = resolveVariables(found.uri, vars);
+  // TLS settings are added after the {{variables}} (URI and file paths) are resolved.
+  const uri = require('./mongo-engine').applyTlsToUri(resolveVariables(found.uri, vars), resolveMongoTlsTemplates(found.tls, vars));
   const resolvedConnectionAuth = resolveMongoAuthTemplates(found.auth, vars);
   // Request-level auth override has higher priority than connection-level auth.
   const effectiveAuth = mergeMongoAuth(resolvedConnectionAuth, resolvedRequestAuth);
@@ -2103,4 +2114,4 @@ async function executeRequest(item, context) {
   return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
 }
 
-module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi };
+module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };
