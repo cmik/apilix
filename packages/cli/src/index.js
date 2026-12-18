@@ -469,7 +469,10 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
     const maxConns = resolvedConfig.maxConnections ?? 5;
     // TLS settings go through the URI (options already in it win), like the server.
-    const client = new MongoClient(require('@apilix/core/mongo-engine').applyTlsToUri(resolvedConfig.connectionUri, resolvedConfig), {
+    const mongoEngine = require('@apilix/core/mongo-engine');
+    const mongoUri = mongoEngine.applyTlsToUri(resolvedConfig.connectionUri, resolvedConfig);
+    const client = new MongoClient(mongoUri, {
+      ...mongoEngine.mongoCaOptions(mongoUri),
       maxPoolSize: maxConns,
       connectTimeoutMS: timeout,
       serverSelectionTimeoutMS: timeout,

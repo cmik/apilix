@@ -69,3 +69,18 @@ test('a named connection in a request gets its TLS settings after the variables 
   assert.equal(uri, 'mongodb://h/app?authSource=admin&tls=true&tlsAllowInvalidCertificates=true&tlsCAFile=%2Fetc%2Fssl%2Fca.pem');
   assert.equal(opts(uri, {}).rejectUnauthorized, false);
 });
+
+test('the CA certificates of the app settings reach the Mongo driver (and not past a tlsCAFile)', () => {
+  const engine = require('../src/mongo-engine');
+  const pem = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
+  try {
+    engine.setCustomCAs('');
+    if (process.platform !== 'win32') assert.deepEqual(engine.mongoCaOptions('mongodb://h/'), {});
+    engine.setCustomCAs(pem);
+    const { ca } = engine.mongoCaOptions('mongodb://h/');
+    assert.ok(Array.isArray(ca) && ca.includes(pem) && ca.length > 1, 'system roots plus the custom CA');
+    assert.deepEqual(engine.mongoCaOptions('mongodb://h/?tlsCAFile=/mine.pem'), {});
+  } finally {
+    engine.setCustomCAs('');
+  }
+});
