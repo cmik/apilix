@@ -100,14 +100,15 @@ function readCaFile(file) {
   try {
     return fs.readFileSync(file, 'utf8');
   } catch (e) {
-    throw new Error(`Cannot read the CA file "${file}": ${e.code || e.message}`);
+    throw new Error(`Cannot read the CA file "${file}"`);
   }
 }
 
 /**
  * TLS options (node:tls) for a stored SQL/Redis connection, or undefined when TLS is off.
  * Verification stays on unless the connection says otherwise; the trust list is completed with
- * the connection's CA file (sslCAPath), its PEM (sslCert) and the app's CAs.
+ * the connection's CA file (sslCAPath), its PEM (sslCert: used as a CA, not as a client certificate)
+ * and the app's CAs.
  * @param {{ ssl?: boolean, sslRejectUnauthorized?: boolean, sslCAPath?: string, sslCert?: string }} cfg
  * @param {boolean} [force] use TLS even when cfg.ssl is not set (e.g. a rediss:// URI)
  */

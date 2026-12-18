@@ -37,7 +37,7 @@ test('the CA file, the PEM of the connection and the app CAs complete the system
 });
 
 test('an unreadable CA file gives a clear error', () => {
-  assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: '/nonexistent/ca.pem' }), /Cannot read the CA file "\/nonexistent\/ca\.pem"/);
+  assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: '/nonexistent/ca.pem' }), (e) => e.message === 'Cannot read the CA file "/nonexistent/ca.pem"');
 });
 
 test('the app CAs are shared with the Mongo engine setting', () => {

@@ -34,8 +34,7 @@ const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 
-const { dbTlsOptions } = require('@apilix/core');
-const { normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
+const { dbTlsOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
 function collectOption(value, previous) {
@@ -1727,7 +1726,7 @@ async function runCli(argv, ioOverrides = {}) {
       : '';
 
     if (customCAsText && !args.sslVerification) {
-      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests unless --ssl-verification is also set (Mongo connections always trust it).\n');
+      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests unless --ssl-verification is also set (database connections always trust it).\n');
     }
 
     const rawTimeout = parseInt(args.timeout, 10);

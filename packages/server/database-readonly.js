@@ -1,5 +1,7 @@
 'use strict';
 
+const { dbTlsOptions } = require('@apilix/core/tls-utils');
+
 /**
  * One read-only query on its own connection (never the shared pools), for the agent.
  *
@@ -33,7 +35,7 @@ async function postgres(config, sql, { maxRows, timeoutMs }) {
     user: config.username,
     password: config.password,
     database: config.database,
-    ssl: config.ssl ? { rejectUnauthorized: config.sslRejectUnauthorized !== false, ca: config.sslCert || undefined } : false,
+    ssl: dbTlsOptions(config) || false,
     connectionTimeoutMillis: config.connectionTimeout ?? 10000,
     query_timeout: timeoutMs + 2000,
   });
@@ -62,7 +64,7 @@ async function mysql(config, sql, { maxRows, timeoutMs }) {
     user: config.username,
     password: config.password,
     database: config.database,
-    ssl: config.ssl ? { rejectUnauthorized: config.sslRejectUnauthorized !== false } : undefined,
+    ssl: dbTlsOptions(config),
     connectTimeout: config.connectionTimeout ?? 10000,
     multipleStatements: false,
   });

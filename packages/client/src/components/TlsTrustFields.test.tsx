@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
-import type { SQLConnectionConfig } from '../types';
+import type { DatabaseConnection, SQLConnectionConfig } from '../types';
+import DatabaseConnectionForm from './DatabaseConnectionForm';
 import SQLConnectionForm from './SQLConnectionForm';
 
 afterEach(() => cleanup());
@@ -28,5 +29,17 @@ describe('trust settings of a SQL connection', () => {
     render(<SQLConnectionForm value={sql()} onChange={onChange} />);
     await userEvent.click(screen.getByLabelText(/Accept invalid certificates/));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sslRejectUnauthorized: false, host: 'h' }));
+  });
+});
+
+describe('trust settings of a Redis connection', () => {
+  it('has a Use TLS switch and the trust fields', async () => {
+    const onChange = vi.fn();
+    const redis = { _id: 'r1', name: 'R', type: 'redis', ssl: false, createdAt: '2026-01-01T00:00:00.000Z' } as unknown as DatabaseConnection;
+    render(<DatabaseConnectionForm value={redis} onChange={onChange} onTestConnection={() => {}} testing={false} testResult={null} validationErrors={[]} />);
+    await userEvent.click(screen.getByLabelText(/Use TLS/));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ ssl: true, type: 'redis' }));
+    await userEvent.click(screen.getByLabelText(/Accept invalid certificates/));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ sslRejectUnauthorized: false }));
   });
 });

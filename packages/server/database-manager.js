@@ -122,10 +122,13 @@ async function createPool(poolId, config) {
 
   } else if (config.type === 'redis') {
     const Redis = requireDriver('ioredis', 'Run: npm install ioredis in packages/server');
-    // A rediss:// URI means TLS even when the switch is off.
-    const tlsOptions = dbTlsOptions(config, /^rediss:/i.test(config.connectionUri || ''));
-    const client = config.connectionUri
-      ? new Redis(config.connectionUri, tlsOptions ? { tls: tlsOptions } : {})
+    // With a URI the scheme decides (rediss:// is TLS, redis:// is not); without one the switch does.
+    const uri = config.connectionUri;
+    const tlsOptions = uri
+      ? dbTlsOptions({ ...config, ssl: false }, /^rediss:/i.test(uri))
+      : dbTlsOptions(config);
+    const client = uri
+      ? new Redis(uri, { connectTimeout: timeout, ...(tlsOptions ? { tls: tlsOptions } : {}) })
       : new Redis({
           host: config.host,
           port: config.port ?? 6379,

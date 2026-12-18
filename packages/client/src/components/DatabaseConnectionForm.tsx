@@ -198,7 +198,7 @@ export default function DatabaseConnectionForm({
             <input type="number" value={(value as Extract<DatabaseConnection, { type: 'redis' }>).db ?? 0} onChange={e => onChange({ ...value, db: Number(e.target.value) || 0 })} placeholder="0" className={inputClass} />
           </div>
           <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
-            <input type="checkbox" className="accent-orange-500" checked={value.ssl} onChange={e => onChange({ ...value, ssl: e.target.checked })} />
+            <input type="checkbox" className="accent-orange-500" checked={!!value.ssl} onChange={e => onChange({ ...value, ssl: e.target.checked })} />
             <span>Use TLS <span className="text-slate-500">(a rediss:// URI also uses TLS)</span></span>
           </label>
           <TlsTrustFields
