@@ -7,6 +7,8 @@ const dbs = [
   { id: 'pg1', name: 'Main Postgres', type: 'postgres' },
   { id: 'my1', name: 'Reports MySQL', type: 'mysql' },
   { id: 'mg1', name: 'Mongo Prod', type: 'mongodb' },
+  { id: 'rd1', name: 'Cache', type: 'redis' },
+  { id: 'dy1', name: 'Dynamo', type: 'dynamodb' },
 ];
 const labels = (text: string) => getContext(text, [], [], dbs)?.completions.map(c => c.label) ?? [];
 
@@ -30,6 +32,12 @@ describe('apx.db autocomplete', () => {
     expect(labels('await apx.db.query("p')).toEqual(['pg1 (Main Postgres)']);
   });
 
+  it('works under pm. and with a template literal, and not for Redis or DynamoDB', () => {
+    expect(labels('pm.db.query(\'')).toEqual(['pg1 (Main Postgres)', 'my1 (Reports MySQL)']);
+    expect(labels('await apx.db.query(`')).toEqual(['pg1 (Main Postgres)', 'my1 (Reports MySQL)']);
+    expect(labels("apx.db.query('rd")).toEqual([]);
+  });
+
   it('suggests only the MongoDB connections inside mongoQuery(\'', () => {
     expect(labels("apx.db.mongoQuery('")).toEqual(['mg1 (Mongo Prod)']);
     const ctx = getContext("apx.db.mongoQuery('mg", [], [], dbs);
@@ -41,6 +49,11 @@ describe('apx.db autocomplete', () => {
     const ops = labels("apx.db.mongoQuery('mg1', '");
     expect(ops).toEqual(expect.arrayContaining(['find', 'findOne', 'aggregate', 'insertOne', 'updateMany', 'deleteMany']));
     expect(getContext("apx.db.mongoQuery('mg1', 'fi", [], [], dbs)?.prefix).toBe('fi');
+  });
+
+  it('suggests the operations when the connection is held in a variable', () => {
+    expect(labels("apx.db.mongoQuery(connId, '")).toContain('findOne');
+    expect(labels("apx.db.mongoQuery(`mg1`, `")).toContain('aggregate');
   });
 
   it('offers nothing for an unknown connection prefix', () => {

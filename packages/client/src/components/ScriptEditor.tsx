@@ -26,6 +26,9 @@ const DB: Completion[] = [
   { label: 'mongoQuery(connectionId, operation, document, options?)',  insert: "mongoQuery('",  detail: 'Promise<{ success, data, error }>' },
 ];
 
+// Types apx.db.query() accepts (the server's executeQuery); Redis and DynamoDB have their own commands.
+const SQL_DB_TYPES = ['mysql', 'postgres', 'sqlite', 'cassandra', 'oracle', 'mssql'];
+
 const MONGO_OPERATIONS: Completion[] = [
   { label: 'find',           insert: 'find',           detail: '{ database, collection, query } + options sort/skip/limit' },
   { label: 'findOne',        insert: 'findOne',        detail: '{ database, collection, query }' },
@@ -434,19 +437,19 @@ export function getContext(textBefore: string, requestNames: string[], requestIt
   if (m) return { completions: DB, prefix: m[1] };
 
   // Connection ids inside apx.db.query(' / apx.db.mongoQuery('
-  m = textBefore.match(/(?:apx|pm)\.db\.(query|mongoQuery)\(\s*['"]([^'"]*)$/);
+  m = textBefore.match(/(?:apx|pm)\.db\.(query|mongoQuery)\(\s*['"`]([^'"`]*)$/);
   if (m) {
     const prefix = m[2];
     const wantMongo = m[1] === 'mongoQuery';
     const completions = databases
-      .filter(d => (d.type === 'mongodb') === wantMongo)
+      .filter(d => (wantMongo ? d.type === 'mongodb' : SQL_DB_TYPES.includes(d.type)))
       .filter(d => d.id.toLowerCase().startsWith(prefix.toLowerCase()) || d.name.toLowerCase().startsWith(prefix.toLowerCase()))
       .map(d => ({ label: `${d.id} (${d.name})`, insert: d.id, detail: d.type }));
     if (completions.length > 0) return { completions, prefix };
   }
 
   // Operation inside apx.db.mongoQuery('<id>', '
-  m = textBefore.match(/(?:apx|pm)\.db\.mongoQuery\(\s*['"][^'"]*['"]\s*,\s*['"](\w*)$/);
+  m = textBefore.match(/(?:apx|pm)\.db\.mongoQuery\(\s*[^,()]*,\s*['"`](\w*)$/);
   if (m) return { completions: MONGO_OPERATIONS, prefix: m[1] };
 
   // Root: trigger on "apx." or "pm." (empty prefix, or partial word prefix)
