@@ -248,5 +248,48 @@ class MongoEngine {
   }
 }
 
+/**
+ * Add the TLS settings of a stored Database connection to its URI, so every path
+ * that only receives the URI (requests, introspection, pools) behaves the same.
+ * Options already written in the URI win: the settings only fill what is missing.
+ * @param {string} uri
+ * @param {{ ssl?: boolean, sslRejectUnauthorized?: boolean, sslCAPath?: string, sslCertPath?: string, sslKeyPath?: string }} cfg
+ */
+function applyTlsToUri(uri, cfg) {
+  if (typeof uri !== 'string' || !cfg || typeof cfg !== 'object') return uri;
+  const wanted = [];
+  const caPath = typeof cfg.sslCAPath === 'string' && cfg.sslCAPath.trim();
+  const keyPath = (typeof cfg.sslKeyPath === 'string' && cfg.sslKeyPath.trim()) || (typeof cfg.sslCertPath === 'string' && cfg.sslCertPath.trim());
+  // Certificate settings are only honoured by the driver when TLS is on: they imply it.
+  if (cfg.ssl === true || cfg.sslRejectUnauthorized === false || caPath || keyPath) wanted.push(['tls', 'true']);
+  if (cfg.sslRejectUnauthorized === false) wanted.push(['tlsAllowInvalidCertificates', 'true']);
+  if (caPath) wanted.push(['tlsCAFile', caPath]);
+  if (keyPath) wanted.push(['tlsCertificateKeyFile', keyPath]);
+  if (!wanted.length) return uri;
+
+  // Not parsed with URL (a replica-set URI is not a valid URL), and the existing query is kept
+  // byte for byte: re-serialising it would encode any {{variable}} it still contains.
+  const hash = uri.indexOf('#');
+  const noHash = hash < 0 ? uri : uri.slice(0, hash);
+  const q = noHash.indexOf('?');
+  let base = q < 0 ? noHash : noHash.slice(0, q);
+  const query = q < 0 ? '' : noHash.slice(q + 1);
+  const keys = new Set(query.split('&').map(pair => pair.split('=')[0].toLowerCase()).filter(Boolean));
+  // tls and ssl are the same option; tlsInsecure already covers invalid certificates.
+  const present = (name) => keys.has(name.toLowerCase())
+    || (name === 'tls' && keys.has('ssl'))
+    || (name === 'tlsAllowInvalidCertificates' && keys.has('tlsinsecure'));
+  const add = [];
+  for (const [name, value] of wanted) {
+    if (!present(name)) add.push(`${name}=${encodeURIComponent(value)}`);
+  }
+  if (!add.length) return uri;
+  const authorityStart = base.indexOf('://');
+  if (authorityStart >= 0 && base.indexOf('/', authorityStart + 3) < 0) base += '/';
+  return `${base}?${query ? `${query}&` : ''}${add.join('&')}`;
+}
+
 // Export singleton instance
-module.exports = new MongoEngine();
+const engine = new MongoEngine();
+engine.applyTlsToUri = applyTlsToUri;
+module.exports = engine;

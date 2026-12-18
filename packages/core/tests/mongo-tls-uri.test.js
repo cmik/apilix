@@ -1,0 +1,71 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { MongoClient } = require('mongodb');
+
+const { applyTlsToUri } = require('../src/mongo-engine');
+
+const opts = (uri, cfg) => new MongoClient(applyTlsToUri(uri, cfg), { serverSelectionTimeoutMS: 1 }).options;
+
+test('applyTlsToUri leaves the URI alone when no TLS setting is stored', () => {
+  assert.equal(applyTlsToUri('mongodb://h:27017/app', { ssl: false }), 'mongodb://h:27017/app');
+  assert.equal(applyTlsToUri('mongodb://h:27017/app', {}), 'mongodb://h:27017/app');
+  assert.equal(applyTlsToUri('mongodb://h:27017/app', undefined), 'mongodb://h:27017/app');
+});
+
+test('the stored settings reach the driver options', () => {
+  const o = opts('mongodb://h:27017/app', { ssl: true, sslRejectUnauthorized: false, sslCAPath: '/etc/ca.pem' });
+  assert.equal(o.tls, true);
+  assert.equal(o.rejectUnauthorized, false);
+  assert.equal(o.tlsCAFile, '/etc/ca.pem');
+});
+
+test('a replica-set URI and a URI without a path are accepted', () => {
+  const a = applyTlsToUri('mongodb://a:1,b:2/app?replicaSet=rs0', { ssl: true, sslRejectUnauthorized: false });
+  assert.equal(opts(a, {}).rejectUnauthorized, false);
+  assert.equal(opts(a, {}).replicaSet, 'rs0');
+  const b = opts('mongodb://h:27017', { sslRejectUnauthorized: false, ssl: true });
+  assert.equal(b.rejectUnauthorized, false);
+});
+
+test('options already in the URI win over the stored settings', () => {
+  const o = opts('mongodb://h/?tls=true&tlsAllowInvalidCertificates=false&tlsCAFile=/mine.pem', {
+    ssl: true, sslRejectUnauthorized: false, sslCAPath: '/other.pem',
+  });
+  assert.equal(o.rejectUnauthorized, true);
+  assert.equal(o.tlsCAFile, '/mine.pem');
+  // the "ssl" alias and tlsInsecure count as already set
+  assert.doesNotThrow(() => opts('mongodb://h/?ssl=true&tlsInsecure=true', { ssl: true, sslRejectUnauthorized: false }));
+});
+
+test('an srv URI keeps its TLS default when "Use TLS" is off', () => {
+  const o = opts('mongodb+srv://cluster.example.net/app', { ssl: false });
+  assert.equal(o.tls, true);
+});
+
+test('{{variables}} already in the URI are left untouched', () => {
+  const u = applyTlsToUri('mongodb://h/app?authSource={{src}}', { ssl: true });
+  assert.equal(u, 'mongodb://h/app?authSource={{src}}&tls=true');
+});
+
+test('certificate settings imply TLS, so they are not silently ignored', () => {
+  const o = opts('mongodb://h:27017/app', { ssl: false, sslRejectUnauthorized: false });
+  assert.equal(o.tls, true);
+  assert.equal(o.rejectUnauthorized, false);
+  assert.equal(opts('mongodb://h/app', { sslCAPath: '/ca.pem' }).tls, true);
+});
+
+test('a named connection in a request gets its TLS settings after the variables are resolved', () => {
+  const { extractMongoConnection } = require('../src/request-engine');
+  const cfg = { connection: { mode: 'named', connectionId: 'c1' }, database: 'app' };
+  const context = {
+    databases: [{
+      _id: 'c1', type: 'mongodb', connectionUri: 'mongodb://h/app?authSource={{src}}',
+      ssl: true, sslRejectUnauthorized: false, sslCAPath: '{{certs}}/ca.pem',
+    }],
+  };
+  const { uri } = extractMongoConnection(cfg, { src: 'admin', certs: '/etc/ssl' }, context);
+  assert.equal(uri, 'mongodb://h/app?authSource=admin&tls=true&tlsAllowInvalidCertificates=true&tlsCAFile=%2Fetc%2Fssl%2Fca.pem');
+  assert.equal(opts(uri, {}).rejectUnauthorized, false);
+});

@@ -468,16 +468,12 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
     const { MongoClient } = require('mongodb');
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
     const maxConns = resolvedConfig.maxConnections ?? 5;
-    const tlsCertificateKeyFile = resolvedConfig.sslKeyPath || resolvedConfig.sslCertPath || undefined;
-    const client = new MongoClient(resolvedConfig.connectionUri, {
+    // TLS settings go through the URI (options already in it win), like the server.
+    const client = new MongoClient(require('@apilix/core/mongo-engine').applyTlsToUri(resolvedConfig.connectionUri, resolvedConfig), {
       maxPoolSize: maxConns,
       connectTimeoutMS: timeout,
       serverSelectionTimeoutMS: timeout,
       authMechanism: resolvedConfig.authMechanism || undefined,
-      tls: resolvedConfig.ssl,
-      tlsAllowInvalidCertificates: resolvedConfig.sslRejectUnauthorized === false,
-      tlsCAFile: resolvedConfig.sslCAPath || undefined,
-      tlsCertificateKeyFile,
     });
     await client.connect();
     mongoClients.set(clientKey, client);

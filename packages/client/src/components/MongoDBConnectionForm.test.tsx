@@ -90,4 +90,14 @@ describe('MongoDBConnectionForm', () => {
     expect(next.auth?.username).toBe('tester');
     expect(next.auth?.password).toBe('secret');
   });
+
+  it('lets the user accept invalid certificates (stored as sslRejectUnauthorized: false)', async () => {
+    const onChange = vi.fn();
+    render(<MongoDBConnectionForm value={makeMongoValue({ ssl: true })} onChange={onChange} />);
+
+    const box = screen.getByLabelText(/Accept invalid certificates/);
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sslRejectUnauthorized: false }));
+  });
 });

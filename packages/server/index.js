@@ -600,7 +600,7 @@ function resolveIntrospectUri(input) {
     if (!validateMongoUri(conn.connectionUri)) {
       return { errorStatus: 400, error: 'stored connection URI must use the mongodb:// or mongodb+srv:// scheme' };
     }
-    resolvedUri = conn.connectionUri;
+    resolvedUri = mongoEngine.applyTlsToUri(conn.connectionUri, conn);
   }
 
   return { uri: applyMongoAuthToUri(resolvedUri, auth) };
