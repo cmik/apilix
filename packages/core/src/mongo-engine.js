@@ -295,7 +295,18 @@ function applyTlsToUri(uri, cfg) {
 // CA certificates from the app settings (Settings -> Requests), shared by every Mongo connection.
 let customCAs = '';
 function setCustomCAs(pem) {
-  customCAs = typeof pem === 'string' ? pem : '';
+  const next = typeof pem === 'string' ? pem : '';
+  if (next === customCAs) return;
+  customCAs = next;
+  // Cached clients keep the trust they were created with.
+  engine.closeAll().catch(() => {});
+}
+
+/** Certificates from the file named by NODE_EXTRA_CA_CERTS: an explicit `ca` replaces what Node adds from it. */
+function extraCaFromEnv() {
+  const file = process.env.NODE_EXTRA_CA_CERTS;
+  if (!file) return '';
+  try { return require('fs').readFileSync(file, 'utf8'); } catch { return ''; }
 }
 
 /**
@@ -306,7 +317,8 @@ function setCustomCAs(pem) {
 function mongoCaOptions(uri) {
   if (typeof uri === 'string' && /[?&]tlsCAFile=/i.test(uri)) return {};
   if (!customCAs && process.platform !== 'win32') return {};
-  return { ca: customCAs ? [...getSystemCAs(), customCAs] : getSystemCAs() };
+  const extra = extraCaFromEnv();
+  return { ca: [...getSystemCAs(), ...(extra ? [extra] : []), ...(customCAs ? [customCAs] : [])] };
 }
 
 // Export singleton instance

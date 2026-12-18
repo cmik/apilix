@@ -253,6 +253,12 @@ async function closePool(poolId) {
 /**
  * Close all pools (e.g., on server shutdown).
  */
+/** Close the pools of one database type (they are rebuilt on next use, e.g. after a trust change). */
+async function closePoolsOfType(type) {
+  const ids = [...pools.entries()].filter(([, e]) => e && e.type === type).map(([id]) => id);
+  await Promise.all(ids.map(id => closePool(id)));
+}
+
 async function closeAllPools() {
   const ids = [...pools.keys()];
   await Promise.all(ids.map(id => closePool(id)));
@@ -566,6 +572,7 @@ module.exports = {
   createPool,
   closePool,
   closeAllPools,
+  closePoolsOfType,
   testConnection,
   executeQuery,
   mongoQuery,

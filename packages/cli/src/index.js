@@ -1731,7 +1731,7 @@ async function runCli(argv, ioOverrides = {}) {
       : '';
 
     if (customCAsText && !args.sslVerification) {
-      io.stderr.write('Warning: --ca-cert has no effect unless --ssl-verification is also set.\n');
+      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests unless --ssl-verification is also set (Mongo connections always trust it).\n');
     }
 
     const rawTimeout = parseInt(args.timeout, 10);
