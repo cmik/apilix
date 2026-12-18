@@ -469,7 +469,10 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
     const maxConns = resolvedConfig.maxConnections ?? 5;
     // TLS settings go through the URI (options already in it win), like the server.
-    const client = new MongoClient(require('@apilix/core/mongo-engine').applyTlsToUri(resolvedConfig.connectionUri, resolvedConfig), {
+    const mongoEngine = require('@apilix/core/mongo-engine');
+    const mongoUri = mongoEngine.applyTlsToUri(resolvedConfig.connectionUri, resolvedConfig);
+    const client = new MongoClient(mongoUri, {
+      ...mongoEngine.mongoCaOptions(mongoUri),
       maxPoolSize: maxConns,
       connectTimeoutMS: timeout,
       serverSelectionTimeoutMS: timeout,
@@ -1728,7 +1731,7 @@ async function runCli(argv, ioOverrides = {}) {
       : '';
 
     if (customCAsText && !args.sslVerification) {
-      io.stderr.write('Warning: --ca-cert has no effect unless --ssl-verification is also set.\n');
+      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests unless --ssl-verification is also set (Mongo connections always trust it).\n');
     }
 
     const rawTimeout = parseInt(args.timeout, 10);

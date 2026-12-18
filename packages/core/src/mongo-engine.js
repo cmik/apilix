@@ -6,6 +6,7 @@
 // Loaded on first use (large driver).
 const mongodb = () => require('mongodb');
 const { parseExtendedJson } = require('./mongo-json');
+const { getSystemCAs } = require('./tls-utils');
 
 class MongoEngine {
   constructor() {
@@ -19,6 +20,7 @@ class MongoEngine {
    */
   async testConnection(connectionUri) {
     const client = new (mongodb().MongoClient)(connectionUri, {
+      ...mongoCaOptions(connectionUri),
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
     });
@@ -44,6 +46,7 @@ class MongoEngine {
     }
 
     const client = new (mongodb().MongoClient)(connectionUri, {
+      ...mongoCaOptions(connectionUri),
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,
       maxPoolSize: 5,
@@ -289,7 +292,38 @@ function applyTlsToUri(uri, cfg) {
   return `${base}?${query ? `${query}&` : ''}${add.join('&')}`;
 }
 
+// CA certificates from the app settings (Settings -> Requests), shared by every Mongo connection.
+let customCAs = '';
+function setCustomCAs(pem) {
+  const next = typeof pem === 'string' ? pem : '';
+  if (next === customCAs) return;
+  customCAs = next;
+  // Cached clients keep the trust they were created with.
+  engine.closeAll().catch(() => {});
+}
+
+/** Certificates from the file named by NODE_EXTRA_CA_CERTS: an explicit `ca` replaces what Node adds from it. */
+function extraCaFromEnv() {
+  const file = process.env.NODE_EXTRA_CA_CERTS;
+  if (!file) return '';
+  try { return require('fs').readFileSync(file, 'utf8'); } catch { return ''; }
+}
+
+/**
+ * Driver option `ca` for a connection: the system trust (Node's bundle plus, on Windows, the
+ * certificate store) and the CA certificates from the app settings, like HTTP requests.
+ * Nothing is added on other systems without custom CAs, and a tlsCAFile in the URI wins.
+ */
+function mongoCaOptions(uri) {
+  if (typeof uri === 'string' && /[?&]tlsCAFile=/i.test(uri)) return {};
+  if (!customCAs && process.platform !== 'win32') return {};
+  const extra = extraCaFromEnv();
+  return { ca: [...getSystemCAs(), ...(extra ? [extra] : []), ...(customCAs ? [customCAs] : [])] };
+}
+
 // Export singleton instance
 const engine = new MongoEngine();
 engine.applyTlsToUri = applyTlsToUri;
+engine.setCustomCAs = setCustomCAs;
+engine.mongoCaOptions = mongoCaOptions;
 module.exports = engine;

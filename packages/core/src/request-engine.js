@@ -314,6 +314,7 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
 
   const execPromise = (async () => {
     client = new (mongodb().MongoClient)(uri, {
+      ...require('./mongo-engine').mongoCaOptions(uri),
       maxPoolSize: 20,
       minPoolSize: 0,
       maxIdleTimeMS: 30000,
@@ -690,6 +691,7 @@ const httpClient = axios.create({
 async function executeMongoTest(uri, database = 'admin') {
   try {
     const client = new (mongodb().MongoClient)(uri, {
+      ...require('./mongo-engine').mongoCaOptions(uri),
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,
@@ -721,6 +723,7 @@ async function executeMongoIntrospect(uri, operation, database) {
   }
   try {
     const client = new (mongodb().MongoClient)(uri, {
+      ...require('./mongo-engine').mongoCaOptions(uri),
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,
@@ -760,6 +763,7 @@ const executorConfig = {
 
 function setExecutorConfig(cfg) {
   Object.assign(executorConfig, cfg);
+  if (cfg && typeof cfg.customCAs === 'string') require('./mongo-engine').setCustomCAs(cfg.customCAs);
 }
 
 /**
