@@ -121,6 +121,50 @@ apx.db.mongoQuery(
   apx.environment.set('mongoDocs', JSON.stringify(result.data ?? []));
 }).catch(err => console.error('Query failed:', err));`,
   },
+  {
+    id: 'db-mongo-update-one',
+    name: 'MongoDB updateOne',
+    description: 'Update the first document that matches a filter and store how many matched and changed',
+    code: `const connectionId = apx.environment.get('mongoConnectionId') ?? 'mongo-connection-id';
+apx.db.mongoQuery(
+  connectionId,
+  'updateOne',
+  {
+    database: apx.environment.get('mongoDatabase') ?? 'app',
+    collection: apx.environment.get('mongoCollection') ?? 'users',
+    query: { email: apx.environment.get('userEmail') ?? 'user@example.com' },
+    update: { $set: { status: 'verified', verified: true } },
+  },
+  { upsert: false }
+).then(result => {
+  if (!result.success) throw new Error(result.error || 'MongoDB updateOne failed');
+  // result.data: { acknowledged, matchedCount, modifiedCount, upsertedId }
+  apx.environment.set('mongoMatched', String(result.data?.matchedCount ?? 0));
+  apx.environment.set('mongoModified', String(result.data?.modifiedCount ?? 0));
+}).catch(err => console.error('Update failed:', err));`,
+  },
+  {
+    id: 'db-mongo-update-many',
+    name: 'MongoDB updateMany',
+    description: 'Update every document that matches a filter and store how many matched and changed',
+    code: `const connectionId = apx.environment.get('mongoConnectionId') ?? 'mongo-connection-id';
+apx.db.mongoQuery(
+  connectionId,
+  'updateMany',
+  {
+    database: apx.environment.get('mongoDatabase') ?? 'app',
+    collection: apx.environment.get('mongoCollection') ?? 'users',
+    // An empty filter would match the whole collection: keep it specific.
+    query: { status: 'pending', tenantId: apx.environment.get('tenantId') ?? 'default-tenant' },
+    update: { $set: { status: 'expired' }, $inc: { updateCount: 1 } },
+  }
+).then(result => {
+  if (!result.success) throw new Error(result.error || 'MongoDB updateMany failed');
+  // result.data: { acknowledged, matchedCount, modifiedCount, upsertedId }
+  apx.environment.set('mongoMatched', String(result.data?.matchedCount ?? 0));
+  apx.environment.set('mongoModified', String(result.data?.modifiedCount ?? 0));
+}).catch(err => console.error('Update failed:', err));`,
+  },
 ];
 
 const PRE_REQUEST_CATEGORIES: SnippetCategory[] = [
@@ -1090,6 +1134,29 @@ const result = await apx.db.mongoQuery(
 apx.test('MongoDB returns array data', () => {
   apx.expect(result.success).to.equal(true);
   apx.expect(Array.isArray(result.data)).to.equal(true);
+});`,
+      },
+      {
+        id: 'db-mongo-update-test',
+        name: 'MongoDB update matched documents',
+        description: 'Run updateOne or updateMany and assert it matched and modified documents',
+        code: `const connectionId = apx.environment.get('mongoConnectionId') ?? 'mongo-connection-id';
+const result = await apx.db.mongoQuery(
+  connectionId,
+  'updateMany', // or 'updateOne'
+  {
+    database: apx.environment.get('mongoDatabase') ?? 'app',
+    collection: apx.environment.get('mongoCollection') ?? 'users',
+    query: { status: 'pending' },
+    update: { $set: { status: 'processed' } },
+  }
+);
+
+apx.test('MongoDB update matched documents', () => {
+  apx.expect(result.success).to.equal(true);
+  apx.expect(result.data.acknowledged).to.equal(true);
+  apx.expect(result.data.matchedCount).to.be.above(0);
+  apx.expect(result.data.modifiedCount).to.equal(result.data.matchedCount);
 });`,
       },
     ],
