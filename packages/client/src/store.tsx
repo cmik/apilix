@@ -1795,6 +1795,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** Connections of Settings -> Databases, or none outside the provider (autocomplete only needs them as a hint). */
+export function useDatabases(): Array<{ id: string; name: string; type: string }> {
+  const ctx = useContext(AppContext);
+  const databases = ctx?.state.databases;
+  return useMemo(() => (databases ?? []).map(d => ({ id: d._id, name: d.name, type: d.type })), [databases]);
+}
+
 export function useApp() {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useApp must be used inside AppProvider');

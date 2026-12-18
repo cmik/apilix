@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, Fragment } from 'react';
+import { useDatabases } from '../store';
 
 // ─── Completion model ─────────────────────────────────────────────────────────
 
@@ -17,6 +18,29 @@ const VAR_STORE: Completion[] = [
   { label: 'has(key)',          insert: "has('",         detail: 'boolean' },
   { label: 'clear()',           insert: 'clear()',       detail: 'void'    },
   { label: 'toObject()',        insert: 'toObject()',    detail: 'object'  },
+];
+
+// apx.db.* — database access from scripts (connections of Settings -> Databases).
+const DB: Completion[] = [
+  { label: 'query(connectionId, sql, params?)',                        insert: "query('",      detail: 'Promise<{ success, rows, columns, rowCount, error }>' },
+  { label: 'mongoQuery(connectionId, operation, document, options?)',  insert: "mongoQuery('",  detail: 'Promise<{ success, data, error }>' },
+];
+
+// Types apx.db.query() accepts (the server's executeQuery); Redis and DynamoDB have their own commands.
+const SQL_DB_TYPES = ['mysql', 'postgres', 'sqlite', 'cassandra', 'oracle', 'mssql'];
+
+const MONGO_OPERATIONS: Completion[] = [
+  { label: 'find',           insert: 'find',           detail: '{ database, collection, query } + options sort/skip/limit' },
+  { label: 'findOne',        insert: 'findOne',        detail: '{ database, collection, query }' },
+  { label: 'aggregate',      insert: 'aggregate',      detail: '{ database, collection, pipeline }' },
+  { label: 'countDocuments', insert: 'countDocuments', detail: '{ database, collection, query }' },
+  { label: 'distinct',       insert: 'distinct',       detail: '{ database, collection, field, query }' },
+  { label: 'insertOne',      insert: 'insertOne',      detail: '{ database, collection, document }' },
+  { label: 'insertMany',     insert: 'insertMany',     detail: '{ database, collection, documents }' },
+  { label: 'updateOne',      insert: 'updateOne',      detail: '{ database, collection, query, update }' },
+  { label: 'updateMany',     insert: 'updateMany',     detail: '{ database, collection, query, update }' },
+  { label: 'deleteOne',      insert: 'deleteOne',      detail: '{ database, collection, query }' },
+  { label: 'deleteMany',     insert: 'deleteMany',     detail: '{ database, collection, query }' },
 ];
 
 const RESPONSE_HEADERS: Completion[] = [
@@ -322,6 +346,7 @@ const ROOT: Completion[] = [
   { label: 'response',             insert: 'response',             detail: 'object'     },
   { label: 'iterationData',        insert: 'iterationData',        detail: 'object'     },
   { label: 'execution',            insert: 'execution',            detail: 'object'     },
+  { label: 'db',                   insert: 'db',                   detail: 'object (query, mongoQuery)' },
   { label: 'info',                 insert: 'info',                 detail: 'object'     },
   { label: 'test(name, fn)',        insert: 'test(',                detail: 'void'       },
   { label: 'test.skip(name)',       insert: 'test.skip(',           detail: 'void'       },
@@ -334,7 +359,7 @@ const ROOT: Completion[] = [
 
 // ─── Context detection ────────────────────────────────────────────────────────
 
-function getContext(textBefore: string, requestNames: string[], requestItems?: Array<{ id: string; name: string }>): { completions: Completion[]; prefix: string } | null {
+export function getContext(textBefore: string, requestNames: string[], requestItems?: Array<{ id: string; name: string }>, databases: Array<{ id: string; name: string; type: string }> = []): { completions: Completion[]; prefix: string } | null {
   let m: RegExpMatchArray | null;
 
   // Most specific patterns first
@@ -407,6 +432,26 @@ function getContext(textBefore: string, requestNames: string[], requestItems?: A
       .map(it => ({ label: `${it.id} (${it.name})`, insert: it.id, detail: 'id' }));
     if (completions.length > 0) return { completions, prefix };
   }
+  // apx.db.<method>
+  m = textBefore.match(/(?:apx|pm)\.db\.(\w*)$/);
+  if (m) return { completions: DB, prefix: m[1] };
+
+  // Connection ids inside apx.db.query(' / apx.db.mongoQuery('
+  m = textBefore.match(/(?:apx|pm)\.db\.(query|mongoQuery)\(\s*['"`]([^'"`]*)$/);
+  if (m) {
+    const prefix = m[2];
+    const wantMongo = m[1] === 'mongoQuery';
+    const completions = databases
+      .filter(d => (wantMongo ? d.type === 'mongodb' : SQL_DB_TYPES.includes(d.type)))
+      .filter(d => d.id.toLowerCase().startsWith(prefix.toLowerCase()) || d.name.toLowerCase().startsWith(prefix.toLowerCase()))
+      .map(d => ({ label: `${d.id} (${d.name})`, insert: d.id, detail: d.type }));
+    if (completions.length > 0) return { completions, prefix };
+  }
+
+  // Operation inside apx.db.mongoQuery('<id>', '
+  m = textBefore.match(/(?:apx|pm)\.db\.mongoQuery\(\s*[^,()]*,\s*['"`](\w*)$/);
+  if (m) return { completions: MONGO_OPERATIONS, prefix: m[1] };
+
   // Root: trigger on "apx." or "pm." (empty prefix, or partial word prefix)
   m = textBefore.match(/(?:apx|pm)\.(\w*)$/);
   if (m) return { completions: ROOT, prefix: m[1] };
@@ -508,6 +553,7 @@ export default function ScriptEditor({
   requestItems,
   variant = 'default',
 }: ScriptEditorProps) {
+  const databases = useDatabases();
   const internalRef = useRef<HTMLTextAreaElement>(null);
   const ref = (textareaRef as React.RefObject<HTMLTextAreaElement>) ?? internalRef;
 
@@ -532,7 +578,7 @@ export default function ScriptEditor({
     const textBefore = el.value.substring(0, pos);
     const ctx = variant === 'mock'
       ? getMockContext(textBefore)
-      : getContext(textBefore, requestNames ?? [], requestItems);
+      : getContext(textBefore, requestNames ?? [], requestItems, databases);
     if (!ctx) { setAc(null); return; }
 
     const filtered = ctx.completions
@@ -561,7 +607,7 @@ export default function ScriptEditor({
       top: rawTop,
       left: Math.min(rawLeft, window.innerWidth - 310),
     });
-  }, [requestNames, requestItems]);
+  }, [requestNames, requestItems, databases]);
 
   function accept(comp: Completion) {
     const el = ref.current;
