@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, Fragment } from 'react';
 import { useDatabases } from '../store';
+import CodeEditor from './CodeEditor';
 
 // ─── Completion model ─────────────────────────────────────────────────────────
 
@@ -515,7 +516,6 @@ export interface ScriptEditorProps {
   placeholder?: string;
   /** Forward an external ref so the parent can read selectionStart/End for snippet insertion */
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
-  className?: string;
   /** Request names from the current collection, for apx.executeRequest() autocomplete */
   requestNames?: string[];
   /** Request id+name pairs for setNextRequestById() autocomplete */
@@ -548,7 +548,6 @@ export default function ScriptEditor({
   fill = false,
   placeholder,
   textareaRef,
-  className,
   requestNames,
   requestItems,
   variant = 'default',
@@ -676,16 +675,16 @@ export default function ScriptEditor({
     el?.scrollIntoView({ block: 'nearest' });
   }, [ac?.selectedIdx]);
 
-  const textareaClass =
-    className ??
-    `w-full bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-mono text-slate-100 focus:outline-none focus:border-orange-500 ${fill ? 'flex-1 min-h-0 resize-none' : 'resize-y'}`;
-
   const Wrapper = fill ? FillWrapper : Fragment;
 
   return (
     <Wrapper>
-      <textarea
+      {/* CodeEditor draws the Prism highlighting under a transparent textarea; the completions below work on that textarea. */}
+      <CodeEditor
         ref={ref}
+        language="javascript"
+        fill={fill}
+        className={fill ? 'flex-1 min-h-0' : undefined}
         value={value}
         onChange={e => onChange(e.target.value)}
         onInput={e => { recompute(e.currentTarget); setSyntaxError(null); setSyntaxOk(false); }}
@@ -699,8 +698,6 @@ export default function ScriptEditor({
           onSyntaxCheck?.(err !== null);
         }}
         rows={rows}
-        spellCheck={false}
-        className={textareaClass}
         placeholder={placeholder}
       />
 
