@@ -240,7 +240,7 @@ function extractMongoConnection(config, vars, context) {
     const dbEntry = context.databases.find(d => d && d.type === 'mongodb' && d._id === connectionId);
     if (dbEntry && dbEntry.connectionUri) {
       found = {
-        uri: dbEntry.connectionUri,
+        uri: require('./mongo-engine').applyTlsToUri(dbEntry.connectionUri, dbEntry),
         database: dbEntry.database || '',
         auth: dbEntry.auth,
       };

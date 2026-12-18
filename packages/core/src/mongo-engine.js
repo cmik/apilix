@@ -248,5 +248,47 @@ class MongoEngine {
   }
 }
 
+/**
+ * Add the TLS settings of a stored Database connection to its URI, so every path
+ * that only receives the URI (requests, introspection, pools) behaves the same.
+ * Options already written in the URI win: the settings only fill what is missing.
+ * @param {string} uri
+ * @param {{ ssl?: boolean, sslRejectUnauthorized?: boolean, sslCAPath?: string, sslCertPath?: string, sslKeyPath?: string }} cfg
+ */
+function applyTlsToUri(uri, cfg) {
+  if (typeof uri !== 'string' || !cfg || typeof cfg !== 'object') return uri;
+  const wanted = [];
+  if (cfg.ssl === true) wanted.push(['tls', 'true']);
+  if (cfg.sslRejectUnauthorized === false) wanted.push(['tlsAllowInvalidCertificates', 'true']);
+  if (typeof cfg.sslCAPath === 'string' && cfg.sslCAPath.trim()) wanted.push(['tlsCAFile', cfg.sslCAPath.trim()]);
+  const keyFile = (typeof cfg.sslKeyPath === 'string' && cfg.sslKeyPath.trim()) || (typeof cfg.sslCertPath === 'string' && cfg.sslCertPath.trim());
+  if (keyFile) wanted.push(['tlsCertificateKeyFile', keyFile]);
+  if (!wanted.length) return uri;
+
+  // Not parsed with URL: a replica-set URI (host1,host2) is not a valid URL.
+  const hash = uri.indexOf('#');
+  const noHash = hash < 0 ? uri : uri.slice(0, hash);
+  const q = noHash.indexOf('?');
+  let base = q < 0 ? noHash : noHash.slice(0, q);
+  const params = new URLSearchParams(q < 0 ? '' : noHash.slice(q + 1));
+  const lower = new Set([...params.keys()].map(k => k.toLowerCase()));
+  // tls and ssl are the same option; tlsInsecure already covers invalid certificates.
+  const present = (name) => lower.has(name.toLowerCase())
+    || (name === 'tls' && lower.has('ssl'))
+    || (name === 'tlsAllowInvalidCertificates' && lower.has('tlsinsecure'));
+  let changed = false;
+  for (const [name, value] of wanted) {
+    if (present(name)) continue;
+    params.set(name, value);
+    changed = true;
+  }
+  if (!changed) return uri;
+  const authorityStart = base.indexOf('://');
+  if (authorityStart >= 0 && base.indexOf('/', authorityStart + 3) < 0) base += '/';
+  return `${base}?${params.toString()}`;
+}
+
 // Export singleton instance
-module.exports = new MongoEngine();
+const engine = new MongoEngine();
+engine.applyTlsToUri = applyTlsToUri;
+module.exports = engine;

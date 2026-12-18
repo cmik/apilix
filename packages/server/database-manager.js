@@ -104,17 +104,13 @@ async function createPool(poolId, config) {
 
   } else if (config.type === 'mongodb') {
     const { MongoClient } = require('mongodb');
-    const uri = config.connectionUri;
-    const tlsCertificateKeyFile = config.sslKeyPath || config.sslCertPath || undefined;
+    // TLS settings go through the URI, so an option written in the URI is not overridden.
+    const uri = require('@apilix/core/mongo-engine').applyTlsToUri(config.connectionUri, config);
     const client = new MongoClient(uri, {
       maxPoolSize: maxConns,
       connectTimeoutMS: timeout,
       serverSelectionTimeoutMS: timeout,
       authMechanism: config.authMechanism || undefined,
-      tls: config.ssl,
-      tlsAllowInvalidCertificates: config.sslRejectUnauthorized === false,
-      tlsCAFile: config.sslCAPath || undefined,
-      tlsCertificateKeyFile,
     });
     await client.connect();
     pools.set(poolId, { client, type: 'mongodb', config });

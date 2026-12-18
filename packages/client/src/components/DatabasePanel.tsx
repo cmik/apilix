@@ -138,6 +138,8 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
   const [mongoAuthUsername, setMongoAuthUsername] = useState((initial as MongoDBConnectionConfig)?.auth?.username ?? '');
   const [mongoAuthPassword, setMongoAuthPassword] = useState((initial as MongoDBConnectionConfig)?.auth?.password ?? '');
   const [mongoAuthSource, setMongoAuthSource] = useState((initial as MongoDBConnectionConfig)?.auth?.authSource ?? '');
+  const [mongoAcceptInvalidCerts, setMongoAcceptInvalidCerts] = useState((initial as MongoDBConnectionConfig)?.sslRejectUnauthorized === false);
+  const [mongoCAPath, setMongoCAPath] = useState((initial as MongoDBConnectionConfig)?.sslCAPath ?? '');
 
   // SQLite
   const [filePath, setFilePath] = useState((initial as SQLiteConnectionConfig)?.filePath ?? '');
@@ -224,9 +226,14 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
         return {
           ...base,
           type: 'mongodb',
+          // Settings only editable in Settings -> Databases (mechanism, client cert/key, pool size) are kept.
+          ...(initial?.type === 'mongodb' ? initial : {}),
+          ...base,
           connectionUri: uri,
           database: mongoDatabase || undefined,
           auth: mongoAuth,
+          sslRejectUnauthorized: !mongoAcceptInvalidCerts,
+          sslCAPath: mongoCAPath.trim() || undefined,
         } as MongoDBConnectionConfig;
       }
       case 'sqlite':
@@ -659,6 +666,18 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
             <input type="checkbox" className="accent-orange-500" checked={ssl} onChange={e => setSsl(e.target.checked)} />
             <span className="text-xs text-slate-300">Enable SSL</span>
           </label>
+          {type === 'mongodb' && (
+            <>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" className="accent-orange-500" checked={mongoAcceptInvalidCerts} onChange={e => setMongoAcceptInvalidCerts(e.target.checked)} />
+                <span className="text-xs text-slate-300">Accept invalid certificates <span className="text-slate-500">(self-signed or unknown CA: prefer the CA file)</span></span>
+              </label>
+              <div>
+                <label className={labelClass}>CA File Path (optional)</label>
+                <input className={inputClass} value={mongoCAPath} onChange={e => setMongoCAPath(e.target.value)} placeholder="/path/to/ca.pem" />
+              </div>
+            </>
+          )}
 
           {/* Test result */}
           {testResult && (

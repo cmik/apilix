@@ -158,6 +158,18 @@ export default function MongoDBConnectionForm({ value, onChange, variableSuggest
           />
           <label htmlFor="mongo-ssl" className="text-sm text-slate-300">Use TLS</label>
         </div>
+        <div className="flex items-center gap-2 md:pt-6 md:col-span-2">
+          <input
+            id="mongo-ssl-insecure"
+            type="checkbox"
+            checked={value.sslRejectUnauthorized === false}
+            onChange={e => set('sslRejectUnauthorized', !e.target.checked)}
+            className="accent-orange-500"
+          />
+          <label htmlFor="mongo-ssl-insecure" className="text-sm text-slate-300">
+            Accept invalid certificates <span className="text-slate-500">(self-signed or unknown CA: not recommended, prefer the CA file below)</span>
+          </label>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
