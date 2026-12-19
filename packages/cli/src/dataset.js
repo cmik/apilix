@@ -7,6 +7,9 @@ const { loadDataSourceRows, DataSourceError } = require('@apilix/core/dataset-so
  * Data set read from a database connection of --databases, for `apilix run --data-source <file>`.
  * Read-only is asked of the database (a READ ONLY transaction), on its own connection. PostgreSQL, MySQL and MongoDB
  * (the engines the CLI has drivers for); the file holds the source (see DataSource in @apilix/core/types), never a credential.
+ *
+ * The PostgreSQL and MySQL readers follow packages/server/database-readonly.js (kept there, see the comment on top of it):
+ * a change of the guards of one must be made in the other.
  */
 
 const row = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : Buffer.isBuffer(v) ? `(binary, ${v.length} bytes)` : v]));
@@ -43,9 +46,25 @@ async function mysqlRows(config, sql, { maxRows, timeoutMs }) {
   try {
     await conn.query('SET SESSION TRANSACTION READ ONLY');
     await conn.query('START TRANSACTION READ ONLY');
-    const [rows] = await conn.query({ sql, timeout: timeoutMs });
-    const list = Array.isArray(rows) ? rows : [];
-    return { rows: list.slice(0, maxRows).map(row), truncated: list.length > maxRows };
+    for (const stmt of [`SET SESSION max_execution_time = ${Math.floor(timeoutMs)}`, `SET SESSION max_statement_time = ${Math.ceil(timeoutMs / 1000)}`]) {
+      try { await conn.query(stmt); } catch { /* not known by this server: the client-side timeout below still applies */ }
+    }
+    // streamed, so a query that matches millions of rows stops at the limit
+    return await new Promise((resolve, reject) => {
+      const rows = [];
+      let truncated = false;
+      let done = false;
+      const finish = (fn, v) => { if (!done) { done = true; fn(v); } };
+      const query = conn.connection.query({ sql, timeout: timeoutMs });
+      const stream = query.stream({ highWaterMark: 16 });
+      stream.on('data', (r) => {
+        if (rows.length >= maxRows) { truncated = true; stream.destroy(); return; }
+        rows.push(row(r));
+      });
+      stream.on('error', (e) => finish(reject, e));
+      stream.on('end', () => finish(resolve, { rows, truncated }));
+      stream.on('close', () => finish(resolve, { rows, truncated }));
+    });
   } finally {
     try { await conn.query('ROLLBACK'); } catch { /* destroyed next */ }
     conn.destroy();
@@ -61,10 +80,10 @@ function datasetDeps(databases, runtimeVars, mongoApi, resolveConfig) {
     sqlRows: (config, sql, limits) => (config.type === 'mysql' ? mysqlRows : postgresRows)(config, sql, limits),
     mongoRows: async (config, op) => {
       if (op.operation === 'aggregate') {
-        return (await mongoApi.mongoQuery(config._id, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, {})).result;
+        return (await mongoApi.mongoQuery(config._id, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, { maxTimeMS: 30000 })).result;
       }
       return (await mongoApi.mongoQuery(config._id, 'find', { database: op.database, collection: op.collection, query: op.filter }, {
-        limit: op.limit, ...(op.projection && { projection: op.projection }), ...(op.sort && { sort: op.sort }),
+        limit: op.limit, maxTimeMS: 30000, ...(op.projection && { projection: op.projection }), ...(op.sort && { sort: op.sort }),
       })).result;
     },
   };
@@ -78,4 +97,4 @@ async function readDataSource(source, databases, runtimeVars, mongoApi, resolveC
   return { rows, truncated };
 }
 
-module.exports = { readDataSource };
+module.exports = { readDataSource, datasetDeps };

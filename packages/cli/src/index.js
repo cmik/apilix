@@ -1717,12 +1717,6 @@ async function runCli(argv, ioOverrides = {}) {
       await sqlApi.closeAll();
       await mongoApi.closeAll();
     };
-    if (args.dataSourcePath) {
-      const source = await readJsonFile(io, args.dataSourcePath, 'data source');
-      const { rows, truncated } = await readDataSource(source, databases, baseRuntimeVars, mongoApi, resolveDatabaseConfigTemplates);
-      jsonRows = rows;
-      if (truncated) io.stderr.write(`Warning: the data source has more rows than its limit: this run uses the first ${rows.length}.\n`);
-    }
 
     const customCAsText = args.caCertPath
       ? await readTextFile(io, args.caCertPath, 'CA certificate')
@@ -1814,6 +1808,20 @@ async function runCli(argv, ioOverrides = {}) {
       applyMongoOverrides(payload.allCollectionItems);
     }
 
+    if (args.dataSourcePath) {
+      // read last, once every input is validated: a database that is down is not a usage mistake
+      const source = await readJsonFile(io, args.dataSourcePath, 'data source');
+      let read;
+      try {
+        read = await readDataSource(source, databases, baseRuntimeVars, mongoApi, resolveDatabaseConfigTemplates);
+      } catch (e) {
+        const wrapped = new Error(`Data source: ${e && e.message ? e.message : e}`);
+        wrapped.skipUsage = true;
+        throw wrapped;
+      }
+      jsonRows = read.rows;
+      if (read.truncated) io.stderr.write(`Warning: the data source has more rows than its limit: this run uses the first ${read.rows.length}.\n`);
+    }
     const startedAt = new Date().toISOString();
     const prepared = prepareCollectionRun(payload, { csvText, jsonRows });
     const run = await executePreparedCollectionRun(prepared);
@@ -1935,7 +1943,7 @@ async function runCli(argv, ioOverrides = {}) {
     return buildExitCode(summary, run.errors, budgetResult ? budgetResult.p95Breached : false);
   } catch (error) {
     io.stderr.write(`Error: ${error.message}\n`);
-    io.stderr.write(`${usage()}\n`);
+    if (!error.skipUsage) io.stderr.write(`${usage()}\n`);
     return 2;
   } finally {
     await closeDbResources();
