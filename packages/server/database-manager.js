@@ -415,7 +415,7 @@ async function mongoQuery(poolId, operation, document, options = {}) {
     throw new Error(`Unsupported MongoDB operation: "${operation}". Allowed: ${[...ALLOWED_MONGO_OPS].join(', ')}`);
   }
 
-  const dbName = document.database || entry.config.defaultDatabase;
+  const dbName = document.database || entry.config.database || entry.config.defaultDatabase;
   if (!dbName) throw new Error('MongoDB operation requires a "database" field in the document object or a default database in the connection config.');
 
   const collectionName = document.collection;

@@ -162,7 +162,7 @@ async function loadDataSourceRows(source, deps) {
 
   if (config.type === 'mongodb') {
     if (src.mode === 'table') throw new DataSourceError('A MongoDB connection has collections, not tables');
-    const database = src.database || config.defaultDatabase;
+    const database = src.database || config.database || config.defaultDatabase;
     if (!database) throw new DataSourceError('Choose a database for this MongoDB connection');
     let docs;
     if (src.mode === 'collection') {

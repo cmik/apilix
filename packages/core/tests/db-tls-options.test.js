@@ -54,6 +54,12 @@ test('a CA file must be a regular file of a sane size that holds a certificate',
     const trusted = path.join(dir, 'trusted.pem');
     fs.writeFileSync(trusted, '-----BEGIN TRUSTED CERTIFICATE-----\nT\n-----END TRUSTED CERTIFICATE-----');
     assert.ok(dbTlsOptions({ ssl: true, sslCAPath: trusted }).ca.some(c => c.includes('TRUSTED CERTIFICATE')));
+    const x509 = path.join(dir, 'old.pem'); // the header some enterprise tools still write
+    fs.writeFileSync(x509, '-----BEGIN X509 CERTIFICATE-----\nO\n-----END X509 CERTIFICATE-----');
+    assert.ok(dbTlsOptions({ ssl: true, sslCAPath: x509 }).ca.some(c => c.includes('X509 CERTIFICATE')));
+    const link = path.join(dir, 'link.pem'); // a symlink to a CA file keeps working
+    fs.symlinkSync(trusted, link);
+    assert.ok(dbTlsOptions({ ssl: true, sslCAPath: link }).ca.some(c => c.includes('TRUSTED CERTIFICATE')));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

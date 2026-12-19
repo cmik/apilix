@@ -906,6 +906,34 @@ export type DatabaseType =
   | 'oracle'
   | 'mssql';
 
+/**
+ * A Runner data set read from a database connection of the workspace, at every run: one row = one iteration, one column =
+ * one `{{variable}}`. It names the connection and holds no credential. Read-only (see @apilix/core/dataset-source).
+ */
+export interface DataSource {
+  type: 'database';
+  connectionId: string;
+  mode: 'table' | 'collection' | 'query';
+  /** Rows to read, 1–1000 (default 100). */
+  limit?: number;
+  /** Table mode (SQL). */
+  schema?: string;
+  table?: string;
+  /** Columns to read: SQL column names, or MongoDB field paths (`address.city`). Empty = all. */
+  columns?: string[];
+  /** Filter and sort order of the table mode: the text after WHERE and ORDER BY. */
+  where?: string;
+  orderBy?: string;
+  /** Collection mode (MongoDB): database (default: the connection's), collection, filter and sort as JSON. */
+  database?: string;
+  collection?: string;
+  filter?: string;
+  sort?: string;
+  /** Query mode: a SQL statement, or a MongoDB aggregation pipeline (JSON array) over `collection`. */
+  sql?: string;
+  pipeline?: string;
+}
+
 export interface DatabaseConnectionBase {
   _id: string;           // Unique identifier (generated)
   name: string;          // Display name

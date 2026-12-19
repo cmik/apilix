@@ -2957,14 +2957,14 @@ app.post('/api/databases/query-readonly', async (req, res) => {
 /**
  * POST /api/dataset/preview
  * The first rows a data source would give, to check it before a run. Same read-only rules as a run.
- * Body: { source, databases: [the connection], variables }
+ * Body: { source, databases: [the connection], variables, full? } (`full`: every row, up to the limit, not only the first 50)
  */
 app.post('/api/dataset/preview', async (req, res) => {
-  const { source, databases, variables } = req.body || {};
+  const { source, databases, variables, full } = req.body || {};
   try {
     const list = Array.isArray(databases) ? databases : [];
     const { columns, rows, truncated } = await loadDataSourceRows(source, makeDatasetDeps(list, variables && typeof variables === 'object' ? variables : {}));
-    res.json({ ok: true, columns, rows: rows.slice(0, 50), total: rows.length, truncated });
+    res.json({ ok: true, columns, rows: full === true ? rows : rows.slice(0, 50), total: rows.length, truncated });
   } catch (err) {
     res.status(err instanceof InputError ? 400 : 500).json({ ok: false, error: err.message });
   }
