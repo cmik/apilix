@@ -33,8 +33,8 @@ test('sanitizeDataSource keeps known fields, bounds the limit and refuses unusab
 
 test('buildTableQuery quotes names per engine and refuses anything that is not a plain name', () => {
   const src = { schema: 'app', table: 'orders', columns: ['id', 'total'], where: "status = 'new'", orderBy: 'id DESC', limit: 5 };
-  assert.equal(buildTableQuery(src, 'postgres'), 'SELECT "id", "total" FROM "app"."orders" WHERE (status = \'new\') ORDER BY id DESC LIMIT 5');
-  assert.equal(buildTableQuery({ table: 't', limit: 2 }, 'mysql'), 'SELECT * FROM `t` LIMIT 2');
+  assert.equal(buildTableQuery(src, 'postgres'), 'SELECT "id", "total" FROM "app"."orders" WHERE (status = \'new\') ORDER BY id DESC LIMIT 6'); // one more than the limit: tells whether there is more
+  assert.equal(buildTableQuery({ table: 't', limit: 2 }, 'mysql'), 'SELECT * FROM `t` LIMIT 3');
   for (const bad of ['a b', 'a"b', 'a;drop table x', 'x--y', '1x', 'a.b']) assert.throws(() => buildTableQuery({ table: bad, limit: 1 }, 'postgres'), DataSourceError);
   assert.throws(() => buildTableQuery({ table: 't', columns: ['ok', 'no good'], limit: 1 }, 'postgres'), DataSourceError);
   assert.throws(() => buildTableQuery({ limit: 1 }, 'postgres'), DataSourceError);
@@ -65,14 +65,32 @@ test('SQL query mode reads through the read-only function, strips the final semi
   const d = deps();
   const r = await loadDataSourceRows({ connectionId: 'pg', mode: 'query', sql: "SELECT id, name FROM users WHERE env = '{{env}}';", limit: 50 }, d);
   assert.equal(d.calls.sql[0].sql, "SELECT id, name FROM users WHERE env = 'prod'");
-  assert.deepEqual(d.calls.sql[0].limits, { maxRows: 50, timeoutMs: 30000 });
+  assert.deepEqual(d.calls.sql[0].limits, { maxRows: 51, timeoutMs: 30000 });
   assert.deepEqual(r, { columns: ['id', 'name'], rows: [{ id: '1', name: 'a' }, { id: '2', name: '' }], truncated: false });
 });
 
 test('SQL table mode builds the query for the connection engine', async () => {
   const d = deps();
   await loadDataSourceRows({ connectionId: 'my', mode: 'table', table: 'users', limit: 3 }, d);
-  assert.equal(d.calls.sql[0].sql, 'SELECT * FROM `users` LIMIT 3');
+  assert.equal(d.calls.sql[0].sql, 'SELECT * FROM `users` LIMIT 4');
+});
+
+test('a cleared limit means the default, not one row', () => {
+  for (const limit of [null, '', undefined, 0, -3, 'abc']) assert.equal(sanitizeDataSource({ connectionId: 'a', mode: 'query', limit }).limit, 100);
+  assert.equal(sanitizeDataSource({ connectionId: 'a', mode: 'query', limit: '25' }).limit, 25);
+});
+
+test('refuses comments, semicolons and row counts in the filter and sort order of the table mode', () => {
+  for (const where of ["a = 1 -- only", 'a = 1; drop table x', 'a /* x */ = 1']) assert.throws(() => buildTableQuery({ table: 't', where, limit: 1 }, 'postgres'), /comments or semicolons/);
+  assert.throws(() => buildTableQuery({ table: 't', orderBy: 'id LIMIT 5', limit: 1 }, 'postgres'), /columns only/);
+  assert.throws(() => buildTableQuery({ table: 't', orderBy: 'id OFFSET 5', limit: 1 }, 'postgres'), /columns only/);
+});
+
+test('table mode detects more rows than the limit', async () => {
+  const d = deps({ sqlRows: async () => ({ rows: [{ a: 1 }, { a: 2 }, { a: 3 }], truncated: false }) });
+  const r = await loadDataSourceRows({ connectionId: 'pg', mode: 'table', table: 't', limit: 2 }, d);
+  assert.equal(r.rows.length, 2);
+  assert.equal(r.truncated, true);
 });
 
 test('says when rows were cut', async () => {
@@ -114,6 +132,7 @@ test('MongoDB refuses script and write stages, bad JSON and a missing collection
   await assert.rejects(run({ mode: 'collection' }), /Choose a collection/);
   await assert.rejects(run({ mode: 'collection', collection: 'c', columns: ['a b'] }), /not a field path/);
   await assert.rejects(run({ mode: 'query', collection: 'c', pipeline: '[]' }), /non-empty/);
+  await assert.rejects(run({ mode: 'query', pipeline: '[{"$match":{}}]' }), /Choose the collection/);
 });
 
 test('MongoDB aggregation: the pipeline gets a final limit', async () => {

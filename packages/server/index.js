@@ -406,6 +406,8 @@ function makeDatabaseMongoQueryFn(databases, defaultRuntimeVars = {}) {
   };
 }
 
+const datasetPoolByConnection = new Map();
+
 /**
  * What `@apilix/core/dataset-source` needs to read a data set: the connections of the run, read-only SQL, and MongoDB
  * find / aggregate on the shared pools.
@@ -414,10 +416,19 @@ function makeDatasetDeps(databases, runtimeVars = {}) {
   return {
     databases,
     runtimeVars,
-    resolveConfig: resolveDatabaseConfigTemplates,
+    resolveConfig: (config, vars) => {
+      const resolved = resolveDatabaseConfigTemplates(config, vars);
+      const problem = validateDatabaseConfig(resolved, false);
+      if (problem) throw new InputError(problem);
+      return resolved;
+    },
     sqlRows: (config, sql, limits) => require('./database-readonly').readOnlyQuery(config, sql, limits),
     mongoRows: async (config, op) => {
       const poolKey = buildDatabasePoolKey(config._id, config);
+      // one pool per connection: a connection whose fields change between runs (a rotating password) must not pile up pools
+      const previous = datasetPoolByConnection.get(config._id);
+      if (previous && previous !== poolKey) await dbManager.closePool(previous);
+      datasetPoolByConnection.set(config._id, poolKey);
       if (!dbManager.hasPool(poolKey)) await dbManager.createPool(poolKey, config);
       if (op.operation === 'aggregate') {
         const out = await dbManager.mongoQuery(poolKey, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, {});
@@ -431,12 +442,13 @@ function makeDatasetDeps(databases, runtimeVars = {}) {
   };
 }
 
-/** The rows of `payload.dataSource` (read again at every run); the payload keeps its own copy of nothing else. */
+/** The rows of `payload.dataSource`, read again at every run. `.truncated` tells that the source has more rows than its limit. */
 async function loadPayloadDataSource(payload) {
   const databases = Array.isArray(payload.databases) ? payload.databases : [];
   const runtimeVars = { ...(payload.environment || {}), ...(payload.collectionVariables || {}), ...(payload.globals || {}) };
-  const { rows } = await loadDataSourceRows(payload.dataSource, makeDatasetDeps(databases, runtimeVars));
+  const { rows, truncated } = await loadDataSourceRows(payload.dataSource, makeDatasetDeps(databases, runtimeVars));
   if (rows.length === 0) throw new InputError('The data source returned no rows');
+  Object.defineProperty(rows, 'truncated', { value: truncated, enumerable: false });
   return rows;
 }
 
@@ -990,6 +1002,8 @@ app.post('/api/run', upload.single('csvFile'), async (req, res) => {
     payload.dbDynamoOperationFn = makeDatabaseDynamoOperationFn(dbList, runtimeVars);
     if (payload.dataSource) {
       if (req.file) return res.status(400).json({ error: 'Choose a data file or a data source, not both' });
+      // a re-run of chosen iterations must see the same rows as the run it repeats: that run's rows come as a file
+      if (payload.only !== undefined || payload.iterationNumbers !== undefined) return res.status(400).json({ error: 'A re-run of selected iterations needs the rows of the original run as a data file, not a live data source' });
       jsonRows = await loadPayloadDataSource(payload);
     }
     const prepared = prepareCollectionRun(payload, { csvText, jsonRows });
@@ -1017,6 +1031,7 @@ app.post('/api/run', upload.single('csvFile'), async (req, res) => {
     const sendEvent = (event, data) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
+    if (payload.dataSource) sendEvent('dataset', { rows: jsonRows.length, truncated: jsonRows.truncated === true });
 
     await executePreparedCollectionRun(prepared, {
       runState,
@@ -2966,6 +2981,8 @@ app.post('/api/dataset/sql-objects', async (req, res) => {
     const config = resolveDatabaseConfigTemplates(connection || {}, variables || {});
     const { readOnlyQuery, ENGINES } = require('./database-readonly');
     if (!config || !ENGINES.includes(config.type)) return res.status(400).json({ ok: false, error: 'Tables can be listed for postgres, mysql and sqlite connections' });
+    const invalid = validateDatabaseConfig(config, false);
+    if (invalid) return res.status(400).json({ ok: false, error: invalid });
     const lit = (v) => { if (!/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(v)) throw new InputError('Not a plain table name'); return `'${v}'`; };
     if (table) {
       const t = lit(String(table));

@@ -37,8 +37,9 @@ function sanitizeDataSource(raw) {
   if (!connectionId) throw new DataSourceError('The data source needs a database connection');
   if (!MODES.includes(raw.mode)) throw new DataSourceError(`The data source mode must be one of ${MODES.join(', ')}`);
   const out = { type: 'database', connectionId, mode: raw.mode };
-  const limit = typeof raw.limit === 'number' ? raw.limit : Number(raw.limit);
-  out.limit = Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), MAX_LIMIT) : DEFAULT_LIMIT;
+  // an empty or cleared limit is "not set", not 0 rows
+  const limit = raw.limit === null || raw.limit === undefined || raw.limit === '' ? NaN : Number(raw.limit);
+  out.limit = limit >= 1 ? Math.min(Math.floor(limit), MAX_LIMIT) : DEFAULT_LIMIT;
   for (const k of ['schema', 'table', 'database', 'collection']) { const v = str(raw[k], 300); if (v !== undefined && v.trim()) out[k] = v.trim(); }
   for (const k of ['where', 'orderBy', 'sql', 'filter', 'pipeline', 'sort']) { const v = str(raw[k]); if (v !== undefined && v.trim()) out[k] = v; }
   if (Array.isArray(raw.columns)) out.columns = raw.columns.filter(c => typeof c === 'string' && c.trim()).map(c => c.trim().slice(0, 300)).slice(0, MAX_COLUMNS);
@@ -57,16 +58,23 @@ function quoteIdent(name, engine) {
   return engine === 'mysql' ? `\`${name}\`` : `"${name}"`;
 }
 
+const SQL_COMMENT_OR_BREAK = /--|\/\*|;/;
+
 /** SELECT for the table mode. Names are checked and quoted; `where` / `orderBy` are the user's own text, run read-only. */
 function buildTableQuery(src, engine) {
   if (!src.table) throw new DataSourceError('Choose a table');
   const from = [src.schema, src.table].filter(Boolean).map(n => quoteIdent(n, engine)).join('.');
   const cols = src.columns && src.columns.length ? src.columns.map(c => quoteIdent(c, engine)).join(', ') : '*';
   const limit = Math.min(Math.max(Math.floor(src.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  for (const [name, text] of [['filter', src.where], ['sort order', src.orderBy]]) {
+    if (text && SQL_COMMENT_OR_BREAK.test(text)) throw new DataSourceError(`The ${name} cannot contain comments or semicolons (use the query mode for a full statement)`);
+  }
+  if (src.orderBy && /\b(limit|offset|fetch)\b/i.test(src.orderBy)) throw new DataSourceError('The sort order takes columns only: the number of rows is set by the limit');
   let sql = `SELECT ${cols} FROM ${from}`;
   if (src.where && src.where.trim()) sql += ` WHERE (${src.where.trim()})`;
   if (src.orderBy && src.orderBy.trim()) sql += ` ORDER BY ${src.orderBy.trim()}`;
-  return `${sql} LIMIT ${limit}`;
+  // one more than asked for tells whether the table has more rows than the limit
+  return `${sql} LIMIT ${limit + 1}`;
 }
 
 /** One cell as the text a `{{variable}}` carries. */
@@ -167,6 +175,7 @@ async function loadDataSourceRows(source, deps) {
         : undefined;
       docs = await deps.mongoRows(config, { database, collection: src.collection, operation: 'find', filter, projection, sort, limit: limit + 1 });
     } else {
+      if (!src.collection) throw new DataSourceError('Choose the collection the pipeline starts from');
       if (!src.pipeline) throw new DataSourceError('Write an aggregation pipeline (a JSON array)');
       let pipeline;
       try { pipeline = parseJsonArray(src.pipeline, null); } catch (e) { throw new DataSourceError(`The pipeline is not valid: ${e.message}`); }
@@ -190,9 +199,10 @@ async function loadDataSourceRows(source, deps) {
     if (!src.sql || !src.sql.trim()) throw new DataSourceError('Write a SQL query');
     sql = src.sql.trim().replace(/;\s*$/, '');
   }
-  const result = await deps.sqlRows(config, sql, { maxRows: limit, timeoutMs: 30000 });
-  const { columns, rows } = normalizeRows(result.rows || [], undefined);
-  return { columns, rows, truncated: !!result.truncated };
+  const result = await deps.sqlRows(config, sql, { maxRows: limit + 1, timeoutMs: 30000 });
+  const got = result.rows || [];
+  const { columns, rows } = normalizeRows(got.slice(0, limit), undefined);
+  return { columns, rows, truncated: !!result.truncated || got.length > limit };
 }
 
 function parseObject(text, what) {
