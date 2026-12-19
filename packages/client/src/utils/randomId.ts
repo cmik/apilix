@@ -2,6 +2,8 @@
  * RFC 4122 version 4 UUID that also works on a page served over plain http from another device (a phone opening the
  * dev server by its LAN address): there `crypto.randomUUID` does not exist (secure contexts only), while
  * `crypto.getRandomValues` does.
+ * With no crypto at all (very old runtimes) the bytes come from Math.random: fine for local ids, not for secrets.
+ * Do not call `crypto.randomUUID()` directly in the client: `randomId.noDirectCall.test.ts` fails if someone does.
  */
 export function randomUUID(): string {
   const c = (typeof globalThis !== 'undefined' ? globalThis.crypto : undefined) as Crypto | undefined;
