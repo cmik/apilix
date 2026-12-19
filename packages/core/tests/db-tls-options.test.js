@@ -40,6 +40,25 @@ test('an unreadable CA file gives a clear error', () => {
   assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: '/nonexistent/ca.pem' }), (e) => e.message === 'Cannot read the CA file "/nonexistent/ca.pem"');
 });
 
+test('a CA file must be a regular file of a sane size that holds a certificate', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbtls-'));
+  try {
+    const key = path.join(dir, 'key.pem');
+    fs.writeFileSync(key, '-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----');
+    assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: key }), /does not hold a PEM certificate/);
+    const big = path.join(dir, 'big.pem');
+    fs.writeFileSync(big, `${PEM('X')}\n${'#'.repeat(1024 * 1024 + 1)}`);
+    assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: big }), /Cannot read the CA file/);
+    assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: dir }), /Cannot read the CA file/);
+    assert.throws(() => dbTlsOptions({ ssl: true, sslCAPath: `${key}\0.pem` }), /Cannot read the CA file/);
+    const trusted = path.join(dir, 'trusted.pem');
+    fs.writeFileSync(trusted, '-----BEGIN TRUSTED CERTIFICATE-----\nT\n-----END TRUSTED CERTIFICATE-----');
+    assert.ok(dbTlsOptions({ ssl: true, sslCAPath: trusted }).ca.some(c => c.includes('TRUSTED CERTIFICATE')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the app CAs are shared with the Mongo engine setting', () => {
   const engine = require('../src/mongo-engine');
   try {

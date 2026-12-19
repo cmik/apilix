@@ -254,4 +254,45 @@ describe('/api/schedules', () => {
       assert.equal((await call(base, 'PUT', {})).status, 400);
     });
   });
+
+  describe('with a data source', () => {
+    const core = require('@apilix/core');
+    const execute = createCoreExecutor({ prepareCollectionRun: core.prepareCollectionRun, executePreparedCollectionRun: core.executePreparedCollectionRun });
+    const seen = [];
+    const withSource = (loadDataSource) => createCoreExecutor({ prepareCollectionRun: core.prepareCollectionRun, executePreparedCollectionRun: core.executePreparedCollectionRun, loadDataSource });
+    const target = (base) => ({ collection: { info: { name: 'C' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: `${base}/u/{{id}}` } }] }, dataSource: { type: 'database', connectionId: 'db', mode: 'query', sql: 'x' } });
+
+    it('reads the rows again at every run and runs one iteration per row', async () => {
+      let reads = 0;
+      const exec = withSource(async () => { reads++; return [{ id: '1' }, { id: '2' }, { id: '3' }]; });
+      await new Promise((resolve, reject) => {
+        const srv = http.createServer((q, r) => { seen.push(q.url); r.end('{}'); });
+        srv.listen(0, '127.0.0.1', async () => {
+          try {
+            const base = `http://127.0.0.1:${srv.address().port}`;
+            const a = await exec(target(base), { runState: {} });
+            const b = await exec(target(base), { runState: {} });
+            assert.equal(a.exitCode, 0);
+            assert.equal(a.report.iterations.length, 3);
+            assert.equal(b.report.iterations.length, 3);
+            assert.equal(reads, 2);
+            assert.deepEqual(seen.slice(0, 3), ['/u/1', '/u/2', '/u/3']);
+            resolve();
+          } catch (e) { reject(e); } finally { srv.close(); }
+        });
+      });
+    });
+
+    it('exit 2 with the reason when the rows cannot be read', async () => {
+      const exec = withSource(async () => { throw new Error('connection refused'); });
+      const r = await exec(target('http://127.0.0.1:1'), { runState: {} });
+      assert.equal(r.exitCode, 2);
+      assert.match(r.message, /connection refused/);
+    });
+
+    it('ignores a dataSource when the executor cannot load one', async () => {
+      const r = await execute({ ...target('http://127.0.0.1:1') }, { runState: {} });
+      assert.notEqual(r.exitCode, undefined);
+    });
+  });
 });

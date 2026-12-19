@@ -37,6 +37,10 @@
       "require": "./src/variable-resolver.js",
       "default": "./src/variable-resolver.js"
     },
+    "./dataset-source": {
+      "require": "./src/dataset-source.js",
+      "default": "./src/dataset-source.js"
+    },
     "./run-presets": {
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"

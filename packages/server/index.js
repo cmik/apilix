@@ -23,6 +23,7 @@ const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
 const { registerLoadRoutes } = require('./load-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
+const { loadDataSourceRows } = require('@apilix/core/dataset-source');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
 
@@ -403,6 +404,52 @@ function makeDatabaseMongoQueryFn(databases, defaultRuntimeVars = {}) {
     }
     return dbManager.mongoQuery(poolKey, operation, document, options);
   };
+}
+
+const datasetPoolByConnection = new Map();
+
+/**
+ * What `@apilix/core/dataset-source` needs to read a data set: the connections of the run, read-only SQL, and MongoDB
+ * find / aggregate on the shared pools.
+ */
+function makeDatasetDeps(databases, runtimeVars = {}) {
+  return {
+    databases,
+    runtimeVars,
+    resolveConfig: (config, vars) => {
+      const resolved = resolveDatabaseConfigTemplates(config, vars);
+      const problem = validateDatabaseConfig(resolved, false);
+      if (problem) throw new InputError(problem);
+      return resolved;
+    },
+    sqlRows: (config, sql, limits) => require('./database-readonly').readOnlyQuery(config, sql, limits),
+    mongoRows: async (config, op) => {
+      const poolKey = buildDatabasePoolKey(config._id, config);
+      // one pool per connection: a connection whose fields change between runs (a rotating password) must not pile up pools
+      const previous = datasetPoolByConnection.get(config._id);
+      if (previous && previous !== poolKey) await dbManager.closePool(previous);
+      datasetPoolByConnection.set(config._id, poolKey);
+      if (!dbManager.hasPool(poolKey)) await dbManager.createPool(poolKey, config);
+      if (op.operation === 'aggregate') {
+        const out = await dbManager.mongoQuery(poolKey, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, {});
+        return out.result;
+      }
+      const out = await dbManager.mongoQuery(poolKey, 'find', { database: op.database, collection: op.collection, query: op.filter }, {
+        limit: op.limit, ...(op.projection && { projection: op.projection }), ...(op.sort && { sort: op.sort }),
+      });
+      return out.result;
+    },
+  };
+}
+
+/** The rows of `payload.dataSource`, read again at every run. `.truncated` tells that the source has more rows than its limit. */
+async function loadPayloadDataSource(payload) {
+  const databases = Array.isArray(payload.databases) ? payload.databases : [];
+  const runtimeVars = { ...(payload.environment || {}), ...(payload.collectionVariables || {}), ...(payload.globals || {}) };
+  const { rows, truncated } = await loadDataSourceRows(payload.dataSource, makeDatasetDeps(databases, runtimeVars));
+  if (rows.length === 0) throw new InputError('The data source returned no rows');
+  Object.defineProperty(rows, 'truncated', { value: truncated, enumerable: false });
+  return rows;
 }
 
 function makeDatabaseRedisCommandFn(databases, defaultRuntimeVars = {}) {
@@ -953,6 +1000,12 @@ app.post('/api/run', upload.single('csvFile'), async (req, res) => {
     payload.dbMongoQueryFn = makeDatabaseMongoQueryFn(dbList, runtimeVars);
     payload.dbRedisCommandFn = makeDatabaseRedisCommandFn(dbList, runtimeVars);
     payload.dbDynamoOperationFn = makeDatabaseDynamoOperationFn(dbList, runtimeVars);
+    if (payload.dataSource) {
+      if (req.file) return res.status(400).json({ error: 'Choose a data file or a data source, not both' });
+      // a re-run of chosen iterations must see the same rows as the run it repeats: that run's rows come as a file
+      if (payload.only !== undefined || payload.iterationNumbers !== undefined) return res.status(400).json({ error: 'A re-run of selected iterations needs the rows of the original run as a data file, not a live data source' });
+      jsonRows = await loadPayloadDataSource(payload);
+    }
     const prepared = prepareCollectionRun(payload, { csvText, jsonRows });
 
     if (prepared.requests.length === 0) {
@@ -978,6 +1031,7 @@ app.post('/api/run', upload.single('csvFile'), async (req, res) => {
     const sendEvent = (event, data) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
+    if (payload.dataSource) sendEvent('dataset', { rows: jsonRows.length, truncated: jsonRows.truncated === true });
 
     await executePreparedCollectionRun(prepared, {
       runState,
@@ -2901,6 +2955,61 @@ app.post('/api/databases/query-readonly', async (req, res) => {
 });
 
 /**
+ * POST /api/dataset/preview
+ * The first rows a data source would give, to check it before a run. Same read-only rules as a run.
+ * Body: { source, databases: [the connection], variables }
+ */
+app.post('/api/dataset/preview', async (req, res) => {
+  const { source, databases, variables } = req.body || {};
+  try {
+    const list = Array.isArray(databases) ? databases : [];
+    const { columns, rows, truncated } = await loadDataSourceRows(source, makeDatasetDeps(list, variables && typeof variables === 'object' ? variables : {}));
+    res.json({ ok: true, columns, rows: rows.slice(0, 50), total: rows.length, truncated });
+  } catch (err) {
+    res.status(err instanceof InputError ? 400 : 500).json({ ok: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/dataset/sql-objects
+ * Tables (and the columns of one) of a SQL connection, for the data source picker. Read-only, fixed queries.
+ * Body: { connection, variables, table?, schema? }
+ */
+app.post('/api/dataset/sql-objects', async (req, res) => {
+  const { connection, variables, table, schema } = req.body || {};
+  try {
+    const config = resolveDatabaseConfigTemplates(connection || {}, variables || {});
+    const { readOnlyQuery, ENGINES } = require('./database-readonly');
+    if (!config || !ENGINES.includes(config.type)) return res.status(400).json({ ok: false, error: 'Tables can be listed for postgres, mysql and sqlite connections' });
+    const invalid = validateDatabaseConfig(config, false);
+    if (invalid) return res.status(400).json({ ok: false, error: invalid });
+    const lit = (v) => { if (!/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(v)) throw new InputError('Not a plain table name'); return `'${v}'`; };
+    if (table) {
+      const t = lit(String(table));
+      const sch = schema ? lit(String(schema)) : null;
+      const sql = config.type === 'sqlite'
+        ? `SELECT name FROM pragma_table_info(${t}) ORDER BY cid`
+        : `SELECT column_name AS name FROM information_schema.columns WHERE table_name = ${t}${sch ? ` AND table_schema = ${sch}` : (config.type === 'mysql' ? ' AND table_schema = DATABASE()' : " AND table_schema NOT IN ('pg_catalog','information_schema')")} ORDER BY ordinal_position`;
+      const out = await readOnlyQuery(config, sql, { maxRows: 500 });
+      return res.json({ ok: true, columns: out.rows.map(r => String(r.name ?? r.NAME ?? r.column_name ?? Object.values(r)[0])) });
+    }
+    const sql = {
+      postgres: "SELECT table_schema AS schema, table_name AS name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1, 2",
+      mysql: 'SELECT table_schema AS `schema`, table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 2',
+      sqlite: "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY 1",
+    }[config.type];
+    const out = await readOnlyQuery(config, sql, { maxRows: 1000 });
+    res.json({
+      ok: true,
+      tables: out.rows.map(r => ({ schema: r.schema ?? r.SCHEMA ?? r.table_schema ?? undefined, name: String(r.name ?? r.NAME ?? r.table_name ?? Object.values(r)[0]) })),
+      truncated: out.truncated,
+    });
+  } catch (err) {
+    res.status(err instanceof InputError ? 400 : 500).json({ ok: false, error: err.message });
+  }
+});
+
+/**
  * POST /api/databases/pool/close
  * Close a persistent pool.
  * Body: { poolId: string }
@@ -2993,6 +3102,7 @@ const scheduler = createScheduler({
   execute: createCoreExecutor({
     prepareCollectionRun,
     executePreparedCollectionRun,
+    loadDataSource: loadPayloadDataSource,
     prepareDatabases: (payload) => {
       payload.mongoConnections = payload.mongoConnections || {};
       const dbList = Array.isArray(payload.databases) ? payload.databases : [];
