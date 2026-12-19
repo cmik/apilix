@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useScrollActiveTab } from '../hooks/useScrollActiveTab';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DatabaseConnection, DatabaseRequestConfig, SqlDatabaseType, SqlDialect } from '../types';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
@@ -142,6 +143,7 @@ export default function SqlRequestPanel({
   onTestSyntaxCheck,
 }: SqlRequestPanelProps) {
   const [activeTab, setActiveTab] = useState<MainTab>('Query');
+  const stripRef = useScrollActiveTab<HTMLDivElement>(activeTab);
   const [docsMode, setDocsMode] = useState<'edit' | 'preview'>('edit');
 
   const cfg = useMemo(() => parseConfig(bodyRaw, method), [bodyRaw, method]);
@@ -171,15 +173,16 @@ export default function SqlRequestPanel({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-      <div className="flex border-b border-slate-700 bg-slate-800 shrink-0">
+      <div ref={stripRef} className="flex overflow-x-auto border-b border-slate-700 bg-slate-800 shrink-0">
         {tabs.map(({ id, label, hasError }) => (
           <button
             key={id}
+            data-active-tab={activeTab === id}
             onClick={() => setActiveTab(id)}
-            className={`relative px-4 py-2 text-xs font-medium transition-colors ${
+            className={`relative px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === id
-                ? 'text-orange-400 border-b-2 border-orange-400 -mb-px'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'text-orange-400 border-b-2 border-orange-400'
+                : 'text-slate-400 border-b-2 border-transparent hover:text-slate-200'
             }`}
           >
             {label || id}
