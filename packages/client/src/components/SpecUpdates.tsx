@@ -31,9 +31,9 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
   const toast = useToast();
 
   // What the newer version adds and the collection lacks (a request the user already made for it does not count).
-  const news = useMemo(() => {
-    if (!slot?.pending) return [];
-    try { return newOperations(baseOf(slot).text, slot.pending.text, collection); } catch { return []; }
+  const { news, newsError } = useMemo(() => {
+    if (!slot?.pending) return { news: [], newsError: null };
+    try { return { news: newOperations(baseOf(slot).text, slot.pending.text, collection), newsError: null }; } catch (e) { return { news: [], newsError: e instanceof Error ? e.message : String(e) }; }
   }, [slot, collection]);
 
   if (!slot) {
@@ -61,11 +61,12 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
     if (!pending) return;
     const ids = news.map(o => o.id).filter(id => !unticked.has(id));
     try {
-      const { collection: next, added } = withNewOperations(collection, pending.text, ids, source);
-      if (added === 0) return;
+      const { collection: next, added, literalAddress } = withNewOperations(collection, pending.text, ids, source);
+      if (added === 0) { toast.warning('No request could be built for the selected operations.'); return; }
       dispatch({ type: 'UPDATE_COLLECTION', payload: next });
       setUnticked(new Set());
       toast.success(`${added} request${added === 1 ? '' : 's'} added to "${collection.info.name}". Nothing else was changed.`);
+      if (literalAddress > 0) toast.warning(`${literalAddress} new request${literalAddress === 1 ? ' has' : 's have'} a fixed server address (no variable could be applied): check ${literalAddress === 1 ? 'it' : 'them'} before sending.`, 10000);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -122,10 +123,11 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
           <p className="text-xs text-amber-300">
             A newer version of the specification was found{pending.savedAt ? ` (${when(pending.savedAt)})` : ''}
             {pendingSummary ? `: ${describeSummary(pendingSummary)}${pendingSummary.breaking ? `, ${pendingSummary.breaking} breaking` : ''}` : ''}.
-            Your collection has not been changed.
+            Your existing requests have not been changed.
           </p>
+          {newsError && <p role="alert" className="text-xs text-red-400">The new operations could not be listed: {newsError}</p>}
           {news.length > 0 && (
-            <div className="space-y-1" aria-label="New operations">
+            <div className="space-y-1" role="group" aria-label="New operations">
               <p className="text-xs text-slate-300">New in the specification, without a request in this collection:</p>
               <ul className="space-y-0.5">
                 {news.map(o => (
@@ -150,7 +152,7 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
               >
                 Add the selected requests
               </button>
-              <p className="text-[11px] text-slate-500">They are built like the import built the others (same address rewrites) and go into the folder of their tag. Existing requests are not touched.</p>
+              <p className="text-[11px] text-slate-500">They are built like the import built the others (same address rewrites) and go into the folder of their tag (found wherever you moved it). Existing requests are not touched.</p>
             </div>
           )}
           <button onClick={() => setShowDetails(v => !v)} aria-expanded={showDetails} className="text-xs text-slate-300 underline hover:text-slate-100">

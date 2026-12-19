@@ -40,19 +40,56 @@ export function withNewOperations(
   newerText: string,
   ids: string[],
   source: Pick<SpecSource, 'hostReplacements'> | undefined,
-): { collection: AppCollection; added: number } {
-  if (ids.length === 0) return { collection, added: 0 };
+): { collection: AppCollection; added: number; literalAddress: number } {
+  if (ids.length === 0) return { collection, added: 0, literalAddress: 0 };
   const parsed = parseOpenApiSpecWithPreview(newerText);
   let fresh: CollectionItem[] = assignFreshIds(filterOpenApiItemsByRequestIds(parsed.items, ids));
-  if (source?.hostReplacements?.length) fresh = applyOpenApiHostReplacements(fresh, source.hostReplacements);
+  const rules = source?.hostReplacements ?? [];
+  if (rules.length) fresh = applyOpenApiHostReplacements(fresh, rules);
+  // The newer version may serve from another host or path than the first one, so no rewrite matched: when the import
+  // used a single rewrite, its target is the variable every request of the collection uses, so use it here too.
+  if (rules.length === 1) fresh = mapUrls(fresh, raw => (ORIGIN.test(raw) ? raw.replace(ORIGIN, rules[0].to) : raw));
+  let literalAddress = 0;
+  mapUrls(fresh, raw => { if (ORIGIN.test(raw)) literalAddress++; return raw; });
 
   const count = (nodes: CollectionItem[]): number => nodes.reduce((n, i) => n + (i.item ? count(i.item) : 1), 0);
   const added = count(fresh);
-  const items = [...collection.item];
+  let items = collection.item;
   for (const node of fresh) {
-    const folderIndex = node.item ? items.findIndex(i => i.item && i.name === node.name) : -1;
-    if (node.item && folderIndex >= 0) items[folderIndex] = { ...items[folderIndex], item: [...(items[folderIndex].item ?? []), ...node.item] };
-    else items.push(node);
+    const target = node.item ? findFolder(items, node.name) : undefined;
+    if (node.item && target) items = appendInFolder(items, target, node.item);
+    else items = [...items, node];
   }
-  return { collection: { ...collection, item: items }, added };
+  return { collection: { ...collection, item: items }, added, literalAddress };
+}
+
+const ORIGIN = /^https?:\/\/[^/?#]+/i;
+
+/** Applies `fn` to the raw address of every request (the tree is copied, not changed). */
+function mapUrls(nodes: CollectionItem[], fn: (raw: string) => string): CollectionItem[] {
+  return nodes.map(n => {
+    if (n.item) return { ...n, item: mapUrls(n.item, fn) };
+    const url = n.request?.url;
+    if (!n.request || url === undefined) return n;
+    if (typeof url === 'string') return { ...n, request: { ...n.request, url: fn(url) } };
+    return { ...n, request: { ...n.request, url: { ...url, raw: fn(url.raw) } } };
+  });
+}
+
+/** The first folder called `name`, at any depth (the user may have moved the tag folder). */
+function findFolder(nodes: CollectionItem[], name: string): CollectionItem | undefined {
+  for (const n of nodes) {
+    if (!n.item) continue;
+    if (n.name === name) return n;
+    const inner = findFolder(n.item, name);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+function appendInFolder(nodes: CollectionItem[], folder: CollectionItem, extra: CollectionItem[]): CollectionItem[] {
+  return nodes.map(n => {
+    if (n === folder) return { ...n, item: [...(n.item ?? []), ...extra] };
+    return n.item ? { ...n, item: appendInFolder(n.item, folder, extra) } : n;
+  });
 }

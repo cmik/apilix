@@ -64,7 +64,7 @@ describe('SpecUpdates', () => {
     setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b']) });
     renderPanel();
     expect(screen.getByRole('status')).toHaveTextContent('1 new');
-    expect(screen.getByRole('status')).toHaveTextContent('Your collection has not been changed');
+    expect(screen.getByRole('status')).toHaveTextContent('Your existing requests have not been changed');
     fireEvent.click(screen.getByRole('button', { name: 'Show the changes' }));
     expect(screen.getByRole('button', { name: 'Hide the changes' })).toBeInTheDocument();
   });

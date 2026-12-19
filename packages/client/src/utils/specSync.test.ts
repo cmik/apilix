@@ -39,6 +39,9 @@ describe('newOperations', () => {
   });
 });
 
+const flat = (items: AppCollection['item']): AppCollection['item'] => items.flatMap(i => [i, ...(i.item ? flat(i.item) : [])]);
+const urlOf = (i: AppCollection['item'][number]) => (typeof i.request!.url === 'string' ? i.request!.url : i.request!.url.raw);
+
 describe('withNewOperations', () => {
   it('adds the chosen requests into the folder of their tag, else a new folder or the root, and touches nothing else', () => {
     const col = imported(v1);
@@ -46,33 +49,53 @@ describe('withNewOperations', () => {
     const ops = newOperations(v1, v2, col);
     const { collection, added } = withNewOperations(col, v2, ops.map(o => o.id), undefined);
     expect(added).toBe(3);
-    const pets = collection.item.find(i => i.name === 'pets')!;
-    expect(pets.item!.length).toBe(2); // GET kept, POST joined it
-    expect(names(collection.item)).toEqual(expect.arrayContaining(['[toys]']));
-    expect(collection.item.some(i => i.request && /health/.test(String(i.request.url && (typeof i.request.url === 'string' ? i.request.url : i.request.url.raw))))).toBe(true);
+    expect(names(collection.item)).toEqual(['[pets]', 'GET /pets', 'POST /pets', '[owners]', 'GET /owners', '[toys]', 'GET /toys/{id}', 'GET /health']);
     expect(JSON.stringify(col)).toBe(before); // the input is not mutated
-    expect(pets.item!.find(i => i.name === 'GET /pets' || i.request?.method === 'GET')).toBeDefined();
+  });
+
+  it('finds the tag folder where the user moved it, instead of creating a second one', () => {
+    const col = imported(v1);
+    const pets = col.item.find(i => i.name === 'pets')!;
+    const moved = { ...col, item: [{ id: 'bk', name: 'Backend', item: [pets] }, ...col.item.filter(i => i !== pets)] } as unknown as AppCollection;
+    const { collection } = withNewOperations(moved, v2, ['oa:POST:/pets'], undefined);
+    expect(flat(collection.item).filter(i => i.item && i.name === 'pets')).toHaveLength(1);
+    expect(names(collection.item)).toEqual(['[Backend]', '[pets]', 'GET /pets', 'POST /pets', '[owners]', 'GET /owners']);
   });
 
   it('gives the new requests fresh ids and keeps the existing ones as they were', () => {
     const col = imported(v1);
-    const existingIds = new Set(names(col.item).length ? col.item.flatMap(i => [i.id, ...(i.item ?? []).map(c => c.id)]) : []);
-    const { collection } = withNewOperations(col, v2, ['oa:GET:/health'], undefined);
-    const all = collection.item.flatMap(i => [i.id, ...(i.item ?? []).map(c => c.id)]);
+    const existingIds = flat(col.item).map(i => i.id);
+    const { collection } = withNewOperations(col, v2, ['oa:GET:/health', 'oa:POST:/pets'], undefined);
+    const all = flat(collection.item).map(i => i.id);
     expect(new Set(all).size).toBe(all.length);
     for (const id of existingIds) expect(all).toContain(id);
     expect(all.some(id => String(id).startsWith('oa:'))).toBe(false);
   });
 
   it('applies the host rewrites chosen at import', () => {
-    const { collection } = withNewOperations(imported(v1), v2, ['oa:GET:/health'], { hostReplacements: [{ from: 'https://api.example.com', to: '{{baseUrl}}' }] });
-    const added = collection.item.find(i => i.request)!;
-    const url = typeof added.request!.url === 'string' ? added.request!.url : added.request!.url.raw;
-    expect(url).toBe('{{baseUrl}}/health');
+    const { collection, literalAddress } = withNewOperations(imported(v1), v2, ['oa:GET:/health'], { hostReplacements: [{ from: 'https://api.example.com', to: '{{baseUrl}}' }] });
+    expect(urlOf(collection.item.find(i => i.request)!)).toBe('{{baseUrl}}/health');
+    expect(literalAddress).toBe(0);
+  });
+
+  it('uses the same variable when the newer version serves from another host', () => {
+    const moved = v2.replace('https://api.example.com', 'https://api2.example.org/v2');
+    const { collection, literalAddress } = withNewOperations(imported(v1), moved, ['oa:GET:/health'], { hostReplacements: [{ from: 'https://api.example.com', to: '{{baseUrl}}' }] });
+    expect(urlOf(collection.item.find(i => i.request)!)).toBe('{{baseUrl}}/v2/health');
+    expect(literalAddress).toBe(0);
+  });
+
+  it('says how many new requests keep a fixed address when no variable can be chosen', () => {
+    const none = withNewOperations(imported(v1), v2, ['oa:GET:/health'], undefined);
+    expect(none.literalAddress).toBe(1);
+    const two = withNewOperations(imported(v1), v2.replace('https://api.example.com', 'https://api2.example.org'), ['oa:GET:/health'], {
+      hostReplacements: [{ from: 'https://x.test', to: '{{a}}' }, { from: 'https://y.test', to: '{{b}}' }],
+    });
+    expect(two.literalAddress).toBe(1);
   });
 
   it('does nothing without ids', () => {
     const col = imported(v1);
-    expect(withNewOperations(col, v2, [], undefined)).toEqual({ collection: col, added: 0 });
+    expect(withNewOperations(col, v2, [], undefined)).toEqual({ collection: col, added: 0, literalAddress: 0 });
   });
 });
