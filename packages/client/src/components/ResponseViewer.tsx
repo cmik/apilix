@@ -1343,7 +1343,8 @@ export default function ResponseViewer() {
       )}
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-700 shrink-0">
+      {/* Wraps: on a phone the Tree/Raw, copy, download and search tools drop to a second line instead of being cut off. */}
+      <div className="flex flex-wrap items-center border-b border-slate-700 shrink-0">
         {availableTabs.map(t => (
           <button
             key={t}
@@ -1360,7 +1361,7 @@ export default function ResponseViewer() {
           </button>
         ))}
         {tab === 'Body' && (
-          <div className="ml-auto flex items-center gap-2 pr-3">
+          <div className="ml-auto flex items-center gap-2 pr-3 py-1">
             {hasDbTable && (
               <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
                 <button
