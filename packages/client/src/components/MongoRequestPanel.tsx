@@ -6,6 +6,7 @@ import type { MongoConfig, ConnectionMode } from './MongoPanel';
 import { parseMongoConfig } from './MongoPanel';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
+import { FIELD_CLASS, FIELD_CLASS_MONO } from './fieldClasses';
 import { useApp } from '../store';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
 import type { MongoDBConnectionConfig } from '../types';
@@ -249,7 +250,7 @@ export default function MongoRequestPanel({
                   onChange={v => patchConnection({ uri: v })}
                   placeholder="mongodb://localhost:27017  or  {{mongoUri}}"
                   variableSuggestions={variableSuggestions ?? []}
-                  className="font-mono"
+                  className={FIELD_CLASS_MONO}
                 />
                 <div className="mt-1 text-[10px] text-slate-500">
                   Use <span className="text-slate-400 font-mono">{'{{mongoUri}}'}</span> to swap the URI per environment.
@@ -267,7 +268,7 @@ export default function MongoRequestPanel({
                   <select
                     value={parsedCfg?.connection?.connectionId ?? ''}
                     onChange={e => patchConnection({ connectionId: e.target.value })}
-                    className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+                    className={FIELD_CLASS}
                   >
                     <option value="" disabled>— select a connection —</option>
                     {savedConns.map(c => (
@@ -283,7 +284,7 @@ export default function MongoRequestPanel({
                       onChange={v => patchConnection({ connectionId: v })}
                       placeholder="connection-id  (e.g. atlas-dev)"
                       variableSuggestions={variableSuggestions ?? []}
-                      className="font-mono"
+                      className={FIELD_CLASS_MONO}
                     />
                     <div className="mt-1 text-[10px] text-slate-500">
                       No saved connections found. Add one via <span className="text-slate-400">Settings → Databases</span>.
@@ -313,7 +314,7 @@ export default function MongoRequestPanel({
                       <select
                         value={parsedCfg?.auth?.mode ?? 'scram'}
                         onChange={e => patchAuthMode(e.target.value as NonNullable<MongoConfig['auth']>['mode'])}
-                        className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+                        className={FIELD_CLASS}
                       >
                         <option value="scram">SCRAM (username + password)</option>
                         <option value="x509">X.509 certificate</option>
@@ -328,6 +329,7 @@ export default function MongoRequestPanel({
                         onChange={v => patchAuth({ authSource: v })}
                         placeholder="admin"
                         variableSuggestions={variableSuggestions ?? []}
+                        className={FIELD_CLASS}
                       />
                     </div>
                   </div>
@@ -340,6 +342,7 @@ export default function MongoRequestPanel({
                           onChange={v => patchAuth({ username: v })}
                           placeholder="{{mongoUser}}"
                           variableSuggestions={variableSuggestions ?? []}
+                          className={FIELD_CLASS}
                         />
                       </div>
                       <div>
@@ -349,6 +352,7 @@ export default function MongoRequestPanel({
                           onChange={v => patchAuth({ password: v })}
                           placeholder="{{mongoPassword}}"
                           variableSuggestions={variableSuggestions ?? []}
+                          className={FIELD_CLASS}
                         />
                       </div>
                     </div>
