@@ -44,13 +44,9 @@ export function withNewOperations(
   if (ids.length === 0) return { collection, added: 0, literalAddress: 0 };
   const parsed = parseOpenApiSpecWithPreview(newerText);
   let fresh: CollectionItem[] = assignFreshIds(filterOpenApiItemsByRequestIds(parsed.items, ids));
-  const rules = source?.hostReplacements ?? [];
-  if (rules.length) fresh = applyOpenApiHostReplacements(fresh, rules);
-  // The newer version may serve from another host or path than the first one, so no rewrite matched: when the import
-  // used a single rewrite, its target is the variable every request of the collection uses, so use it here too.
-  if (rules.length === 1) fresh = mapUrls(fresh, raw => (ORIGIN.test(raw) ? raw.replace(ORIGIN, rules[0].to) : raw));
-  let literalAddress = 0;
-  mapUrls(fresh, raw => { if (ORIGIN.test(raw)) literalAddress++; return raw; });
+  const rewritten = applyImportRewrites(fresh, source);
+  fresh = rewritten.items;
+  const literalAddress = rewritten.literalAddress;
 
   const count = (nodes: CollectionItem[]): number => nodes.reduce((n, i) => n + (i.item ? count(i.item) : 1), 0);
   const added = count(fresh);
@@ -64,6 +60,21 @@ export function withNewOperations(
 }
 
 const ORIGIN = /^https?:\/\/[^/?#]+/i;
+
+/**
+ * The address rewrites chosen in the import dialog, applied to requests built from a specification. The newer version may
+ * serve from another host or path than the first one, so that no rewrite matches: when the import used a single rewrite,
+ * its target is the variable every request of the collection uses, so it is used here too.
+ * `literalAddress` counts the requests that still start with a fixed scheme and host.
+ */
+export function applyImportRewrites(items: CollectionItem[], source: Pick<SpecSource, 'hostReplacements'> | undefined): { items: CollectionItem[]; literalAddress: number } {
+  const rules = source?.hostReplacements ?? [];
+  let out = rules.length ? applyOpenApiHostReplacements(items, rules) : items;
+  if (rules.length === 1) out = mapUrls(out, raw => (ORIGIN.test(raw) ? raw.replace(ORIGIN, rules[0].to) : raw));
+  let literalAddress = 0;
+  mapUrls(out, raw => { if (ORIGIN.test(raw)) literalAddress++; return raw; });
+  return { items: out, literalAddress };
+}
 
 /** Applies `fn` to the raw address of every request (the tree is copied, not changed). */
 function mapUrls(nodes: CollectionItem[], fn: (raw: string) => string): CollectionItem[] {

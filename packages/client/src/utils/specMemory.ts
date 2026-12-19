@@ -173,6 +173,20 @@ export function setSpecSource(workspaceId: string, collectionId: string, source:
   return save(workspaceId, slots);
 }
 
+/**
+ * The pending version has been dealt with (applied, or set aside): it becomes the specification the collection is
+ * measured from, and the one it replaces is kept as the previous version to compare with.
+ */
+export function markSpecSynced(workspaceId: string, collectionId: string): boolean {
+  const slots = load(workspaceId);
+  const existing = slots[collectionId];
+  if (!existing?.pending) return false;
+  const { base: _b, pending: _p, ...rest } = existing;
+  void _b; void _p;
+  slots[collectionId] = { ...rest, current: existing.pending, previous: existing.base ?? existing.current };
+  return save(workspaceId, slots);
+}
+
 /** Keeps (or, with undefined, drops) a newer version found at the source and not applied yet. */
 export function setPendingSpec(workspaceId: string, collectionId: string, pending: { name: string; text: string } | undefined, now = Date.now()): boolean {
   const slots = load(workspaceId);

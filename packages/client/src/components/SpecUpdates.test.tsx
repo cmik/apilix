@@ -64,7 +64,7 @@ describe('SpecUpdates', () => {
     setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b']) });
     renderPanel();
     expect(screen.getByRole('status')).toHaveTextContent('1 new');
-    expect(screen.getByRole('status')).toHaveTextContent('Your existing requests have not been changed');
+    expect(screen.getByRole('status')).toHaveTextContent('Your existing requests have not been changed yet');
     fireEvent.click(screen.getByRole('button', { name: 'Show the changes' }));
     expect(screen.getByRole('button', { name: 'Hide the changes' })).toBeInTheDocument();
   });
@@ -112,7 +112,7 @@ describe('SpecUpdates', () => {
     renderPanel();
     expect(screen.getByLabelText('New operations')).toHaveTextContent('/b');
     fireEvent.click(screen.getByRole('checkbox', { name: /\/c/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add the selected requests' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add only the new requests' }));
     expect(dispatch).toHaveBeenCalledTimes(1);
     const next = dispatch.mock.calls[0][0].payload as AppCollection;
     expect(dispatch.mock.calls[0][0].type).toBe('UPDATE_COLLECTION');
