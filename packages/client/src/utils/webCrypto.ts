@@ -26,7 +26,7 @@ const K = new Uint32Array([
 /** Plain SHA-256 (public data only: PKCE challenge, revision hashes). Not for secrets or timing-sensitive use. */
 export function sha256Sync(data: Uint8Array): Uint8Array {
   const len = data.length;
-  const total = (((len + 9 + 63) >> 6) << 6);
+  const total = Math.ceil((len + 9) / 64) * 64;
   const m = new Uint8Array(total);
   m.set(data);
   m[len] = 0x80;

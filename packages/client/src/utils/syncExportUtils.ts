@@ -14,8 +14,9 @@
  *     wrap an entire `WorkspaceData` object in an `EncryptedDataEnvelope` (AES-256-GCM).
  *     `syncEngine` calls these transparently on every push / pull when `encryptRemote` is set.
  *
- * All cryptographic operations use the Web Crypto API (`crypto.subtle`) and are available in
- * both Electron renderer and browser contexts.
+ * All cryptographic operations use the Web Crypto API (`crypto.subtle`), which needs a secure context
+ * (https, localhost or the Electron renderer). Over plain http from another device `requireSubtle()` throws a
+ * message that says so.
  */
 
 import { requireSubtle } from './webCrypto';

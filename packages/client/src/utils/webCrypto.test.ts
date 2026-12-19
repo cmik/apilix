@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { SECURE_CONTEXT_MESSAGE, requireSubtle, sha256, sha256Sync } from './webCrypto';
 import { generatePKCEChallenge } from './oauth';
+import { revisionOf } from './mcpBridge';
 import { deriveKey, encryptWorkspaceData, verifyIntegrityHash } from './syncExportUtils';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -44,5 +45,14 @@ describe('encrypted sync without crypto.subtle', () => {
     await expect(deriveKey('pw', new Uint8Array(16))).rejects.toThrow(SECURE_CONTEXT_MESSAGE);
     await expect(encryptWorkspaceData({} as never, 'pw')).rejects.toThrow(SECURE_CONTEXT_MESSAGE);
     await expect(verifyIntegrityHash('full' as never, 'ws', 'pw', 'AAAA', 'AAAA')).rejects.toThrow(SECURE_CONTEXT_MESSAGE);
+  });
+});
+
+describe('agent revision on a page without crypto.subtle', () => {
+  it('is the same fingerprint as with Web Crypto', async () => {
+    const ws = { collections: [{ name: 'a' }] } as never;
+    const expected = createHash('sha256').update(JSON.stringify(ws)).digest('hex').slice(0, 16);
+    noSubtle();
+    expect(await revisionOf(ws)).toBe(expected);
   });
 });
