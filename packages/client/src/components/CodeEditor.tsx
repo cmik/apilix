@@ -120,10 +120,11 @@ const EDITOR_STYLE: React.CSSProperties = {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-const TOUCH_KEYS: { label: string; title: string; insert: string }[] = [
-  { label: 'Tab', title: 'Indent', insert: '\t' },
-  { label: '⇤', title: 'Outdent', insert: '\b' },
-  ...['{', '}', '(', ')', '[', ']', '"', "'", ';', ':', '=', '.'].map(c => ({ label: c, title: `Insert ${c}`, insert: c })),
+type TouchKey = { label: string; title: string; action: 'indent' | 'outdent' | 'text'; text?: string };
+const TOUCH_KEYS: TouchKey[] = [
+  { label: 'Tab', title: 'Indent', action: 'indent' },
+  { label: '⇤', title: 'Outdent', action: 'outdent' },
+  ...['{', '}', '(', ')', '[', ']', '"', "'", ';', ':', '=', '.'].map((c): TouchKey => ({ label: c, title: `Insert ${c}`, action: 'text', text: c })),
 ];
 
 /**
@@ -334,12 +335,16 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
       }
     }
 
+    // The on-screen key row follows the focus (tapping its keys keeps the focus, see onMouseDown there).
+    const [keysOpen, setKeysOpen] = useState(false);
+
     // On-screen key row: 'Tab' / 'Shift+Tab' indent like the keys, anything else is inserted at the cursor.
-    function runTouchKey(insert: string) {
+    function runTouchKey(key: TouchKey) {
       const ta = taRef.current;
       if (!ta) return;
-      if (insert === '\t' || insert === '\b') {
-        const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, insert === '\b');
+      const insert = key.text ?? '';
+      if (key.action !== 'text') {
+        const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, key.action === 'outdent');
         if (edit) applyEdit(ta, edit);
         return;
       }
@@ -531,7 +536,8 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
             }}
             spellCheck={false}
             {...rest}
-            onBlur={e => { tabLeavesRef.current = false; rest.onBlur?.(e); }}
+            onFocus={e => { setKeysOpen(true); rest.onFocus?.(e); }}
+            onBlur={e => { tabLeavesRef.current = false; setKeysOpen(false); rest.onBlur?.(e); }}
             style={{
               ...EDITOR_STYLE,
               ...style,
@@ -576,10 +582,10 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
           )}
         </div>
         {/* Touch screens have no Tab / Esc / bracket keys: a small key row under the editor. */}
-        {!rest.readOnly && (
+        {!rest.readOnly && keysOpen && (
           <div
             data-testid="code-editor-keys"
-            className="hidden [@media(pointer:coarse)]:flex items-center gap-1 overflow-x-auto bg-slate-800 border border-slate-600 border-t-0 rounded-b px-1 py-1"
+            className="hidden [@media(pointer:coarse)]:flex items-center gap-1 overflow-x-auto bg-slate-800 border border-slate-600 rounded mt-1 px-1 py-1"
           >
             {TOUCH_KEYS.map(k => (
               <button
@@ -590,7 +596,7 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
                 title={k.title}
                 // Keep the focus (and the on-screen keyboard) in the editor while tapping.
                 onMouseDown={e => e.preventDefault()}
-                onClick={() => runTouchKey(k.insert)}
+                onClick={() => runTouchKey(k)}
                 className="shrink-0 min-w-9 h-8 px-2 rounded bg-slate-700 text-slate-200 text-sm font-mono active:bg-orange-600"
               >
                 {k.label}

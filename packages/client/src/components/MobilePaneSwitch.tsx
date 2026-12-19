@@ -36,7 +36,7 @@ export default function MobilePaneSwitch({ pane, onChange, status, loading }: Pr
         'Response',
         loading
           ? <span className="text-xs text-orange-400">…</span>
-          : status != null ? <span className={`text-xs font-mono ${statusClass}`}>{status}</span> : null,
+          : status != null ? <span className={`text-xs font-mono ${statusClass}`}>{status === 0 ? '!' : status}</span> : null,
       )}
     </div>
   );
