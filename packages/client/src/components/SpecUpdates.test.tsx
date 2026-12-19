@@ -18,9 +18,9 @@ const spec = (paths: string[]) => JSON.stringify({
   openapi: '3.0.3', info: { title: 'T', version: '1' },
   paths: Object.fromEntries(paths.map(p => [p, { get: { responses: { '200': { description: 'ok' } } } }])),
 });
-const collection = { _id: 'c1', info: { name: 'Shop' }, item: [] } as unknown as AppCollection;
+const collection = { _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'r1', name: 'List', request: { method: 'GET', url: { raw: '/a' } } }] } as unknown as AppCollection;
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); dispatch.mockClear(); Object.values(toast).forEach(f => f.mockClear()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function renderPanel() {
@@ -64,7 +64,7 @@ describe('SpecUpdates', () => {
     setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b']) });
     renderPanel();
     expect(screen.getByRole('status')).toHaveTextContent('1 new');
-    expect(screen.getByRole('status')).toHaveTextContent('Your collection has not been changed');
+    expect(screen.getByRole('status')).toHaveTextContent('Your existing requests have not been changed');
     fireEvent.click(screen.getByRole('button', { name: 'Show the changes' }));
     expect(screen.getByRole('button', { name: 'Hide the changes' })).toBeInTheDocument();
   });
@@ -103,5 +103,29 @@ describe('SpecUpdates', () => {
     fireEvent.change(input, { target: { value: 'https://new.test/openapi.json' } });
     fireEvent.blur(input);
     expect(getSpecSlot('ws', 'c1')?.pending).toBeUndefined();
+  });
+
+  it('adds the chosen new operations and nothing else', () => {
+    rememberSpec('ws', 'c1', { name: 'api', text: spec(['/a']) });
+    setSpecSource('ws', 'c1', { url: 'https://a.test/openapi.json', fromImport: true });
+    setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b', '/c']) });
+    renderPanel();
+    expect(screen.getByLabelText('New operations')).toHaveTextContent('/b');
+    fireEvent.click(screen.getByRole('checkbox', { name: /\/c/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add the selected requests' }));
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    const next = dispatch.mock.calls[0][0].payload as AppCollection;
+    expect(dispatch.mock.calls[0][0].type).toBe('UPDATE_COLLECTION');
+    expect(next.item).toHaveLength(2);
+    expect(next.item[0]).toEqual(collection.item[0]);
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('1 request added'));
+  });
+
+  it('offers nothing to add when the newer version only changes existing operations', () => {
+    rememberSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b']) });
+    setSpecSource('ws', 'c1', { url: 'https://a.test/openapi.json' });
+    setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a']) });
+    renderPanel();
+    expect(screen.queryByLabelText('New operations')).toBeNull();
   });
 });
