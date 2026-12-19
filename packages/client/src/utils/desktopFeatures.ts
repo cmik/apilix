@@ -20,5 +20,6 @@ export const hasFileDialog = (): boolean => typeof api()?.openFileDialog === 'fu
 export function isRemoteBrowser(): boolean {
   if (typeof window === 'undefined' || api()) return false;
   const h = window.location.hostname;
-  return h !== '' && h !== 'localhost' && h !== '127.0.0.1' && h !== '[::1]' && h !== '::1';
+  const local = h === '' || h === 'localhost' || h.endsWith('.localhost') || h === '0.0.0.0' || /^127\./.test(h) || h === '[::1]' || h === '::1';
+  return !local;
 }

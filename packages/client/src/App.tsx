@@ -1403,7 +1403,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {state.view === 'capture' && (
+        {state.view === 'capture' && canCapture() && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
               <BrowserCapturePanel />

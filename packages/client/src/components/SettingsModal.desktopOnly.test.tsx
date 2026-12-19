@@ -18,7 +18,9 @@ describe('SettingsModal: desktop-only tabs', () => {
     expect(screen.getByRole('button', { name: 'Appearance' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Terminal' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
-    expect(screen.queryByText('Agent access (MCP)')).toBeNull(); // a link straight to the Agent tab shows nothing
+    expect(screen.queryByText('Agent access (MCP)')).toBeNull();
+    // A link straight to the Agent tab opens the first tab instead of an empty body.
+    expect(screen.getByText(/Theme/i)).toBeInTheDocument();
   });
 
   it('shows them in the desktop app', () => {

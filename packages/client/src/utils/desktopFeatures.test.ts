@@ -28,3 +28,11 @@ describe('desktopFeatures', () => {
     expect(isRemoteBrowser()).toBe(false);
   });
 });
+
+describe('isRemoteBrowser: other spellings of this computer', () => {
+  it.each([['127.0.0.2', false], ['0.0.0.0', false], ['app.localhost', false], ['192.168.0.48', true], ['mac-mini.local', true]])('%s -> remote %s', (host, remote) => {
+    const orig = window.location;
+    Object.defineProperty(window, 'location', { value: { ...orig, hostname: host }, configurable: true });
+    try { expect(isRemoteBrowser()).toBe(remote); } finally { Object.defineProperty(window, 'location', { value: orig, configurable: true }); }
+  });
+});
