@@ -465,3 +465,17 @@ html.light .bg-green-700.text-white:not(:disabled),
 html.light .bg-indigo-600.text-white:not(:disabled),
 html.light .bg-violet-700.text-white:not(:disabled) { color: #ffffff; }
 
+
+/* ─── Phone (< 768 px) ────────────────────────────────────────────────────────
+   Dialogs never wider than the screen; text fields at 16 px so that iOS does not zoom in on focus. */
+@media (max-width: 767px) {
+  .fixed.inset-0.flex.items-center.justify-center > * {
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

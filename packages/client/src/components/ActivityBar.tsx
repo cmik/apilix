@@ -48,6 +48,10 @@ interface Props {
   onOpenSettings: () => void;
   /** The user picked a view in the menu (the side panel opens again if it was folded away). */
   onNavigate?: () => void;
+  /** Phone: a bar along the bottom edge, scrolling sideways, instead of the vertical column. */
+  mobile?: boolean;
+  /** Phone: the active view was tapped again (the app uses it to open the side panel). */
+  onActiveTap?: () => void;
 }
 
 export default function ActivityBar({
@@ -57,9 +61,12 @@ export default function ActivityBar({
   onToggleTheme,
   onOpenSettings,
   onNavigate,
+  mobile = false,
+  onActiveTap,
 }: Props) {
   const { state, dispatch } = useApp();
   const [manageOpen, setManageOpen] = useState(false);
+  const BOTTOM_BTN = mobile ? 'flex items-center justify-center min-w-[3rem] px-2 shrink-0' : 'w-full flex items-center justify-center py-2.5';
 
   useEffect(() => {
     function onOpen() { setManageOpen(true); }
@@ -68,11 +75,19 @@ export default function ActivityBar({
   }, []);
 
   return (
-    <div className="w-[72px] shrink-0 h-full bg-slate-950 border-r border-slate-800 flex flex-col items-center py-2 overflow-hidden z-10">
+    <div
+      className={mobile
+        ? 'shrink-0 w-full bg-slate-950 border-t border-slate-800 flex flex-row items-stretch overflow-x-auto overflow-y-hidden z-10'
+        : 'w-[72px] shrink-0 h-full bg-slate-950 border-r border-slate-800 flex flex-col items-center py-2 overflow-hidden z-10'}
+      style={mobile ? { minHeight: '3.5rem', paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}
+      data-testid="activity-bar"
+    >
       {/* Brand logo */}
-      <div className="mb-2 mt-1 select-none px-2">
-        <img src={apilixLogo} alt="Apilix" title="APILIX" className="w-16 h-16 object-contain" />
-      </div>
+      {!mobile && (
+        <div className="mb-2 mt-1 select-none px-2">
+          <img src={apilixLogo} alt="Apilix" title="APILIX" className="w-16 h-16 object-contain" />
+        </div>
+      )}
 
       {manageOpen && (
         <Suspense fallback={null}>
@@ -81,7 +96,7 @@ export default function ActivityBar({
       )}
 
       {/* Nav icons */}
-      <nav className="flex flex-col items-center gap-0.5 flex-1 w-full px-1">
+      <nav className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1' : 'flex flex-col items-center gap-0.5 flex-1 w-full px-1'}>
         {NAV_ITEMS.map(({ key, label, icon: IconComponent }) => {
           const active =
             state.view === key ||
@@ -89,16 +104,16 @@ export default function ActivityBar({
           return (
             <button
               key={key}
-              onClick={() => { if (key !== state.view) onNavigate?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
+              onClick={() => { if (key !== state.view) onNavigate?.(); else if (mobile && key === 'request') onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
               title={label}
-              className={`relative w-full flex flex-col items-center justify-center gap-0.5 py-2.5 rounded transition-colors ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 rounded transition-colors ${mobile ? 'min-w-[4.25rem] px-2 py-1.5 shrink-0' : 'w-full py-2.5'} ${
                 active
                   ? 'text-orange-400 bg-slate-800'
                   : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
               {active && (
-                <span className="absolute left-0 top-2 bottom-2 w-0.5 bg-orange-400 rounded-r" />
+                <span className={mobile ? 'absolute top-0 left-2 right-2 h-0.5 bg-orange-400 rounded-b' : 'absolute left-0 top-2 bottom-2 w-0.5 bg-orange-400 rounded-r'} />
               )}
               <IconComponent className="w-5 h-5 leading-none" />
               <span className="text-[10px] font-medium leading-none mt-0.5">{label}</span>
@@ -108,18 +123,18 @@ export default function ActivityBar({
       </nav>
 
       {/* Bottom: settings + cookie manager + theme toggle */}
-      <div className="flex flex-col items-center gap-0.5 w-full px-1">
+      <div className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1 shrink-0' : 'flex flex-col items-center gap-0.5 w-full px-1'}>
         <button
           onClick={onOpenSettings}
           title="Settings"
-          className="w-full flex items-center justify-center py-2.5 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 transition-colors"
+          className={`${BOTTOM_BTN} rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 transition-colors`}
         >
           <IconSettings />
         </button>
         <button
           onClick={onToggleCookieManager}
           title="Cookie Manager"
-          className={`w-full flex items-center justify-center py-2.5 rounded transition-colors ${
+          className={`${BOTTOM_BTN} rounded transition-colors ${
             cookieManagerOpen
               ? 'text-orange-400 bg-slate-800'
               : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800/60'
@@ -134,7 +149,7 @@ export default function ActivityBar({
             settingsTheme === 'dark'  ? 'Switch to system theme' :
                                         'Switch to light theme'
           }
-          className="w-full flex items-center justify-center py-2.5 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 transition-colors"
+          className={`${BOTTOM_BTN} rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 transition-colors`}
         >
           {settingsTheme === 'light' ? (
             <IconMoon />
