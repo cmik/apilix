@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { hasFileDialog } from '../utils/desktopFeatures';
 import VarInput from './VarInput';
 import { buildAllVariableSuggestions } from '../utils/variableAutocomplete';
 import { useApp, generateId } from '../store';
@@ -454,7 +455,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                 <label className={labelClass}>Database File Path</label>
                 <div className="flex gap-2">
                   <input className={inputClass} value={filePath} onChange={e => setFilePath(e.target.value)} placeholder="/path/to/database.sqlite" />
-                  <button
+                  {hasFileDialog() && (                  <button
                     onClick={async () => {
                       const eAPI = (window as any).electronAPI ?? null;
                       if (eAPI?.openFileDialog) {
@@ -472,7 +473,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
                     className="px-2 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-slate-100 text-xs rounded font-medium transition-colors shrink-0"
                   >
                     Browse
-                  </button>
+                  </button>)}
                 </div>
               </div>
               <label className="flex items-center gap-2 cursor-pointer">
