@@ -32,6 +32,7 @@ const PORT = process.env.PORT || 3001;
 
 // ─── Mutable server config (updated via POST /api/settings) ──────────────────────────────
 const serverConfig = {
+  maxChildDepth: 10,
   proxyEnabled: false,
   httpProxy: '',
   httpsProxy: '',

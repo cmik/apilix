@@ -713,7 +713,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
           const maxDepth = deps && Number.isInteger(deps.maxChildDepth) ? deps.maxChildDepth : 10;
           if (maxDepth > 0 && depth >= maxDepth) {
             const err = new Error(`apx.executeRequest: "${String(requestName).slice(0, 80)}" not run, requests launched by requests may go ${maxDepth} levels deep at most (a request that calls itself?). The limit is in Settings > Requests (0 = no limit).`);
-            tests.push({ name: 'apx.executeRequest depth limit', passed: false, error: err.message, skipped: false });
+            tests.push({ name: 'apx.executeRequest depth limit', passed: false, error: err.message, skipped: false, depthLimit: true });
             if (typeof callback === 'function') callback(err, null);
             return;
           }
@@ -775,8 +775,9 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
           }
 
           // The depth limit hit further down is reported by every level up to the request of the run.
-          const depthFailure = result && Array.isArray(result.testResults) && result.testResults.find(t => t && t.name === 'apx.executeRequest depth limit');
-          if (depthFailure) tests.push({ ...depthFailure });
+          if (result && Array.isArray(result.testResults)) {
+            for (const t of result.testResults) if (t && t.depthLimit === true) tests.push({ ...t });
+          }
 
           // Propagate mutations made by the child request (env/collVars/globals set
           // inside its test/pre-request scripts) back into this sandbox's tracking

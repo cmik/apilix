@@ -38,7 +38,7 @@ test('a self-calling request stops after the depth given by --max-child-depth', 
 
 test('--max-child-depth refuses a value that is not a whole number from 0 to 1000', async () => {
   await withLoop(async (dir) => {
-    for (const bad of ['-1', 'x', '1.5', '5000']) {
+    for (const bad of ['-1', 'x', '1.5', '5000', '', ' ', '0x10', '1e2']) {
       const io = makeIo(dir);
       assert.equal(await runCli(['run', 'c.json', '--execute-child-requests', '--max-child-depth', bad], io), 2);
       assert.match(io.err(), /--max-child-depth must be/);

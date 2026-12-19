@@ -241,8 +241,9 @@ function ensureReporter(value) {
 }
 
 function parseChildDepth(value) {
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 0 || n > 1000) throw new Error('--max-child-depth must be an integer from 0 (no limit) to 1000');
+  const text = String(value).trim();
+  const n = /^\d+$/.test(text) ? Number(text) : NaN;
+  if (!Number.isInteger(n) || n > 1000) throw new Error('--max-child-depth must be an integer from 0 (no limit) to 1000');
   return n;
 }
 

@@ -78,3 +78,14 @@ test('a normal chain of requests launched by requests still works', async () => 
     assert.equal(out.iterations[0].results[0].testResults.filter(t => t.passed === false).length, 0);
   });
 });
+
+test('a user test with the name of the limit is not mistaken for the limit', async () => {
+  await withServer(async (base) => {
+    const out = await run([
+      req('a', 'A', `${base}/a`, "apx.executeRequest('B', () => {});"),
+      req('b', 'B', `${base}/b`, "apx.test('apx.executeRequest depth limit', () => { throw new Error('mine'); });"),
+    ]);
+    // B's own test failed in B's results; A only gets what the limit produced, which is nothing here
+    assert.equal(out.iterations[0].results[0].testResults.filter(t => t.passed === false).length, 0);
+  });
+});

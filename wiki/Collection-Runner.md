@@ -789,7 +789,7 @@ Use `--client-cert` and `--client-key` together to present a client certificate 
 |---|---|
 | `0` | Successful run — no failed assertions and no request errors |
 | `1` | One or more failed assertions, request errors, or runner flow errors (including `strict` response schema violations) |
-| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` / `--budget-*` value |
+| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` / `--max-child-depth` / `--budget-*` value |
 | `3` | A [performance budget](#performance-budgets-from-the-cli) was exceeded and nothing else failed |
 
 Response schema violations in `warn` mode (the default) do not change the exit code; they are counted as `schemaWarnings` in the summary and shown at the end of the completion line.
@@ -931,7 +931,7 @@ When disabled, every request executes in the listed order regardless of any `set
 
 When enabled, the runner also executes HTTP requests triggered inside scripts via `apx.executeRequest()`. These appear as **child rows** nested under their parent request in the results panel, tagged `pre` (triggered in a pre-request script) or `test` (triggered in a test script).
 
-Requests launched by requests may go **10 levels deep** by default. A request that calls itself (or two that call each other) stops there and the run shows a failed test named `apx.executeRequest depth limit`, instead of looping until the 30-minute limit of a run. Change it in **Settings → Requests** (`0` = no limit) or with `--max-child-depth` in the CLI.
+Requests launched by requests may go **10 levels deep** by default. A request that calls itself (or two that call each other) stops there and the run shows a failed test named `apx.executeRequest depth limit`, instead of looping until the 30-minute limit of a run. The limit is on the depth only: a request that launches itself twice still makes about 2^depth calls, so keep the value low if your scripts fan out. Change it in **Settings → Requests** (`0` = no limit) or with `--max-child-depth` in the CLI.
 
 ### Response Schema Checks
 

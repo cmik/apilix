@@ -347,8 +347,9 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           <Label>Requests launched by requests: levels deep — 0 means no limit</Label>
           <NumberInput
             value={s.childRequestMaxDepth ?? 10}
-            onChange={v => u({ childRequestMaxDepth: Math.max(0, Math.floor(v)) })}
+            onChange={v => u({ childRequestMaxDepth: Math.min(1000, Math.max(0, Math.floor(v))) })}
             min={0}
+            max={1000}
             placeholder="10"
           />
           <p className="text-xs text-slate-500 mt-1">How far <code>apx.executeRequest()</code> may go (a request that launches one that launches one...). A request that calls itself stops there with a failed test instead of running forever.</p>
