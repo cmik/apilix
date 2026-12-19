@@ -1,3 +1,4 @@
+import { randomUUID } from '../utils/randomId';
 import type {
   CassandraConnectionConfig,
   DatabaseConnection,
@@ -17,7 +18,7 @@ function nowIso(): string {
 
 export function makeDatabasePreset(type: DatabaseType): DatabaseConnection {
   const base = {
-    _id: crypto.randomUUID().replace(/-/g, '').slice(0, 12),
+    _id: randomUUID().replace(/-/g, '').slice(0, 12),
     name: '',
     ssl: false,
     connectionTimeout: 10000,
