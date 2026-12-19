@@ -3,6 +3,7 @@ import type { VariableSuggestion } from '../utils/variableAutocomplete';
 import type { DatabaseConnection } from '../types';
 import VarInput from './VarInput';
 import CodeEditor from './CodeEditor';
+import { FIELD_CLASS, FIELD_CLASS_MONO } from './fieldClasses';
 import MongoPipelineSnippets from './MongoPipelineSnippets';
 import { listMongoDatabases, listMongoCollections, type MongoAuthOverride } from '../api';
 
@@ -318,7 +319,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
             onChange={v => update({ database: v })}
             placeholder="mydb  or  {{mongoDb}}"
             variableSuggestions={variableSuggestions ?? []}
-            className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
+            className={FIELD_CLASS_MONO}
           />
         </div>
         {needsCollection && (
@@ -337,7 +338,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               onChange={v => update({ collection: v })}
               placeholder="users"
               variableSuggestions={variableSuggestions ?? []}
-              className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
+              className={FIELD_CLASS_MONO}
             />
           </div>
         )}
@@ -349,7 +350,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
         <select
           value={op}
           onChange={e => update({ operation: e.target.value as Operation })}
-          className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+          className={FIELD_CLASS}
         >
           {OPERATIONS.map(o => (
             <option key={o.value} value={o.value}>
@@ -401,7 +402,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
                 min={0}
                 value={cfg.skip ?? 0}
                 onChange={e => update({ skip: parseInt(e.target.value, 10) || 0 })}
-                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+                className={FIELD_CLASS}
               />
             </div>
             <div>
@@ -412,7 +413,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
                 max={5000}
                 value={cfg.limit ?? 50}
                 onChange={e => update({ limit: Math.min(5000, Math.max(1, parseInt(e.target.value, 10) || 50)) })}
-                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+                className={FIELD_CLASS}
               />
             </div>
           </div>
@@ -446,7 +447,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               max={5000}
               value={cfg.limit ?? 50}
               onChange={e => update({ limit: Math.min(5000, Math.max(1, parseInt(e.target.value, 10) || 50)) })}
-              className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+              className={FIELD_CLASS}
             />
           </div>
         </>
@@ -571,7 +572,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               onChange={v => update({ distinctField: v })}
               placeholder="status"
               variableSuggestions={variableSuggestions ?? []}
-              className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
+              className={FIELD_CLASS_MONO}
             />
           </div>
           <JsonTextarea
@@ -647,7 +648,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
                   const v = parseInt(e.target.value, 10);
                   update({ maxTimeMS: isNaN(v) ? undefined : v });
                 }}
-                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
+                className={FIELD_CLASS}
               />
             </div>
           </div>

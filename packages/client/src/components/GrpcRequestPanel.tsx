@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
+import { FIELD_CLASS } from './fieldClasses';
 import { describeGrpc, reflectGrpc } from '../api';
 import { useApp } from '../store';
 import { resolveGrpcConfig } from '../utils/grpcConfig';
@@ -39,7 +40,7 @@ export interface GrpcRequestPanelProps {
   onTestSyntaxCheck: (hasError: boolean) => void;
 }
 
-const inputClass = 'w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-orange-500';
+const inputClass = FIELD_CLASS;
 const labelClass = 'text-xs text-slate-400 mb-1 block';
 
 export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
