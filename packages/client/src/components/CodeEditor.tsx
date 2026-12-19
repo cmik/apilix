@@ -120,6 +120,12 @@ const EDITOR_STYLE: React.CSSProperties = {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
+const TOUCH_KEYS: { label: string; title: string; insert: string }[] = [
+  { label: 'Tab', title: 'Indent', insert: '\t' },
+  { label: '⇤', title: 'Outdent', insert: '\b' },
+  ...['{', '}', '(', ')', '[', ']', '"', "'", ';', ':', '=', '.'].map(c => ({ label: c, title: `Insert ${c}`, insert: c })),
+];
+
 /**
  * Drop-in `<textarea>` replacement that adds syntax highlighting.
  * Accepts all standard textarea props (ref, onChange, onKeyDown, onScroll, …).
@@ -326,6 +332,19 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
         // The controlled value changes on the next render.
         requestAnimationFrame(() => ta.setSelectionRange(edit.selStart, edit.selEnd));
       }
+    }
+
+    // On-screen key row: 'Tab' / 'Shift+Tab' indent like the keys, anything else is inserted at the cursor.
+    function runTouchKey(insert: string) {
+      const ta = taRef.current;
+      if (!ta) return;
+      if (insert === '\t' || insert === '\b') {
+        const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, insert === '\b');
+        if (edit) applyEdit(ta, edit);
+        return;
+      }
+      const at = ta.selectionStart;
+      applyEdit(ta, { from: at, to: ta.selectionEnd, text: insert, selStart: at + insert.length, selEnd: at + insert.length });
     }
 
     // Prism over the whole text only when the text changes (not on every state change of a parent).
@@ -556,6 +575,39 @@ const CodeEditor = forwardRef<HTMLTextAreaElement, CodeEditorProps>(
             </div>
           )}
         </div>
+        {/* Touch screens have no Tab / Esc / bracket keys: a small key row under the editor. */}
+        {!rest.readOnly && (
+          <div
+            data-testid="code-editor-keys"
+            className="hidden [@media(pointer:coarse)]:flex items-center gap-1 overflow-x-auto bg-slate-800 border border-slate-600 border-t-0 rounded-b px-1 py-1"
+          >
+            {TOUCH_KEYS.map(k => (
+              <button
+                key={k.label}
+                type="button"
+                tabIndex={-1}
+                aria-label={k.title}
+                title={k.title}
+                // Keep the focus (and the on-screen keyboard) in the editor while tapping.
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => runTouchKey(k.insert)}
+                className="shrink-0 min-w-9 h-8 px-2 rounded bg-slate-700 text-slate-200 text-sm font-mono active:bg-orange-600"
+              >
+                {k.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Close the keyboard"
+              title="Close the keyboard"
+              onClick={() => taRef.current?.blur()}
+              className="shrink-0 ml-auto h-8 px-3 rounded bg-slate-700 text-orange-300 text-sm"
+            >
+              Done
+            </button>
+          </div>
+        )}
       </div>
     );
   }

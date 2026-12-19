@@ -14,6 +14,7 @@ import { useIsMobile } from './utils/useIsMobile';
 import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
+import MobilePaneSwitch, { type MobilePane } from './components/MobilePaneSwitch';
 const EnvironmentPanel = lazy(() => import('./components/EnvironmentPanel'));
 const ConsolePanel = lazy(() => import('./components/ConsolePanel'));
 import StatusBar from './components/StatusBar';
@@ -535,6 +536,7 @@ export default function App() {
   const desktopSidebar = useSidebarCollapsed();
   // Phone: the side panel is a drawer, closed unless asked for; the folded state of the desktop layout is left alone.
   const isMobile = useIsMobile();
+  const [mobilePane, setMobilePane] = useState<MobilePane>('request');
   const [drawerOpen, setDrawerOpen] = useState(() => isMobile && !state.activeTabId);
   const mobileSetCollapsed = useCallback((v: boolean) => setDrawerOpen(!v), []);
   const mobileToggle = useCallback(() => setDrawerOpen(o => !o), []);
@@ -635,6 +637,9 @@ export default function App() {
 
   // Phone: picking a request (or switching tab) shows it, so the drawer closes.
   useEffect(() => { if (isMobile && state.activeTabId) setDrawerOpen(false); }, [isMobile, state.activeTabId]);
+  // Phone: a new tab starts on its request; sending moves to the response.
+  useEffect(() => { setMobilePane('request'); }, [state.activeTabId]);
+  useEffect(() => { if (state.isLoading) setMobilePane('response'); }, [state.isLoading]);
 
   const toggleSidebar = sidebar.toggle;
   const sidebarSetCollapsed = sidebar.setCollapsed;
@@ -1340,6 +1345,16 @@ export default function App() {
                 <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
                   <ResponseViewer />
                 </div>
+              </div>
+            </>
+          ) : isMobile ? (
+            <>
+              <MobilePaneSwitch pane={mobilePane} onChange={setMobilePane} status={state.response?.status ?? null} loading={state.isLoading} />
+              <div className={mobilePane === 'request' ? 'flex flex-col flex-1 min-h-0 overflow-hidden' : 'hidden'}>
+                <RequestBuilder onDirtyChange={setDirtyIds} />
+              </div>
+              <div className={mobilePane === 'response' ? 'flex flex-col flex-1 min-h-0 overflow-hidden' : 'hidden'}>
+                <ResponseViewer />
               </div>
             </>
           ) : (
