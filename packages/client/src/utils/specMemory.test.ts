@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { forgetSpec, getSpecSlot, MAX_REMEMBERED_CHARS, pruneSpecs, readSpecSlots, rememberSpec } from './specMemory';
+import { baseOf, forgetSpec, getSpecSlot, MAX_REMEMBERED_CHARS, onSpecSlotsChanged, pruneSpecs, readSpecSlots, rememberSpec, setPendingSpec, setSpecSource } from './specMemory';
 
 const WS = 'ws1';
 beforeEach(() => localStorage.clear());
@@ -66,5 +66,96 @@ describe('specMemory', () => {
     expect(readSpecSlots(null)).toEqual({});
     expect(readSpecSlots([1])).toEqual({});
     expect(readSpecSlots({ a: 5, b: { current: { text: '' } }, c: { current: { text: 'ok' }, previous: { text: 7 } } })).toEqual({ c: { current: { name: '', text: 'ok', savedAt: 0 } } });
+  });
+});
+
+describe('specMemory: source and pending version', () => {
+  it('keeps the source and an unapplied newer version across a new current specification', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    setSpecSource(WS, 'c1', { url: 'https://example.com/api.json', hostReplacements: [{ from: 'https://x', to: '{{base}}' }], checkOnStart: true });
+    setPendingSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    rememberSpec(WS, 'c1', { name: 'other', text: 'c' }, 3);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.source).toEqual({ url: 'https://example.com/api.json', hostReplacements: [{ from: 'https://x', to: '{{base}}' }], checkOnStart: true });
+    expect(slot.pending?.text).toBe('b'); // another text became current: the pending one is still newer news
+    expect(slot.current.text).toBe('c');
+  });
+
+  it('drops the pending version once it becomes the current one', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    setPendingSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' }, 3);
+    expect(getSpecSlot(WS, 'c1')?.pending).toBeUndefined();
+  });
+
+  it('needs a remembered specification to attach a source or a pending version to', () => {
+    expect(setSpecSource(WS, 'none', { url: 'https://example.com/x' })).toBe(false);
+    expect(setPendingSpec(WS, 'none', { name: '', text: 'b' })).toBe(false);
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' });
+    expect(setPendingSpec(WS, 'c1', { name: '', text: 'x'.repeat(MAX_REMEMBERED_CHARS + 1) })).toBe(false);
+  });
+
+  it('clears the source and the pending version, and Forget previous keeps them', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' });
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' });
+    setSpecSource(WS, 'c1', { url: 'https://example.com/x' });
+    setPendingSpec(WS, 'c1', { name: '', text: 'c' });
+    forgetSpec(WS, 'c1', 'previous');
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.previous).toBeUndefined();
+    expect(slot.source?.url).toBe('https://example.com/x');
+    expect(slot.pending?.text).toBe('c');
+    setSpecSource(WS, 'c1', undefined);
+    setPendingSpec(WS, 'c1', undefined);
+    expect(getSpecSlot(WS, 'c1')).toEqual({ current: expect.objectContaining({ text: 'b' }) });
+  });
+
+  it('reads a damaged source defensively', () => {
+    const cur = { name: 'n', text: 'a', savedAt: 1 };
+    const slots = readSpecSlots({
+      ok: { current: cur, source: { url: 'javascript:alert(1)', hostReplacements: [{ from: 1, to: 'x' }, { from: 'a', to: 'b' }], selectedRequestIds: ['oa:GET:/x', 5], checkOnStart: 'yes' } },
+      bad: { current: cur, source: 'nope' },
+    });
+    expect(slots.ok.source).toEqual({ hostReplacements: [{ from: 'a', to: 'b' }], selectedRequestIds: ['oa:GET:/x'] });
+    expect(slots.bad.source).toBeUndefined();
+  });
+
+  it('tells listeners when something is saved', () => {
+    let n = 0;
+    const off = onSpecSlotsChanged(() => { n++; });
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' });
+    setPendingSpec(WS, 'c1', { name: '', text: 'b' });
+    off();
+    rememberSpec(WS, 'c1', { name: 'v3', text: 'z' });
+    expect(n).toBe(2);
+  });
+
+  it('keeps the version an imported collection was built from as its base while other files are looked at', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    setSpecSource(WS, 'c1', { url: 'https://example.com/x', fromImport: true });
+    rememberSpec(WS, 'c1', { name: 'look', text: 'b' }, 2);
+    rememberSpec(WS, 'c1', { name: 'look2', text: 'c' }, 3);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.current.text).toBe('c');
+    expect(slot.base?.text).toBe('a');
+    expect(baseOf(slot).text).toBe('a');
+  });
+
+  it('has no separate base for a specification that was only loaded in the window', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.base).toBeUndefined();
+    expect(baseOf(slot).text).toBe('b');
+  });
+
+  it('reads the stored text again only when it changed', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    const first = getSpecSlot(WS, 'c1');
+    expect(getSpecSlot(WS, 'c1')).toBe(first); // same object: nothing was parsed again
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    expect(getSpecSlot(WS, 'c1')).not.toBe(first);
+    localStorage.clear();
+    expect(getSpecSlot(WS, 'c1')).toBeUndefined();
   });
 });

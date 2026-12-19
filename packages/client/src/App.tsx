@@ -64,6 +64,7 @@ import {
   getQuickSyncSuccessMessage,
 } from './utils/quickSyncFlow';
 import { isVersionGreater, fetchLatestGitHubVersion } from './utils/versionUtils';
+import { useStartupSpecCheck } from './hooks/useStartupSpecCheck';
 
 
 
@@ -517,6 +518,7 @@ function WorkspaceSwitchGuardModal({
 
 export default function App() {
   const { state, dispatch } = useApp();
+  useStartupSpecCheck();
   const isBrowserMode = !(window as { electronAPI?: unknown }).electronAPI;
   // ── Theme — derived from settings; systemDark tracks matchMedia for 'system' option
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);

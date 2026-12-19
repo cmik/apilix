@@ -47,6 +47,7 @@ const ExportDocsModal = lazy(() => import('./ExportDocsModal'));
 const CollectionCoverageModal = lazy(() => import('./CollectionCoverageModal'));
 const ItemTagsModal = lazy(() => import('./ItemTagsModal'));
 import { itemTags, inheritedTags, collectionTags } from '../utils/itemTags';
+import { useSpecSlot } from '../hooks/useSpecSlot';
 const AiCommandBar = lazy(() => import('./AiCommandBar'));
 import type { AiDestination } from './AiCommandBar';
 
@@ -1220,6 +1221,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
   const [showDocs, setShowDocs] = useState(false);
   const [showVariabilize, setShowVariabilize] = useState(false);
   const [showCoverage, setShowCoverage] = useState(false);
+  const specSlot = useSpecSlot(state.activeWorkspaceId ?? '', collection._id);
   const [newItemId, setNewItemId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -1474,6 +1476,14 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
             : <span className="truncate">{collection.info.name}</span>
           }
         </button>
+        {specSlot?.pending && (
+          <button
+            onClick={() => setShowCoverage(true)}
+            title="The OpenAPI specification has a newer version. Click to see what changed."
+            aria-label={`OpenAPI specification updated for ${collection.info.name}`}
+            className="shrink-0 w-2 h-2 rounded-full bg-amber-400"
+          />
+        )}
         <PendingScriptsNotice compact scripts={pendingScripts(collection, collection.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: collection._id } })} />
         <KebabBtn onClick={openMenu} />
       </div>
