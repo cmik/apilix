@@ -759,10 +759,16 @@ const executorConfig = {
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
+  /** How many levels deep requests launched by requests (apx.executeRequest) may go; 0 = no limit. */
+  maxChildDepth: 10,
 };
 
 function setExecutorConfig(cfg) {
   Object.assign(executorConfig, cfg);
+  if (cfg && cfg.maxChildDepth !== undefined) {
+    const n = Math.floor(Number(cfg.maxChildDepth));
+    executorConfig.maxChildDepth = Number.isFinite(n) && n >= 0 ? Math.min(n, 1000) : 10;
+  }
   if (cfg && typeof cfg.customCAs === 'string') require('./mongo-engine').setCustomCAs(cfg.customCAs);
 }
 
@@ -1269,7 +1275,7 @@ async function executeRequestCore(item, context) {
   // Run pre-request script
   let scriptLogs = [];
   let preChildRequests = [];
-  // Schema checks of child requests launched by the pre-request script: its other tests are not kept, these count.
+  // Schema checks of child requests launched by the pre-request script, and the depth limit being hit: its other tests are not kept, these count.
   let preSchemaTests = [];
   const preScript = (item.event || []).find(e => e.listen === 'prerequest');
   let preSkipRequest = false;
@@ -1285,6 +1291,8 @@ async function executeRequestCore(item, context) {
         schemaRegistry: context.schemaRegistry || [],
         schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
+        childDepth: context.childDepth || 0,
+        maxChildDepth: executorConfig.maxChildDepth,
         context: {
           environment,
           collectionVariables,
@@ -1316,7 +1324,7 @@ async function executeRequestCore(item, context) {
       vars = { ...vars, ...preUpdatedVars, ...preUpdatedGlobals };
       scriptLogs = [...scriptLogs, ...result.consoleLogs];
       preChildRequests = result.childRequests || [];
-      preSchemaTests = (result.tests || []).filter(t => t && t.synthetic === true);
+      preSchemaTests = (result.tests || []).filter(t => t && (t.synthetic === true || t.depthLimit === true));
       preSkipRequest = conditionalExecution && result.skipRequest === true;
 
       if (preSkipRequest) {
@@ -1462,6 +1470,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+            childDepth: context.childDepth || 0,
+            maxChildDepth: executorConfig.maxChildDepth,
             context: {
               environment,
               collectionVariables,
@@ -1573,6 +1583,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+            childDepth: context.childDepth || 0,
+            maxChildDepth: executorConfig.maxChildDepth,
             context: {
               environment,
               collectionVariables,
@@ -1779,6 +1791,8 @@ async function executeRequestCore(item, context) {
           schemaRegistry: context.schemaRegistry || [],
           schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
+          childDepth: context.childDepth || 0,
+          maxChildDepth: executorConfig.maxChildDepth,
           context: {
             environment,
             collectionVariables,

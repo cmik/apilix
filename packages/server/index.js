@@ -32,6 +32,7 @@ const PORT = process.env.PORT || 3001;
 
 // ─── Mutable server config (updated via POST /api/settings) ──────────────────────────────
 const serverConfig = {
+  maxChildDepth: 10,
   proxyEnabled: false,
   httpProxy: '',
   httpsProxy: '',
@@ -733,6 +734,9 @@ app.post('/api/settings', (req, res) => {
         for (const t of ['mongodb', 'mysql', 'postgres', 'redis']) dbManager.closePoolsOfType(t).catch(() => {});
       }
       serverConfig.customCAs = requests.customCAs;
+    }
+    if (Number.isInteger(requests.childRequestMaxDepth) && requests.childRequestMaxDepth >= 0) {
+      serverConfig.maxChildDepth = Math.min(requests.childRequestMaxDepth, 1000);
     }
     if (Array.isArray(requests.clientCertificates)) {
       serverConfig.clientCertificates = normalizeClientCertificates(requests.clientCertificates);

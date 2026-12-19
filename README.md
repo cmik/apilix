@@ -199,6 +199,7 @@ Useful flags:
 - `--no-color` to output plain text without ANSI color sequences
 - `--schema-mode off|warn|strict` (default `warn`) to set the run-level ceiling for [response schema](wiki/Response-Schemas.md) checks: `warn` reports violations without failing, `strict` lets links set to `strict` fail the run, `off` skips all checks
 - `--schema-timeout 2000` (100-10000 ms, also `APILIX_SCHEMA_TIMEOUT_MS`) to limit one schema validation; the standalone binary cannot enforce it and rejects risky regular expressions instead
+- `--max-child-depth 10` (0-1000, `0` = no limit) to set how many levels deep `apx.executeRequest()` may go; a request that calls itself stops there with a failed test
 
 Database file shape for `--databases`:
 
@@ -274,7 +275,7 @@ Exit codes:
 
 - `0` successful run with no failed assertions or request errors
 - `1` failed assertions (including `strict` response schema violations), request errors, or runner flow errors
-- `2` invalid CLI usage or unreadable/invalid input files (including an invalid `--schema-mode` or `--schema-timeout`)
+- `2` invalid CLI usage or unreadable/invalid input files (including an invalid `--schema-mode`, `--schema-timeout` or `--max-child-depth`)
 
 Notes:
 

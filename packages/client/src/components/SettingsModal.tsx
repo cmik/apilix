@@ -343,6 +343,17 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           />
           <p className="text-xs text-slate-500 mt-1">Stops a response-schema check that takes too long (for example a regular expression that backtracks forever). Values outside the range are clamped.</p>
         </div>
+        <div>
+          <Label>Requests launched by requests: levels deep — 0 means no limit</Label>
+          <NumberInput
+            value={s.childRequestMaxDepth ?? 10}
+            onChange={v => u({ childRequestMaxDepth: Math.min(1000, Math.max(0, Math.floor(v))) })}
+            min={0}
+            max={1000}
+            placeholder="10"
+          />
+          <p className="text-xs text-slate-500 mt-1">How far <code>apx.executeRequest()</code> may go (a request that launches one that launches one...). A request that calls itself stops there with a failed test instead of running forever.</p>
+        </div>
         <Row label="Follow redirects">
           <Toggle checked={s.followRedirects !== false} onChange={v => u({ followRedirects: v })} />
         </Row>

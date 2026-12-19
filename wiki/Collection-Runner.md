@@ -545,6 +545,7 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--include-credentials` | | HTML report: keep literal credentials (masked by default) |
 | `--timeout <ms>` | | Per-request timeout in milliseconds (default: `30000`) |
 | `--execute-child-requests` | | Execute HTTP calls made inside scripts via `apx.executeRequest()` |
+| `--max-child-depth <n>` | | Levels deep `apx.executeRequest()` may go: a request that calls itself stops there with a failed test (`0` = no limit, default `10`) |
 | `--no-conditional-execution` | | Ignore `setNextRequest()` calls; run requests in listed order |
 | `--bail` | | Stop the run on the first test failure or request error |
 | `--schema-mode <mode>` | | Run-level ceiling for [response schema](Response-Schemas) checks: `off`, `warn` (default), or `strict`. `warn` downgrades `strict` links to warnings; `strict` lets each link's own mode apply (a link set to `off` stays off) |
@@ -788,7 +789,7 @@ Use `--client-cert` and `--client-key` together to present a client certificate 
 |---|---|
 | `0` | Successful run — no failed assertions and no request errors |
 | `1` | One or more failed assertions, request errors, or runner flow errors (including `strict` response schema violations) |
-| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` / `--budget-*` value |
+| `2` | Invalid CLI usage or unreadable / invalid input file (collection, environment, CSV, JSON data), or an invalid `--schema-mode` / `--schema-timeout` / `--max-child-depth` / `--budget-*` value |
 | `3` | A [performance budget](#performance-budgets-from-the-cli) was exceeded and nothing else failed |
 
 Response schema violations in `warn` mode (the default) do not change the exit code; they are counted as `schemaWarnings` in the summary and shown at the end of the completion line.
@@ -929,6 +930,8 @@ When disabled, every request executes in the listed order regardless of any `set
 ### Execute Child Requests
 
 When enabled, the runner also executes HTTP requests triggered inside scripts via `apx.executeRequest()`. These appear as **child rows** nested under their parent request in the results panel, tagged `pre` (triggered in a pre-request script) or `test` (triggered in a test script).
+
+Requests launched by requests may go **10 levels deep** by default. A request that calls itself (or two that call each other) stops there and the run shows a failed test named `apx.executeRequest depth limit`, instead of looping until the 30-minute limit of a run. The limit is on the depth only: a request that launches itself twice still makes about 2^depth calls, so keep the value low if your scripts fan out. Change it in **Settings → Requests** (`0` = no limit) or with `--max-child-depth` in the CLI.
 
 ### Response Schema Checks
 

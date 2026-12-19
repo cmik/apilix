@@ -677,6 +677,8 @@ export interface AppSettings {
   requestTimeout?: number;
   followRedirects?: boolean;
   sslVerification?: boolean;
+  /** How many levels deep requests launched by requests (`apx.executeRequest`) may go, 0 = no limit. Default 10. */
+  childRequestMaxDepth?: number;
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.
