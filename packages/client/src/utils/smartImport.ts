@@ -1,3 +1,4 @@
+import { randomUUID } from './randomId';
 import type { CollectionItem } from '../types';
 import type { AiImportEndpoint } from './ai/aiTypes';
 import { draftToItem } from './ai/draftToItem';
@@ -317,7 +318,7 @@ export function protectSecrets(text: string): { text: string; variables: ImportV
 
 export interface Extraction { items: CollectionItem[]; remainder: string; found: number; notes: string[] }
 
-function newId(): string { return crypto.randomUUID(); }
+function newId(): string { return randomUUID(); }
 
 function pathName(url: string): string {
   const noHost = url.replace(/^\{\{[^{}]{1,100}\}\}/, '').replace(/^[a-z][a-z0-9+.-]{0,10}:\/\/[^/?#]*/i, '');

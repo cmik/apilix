@@ -1,3 +1,4 @@
+import { randomUUID } from './randomId';
 import { load as yamlLoad } from 'js-yaml';
 import type { CollectionItem, CollectionHeader, CollectionQueryParam, CollectionBody, CollectionAuth, OAuth2Config } from '../types';
 
@@ -496,7 +497,7 @@ export function parseOpenApiSpecWithPreview(text: string, filename?: string): Pa
   const items: CollectionItem[] = [];
   for (const [tag, tagItems] of tagMap.entries()) {
     items.push({
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       name: tag,
       item: tagItems,
     });
@@ -526,9 +527,9 @@ export function parseOpenApiSpec(text: string, filename?: string): ParsedOpenApi
 export function assignFreshIds(items: CollectionItem[]): CollectionItem[] {
   return items.map(node => {
     if (node.item) {
-      return { ...node, id: crypto.randomUUID(), item: assignFreshIds(node.item) };
+      return { ...node, id: randomUUID(), item: assignFreshIds(node.item) };
     }
-    return { ...node, id: crypto.randomUUID() };
+    return { ...node, id: randomUUID() };
   });
 }
 
