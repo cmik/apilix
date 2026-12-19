@@ -37,10 +37,6 @@
       "require": "./src/variable-resolver.js",
       "default": "./src/variable-resolver.js"
     },
-    "./database-readonly": {
-      "require": "./src/database-readonly.js",
-      "default": "./src/database-readonly.js"
-    },
     "./dataset-source": {
       "require": "./src/dataset-source.js",
       "default": "./src/dataset-source.js"
