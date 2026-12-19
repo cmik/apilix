@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { listMongoCollections, listMongoDatabases, listSqlObjects, previewDataSource, type DataSourcePreview } from '../api';
 import type { DatabaseConnection, DataSource } from '../types';
 
@@ -32,7 +32,9 @@ const columnsOf = (text: string) => text.split(',').map(c => c.trim()).filter(Bo
  */
 export default function DataSourceDialog({ databases, variables, initial, onUseOnce, onUseLive, onClose }: Props) {
   const connections = useMemo(() => databases.filter(isDataSourceConnection), [databases]);
-  const [connectionId, setConnectionId] = useState(initial?.connectionId && connections.some(c => c._id === initial.connectionId) ? initial.connectionId : connections[0]?._id ?? '');
+  // A source whose connection was deleted opens with no connection selected: saving must not quietly bind it to another database.
+  const missingConnection = !!initial?.connectionId && !connections.some(c => c._id === initial.connectionId);
+  const [connectionId, setConnectionId] = useState(missingConnection ? '' : initial?.connectionId || connections[0]?._id || '');
   const connection = connections.find(c => c._id === connectionId);
   const isMongo = connection?.type === 'mongodb';
 
@@ -54,7 +56,10 @@ export default function DataSourceDialog({ databases, variables, initial, onUseO
   const [databaseNames, setDatabaseNames] = useState<string[]>([]);
   const [collectionNames, setCollectionNames] = useState<string[]>([]);
   const [listError, setListError] = useState<string | null>(null);
+  // The preview and the source it was read with: "Read at every run" only trusts a preview of the source as it is now.
   const [preview, setPreview] = useState<DataSourcePreview | null>(null);
+  const previewKey = useRef('');
+  const previewSeq = useRef(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -135,25 +140,32 @@ export default function DataSourceDialog({ databases, variables, initial, onUseO
   async function runPreview(full = false): Promise<DataSourcePreview | null> {
     const source = build();
     if (!source || !connection) return null;
+    const seq = ++previewSeq.current;
+    const key = JSON.stringify(source);
     setBusy(true);
     setPreviewError(null);
     try {
       const out = await previewDataSource(source, connection, variables, full);
-      if (!full) setPreview(out);
+      if (seq !== previewSeq.current || key !== JSON.stringify(build())) return null; // the source changed while reading
+      if (!full) { setPreview(out); previewKey.current = key; }
       return out;
     } catch (e) {
+      if (seq !== previewSeq.current) return null;
       setPreview(null);
       setPreviewError(e instanceof Error ? e.message : String(e));
       return null;
     } finally {
-      setBusy(false);
+      if (seq === previewSeq.current) setBusy(false);
     }
   }
 
   async function useLive() {
     const source = build();
-    const out = preview ?? (await runPreview());
-    if (source && out) onUseLive(source, out);
+    if (!source) return;
+    const out = preview && previewKey.current === JSON.stringify(source) ? preview : await runPreview();
+    if (!out) return;
+    if (out.rows.length === 0) { setPreviewError('The source returned no rows.'); return; }
+    onUseLive(source, out);
   }
 
   async function useOnce() {
@@ -180,10 +192,12 @@ export default function DataSourceDialog({ databases, variables, initial, onUseO
             <p className="text-xs text-slate-400">No usable database connection. Add a PostgreSQL, MySQL, SQLite or MongoDB connection in the Database panel first: it holds the credentials this data set reads with.</p>
           ) : (
             <>
+              {missingConnection && !connectionId && <p role="status" className="text-[11px] text-amber-400">The connection this data set used no longer exists. Choose another one.</p>}
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1">
                   <label className={label} htmlFor="ds-connection">Connection</label>
                   <select id="ds-connection" value={connectionId} onChange={e => { setConnectionId(e.target.value); setPreview(null); setPreviewError(null); }} className={input}>
+                    {!connectionId && <option value="">Choose a connection…</option>}
                     {connections.map(c => <option key={c._id} value={c._id}>{c.name} ({c.type})</option>)}
                   </select>
                 </div>

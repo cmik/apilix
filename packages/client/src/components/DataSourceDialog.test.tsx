@@ -150,4 +150,29 @@ describe('DataSourceDialog', () => {
     expect((screen.getByLabelText('Collection') as HTMLInputElement).value).toBe('people');
     expect((screen.getByLabelText(/Rows/) as HTMLInputElement).value).toBe('20');
   });
+
+  it('re-reads the source when it was edited after the preview, and refuses an empty one', async () => {
+    renderDialog([pg]);
+    fireEvent.click(screen.getByRole('tab', { name: 'Query' }));
+    fireEvent.change(screen.getByLabelText(/SQL \(one SELECT/), { target: { value: 'SELECT id FROM users' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByText('a@x.test');
+    fireEvent.change(screen.getByLabelText(/SQL \(one SELECT/), { target: { value: 'SELECT id, email FROM users' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read at every run' }));
+    await waitFor(() => expect(onUseLive).toHaveBeenCalled());
+    expect(previewDataSource).toHaveBeenCalledTimes(2);
+    expect(onUseLive.mock.calls[0][0].sql).toBe('SELECT id, email FROM users');
+    onUseLive.mockReset();
+    previewDataSource.mockResolvedValue({ columns: [], rows: [], total: 0, truncated: false });
+    fireEvent.change(screen.getByLabelText(/SQL \(one SELECT/), { target: { value: 'SELECT id FROM users WHERE false' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read at every run' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('returned no rows');
+    expect(onUseLive).not.toHaveBeenCalled();
+  });
+
+  it('does not rebind a source to another connection when its own was deleted', () => {
+    renderDialog([pg], { initial: { type: 'database', connectionId: 'gone', mode: 'table', table: 'users' } });
+    expect((screen.getByLabelText('Connection') as HTMLSelectElement).value).toBe('');
+    expect(screen.getByText(/no longer exists/)).toBeInTheDocument();
+  });
 });

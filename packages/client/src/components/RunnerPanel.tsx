@@ -1818,7 +1818,7 @@ export default function RunnerPanel() {
             {dataSourceOpen && (
               <DataSourceDialog
                 databases={state.databases}
-                variables={{ ...state.globalVariables, ...getEnvironmentVars(), ...getCollectionVars(selectedCollectionId) }}
+                variables={{ ...getEnvironmentVars(), ...getCollectionVars(selectedCollectionId), ...state.globalVariables }}
                 initial={dataSource}
                 onUseOnce={file => { void handleCsvChange(file); setDataSourceOpen(false); }}
                 onUseLive={useLiveDataSource}
