@@ -1,4 +1,5 @@
 import { useAgentAccess } from './McpBridge';
+import { hasTerminal } from '../utils/desktopFeatures';
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { getHello, setHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
@@ -778,8 +779,13 @@ function ShortcutsTab() {
 // ─── Modal ────────────────────────────────────────────────────────────────────
 
 export default function SettingsModal({ onClose, initialTab }: Props) {
+  const agentAccess = useAgentAccess();
+  // Desktop-only tabs have nothing behind them in a plain browser.
+  const visibleTabs = TABS.filter(t => (t.key !== 'terminal' || hasTerminal()) && (t.key !== 'agent' || agentAccess.available));
   const { state, dispatch } = useApp();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'appearance');
+  const [chosenTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'appearance');
+  // A link to a tab that is hidden here (Terminal, Agent in a plain browser) shows the first tab instead of nothing.
+  const activeTab: SettingsTab = (chosenTab === 'terminal' && !hasTerminal()) || (chosenTab === 'agent' && !agentAccess.available) ? 'appearance' : chosenTab;
 
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
@@ -809,7 +815,7 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
 
         {/* Tab bar */}
         <div className="flex border-b border-slate-800 px-4 shrink-0">
-          {TABS.map(tab => (
+          {visibleTabs.map(tab => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
@@ -831,9 +837,9 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
           {activeTab === 'proxy'      && <ProxyTab      s={settings} u={update} />}
           {activeTab === 'cors'       && <CorsTab       s={settings} u={update} />}
           {activeTab === 'shortcuts'  && <ShortcutsTab />}
-          {activeTab === 'terminal'   && <TerminalTab   s={settings} u={update} />}
+          {activeTab === 'terminal'   && hasTerminal() && <TerminalTab   s={settings} u={update} />}
           {activeTab === 'ai'         && <AiSettingsTab />}
-          {activeTab === 'agent'      && <AgentTab s={settings} u={update} />}
+          {activeTab === 'agent'      && agentAccess.available && <AgentTab s={settings} u={update} />}
           {activeTab === 'about'      && <AboutTab />}
         </div>
       </div>

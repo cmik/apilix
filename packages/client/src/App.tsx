@@ -14,6 +14,7 @@ import { useIsMobile } from './utils/useIsMobile';
 import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
+import { canCapture } from './utils/desktopFeatures';
 import MobilePaneSwitch, { type MobilePane } from './components/MobilePaneSwitch';
 const EnvironmentPanel = lazy(() => import('./components/EnvironmentPanel'));
 const ConsolePanel = lazy(() => import('./components/ConsolePanel'));
@@ -536,6 +537,8 @@ export default function App() {
   const desktopSidebar = useSidebarCollapsed();
   // Phone: the side panel is a drawer, closed unless asked for; the folded state of the desktop layout is left alone.
   const isMobile = useIsMobile();
+  // A saved or linked 'capture' view means nothing without the desktop app.
+  useEffect(() => { if (state.view === 'capture' && !canCapture()) dispatch({ type: 'SET_VIEW', payload: 'request' }); }, [state.view, dispatch]);
   const [mobilePane, setMobilePane] = useState<MobilePane>('request');
   const [drawerOpen, setDrawerOpen] = useState(() => isMobile && !state.activeTabId);
   const mobileSetCollapsed = useCallback((v: boolean) => setDrawerOpen(!v), []);
@@ -1400,7 +1403,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {state.view === 'capture' && (
+        {state.view === 'capture' && canCapture() && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
               <BrowserCapturePanel />

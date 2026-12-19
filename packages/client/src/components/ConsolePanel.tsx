@@ -1032,6 +1032,7 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
   const access = useAgentAccess();
   const agentAvailable = access.available && access.enabled;
   // Switching the access off while the Agent view is open: go back to the console
+  useEffect(() => { if (mode === 'terminal' && !isElectron) onModeChange('console'); }, [mode, isElectron, onModeChange]);
   useEffect(() => { if (mode === 'agent' && access.known && !agentAvailable) onModeChange('console'); }, [mode, access.known, agentAvailable, onModeChange]);
   const [agentWin, setAgentWin] = useState<Window | null>(null);
   const agentWinClosed = useCallback(() => setAgentWin(null), []);
@@ -1114,7 +1115,7 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
           Console
           {mode === 'console' && <span className="ml-1 text-slate-600">{logs.length}</span>}
         </button>
-        <button
+        {isElectron && <button
           onClick={() => onModeChange('terminal')}
           className={`text-xs px-2 py-0.5 rounded transition-colors ${mode === 'terminal' ? 'text-orange-400 bg-orange-900/20' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800'}`}
         >
@@ -1122,7 +1123,7 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
           {mode === 'terminal' && terminalSession.connected && (
             <span className="ml-1.5 w-1.5 h-1.5 rounded-full bg-green-400 inline-block" />
           )}
-        </button>
+        </button>}
 
         {agentAvailable && (
           <button

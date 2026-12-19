@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { isRemoteBrowser } from '../utils/desktopFeatures';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingRouteScripts } from '../utils/scriptQuarantine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
@@ -693,7 +694,7 @@ function RouteEditorModal({ initial, collections, onSave, onClose }: {
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">Path</label>
                   <input value={route.path} onChange={e => updateField('path', e.target.value)} placeholder="/ws/events" className="w-full bg-slate-800 border border-slate-700 focus:border-purple-500 rounded px-2 py-1.5 text-xs font-mono text-slate-200 focus:outline-none" />
-                  <p className="mt-1 text-xs text-slate-600">Connect with <code className="font-mono">ws://localhost:{'{port}'}{route.path || '/ws/...'}</code></p>
+                  <p className="mt-1 text-xs text-slate-600">Connect with <code className="font-mono">ws://{isRemoteBrowser() ? window.location.hostname : 'localhost'}:{'{port}'}{route.path || '/ws/...'}</code></p>
                 </div>
 
                 {/* On-Connect Events */}
@@ -1477,7 +1478,9 @@ export default function MockServerPanel() {
 
   const uncollectedRoutes = mockRoutes.filter(r => !r.collectionId);
   const hasContent = mockRoutes.length > 0 || mockCollections.length > 0;
-  const mockUrl = `http://localhost:${mockPort}`;
+  // From another device the mock server is at the address the page was loaded from, not at 'localhost'.
+  const mockHost = isRemoteBrowser() ? window.location.hostname : 'localhost';
+  const mockUrl = `http://${mockHost}:${mockPort}`;
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-slate-950 text-slate-100">
@@ -1501,7 +1504,11 @@ export default function MockServerPanel() {
           <span className={`w-2 h-2 rounded-full shrink-0 ${mockServerRunning ? 'bg-green-400 shadow-[0_0_6px_#4ade80]' : 'bg-slate-600'}`} />
           <div className="flex-1 min-w-0">
             {mockServerRunning ? (
-              <p className="text-xs text-slate-300">Running on <a href={mockUrl} target="_blank" rel="noopener noreferrer" className="text-orange-400 hover:underline font-mono">{mockUrl}</a></p>
+              <p className="text-xs text-slate-300">Running on <a href={mockUrl} target="_blank" rel="noopener noreferrer" className="text-orange-400 hover:underline font-mono">{mockUrl}</a>
+              {isRemoteBrowser() && (
+                <span data-testid="mock-remote-note" className="block text-[11px] text-slate-500 mt-1">Address of the computer running Apilix. Other devices reach it only if “Allow other devices” was on when it started.</span>
+              )}
+              </p>
             ) : (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400 shrink-0">Port</span>
