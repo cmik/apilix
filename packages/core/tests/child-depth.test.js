@@ -89,3 +89,21 @@ test('a user test with the name of the limit is not mistaken for the limit', asy
     assert.equal(out.iterations[0].results[0].testResults.filter(t => t.passed === false).length, 0);
   });
 });
+
+test('the depth limit hit from a pre-request script is reported too', async () => {
+  await withServer(async (base, state) => {
+    const item = { id: 'l', name: 'Loop', request: { method: 'GET', url: { raw: `${base}/loop` } }, event: [{ listen: 'prerequest', script: { exec: ["apx.executeRequest('Loop', () => {});"] } }] };
+    const out = await run([item]);
+    assert.equal(state.hits.length, 11);
+    assert.equal(out.iterations[0].results[0].testResults.filter(t => t.passed === false && /deep at most/.test(t.error)).length, 1);
+  });
+});
+
+test('with child requests off the request is not run again (and says so to the script)', async () => {
+  await withServer(async (base, state) => {
+    const col = { info: { name: 'D', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [req('l', 'Loop', `${base}/loop`, "apx.executeRequest('Loop', (e) => { apx.test('callback error: ' + (e && e.message), () => {}); });")] };
+    const out = await executePreparedCollectionRun(prepareCollectionRun({ collection: col, allCollectionItems: col.item, executeChildRequests: false, environment: {}, collectionVariables: {}, globals: {}, iterations: 1 }));
+    assert.equal(state.hits.length, 1);
+    assert.match(out.iterations[0].results[0].testResults[0].name, /not found in collection/);
+  });
+});
