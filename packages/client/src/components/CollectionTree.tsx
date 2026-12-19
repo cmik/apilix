@@ -1014,6 +1014,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
         style={{ paddingLeft: indentPx, cursor: renaming ? 'default' : 'grab' }}
       >
         <button
+          data-open-request
           className="flex items-center gap-2 flex-1 min-w-0 py-1.5"
           onClick={() => {
             if (renaming) return;

@@ -16,8 +16,9 @@ export function useIsMobile(): boolean {
     if (!mq) return;
     const onChange = () => setMobile(mq.matches);
     onChange();
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
+    // Safari < 14 only has the legacy addListener
+    if (mq.addEventListener) mq.addEventListener('change', onChange); else mq.addListener?.(onChange);
+    return () => { if (mq.removeEventListener) mq.removeEventListener('change', onChange); else mq.removeListener?.(onChange); };
   }, []);
   return mobile;
 }

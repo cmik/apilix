@@ -535,7 +535,7 @@ export default function App() {
   const desktopSidebar = useSidebarCollapsed();
   // Phone: the side panel is a drawer, closed unless asked for; the folded state of the desktop layout is left alone.
   const isMobile = useIsMobile();
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(() => isMobile && !state.activeTabId);
   const mobileSetCollapsed = useCallback((v: boolean) => setDrawerOpen(!v), []);
   const mobileToggle = useCallback(() => setDrawerOpen(o => !o), []);
   const sidebar = isMobile
@@ -1237,6 +1237,7 @@ export default function App() {
           : { width: sidebarWidth, minWidth: sidebarWidth, display: sidebar.collapsed ? 'none' : undefined }}
         className={isMobile ? 'absolute left-0 top-0 z-40 overflow-hidden shadow-2xl bg-slate-900' : 'shrink-0 h-full overflow-hidden'}
         data-testid="app-sidebar"
+        onClick={e => { if (isMobile && (e.target as HTMLElement).closest('[data-open-request]')) setDrawerOpen(false); }}
       >
         <Sidebar />
       </div>

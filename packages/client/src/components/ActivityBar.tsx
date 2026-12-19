@@ -79,7 +79,7 @@ export default function ActivityBar({
       className={mobile
         ? 'shrink-0 w-full bg-slate-950 border-t border-slate-800 flex flex-row items-stretch overflow-x-auto overflow-y-hidden z-10'
         : 'w-[72px] shrink-0 h-full bg-slate-950 border-r border-slate-800 flex flex-col items-center py-2 overflow-hidden z-10'}
-      style={mobile ? { minHeight: '3.5rem', paddingBottom: 'env(safe-area-inset-bottom)' } : undefined}
+      style={mobile ? { height: 'calc(3.5rem + env(safe-area-inset-bottom))', paddingBottom: 'env(safe-area-inset-bottom)', scrollbarWidth: 'none' } : undefined}
       data-testid="activity-bar"
     >
       {/* Brand logo */}
@@ -104,7 +104,7 @@ export default function ActivityBar({
           return (
             <button
               key={key}
-              onClick={() => { if (key !== state.view) onNavigate?.(); else if (mobile && key === 'request') onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
+              onClick={() => { if (key !== state.view) onNavigate?.(); else if (mobile) onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
               title={label}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded transition-colors ${mobile ? 'min-w-[4.25rem] px-2 py-1.5 shrink-0' : 'w-full py-2.5'} ${
                 active
