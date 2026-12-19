@@ -10,6 +10,7 @@ import Sidebar from './components/Sidebar';
 import ActivityBar from './components/ActivityBar';
 import { IconSidebar } from './components/Icons';
 import { useSidebarCollapsed, SHOW_SIDEBAR_EVENT } from './utils/useSidebarCollapsed';
+import { useIsMobile } from './utils/useIsMobile';
 import SchedulesSync from './components/SchedulesSync';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
@@ -531,7 +532,15 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR);
-  const sidebar = useSidebarCollapsed();
+  const desktopSidebar = useSidebarCollapsed();
+  // Phone: the side panel is a drawer, closed unless asked for; the folded state of the desktop layout is left alone.
+  const isMobile = useIsMobile();
+  const [drawerOpen, setDrawerOpen] = useState(() => isMobile && !state.activeTabId);
+  const mobileSetCollapsed = useCallback((v: boolean) => setDrawerOpen(!v), []);
+  const mobileToggle = useCallback(() => setDrawerOpen(o => !o), []);
+  const sidebar = isMobile
+    ? { collapsed: !drawerOpen, setCollapsed: mobileSetCollapsed, toggle: mobileToggle }
+    : desktopSidebar;
   const [envQuickOpen, setEnvQuickOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleHeight, setConsoleHeight] = useState(() => {
@@ -623,6 +632,9 @@ export default function App() {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
+
+  // Phone: picking a request (or switching tab) shows it, so the drawer closes.
+  useEffect(() => { if (isMobile && state.activeTabId) setDrawerOpen(false); }, [isMobile, state.activeTabId]);
 
   const toggleSidebar = sidebar.toggle;
   const sidebarSetCollapsed = sidebar.setCollapsed;
@@ -1195,8 +1207,9 @@ export default function App() {
   const quickSyncTooltip = getQuickSyncTooltip();
 
   return (
-    <div className="flex flex-col h-screen bg-slate-950 text-slate-100 overflow-hidden">
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+    <div className="flex flex-col h-screen bg-slate-950 text-slate-100 overflow-hidden" style={isMobile ? { height: '100dvh' } : undefined}>
+      {/* Phone: the navigation bar goes under the content (the row is reversed) */}
+      <div className={`flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col-reverse relative' : ''}`}>
       {/* Activity bar – vertical main menu */}
       <SchedulesSync />
       <ActivityBar
@@ -1208,26 +1221,38 @@ export default function App() {
           dispatch({ type: 'UPDATE_SETTINGS', payload: { theme: next } });
         }}
         onOpenSettings={() => openSettings()}
-        onNavigate={() => sidebar.setCollapsed(false)}
+        onNavigate={() => { if (!isMobile) sidebar.setCollapsed(false); else setDrawerOpen(false); }}
+        mobile={isMobile}
+        onActiveTap={() => setDrawerOpen(o => !o)}
       />
 
       {/* Left sidebar – width controlled by drag; folded away with the button in the top bar (Ctrl/Cmd+B) */}
       {/* Kept mounted when folded (hidden with CSS) so the tree keeps its open folders, filter and modals */}
-      <div style={{ width: sidebarWidth, minWidth: sidebarWidth, display: sidebar.collapsed ? 'none' : undefined }} className="shrink-0 h-full overflow-hidden" data-testid="app-sidebar">
+      {isMobile && !sidebar.collapsed && (
+        <div className="absolute inset-x-0 top-0 z-30 bg-black/50" style={{ bottom: 'calc(3.5rem + env(safe-area-inset-bottom))' }} onClick={() => setDrawerOpen(false)} data-testid="sidebar-backdrop" aria-hidden="true" />
+      )}
+      <div
+        style={isMobile
+          ? { width: 'min(86vw, 340px)', display: sidebar.collapsed ? 'none' : undefined, bottom: 'calc(3.5rem + env(safe-area-inset-bottom))' }
+          : { width: sidebarWidth, minWidth: sidebarWidth, display: sidebar.collapsed ? 'none' : undefined }}
+        className={isMobile ? 'absolute left-0 top-0 z-40 overflow-hidden shadow-2xl bg-slate-900' : 'shrink-0 h-full overflow-hidden'}
+        data-testid="app-sidebar"
+        onClick={e => { if (isMobile && (e.target as HTMLElement).closest('[data-open-request]')) setDrawerOpen(false); }}
+      >
         <Sidebar />
       </div>
 
       {/* Resize handle */}
       <div
         onMouseDown={onHandleMouseDown}
-        className={`w-0.5 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 transition-colors ${sidebar.collapsed ? 'hidden' : ''}`}
+        className={`w-0.5 shrink-0 cursor-col-resize bg-slate-700 hover:bg-orange-500 transition-colors ${sidebar.collapsed || isMobile ? 'hidden' : ''}`}
         title="Drag to resize sidebar"
       />
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Top bar */}
-        <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-700 bg-slate-900 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-2 sm:px-4 py-2 border-b border-slate-700 bg-slate-900 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => sidebar.toggle()}
@@ -1270,7 +1295,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-slate-500 text-xs">Environment:</span>
+            <span className="text-slate-500 text-xs hidden sm:inline">Environment:</span>
             <EnvironmentSelector />
             {state.activeEnvironmentId && (
               <button
@@ -1297,7 +1322,7 @@ export default function App() {
           ref={requestSplitRef}
           className={`flex-1 overflow-hidden flex flex-col ${(state.view === 'request' || state.view === 'history') ? '' : 'hidden'}`}
         >
-          {(state.settings.requestLayout ?? 'stacked') === 'split' ? (
+          {!isMobile && (state.settings.requestLayout ?? 'stacked') === 'split' ? (
             <>
               <div ref={setUrlBarPortalEl} className="shrink-0" />
               <div className="flex flex-row flex-1 min-h-0 overflow-hidden">

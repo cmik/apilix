@@ -465,3 +465,28 @@ html.light .bg-green-700.text-white:not(:disabled),
 html.light .bg-indigo-600.text-white:not(:disabled),
 html.light .bg-violet-700.text-white:not(:disabled) { color: #ffffff; }
 
+
+/* ─── Phone (< 768 px) ────────────────────────────────────────────────────────
+   Dialogs never wider than the screen; text fields at 16 px so that iOS does not zoom in on focus. */
+@media (max-width: 767px) {
+  .fixed.inset-0.flex.items-center.justify-center > *:not(.absolute):not(.fixed) {
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+}
+@media (max-width: 767px) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* ─── Touch screens (no hover) ────────────────────────────────────────────────
+   What only appears on hover (row menus, tab close buttons) is always shown, and nothing depends on a hover state, so that
+   the first tap is a click (iOS would otherwise use it as the hover and need a second one). */
+@media (hover: none) {
+  [class*='group-hover:opacity-100'] { opacity: 1; }
+  [class*='group-hover:flex'] { display: flex; }
+  [class*='group-hover:hidden'] { display: none; }
+}
