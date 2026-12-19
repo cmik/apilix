@@ -708,6 +708,16 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             return;
           }
 
+          // A request that launches itself (or two that launch each other) would never end: stop at the depth set in Settings (0 = no limit).
+          const depth = (deps && deps.childDepth) || 0;
+          const maxDepth = deps && Number.isInteger(deps.maxChildDepth) ? deps.maxChildDepth : 10;
+          if (maxDepth > 0 && depth >= maxDepth) {
+            const err = new Error(`apx.executeRequest: "${String(requestName).slice(0, 80)}" not run, requests launched by requests may go ${maxDepth} levels deep at most (a request that calls itself?). The limit is in Settings > Requests (0 = no limit).`);
+            tests.push({ name: 'apx.executeRequest depth limit', passed: false, error: err.message, skipped: false });
+            if (typeof callback === 'function') callback(err, null);
+            return;
+          }
+
           if (!executeRequestFn) {
             const err = new Error('apx.executeRequest: executor not available');
             if (typeof callback === 'function') callback(err, null);
@@ -739,6 +749,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             collVars: execContext.collVars || [],
             cookies: execContext.cookies || {},
             collectionItems,
+            childDepth: depth + 1,
             mockBase: execContext.mockBase || null,
             mongoConnections: execContext.mongoConnections || {},
             databases: execContext.databases || [],
@@ -762,6 +773,10 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
               }
             }
           }
+
+          // The depth limit hit further down is reported by every level up to the request of the run.
+          const depthFailure = result && Array.isArray(result.testResults) && result.testResults.find(t => t && t.name === 'apx.executeRequest depth limit');
+          if (depthFailure) tests.push({ ...depthFailure });
 
           // Propagate mutations made by the child request (env/collVars/globals set
           // inside its test/pre-request scripts) back into this sandbox's tracking

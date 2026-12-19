@@ -103,6 +103,7 @@ function usage() {
     '  --bail                       Stop execution on first test failure or request error',
     '  --schema-mode <off|warn|strict>  Run-level ceiling for response-schema checks (default: warn). off disables all; warn downgrades strict links to warn; strict lets each link\'s own mode apply (a link set to off stays off)',
     '  --schema-timeout <ms>        Time limit for one schema validation, 100-10000 (default: 2000; env APILIX_SCHEMA_TIMEOUT_MS)',
+    '  --max-child-depth <n>        Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)',
     '  --retry <n>                  Max retries per request on failure (0–10, default 0)',
     '  --retry-delay <ms>           Base delay between retries in ms (default 1000)',
     '  --retry-backoff <fixed|exponential>  Backoff strategy (default: fixed)',
@@ -237,6 +238,12 @@ function ensureReporter(value) {
     throw new Error('Reporter must be one of: table, json, junit, html, all');
   }
   return value;
+}
+
+function parseChildDepth(value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 1000) throw new Error('--max-child-depth must be an integer from 0 (no limit) to 1000');
+  return n;
 }
 
 function normalizeDatabases(input) {
@@ -625,6 +632,7 @@ function createProgram(io) {
     .option('--data-source <file>', 'Read the data rows from a database connection of --databases (JSON file describing the table, collection or query), read-only')
     .option('--schema-mode <off|warn|strict>', 'Run-level ceiling for schema checks: off disables all, warn (default) downgrades strict links, strict applies each link\'s own mode', 'warn')
     .option('--schema-timeout <ms>', 'Time limit for one schema validation in ms (100-10000, default 2000; env APILIX_SCHEMA_TIMEOUT_MS)')
+    .option('--max-child-depth <n>', 'Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)')
     .option('--retry <n>', 'Max retries per request on failure (0–10)', '0')
     .option('--retry-delay <ms>', 'Base delay between retries in ms', '1000')
     .option('--retry-backoff <fixed|exponential>', 'Backoff strategy (fixed or exponential)', 'fixed')
@@ -654,6 +662,7 @@ function createProgram(io) {
       parsed.csvPath = opts.csv;
       parsed.dataPath = opts.data;
       parsed.dataSourcePath = opts.dataSource;
+      parsed.maxChildDepth = opts.maxChildDepth;
       parsed.iterations = opts.iterations;
       parsed.rerunFailedPath = opts.rerunFailed;
       parsed.budgetMaxMs = opts.budgetMaxMs;
@@ -1742,6 +1751,7 @@ async function runCli(argv, ioOverrides = {}) {
       followRedirects: args.followRedirects !== false,
       requestTimeout: timeout,
       sslVerification: args.sslVerification === true,
+      ...(args.maxChildDepth !== undefined ? { maxChildDepth: parseChildDepth(args.maxChildDepth) } : {}),
       proxyEnabled: !!(args.httpProxy || args.httpsProxy),
       httpProxy: args.httpProxy || '',
       httpsProxy: args.httpsProxy || '',

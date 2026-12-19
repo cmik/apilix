@@ -759,10 +759,16 @@ const executorConfig = {
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
+  /** How many levels deep requests launched by requests (apx.executeRequest) may go; 0 = no limit. */
+  maxChildDepth: 10,
 };
 
 function setExecutorConfig(cfg) {
   Object.assign(executorConfig, cfg);
+  if (cfg && cfg.maxChildDepth !== undefined) {
+    const n = Math.floor(Number(cfg.maxChildDepth));
+    executorConfig.maxChildDepth = Number.isFinite(n) && n >= 0 ? Math.min(n, 1000) : 10;
+  }
   if (cfg && typeof cfg.customCAs === 'string') require('./mongo-engine').setCustomCAs(cfg.customCAs);
 }
 
@@ -1285,6 +1291,8 @@ async function executeRequestCore(item, context) {
         schemaRegistry: context.schemaRegistry || [],
         schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
+        childDepth: context.childDepth || 0,
+        maxChildDepth: executorConfig.maxChildDepth,
         context: {
           environment,
           collectionVariables,
@@ -1462,6 +1470,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+            childDepth: context.childDepth || 0,
+            maxChildDepth: executorConfig.maxChildDepth,
             context: {
               environment,
               collectionVariables,
@@ -1573,6 +1583,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+            childDepth: context.childDepth || 0,
+            maxChildDepth: executorConfig.maxChildDepth,
             context: {
               environment,
               collectionVariables,
@@ -1779,6 +1791,8 @@ async function executeRequestCore(item, context) {
           schemaRegistry: context.schemaRegistry || [],
           schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
+          childDepth: context.childDepth || 0,
+          maxChildDepth: executorConfig.maxChildDepth,
           context: {
             environment,
             collectionVariables,

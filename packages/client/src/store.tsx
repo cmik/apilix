@@ -156,6 +156,7 @@ export const initialState: AppState = {
   settings: {
     theme: undefined,
     requestTimeout: 30000,
+    childRequestMaxDepth: 10,
     followRedirects: true,
     sslVerification: false,
     schemaValidationTimeoutMs: DEFAULT_SCHEMA_TIMEOUT_MS,
@@ -1666,21 +1667,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.storageReady) return;
     const { proxyEnabled, httpProxy, httpsProxy, noProxy, corsAllowedOrigins,
-            requestTimeout, followRedirects, sslVerification, customCAs, clientCertificates, schemaValidationTimeoutMs } = state.settings;
+            requestTimeout, followRedirects, sslVerification, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
     apiFetch(`${API_BASE}/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         proxy: { enabled: proxyEnabled ?? false, httpProxy: httpProxy ?? '', httpsProxy: httpsProxy ?? '', noProxy: noProxy ?? '' },
         cors: { allowedOrigins: corsAllowedOrigins ?? '' },
-        requests: { timeout: requestTimeout ?? 30000, followRedirects: followRedirects !== false, sslVerification: sslVerification ?? false, customCAs: customCAs ?? '', clientCertificates: clientCertificates ?? [] },
+        requests: { timeout: requestTimeout ?? 30000, followRedirects: followRedirects !== false, sslVerification: sslVerification ?? false, customCAs: customCAs ?? '', clientCertificates: clientCertificates ?? [], childRequestMaxDepth: childRequestMaxDepth ?? 10 },
         schemas: { validationTimeoutMs: clampSchemaTimeoutMs(schemaValidationTimeoutMs) },
       }),
     }).catch(() => { /* server may not be up yet; safe to ignore */ });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.proxyEnabled, state.settings.httpProxy, state.settings.httpsProxy, state.settings.noProxy,
       state.settings.corsAllowedOrigins, state.settings.requestTimeout, state.settings.followRedirects,
-      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.storageReady]);
+      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady]);
 
   // ── AI configuration ─────────────────────────────────────────────────────
   latestAiSettingsRef.current = state.ai.settings;

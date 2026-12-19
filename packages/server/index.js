@@ -734,6 +734,9 @@ app.post('/api/settings', (req, res) => {
       }
       serverConfig.customCAs = requests.customCAs;
     }
+    if (Number.isInteger(requests.childRequestMaxDepth) && requests.childRequestMaxDepth >= 0) {
+      serverConfig.maxChildDepth = Math.min(requests.childRequestMaxDepth, 1000);
+    }
     if (Array.isArray(requests.clientCertificates)) {
       serverConfig.clientCertificates = normalizeClientCertificates(requests.clientCertificates);
     }
