@@ -3,6 +3,7 @@
  */
 
 import { openEventStream } from './serverAuth';
+import { sha256 } from './webCrypto';
 
 /**
  * Generate a random string for PKCE code verifier (43-128 characters)
@@ -31,18 +32,14 @@ export function generatePKCEVerifier(): string {
 
 /**
  * Generate PKCE code challenge from verifier using SHA256
- * Note: This requires a polyfill or crypto support
  */
 export async function generatePKCEChallenge(verifier: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(verifier);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  const hashBase64 = btoa(String.fromCharCode.apply(null, hashArray as any))
+  // sha256 falls back to a plain implementation where crypto.subtle is missing (plain http from another device).
+  const hashArray = Array.from(await sha256(new TextEncoder().encode(verifier)));
+  return btoa(String.fromCharCode(...hashArray))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=/g, '');
-  return hashBase64;
 }
 
 /**

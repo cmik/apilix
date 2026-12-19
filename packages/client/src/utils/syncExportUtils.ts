@@ -18,6 +18,7 @@
  * both Electron renderer and browser contexts.
  */
 
+import { requireSubtle } from './webCrypto';
 import type { SyncExportPackage, SyncProvider, SyncSharePolicy, WorkspaceData, EncryptedDataEnvelope } from '../types';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -44,14 +45,14 @@ export async function deriveKey(
   iterations: number = PBKDF2_ITERATIONS,
 ): Promise<CryptoKey> {
   const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
+  const keyMaterial = await requireSubtle().importKey(
     'raw',
     enc.encode(passphrase),
     'PBKDF2',
     false,
     ['deriveKey'],
   );
-  return crypto.subtle.deriveKey(
+  return requireSubtle().deriveKey(
     { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' } as Pbkdf2Params,
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
@@ -64,7 +65,7 @@ export async function deriveKey(
 export async function encryptField(value: string, key: CryptoKey): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const enc = new TextEncoder();
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(value));
+  const ciphertext = await requireSubtle().encrypt({ name: 'AES-GCM', iv }, key, enc.encode(value));
   const combined = new Uint8Array(IV_BYTES + ciphertext.byteLength);
   combined.set(iv, 0);
   combined.set(new Uint8Array(ciphertext), IV_BYTES);
@@ -89,7 +90,7 @@ export async function decryptField(encoded: string, key: CryptoKey): Promise<str
   const ciphertext = combined.slice(IV_BYTES);
   let plaintext: ArrayBuffer;
   try {
-    plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+    plaintext = await requireSubtle().decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'OperationError') {
       throw new Error('Wrong passphrase — decryption failed');
@@ -161,13 +162,13 @@ async function deriveHmacKey(passphrase: string, salt: Uint8Array): Promise<Cryp
   const enc = new TextEncoder();
   // Domain-separation: prefix differs from the bare passphrase used by deriveKey()
   const domainPassphrase = 'apilix-hmac:' + passphrase;
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(domainPassphrase), 'PBKDF2', false, ['deriveBits']);
-  const rawBytes = await crypto.subtle.deriveBits(
+  const keyMaterial = await requireSubtle().importKey('raw', enc.encode(domainPassphrase), 'PBKDF2', false, ['deriveBits']);
+  const rawBytes = await requireSubtle().deriveBits(
     { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' } as Pbkdf2Params,
     keyMaterial,
     256,
   );
-  return crypto.subtle.importKey(
+  return requireSubtle().importKey(
     'raw',
     rawBytes,
     { name: 'HMAC', hash: 'SHA-256' },
@@ -192,7 +193,7 @@ export async function computeIntegrityHash(
   const payload = new TextEncoder().encode(JSON.stringify(syncOptions
     ? { sharePolicy, remoteWorkspaceId, ...syncOptions }
     : { sharePolicy, remoteWorkspaceId }));
-  const mac = await crypto.subtle.sign('HMAC', hmacKey, payload);
+  const mac = await requireSubtle().sign('HMAC', hmacKey, payload);
   let binary = '';
   const bytes = new Uint8Array(mac);
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -212,6 +213,7 @@ export async function verifyIntegrityHash(
   expectedHash: string,
   syncOptions?: { syncEnvironments?: boolean; syncGlobalVariables?: boolean },
 ): Promise<boolean> {
+  requireSubtle(); // a missing Web Crypto is not a failed check: say so instead of returning false below
   try {
     const salt = Uint8Array.from(atob(saltBase64), c => c.charCodeAt(0));
     const hmacKey = await deriveHmacKey(passphrase, salt);
@@ -219,7 +221,7 @@ export async function verifyIntegrityHash(
       ? { sharePolicy, remoteWorkspaceId, ...syncOptions }
       : { sharePolicy, remoteWorkspaceId }));
     const expectedBytes = Uint8Array.from(atob(expectedHash), c => c.charCodeAt(0));
-    return await crypto.subtle.verify('HMAC', hmacKey, expectedBytes, payload);
+    return await requireSubtle().verify('HMAC', hmacKey, expectedBytes, payload);
   } catch {
     return false;
   }
