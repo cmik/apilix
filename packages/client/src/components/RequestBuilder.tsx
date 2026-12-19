@@ -2423,22 +2423,22 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   );
 
   // Assertions and Schema also apply to the Mongo, SQL/Redis and gRPC requests: their panels have no tab bar of the HTTP kind.
-  const dbAssertionsTab = activeReq ? (
+  const dbAssertionsTab = (
     <AssertionsTab
       key={activeTab?.id ?? 'assertions'}
       collectionId={activeReq.collectionId}
       item={activeTab?.item ?? activeReq.item}
       response={activeTab?.response ?? null}
     />
-  ) : undefined;
-  const dbSchemaTab = activeReq ? (
+  );
+  const dbSchemaTab = (
     <ResponseSchemaTab
       key={activeTab?.id ?? 'schema'}
       collectionId={activeReq.collectionId}
       item={activeTab?.item ?? activeReq.item}
       response={activeTab?.response ?? null}
     />
-  ) : undefined;
+  );
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">

@@ -394,10 +394,11 @@ export default function MongoRequestPanel({
           />
         )}
 
-        {/* DOCS */}
+        {/* ASSERTIONS / SCHEMA */}
         {activeTab === 'Assertions' && assertionsTab && <div className="flex flex-col flex-1 p-3">{assertionsTab}</div>}
         {activeTab === 'Schema' && schemaTab && <div className="flex flex-col flex-1 p-3">{schemaTab}</div>}
 
+        {/* DOCS */}
         {activeTab === 'Docs' && (
           <div className="flex flex-col gap-3 p-3 flex-1">
             <div className="flex items-center justify-between">
