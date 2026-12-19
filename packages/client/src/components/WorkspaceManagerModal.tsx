@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { SECURE_CONTEXT_MESSAGE } from '../utils/webCrypto';
 import { createPortal } from 'react-dom';
 import type { Workspace, WorkspaceData, SyncConfig, SyncProvider, SyncMetadata, ConflictPackage, SyncActivityEntry, SyncActivityLevel, SyncExportPackage, SyncSharePolicy, WorkspaceExportPackage } from '../types';
 import {
@@ -755,8 +756,11 @@ function ImportPanel({ droppedFile, onDropConsumed }: ImportPanelProps) {
           setError('Integrity check failed — the sharing policy may have been tampered with.');
           return;
         }
-      } catch {
-        setError('Integrity check failed — could not verify the package.');
+      } catch (err) {
+        // A page without Web Crypto (plain http from another device) is not a failed check: say what to do.
+        setError(err instanceof Error && err.message === SECURE_CONTEXT_MESSAGE
+          ? err.message
+          : 'Integrity check failed — could not verify the package.');
         return;
       }
     }

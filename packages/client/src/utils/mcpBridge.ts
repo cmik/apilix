@@ -3,6 +3,7 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
+import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
 
@@ -337,8 +338,8 @@ export function secretValuesOf(data: WorkspaceData): { environments: Record<stri
 /** Same fingerprint as the MCP server computes (sha256 of the JSON text, first 16 hex digits). */
 export async function revisionOf(redacted: WorkspaceData): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(redacted));
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+  const digest = await sha256(bytes);
+  return Array.from(digest).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
 }
 
 /**
