@@ -96,12 +96,25 @@ function caOption(extra = []) {
   return { ca: [...getSystemCAs(), ...(env ? [env] : []), ...custom] };
 }
 
+const MAX_CA_FILE_BYTES = 1024 * 1024;
+
+/**
+ * A CA file named by a connection (sslCAPath). It must be a regular file of a sane size that holds a PEM certificate:
+ * the path comes from a stored connection, and anything else (a key, a log, a device) is not read into a TLS option.
+ */
 function readCaFile(file) {
+  const fail = () => new Error(`Cannot read the CA file "${String(file).slice(0, 300)}"`);
+  if (typeof file !== 'string' || !file || file.includes('\0')) throw fail();
+  let text;
   try {
-    return fs.readFileSync(file, 'utf8');
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > MAX_CA_FILE_BYTES) throw fail();
+    text = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    throw new Error(`Cannot read the CA file "${file}"`);
+    throw fail();
   }
+  if (!/-----BEGIN (TRUSTED )?CERTIFICATE-----/.test(text)) throw new Error(`The CA file "${String(file).slice(0, 300)}" does not hold a PEM certificate`);
+  return text;
 }
 
 /**
