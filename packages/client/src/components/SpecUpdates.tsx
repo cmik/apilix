@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AppCollection } from '../types';
-import { setSpecSource, type SpecSlot } from '../utils/specMemory';
+import { baseOf, getSpecSlot, setPendingSpec, setSpecSource, type SpecSlot } from '../utils/specMemory';
 import { checkSpecUpdate, describeSummary, summarizeChanges, type SpecCheck } from '../utils/specUpdates';
 import SpecChangesView from './SpecChangesView';
 
@@ -30,7 +30,7 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
 
   const source = slot.source ?? {};
   const pending = slot.pending;
-  const pendingSummary = pending ? (() => { try { return summarizeChanges(slot.current.text, pending.text); } catch { return null; } })() : null;
+  const pendingSummary = pending ? (() => { try { return summarizeChanges(baseOf(slot).text, pending.text); } catch { return null; } })() : null;
 
   function commitUrl(value: string): boolean {
     const v = value.trim();
@@ -40,6 +40,7 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
     const { url: _old, ...rest } = source;
     void _old;
     setSpecSource(workspaceId, collection._id, v ? { ...rest, url: v } : rest);
+    setPendingSpec(workspaceId, collection._id, undefined); // it came from the previous address
     setResult(null);
     return true;
   }
@@ -77,13 +78,17 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
         <input
           type="checkbox"
           checked={!!source.checkOnStart}
-          disabled={!source.url}
-          onChange={e => setSpecSource(workspaceId, collection._id, { ...source, checkOnStart: e.target.checked || undefined })}
+          disabled={!url.trim()}
+          onChange={e => {
+            if (!commitUrl(url)) return;
+            const current = getSpecSlot(workspaceId, collection._id)?.source ?? {};
+            setSpecSource(workspaceId, collection._id, { ...current, checkOnStart: e.target.checked || undefined });
+          }}
         />
         Check when the app starts
       </label>
 
-      {result?.status === 'unchanged' && !pending && <p role="status" className="text-xs text-emerald-400">Up to date: the source has no change since {when(slot.current.savedAt)}.</p>}
+      {result?.status === 'unchanged' && !pending && <p role="status" className="text-xs text-emerald-400">Up to date: the source has no change since {when(baseOf(slot).savedAt)}.</p>}
       {result?.status === 'error' && <p role="alert" className="text-xs text-red-400">Could not check: {result.message}</p>}
 
       {pending && (
@@ -97,7 +102,7 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
             {showDetails ? 'Hide the changes' : 'Show the changes'}
           </button>
           {showDetails && (
-            <SpecChangesView collection={collection} specText={pending.text} slot={{ current: pending, previous: slot.current }} />
+            <SpecChangesView collection={collection} specText={pending.text} slot={{ current: pending, previous: baseOf(slot) }} />
           )}
         </div>
       )}

@@ -85,4 +85,23 @@ describe('SpecUpdates', () => {
     fireEvent.click(screen.getByLabelText('Check when the app starts'));
     expect(getSpecSlot('ws', 'c1')?.source?.checkOnStart).toBe(true);
   });
+
+  it('lets the startup box be ticked right after typing an address', () => {
+    rememberSpec('ws', 'c1', { name: 'api', text: spec(['/a']) });
+    renderPanel();
+    fireEvent.change(screen.getByLabelText('Source address'), { target: { value: 'https://a.test/openapi.json' } });
+    fireEvent.click(screen.getByLabelText('Check when the app starts'));
+    expect(getSpecSlot('ws', 'c1')?.source).toMatchObject({ url: 'https://a.test/openapi.json', checkOnStart: true });
+  });
+
+  it('drops a newer version found at the old address when the address changes', () => {
+    rememberSpec('ws', 'c1', { name: 'api', text: spec(['/a']) });
+    setSpecSource('ws', 'c1', { url: 'https://old.test/openapi.json' });
+    setPendingSpec('ws', 'c1', { name: 'api', text: spec(['/a', '/b']) });
+    renderPanel();
+    const input = screen.getByLabelText('Source address');
+    fireEvent.change(input, { target: { value: 'https://new.test/openapi.json' } });
+    fireEvent.blur(input);
+    expect(getSpecSlot('ws', 'c1')?.pending).toBeUndefined();
+  });
 });

@@ -16,10 +16,18 @@ export interface SpecSource {
   selectedRequestIds?: string[];
   /** Look for a newer version when the app starts. */
   checkOnStart?: boolean;
+  /** The collection was built from this specification by the import (so the first version kept is its base). */
+  fromImport?: boolean;
 }
 
 export interface SpecSlot {
   current: RememberedSpec;
+  /**
+   * The version the collection's requests were built from. Loading another file in the OpenAPI window replaces
+   * `current` (to look at coverage or changes) but must not move this: updates are measured from here. Absent
+   * while `current` is still that version.
+   */
+  base?: RememberedSpec;
   previous?: RememberedSpec;
   source?: SpecSource;
   /** A newer version fetched from `source.url` and not applied yet. */
@@ -60,6 +68,7 @@ function readSource(v: unknown): SpecSource | undefined {
     out.selectedRequestIds = o.selectedRequestIds.filter((x): x is string => typeof x === 'string' && x.length <= 500).slice(0, MAX_SELECTED);
   }
   if (o.checkOnStart === true) out.checkOnStart = true;
+  if (o.fromImport === true) out.fromImport = true;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -74,13 +83,29 @@ export function readSpecSlots(raw: unknown): Record<string, SpecSlot> {
     const previous = readSpec((slot as Record<string, unknown>).previous);
     const source = readSource((slot as Record<string, unknown>).source);
     const pending = readSpec((slot as Record<string, unknown>).pending);
-    out[id] = { current, ...(previous && { previous }), ...(source && { source }), ...(pending && { pending }) };
+    const base = readSpec((slot as Record<string, unknown>).base);
+    out[id] = { current, ...(base && { base }), ...(previous && { previous }), ...(source && { source }), ...(pending && { pending }) };
   }
   return out;
 }
 
+// The store can hold several MB and every collection row asks for its slot: parse again only when the stored text changed.
+const cache = new Map<string, { raw: string | null; slots: Record<string, SpecSlot> }>();
+
 function load(workspaceId: string): Record<string, SpecSlot> {
-  try { return readSpecSlots(JSON.parse(localStorage.getItem(key(workspaceId)) ?? 'null')); } catch { return {}; }
+  let raw: string | null;
+  try { raw = localStorage.getItem(key(workspaceId)); } catch { return {}; }
+  const hit = cache.get(workspaceId);
+  if (hit && hit.raw === raw) return copyMap(hit.slots);
+  let slots: Record<string, SpecSlot> = {};
+  try { slots = readSpecSlots(JSON.parse(raw ?? 'null')); } catch { slots = {}; }
+  cache.set(workspaceId, { raw, slots });
+  return copyMap(slots);
+}
+
+/** Callers add and remove entries before saving: hand out a copy of the map (the slots in it are replaced, never edited). */
+function copyMap(slots: Record<string, SpecSlot>): Record<string, SpecSlot> {
+  return { ...slots };
 }
 
 const listeners = new Set<() => void>();
@@ -124,10 +149,17 @@ export function rememberSpec(workspaceId: string, collectionId: string, spec: { 
   slots[collectionId] = {
     current: { name: spec.name.slice(0, 200), text: spec.text, savedAt: now },
     ...(existing ? { previous: existing.current } : {}),
+    // The first version kept for an imported collection stays its base while other files are looked at.
+    ...(existing?.base ? { base: existing.base } : existing?.source?.fromImport ? { base: existing.current } : {}),
     ...(existing?.source ? { source: existing.source } : {}),
     ...(existing?.pending && existing.pending.text !== spec.text ? { pending: existing.pending } : {}),
   };
   return save(workspaceId, slots) ? 'saved' : 'unavailable';
+}
+
+/** The version a collection's requests were built from (the one updates are measured from). */
+export function baseOf(slot: SpecSlot): RememberedSpec {
+  return slot.base ?? slot.current;
 }
 
 /** Sets how the collection's specification was obtained. Needs a remembered specification to attach to. */

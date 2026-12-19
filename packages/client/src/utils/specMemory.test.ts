@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { forgetSpec, getSpecSlot, MAX_REMEMBERED_CHARS, onSpecSlotsChanged, pruneSpecs, readSpecSlots, rememberSpec, setPendingSpec, setSpecSource } from './specMemory';
+import { baseOf, forgetSpec, getSpecSlot, MAX_REMEMBERED_CHARS, onSpecSlotsChanged, pruneSpecs, readSpecSlots, rememberSpec, setPendingSpec, setSpecSource } from './specMemory';
 
 const WS = 'ws1';
 beforeEach(() => localStorage.clear());
@@ -128,5 +128,34 @@ describe('specMemory: source and pending version', () => {
     off();
     rememberSpec(WS, 'c1', { name: 'v3', text: 'z' });
     expect(n).toBe(2);
+  });
+
+  it('keeps the version an imported collection was built from as its base while other files are looked at', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    setSpecSource(WS, 'c1', { url: 'https://example.com/x', fromImport: true });
+    rememberSpec(WS, 'c1', { name: 'look', text: 'b' }, 2);
+    rememberSpec(WS, 'c1', { name: 'look2', text: 'c' }, 3);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.current.text).toBe('c');
+    expect(slot.base?.text).toBe('a');
+    expect(baseOf(slot).text).toBe('a');
+  });
+
+  it('has no separate base for a specification that was only loaded in the window', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.base).toBeUndefined();
+    expect(baseOf(slot).text).toBe('b');
+  });
+
+  it('reads the stored text again only when it changed', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    const first = getSpecSlot(WS, 'c1');
+    expect(getSpecSlot(WS, 'c1')).toBe(first); // same object: nothing was parsed again
+    rememberSpec(WS, 'c1', { name: 'v2', text: 'b' }, 2);
+    expect(getSpecSlot(WS, 'c1')).not.toBe(first);
+    localStorage.clear();
+    expect(getSpecSlot(WS, 'c1')).toBeUndefined();
   });
 });

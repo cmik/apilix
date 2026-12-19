@@ -34,7 +34,7 @@ export function useImportFile() {
   function rememberImportedSpec(collectionId: string, text: string, name: string, sourceUrl?: string, options?: OpenApiImportOptions) {
     const workspaceId = state.activeWorkspaceId ?? '';
     if (rememberSpec(workspaceId, collectionId, { name, text }) === 'too-large') return;
-    const source: SpecSource = {};
+    const source: SpecSource = { fromImport: true };
     if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) source.url = sourceUrl;
     const rules = (options?.hostReplacements ?? []).filter(r => r.from.trim() && r.to.trim());
     if (rules.length) source.hostReplacements = rules.map(r => ({ from: r.from.trim(), to: r.to.trim() }));

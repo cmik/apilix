@@ -78,4 +78,33 @@ describe('checkSpecUpdate', () => {
     expect(await checkSpecUpdate(WS, 'c1', fakeFetch('', { status: 500 }))).toMatchObject({ status: 'error' });
     expect(getSpecSlot(WS, 'c1')?.pending).toBeUndefined();
   });
+
+  it('measures from the version the collection was built from, not from a file loaded in the window', async () => {
+    rememberSpec(WS, 'c1', { name: 'api', text: spec(['/a']) }, 1);
+    setSpecSource(WS, 'c1', { url: 'https://a.test/openapi.json', fromImport: true });
+    rememberSpec(WS, 'c1', { name: 'looked at', text: spec(['/a', '/b']) }, 2); // loaded to see the changes
+    const r = await checkSpecUpdate(WS, 'c1', fakeFetch(spec(['/a', '/b'])));
+    expect(r).toMatchObject({ status: 'changed', summary: { added: 1 } });
+    expect(getSpecSlot(WS, 'c1')?.pending?.text).toBe(spec(['/a', '/b']));
+  });
+
+  it('does not rewrite the newer version it already knows, and says so', async () => {
+    setup();
+    const newer = spec(['/a', '/b', '/c']);
+    expect(await checkSpecUpdate(WS, 'c1', fakeFetch(newer))).toMatchObject({ status: 'changed', known: false });
+    const savedAt = getSpecSlot(WS, 'c1')!.pending!.savedAt;
+    await new Promise(r => setTimeout(r, 5));
+    expect(await checkSpecUpdate(WS, 'c1', fakeFetch(newer))).toMatchObject({ status: 'changed', known: true });
+    expect(getSpecSlot(WS, 'c1')!.pending!.savedAt).toBe(savedAt);
+  });
+
+  it('ignores an answer when the address changed while it was being read', async () => {
+    setup();
+    const slow = (async () => {
+      setSpecSource(WS, 'c1', { url: 'https://other.test/openapi.json' });
+      return new Response(spec(['/a', '/z']));
+    }) as unknown as typeof fetch;
+    expect(await checkSpecUpdate(WS, 'c1', slow)).toEqual({ status: 'unchanged' });
+    expect(getSpecSlot(WS, 'c1')?.pending).toBeUndefined();
+  });
 });

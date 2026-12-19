@@ -43,6 +43,7 @@ describe('importing an OpenAPI specification', () => {
     expect(slot.current.text).toBe(text);
     expect(slot.current.name).toBe('openapi.json');
     expect(slot.source).toEqual({
+      fromImport: true,
       url: 'https://api.example.com/openapi.json',
       hostReplacements: [{ from: 'https://api.example.com', to: '{{baseUrl}}' }],
       selectedRequestIds: ['oa:GET:/pets'],
@@ -54,6 +55,6 @@ describe('importing an OpenAPI specification', () => {
     await result.current(text, 'pets.json');
     const slot = getSpecSlot('ws', importedId())!;
     expect(slot.current.text).toBe(text);
-    expect(slot.source).toBeUndefined();
+    expect(slot.source).toEqual({ fromImport: true }); // no address: nothing to check, but its first version is the base
   });
 });

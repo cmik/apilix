@@ -1,6 +1,6 @@
 import { MAX_SPEC_CHARS, parseSpecText } from './openApiCoverage';
 import { diffSpecTexts } from './specChanges';
-import { getSpecSlot, setPendingSpec, type SpecSlot } from './specMemory';
+import { baseOf, getSpecSlot, setPendingSpec, type SpecSlot } from './specMemory';
 
 /** What a look at the specification's source found. */
 export interface SpecUpdateSummary {
@@ -14,7 +14,8 @@ export interface SpecUpdateSummary {
 export type SpecCheck =
   | { status: 'no-source' }
   | { status: 'unchanged' }
-  | { status: 'changed'; summary: SpecUpdateSummary }
+  /** `known`: the same newer version was already found by an earlier check. */
+  | { status: 'changed'; summary: SpecUpdateSummary; known: boolean }
   | { status: 'error'; message: string };
 
 const FETCH_TIMEOUT_MS = 20_000;
@@ -44,7 +45,7 @@ export function summarizeChanges(oldText: string, newText: string): SpecUpdateSu
 }
 
 /**
- * Fetches the collection's source again and compares it with the version remembered at import (or at the last update).
+ * Fetches the collection's source again and compares it with the version the collection was built from (the base: the one remembered at import or at the last update).
  * A newer version is kept as "pending" on this device; nothing in the collection is touched.
  * A version that differs only in wording the comparison does not look at counts as unchanged.
  */
@@ -54,20 +55,24 @@ export async function checkSpecUpdate(workspaceId: string, collectionId: string,
   if (!slot || !url) return { status: 'no-source' };
   try {
     const text = await fetchSpecText(url, fetchImpl);
-    if (text === slot.current.text) {
+    // The slot may have changed while the source was being read (another check, a file loaded in the window).
+    const fresh = getSpecSlot(workspaceId, collectionId);
+    if (!fresh || fresh.source?.url !== url) return { status: 'unchanged' };
+    const base = baseOf(fresh);
+    if (text === base.text) {
       setPendingSpec(workspaceId, collectionId, undefined);
       return { status: 'unchanged' };
     }
-    const summary = summarizeChanges(slot.current.text, text);
+    const summary = summarizeChanges(base.text, text);
     if (summary.added + summary.removed + summary.other === 0) {
       setPendingSpec(workspaceId, collectionId, undefined);
       return { status: 'unchanged' };
     }
-    const name = slot.pending?.name ?? slot.current.name;
-    if (!setPendingSpec(workspaceId, collectionId, { name, text })) {
+    if (fresh.pending?.text === text) return { status: 'changed', summary, known: true };
+    if (!setPendingSpec(workspaceId, collectionId, { name: base.name, text })) {
       return { status: 'error', message: 'A newer version exists but could not be kept on this device (too large, or the browser storage is full).' };
     }
-    return { status: 'changed', summary };
+    return { status: 'changed', summary, known: false };
   } catch (e) {
     return { status: 'error', message: e instanceof Error ? e.message : String(e) };
   }

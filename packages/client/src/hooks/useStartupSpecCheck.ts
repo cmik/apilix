@@ -26,7 +26,7 @@ export function useStartupSpecCheck() {
     void (async () => {
       for (const c of targets) {
         const result = await checkSpecUpdate(workspaceId, c._id);
-        if (result.status === 'changed') toast.info(`"${c.info.name}": the OpenAPI specification changed (${describeSummary(result.summary)}).`, 8000);
+        if (result.status === 'changed' && !result.known) toast.info(`"${c.info.name}": the OpenAPI specification changed (${describeSummary(result.summary)}).`, 8000);
       }
     })();
   }, [workspaceId, collections, toast]);
