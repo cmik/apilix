@@ -595,12 +595,15 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               Globals: <span className="font-mono text-slate-500">db</span>, <span className="font-mono text-slate-500">ObjectId</span>, <span className="font-mono text-slate-500">result</span> (set to return value)
             </span>
           </div>
-          <textarea
+          <CodeEditor
             value={cfg.script ?? ''}
-            onChange={e => update({ script: e.target.value })}
+            language="javascript"
+            variableSuggestions={variableSuggestions}
+            onChange={e => update({ script: (e.target as HTMLTextAreaElement).value })}
+            fill
             spellCheck={false}
             placeholder={'const docs = await db.collection(\'users\').find({ active: true }).toArray();\nresult = docs.map(d => d.email);'}
-            className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-orange-500 flex-1 min-h-0 resize-none"
+            className="w-full bg-slate-700 border border-slate-600 rounded text-xs font-mono text-slate-200 focus:outline-none focus:border-orange-500 flex-1 min-h-0"
           />
         </div>
       )}
