@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type { AiSuggestAssertionsResult, AiSuggestDeclarativeResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
 import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
-import type { DatabaseConnection } from './types';
+import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
 import type { LoadProgress, LoadReport } from './utils/loadTest';
@@ -38,6 +38,8 @@ export interface ExecutePayload {
   requestSettings?: RequestSettings;
   mongoConnections?: Record<string, { uri: string; database?: string }>;
   databases?: DatabaseConnection[];
+  /** A data set read from a database connection, instead of a data file (never both). */
+  dataSource?: DataSource;
   /** Named response schemas, so scripts can call matchSchema('name'). */
   schemas?: ResponseSchema[];
   /** Check the responses of child requests (apx.executeRequest) against their linked schema: off | warn | strict. */
@@ -232,6 +234,8 @@ export interface RunStreamCallbacks {
   onIterationEnd?: (data: { iteration: number }) => void;
   onNextRequest?: (data: { from: string; to: string; via: 'name' | 'id'; targetId?: string }) => void;
   onConditionalFlow?: (data: { from: string; via: 'name' | 'id'; reason: 'stopped-by-script' | 'target-not-found'; attemptedTarget?: string }) => void;
+  /** The data source was read: how many rows, and whether it has more than its limit. */
+  onDataset?: (data: { rows: number; truncated: boolean }) => void;
   onError?: (error: string) => void;
   onStopped?: () => void;
   onDone?: () => void;
@@ -284,6 +288,7 @@ export async function runCollectionStream(
       const parsed = JSON.parse(data);
       switch (eventType) {
         case 'run-id': callbacks.onRunId?.(parsed.runId); break;
+        case 'dataset': callbacks.onDataset?.(parsed); break;
         case 'iteration-start': callbacks.onIterationStart?.(parsed); break;
         case 'result': callbacks.onResult?.(parsed); break;
         case 'iteration-end': callbacks.onIterationEnd?.(parsed); break;
@@ -581,6 +586,35 @@ export interface MongoAuthOverride {
   username?: string;
   password?: string;
   authSource?: string;
+}
+
+export interface DataSourcePreview {
+  columns: string[];
+  rows: Record<string, string>[];
+  /** Rows the source gives (the preview shows the first 50). */
+  total: number;
+  /** The source has more rows than its limit. */
+  truncated: boolean;
+}
+
+/** The first rows a data source gives, read-only, to check it before a run. `variables` resolve `{{..}}` in the source and the connection. */
+export async function previewDataSource(source: DataSource, connection: DatabaseConnection, variables: Record<string, string>, full = false): Promise<DataSourcePreview> {
+  try {
+    const res = await api.post<DataSourcePreview & { ok: boolean }>('/dataset/preview', { source, databases: [connection], variables, ...(full ? { full: true } : {}) });
+    return res.data;
+  } catch (err) {
+    throw extractApiError(err);
+  }
+}
+
+/** Tables of a SQL connection, or the columns of one table (`table`), for the data source picker. */
+export async function listSqlObjects(connection: DatabaseConnection, variables: Record<string, string>, table?: { table: string; schema?: string }): Promise<{ tables?: { schema?: string; name: string }[]; columns?: string[]; truncated?: boolean }> {
+  try {
+    const res = await api.post('/dataset/sql-objects', { connection, variables, ...(table ?? {}) });
+    return res.data;
+  } catch (err) {
+    throw extractApiError(err);
+  }
 }
 
 export async function listMongoDatabases(uri?: string, connectionId?: string, auth?: MongoAuthOverride, databases?: DatabaseConnection[]): Promise<string[]> {

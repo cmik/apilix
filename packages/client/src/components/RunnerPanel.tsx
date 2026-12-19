@@ -19,10 +19,13 @@ import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/run
 import type { PresetRunOptions } from '../utils/runPresets';
 import { collectionTags, tagsByRequestId, requestIdsMatching, cycleTagInFilter, hasTagFilter, NO_TAG_FILTER } from '../utils/itemTags';
 import type { TagFilter } from '../utils/itemTags';
-import type { AppCollection, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
+import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
-import { IconFile } from './Icons';
+import { IconDatabase, IconFile } from './Icons';
+import DataSourceDialog from './DataSourceDialog';
+import { describeDataSource } from '../utils/dataSourceLabel';
+import type { DataSourcePreview } from '../api';
 import RunSummaryPanel from './RunSummaryPanel';
 import LoadTestPanel from './LoadTestPanel';
 import DataGenDialog from './DataGenDialog';
@@ -774,6 +777,8 @@ interface RunParams {
   budgetMaxMs: number;
   budgetP95Ms: number;
   csvFile: File | null;
+  /** Rows read from a database connection at every run (instead of a file). */
+  dataSource?: DataSource | null;
   chains: ChainEntry[][] | null;
   /** Set to run again only the failed requests of an earlier run. */
   rerun?: { plan: RerunPlan; source: { id: string; name: string } };
@@ -791,8 +796,10 @@ export default function RunnerPanel() {
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvPreviewRows, setCsvPreviewRows] = useState<string[][]>([]);
   const [csvRowCount, setCsvRowCount] = useState(0);
-  const [dataFileType, setDataFileType] = useState<'csv' | 'json' | null>(null);
+  const [dataFileType, setDataFileType] = useState<'csv' | 'json' | 'database' | null>(null);
   const [dataGenOpen, setDataGenOpen] = useState(false);
+  const [dataSource, setDataSource] = useState<DataSource | null>(null);
+  const [dataSourceOpen, setDataSourceOpen] = useState(false);
   const [maxRetries, setMaxRetries] = useState(0);
   const [retryDelay, setRetryDelay] = useState(1000);
   const [retryBackoff, setRetryBackoff] = useState<'fixed' | 'exponential'>('fixed');
@@ -1108,6 +1115,7 @@ export default function RunnerPanel() {
   }
 
   async function handleCsvChange(file: File | null) {
+    if (file) setDataSource(null); // a file and a data source are alternatives
     setCsvFile(file);
     setCsvHeaders([]);
     setCsvPreviewRows([]);
@@ -1162,8 +1170,29 @@ export default function RunnerPanel() {
       budgetMaxMs,
       budgetP95Ms,
       csvFile,
+      dataSource,
       chains: conditionalChains,
     });
+  }
+
+  /** Read the rows from a database connection at every run: shows what the source gives now, like a file's preview. */
+  function useLiveDataSource(source: DataSource, preview: DataSourcePreview) {
+    setCsvFile(null);
+    if (csvRef.current) csvRef.current.value = '';
+    setDataSource(source);
+    setDataFileType('database');
+    setCsvHeaders(preview.columns);
+    setCsvPreviewRows(preview.rows.slice(0, 5).map(r => preview.columns.map(c => r[c] ?? '')));
+    setCsvRowCount(preview.total);
+    setDataSourceOpen(false);
+  }
+
+  function clearDataSource() {
+    setDataSource(null);
+    setDataFileType(null);
+    setCsvHeaders([]);
+    setCsvPreviewRows([]);
+    setCsvRowCount(0);
   }
 
   /** Run again only the failed requests of `source`, with their original data row and iteration number. */
@@ -1190,6 +1219,7 @@ export default function RunnerPanel() {
       budgetMaxMs: c.budgetMaxMs ?? 0,
       budgetP95Ms: c.budgetP95Ms ?? 0,
       csvFile: null,
+      dataSource: null,
       chains: null,
       rerun: { plan, source: { id: source.id, name: source.name } },
     });
@@ -1293,7 +1323,8 @@ export default function RunnerPanel() {
           cookies: state.cookieJar,
           databases: state.databases,
           delay,
-          iterations: csvFile ? undefined : iterations,
+          iterations: csvFile || (p.dataSource && !rerun) ? undefined : iterations,
+          ...(p.dataSource && !csvFile && !rerun ? { dataSource: p.dataSource } : {}),
           ...(rerun ? { only: rerun.plan.only, iterationNumbers: rerun.plan.iterationNumbers } : {}),
           executeChildRequests,
           conditionalExecution,
@@ -1314,6 +1345,9 @@ export default function RunnerPanel() {
         {
           onRunId(id) {
             setRunId(id);
+          },
+          onDataset(d) {
+            if (d.truncated) toast.warning(`The data source has more rows than its limit: this run uses the first ${d.rows}.`, 8000);
           },
           onIterationStart(data) {
             currentIteration = { iteration: data.iteration, dataRow: data.dataRow, results: [] };
@@ -1750,6 +1784,15 @@ export default function RunnerPanel() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs text-slate-400 font-medium">Data File (CSV or JSON)</label>
+              <span className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setDataSourceOpen(true)}
+                className="text-xs text-orange-400 hover:text-orange-300 transition-colors"
+                title="Read the rows from a table, a collection or a query of a database connection"
+              >
+                From database…
+              </button>
               <button
                 type="button"
                 onClick={() => setDataGenOpen(true)}
@@ -1759,6 +1802,7 @@ export default function RunnerPanel() {
               >
                 Generate dataset…
               </button>
+              </span>
             </div>
             {dataGenOpen && selectedCollection && (
               <DataGenDialog
@@ -1771,6 +1815,29 @@ export default function RunnerPanel() {
                 onClose={() => setDataGenOpen(false)}
               />
             )}
+            {dataSourceOpen && (
+              <DataSourceDialog
+                databases={state.databases}
+                variables={{ ...state.globalVariables, ...getEnvironmentVars(), ...getCollectionVars(selectedCollectionId) }}
+                initial={dataSource}
+                onUseOnce={file => { void handleCsvChange(file); setDataSourceOpen(false); }}
+                onUseLive={useLiveDataSource}
+                onClose={() => setDataSourceOpen(false)}
+              />
+            )}
+            {dataSource ? (
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setDataSourceOpen(true)}
+                  title="Edit the data source"
+                  className="flex-1 py-1.5 text-sm bg-slate-700 hover:bg-slate-600 border border-slate-600 rounded text-slate-300 transition-colors text-left px-3 flex items-center gap-2 min-w-0"
+                >
+                  <IconDatabase className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{state.databases.find(d => d._id === dataSource.connectionId)?.name ?? 'Missing connection'} · {describeDataSource(dataSource)}</span>
+                </button>
+                <button onClick={clearDataSource} aria-label="Remove the data source" className="px-3 py-1.5 text-slate-500 hover:text-red-400 border border-slate-600 rounded text-sm">×</button>
+              </div>
+            ) : (
             <div className="flex gap-2">
               <input
                 ref={csvRef}
@@ -1801,8 +1868,12 @@ export default function RunnerPanel() {
                 </button>
               )}
             </div>
-            {!csvFile && (
+            )}
+            {!csvFile && !dataSource && (
               <p className="text-xs text-slate-600">CSV or JSON array — one row = one iteration. Column headers become variables.</p>
+            )}
+            {dataSource && (
+              <p className="text-xs text-slate-600">Read from the database every time the collection runs (read-only). One row = one iteration. Column names become variables.</p>
             )}
             {/* CSV preview table */}
             {csvHeaders.length > 0 && (
@@ -1841,7 +1912,7 @@ export default function RunnerPanel() {
                 Iterations
                 {csvRowCount > 0 && (
                   <span className="ml-1.5 text-orange-400 font-normal">
-                    ({csvRowCount} from {dataFileType === 'json' ? 'JSON' : 'CSV'})
+                    ({csvRowCount} from {dataFileType === 'json' ? 'JSON' : dataFileType === 'database' ? 'database' : 'CSV'})
                   </span>
                 )}
               </label>

@@ -113,7 +113,7 @@ function readCaFile(file) {
   } catch (e) {
     throw fail();
   }
-  if (!/-----BEGIN (TRUSTED )?CERTIFICATE-----/.test(text)) throw new Error(`The CA file "${String(file).slice(0, 300)}" does not hold a PEM certificate`);
+  if (!/-----BEGIN (TRUSTED |X509 )?CERTIFICATE-----/.test(text)) throw new Error(`The CA file "${String(file).slice(0, 300)}" does not hold a PEM certificate`);
   return text;
 }
 

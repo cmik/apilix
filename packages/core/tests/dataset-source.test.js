@@ -7,7 +7,7 @@ const { InputError } = require('../src/collection-runner');
 
 const pg = { _id: 'pg', type: 'postgres', host: 'h' };
 const my = { _id: 'my', type: 'mysql', host: 'h' };
-const mongo = { _id: 'mo', type: 'mongodb', defaultDatabase: 'shop' };
+const mongo = { _id: 'mo', type: 'mongodb', database: 'shop' };
 const mssql = { _id: 'ms', type: 'mssql' };
 const databases = [pg, my, mongo, mssql];
 
