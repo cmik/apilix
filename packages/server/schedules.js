@@ -234,13 +234,15 @@ function createScheduler(deps) {
  * An `execute` for the scheduler built on the core runner. Exit codes as `apilix run`: 0 passed, 1 failures or
  * errors, 3 only a performance budget exceeded, 2 the run could not be prepared.
  */
-function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, prepareDatabases }) {
+function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, prepareDatabases, loadDataSource }) {
   return async function execute(payload, { runState }) {
     let prepared;
     try {
       const copy = { ...payload };
       if (prepareDatabases) prepareDatabases(copy);
-      prepared = prepareCollectionRun(copy);
+      // a data set read from a database connection is read again at every run
+      const jsonRows = copy.dataSource && loadDataSource ? await loadDataSource(copy) : undefined;
+      prepared = prepareCollectionRun(copy, { jsonRows });
     } catch (e) {
       return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The run could not be prepared' };
     }
