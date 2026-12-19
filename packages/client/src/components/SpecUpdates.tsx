@@ -1,11 +1,9 @@
-import { useMemo, useState } from 'react';
-import { useApp } from '../store';
-import { useToast } from './Toast';
+import { useState } from 'react';
 import type { AppCollection } from '../types';
 import { baseOf, getSpecSlot, setPendingSpec, setSpecSource, type SpecSlot } from '../utils/specMemory';
 import { checkSpecUpdate, describeSummary, summarizeChanges, type SpecCheck } from '../utils/specUpdates';
-import { newOperations, withNewOperations } from '../utils/specSync';
 import SpecChangesView from './SpecChangesView';
+import SpecReview from './SpecReview';
 
 interface Props {
   collection: AppCollection;
@@ -26,16 +24,6 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<SpecCheck | null>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const [unticked, setUnticked] = useState<Set<string>>(new Set());
-  const { dispatch } = useApp();
-  const toast = useToast();
-
-  // What the newer version adds and the collection lacks (a request the user already made for it does not count).
-  const { news, newsError } = useMemo(() => {
-    if (!slot?.pending) return { news: [], newsError: null };
-    try { return { news: newOperations(baseOf(slot).text, slot.pending.text, collection), newsError: null }; } catch (e) { return { news: [], newsError: e instanceof Error ? e.message : String(e) }; }
-  }, [slot, collection]);
-
   if (!slot) {
     return <p className="text-[11px] text-slate-500">Load or import an OpenAPI specification first: its source address can then be checked for updates.</p>;
   }
@@ -55,21 +43,6 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
     setPendingSpec(workspaceId, collection._id, undefined); // it came from the previous address
     setResult(null);
     return true;
-  }
-
-  function addNew() {
-    if (!pending) return;
-    const ids = news.map(o => o.id).filter(id => !unticked.has(id));
-    try {
-      const { collection: next, added, literalAddress } = withNewOperations(collection, pending.text, ids, source);
-      if (added === 0) { toast.warning('No request could be built for the selected operations.'); return; }
-      dispatch({ type: 'UPDATE_COLLECTION', payload: next });
-      setUnticked(new Set());
-      toast.success(`${added} request${added === 1 ? '' : 's'} added to "${collection.info.name}". Nothing else was changed.`);
-      if (literalAddress > 0) toast.warning(`${literalAddress} new request${literalAddress === 1 ? ' has' : 's have'} a fixed server address (no variable could be applied): check ${literalAddress === 1 ? 'it' : 'them'} before sending.`, 10000);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
   }
 
   async function check() {
@@ -123,38 +96,9 @@ export default function SpecUpdates({ collection, workspaceId, slot }: Props) {
           <p className="text-xs text-amber-300">
             A newer version of the specification was found{pending.savedAt ? ` (${when(pending.savedAt)})` : ''}
             {pendingSummary ? `: ${describeSummary(pendingSummary)}${pendingSummary.breaking ? `, ${pendingSummary.breaking} breaking` : ''}` : ''}.
-            Your existing requests have not been changed.
+            Your existing requests have not been changed yet.
           </p>
-          {newsError && <p role="alert" className="text-xs text-red-400">The new operations could not be listed: {newsError}</p>}
-          {news.length > 0 && (
-            <div className="space-y-1" role="group" aria-label="New operations">
-              <p className="text-xs text-slate-300">New in the specification, without a request in this collection:</p>
-              <ul className="space-y-0.5">
-                {news.map(o => (
-                  <li key={o.id}>
-                    <label className="flex items-center gap-2 text-xs text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={!unticked.has(o.id)}
-                        onChange={e => setUnticked(prev => { const n = new Set(prev); if (e.target.checked) n.delete(o.id); else n.add(o.id); return n; })}
-                      />
-                      <span className="font-mono text-slate-400 w-14 shrink-0">{o.method}</span>
-                      <span className="font-mono">{o.path}</span>
-                      {o.tag && <span className="text-slate-500">· {o.tag}</span>}
-                    </label>
-                  </li>
-                ))}
-              </ul>
-              <button
-                onClick={addNew}
-                disabled={news.every(o => unticked.has(o.id))}
-                className="px-3 py-1 rounded bg-orange-600 hover:bg-orange-500 text-xs text-white disabled:opacity-40"
-              >
-                Add the selected requests
-              </button>
-              <p className="text-[11px] text-slate-500">They are built like the import built the others (same address rewrites) and go into the folder of their tag (found wherever you moved it). Existing requests are not touched.</p>
-            </div>
-          )}
+          <SpecReview collection={collection} workspaceId={workspaceId} slot={{ ...slot, pending }} />
           <button onClick={() => setShowDetails(v => !v)} aria-expanded={showDetails} className="text-xs text-slate-300 underline hover:text-slate-100">
             {showDetails ? 'Hide the changes' : 'Show the changes'}
           </button>

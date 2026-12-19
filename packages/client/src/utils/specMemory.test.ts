@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { baseOf, forgetSpec, getSpecSlot, MAX_REMEMBERED_CHARS, onSpecSlotsChanged, pruneSpecs, readSpecSlots, rememberSpec, setPendingSpec, setSpecSource } from './specMemory';
+import { baseOf, forgetSpec, markSpecSynced, getSpecSlot, MAX_REMEMBERED_CHARS, onSpecSlotsChanged, pruneSpecs, readSpecSlots, rememberSpec, setPendingSpec, setSpecSource } from './specMemory';
 
 const WS = 'ws1';
 beforeEach(() => localStorage.clear());
@@ -157,5 +157,20 @@ describe('specMemory: source and pending version', () => {
     expect(getSpecSlot(WS, 'c1')).not.toBe(first);
     localStorage.clear();
     expect(getSpecSlot(WS, 'c1')).toBeUndefined();
+  });
+
+  it('marks the pending version as handled: it becomes the reference and the old reference the previous version', () => {
+    rememberSpec(WS, 'c1', { name: 'v1', text: 'a' }, 1);
+    setSpecSource(WS, 'c1', { url: 'https://example.com/x', fromImport: true });
+    rememberSpec(WS, 'c1', { name: 'look', text: 'b' }, 2); // base is now 'a'
+    setPendingSpec(WS, 'c1', { name: 'v2', text: 'c' }, 3);
+    expect(markSpecSynced(WS, 'c1')).toBe(true);
+    const slot = getSpecSlot(WS, 'c1')!;
+    expect(slot.current.text).toBe('c');
+    expect(slot.previous?.text).toBe('a');
+    expect(slot.base).toBeUndefined();
+    expect(slot.pending).toBeUndefined();
+    expect(slot.source?.url).toBe('https://example.com/x');
+    expect(markSpecSynced(WS, 'c1')).toBe(false); // nothing pending any more
   });
 });
