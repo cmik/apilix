@@ -13,6 +13,7 @@ import { tryParseInsomniaText } from './insomniaUtils';
 import { mergeImportedSchemas } from './responseSchemas';
 import { quarantineCollection, quarantineItems, pendingScripts, countScripts } from './scriptQuarantine';
 import { useToast } from '../components/Toast';
+import { rememberSpec, setSpecSource, type SpecSource } from './specMemory';
 
 /**
  * Returns an async function that parses and imports a collection/environment/spec
@@ -28,6 +29,19 @@ export function useImportFile() {
   const warnPending = (n: number) => {
     if (n > 0) toast.warning(`${n} imported script(s) are disabled until you review them (see "scripts off" on the collection).`, 8000);
   };
+
+  // Keep the specification and how it was imported, so the collection can be brought up to date later.
+  function rememberImportedSpec(collectionId: string, text: string, name: string, sourceUrl?: string, options?: OpenApiImportOptions) {
+    const workspaceId = state.activeWorkspaceId ?? '';
+    if (rememberSpec(workspaceId, collectionId, { name, text }) === 'too-large') return;
+    const source: SpecSource = {};
+    if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) source.url = sourceUrl;
+    const rules = (options?.hostReplacements ?? []).filter(r => r.from.trim() && r.to.trim());
+    if (rules.length) source.hostReplacements = rules.map(r => ({ from: r.from.trim(), to: r.to.trim() }));
+    const picked = options?.selectedRequestIds;
+    if (Array.isArray(picked)) source.selectedRequestIds = picked;
+    setSpecSource(workspaceId, collectionId, source);
+  }
 
   return async function importFile(
     text: string,
@@ -120,6 +134,7 @@ export function useImportFile() {
             ...(collectionAuth && { auth: collectionAuth }),
           },
         });
+        rememberImportedSpec(newColId, text, filename || collectionName, sourceUrl, openApiOptions);
         const total = importedItems.reduce((sum, i) => sum + (i.item ? i.item.length : 1), 0);
         toast.success(`Collection "${collectionName}" with ${total} request(s) imported!`);
         return true;

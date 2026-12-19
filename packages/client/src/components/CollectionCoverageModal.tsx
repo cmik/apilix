@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
 import type { AppCollection } from '../types';
 import { latestRunOf, MAX_SPEC_CHARS, parseSpecText } from '../utils/openApiCoverage';
-import { forgetSpec, getSpecSlot, pruneSpecs, rememberSpec, type RememberOutcome, type SpecSlot } from '../utils/specMemory';
+import { forgetSpec, getSpecSlot, onSpecSlotsChanged, pruneSpecs, rememberSpec, type RememberOutcome, type SpecSlot } from '../utils/specMemory';
 import CoverageView from './CoverageView';
 import ConformanceView from './ConformanceView';
 import SpecChangesView from './SpecChangesView';
 import SpecSource from './SpecSource';
+import SpecUpdates from './SpecUpdates';
 import { useToast } from './Toast';
 
 interface Props {
@@ -86,6 +87,9 @@ export default function CollectionCoverageModal({ collection, onClose }: Props) 
     setOutcome(null);
   }
 
+  // The source, a newer version found at startup or by the button: follow what is in storage.
+  useEffect(() => onSpecSlotsChanged(() => setSlot(getSpecSlot(workspaceId, collection._id))), [workspaceId, collection._id]);
+
   // Specifications of collections that were deleted are not worth keeping.
   useEffect(() => {
     if (Array.isArray(state.collections)) pruneSpecs(workspaceId, state.collections.map(c => c._id));
@@ -105,6 +109,7 @@ export default function CollectionCoverageModal({ collection, onClose }: Props) 
 
         <div className="px-5 py-4 overflow-y-auto space-y-4">
           <SpecSource specText={specText} specName={specName} onText={onText} onFile={f => { void loadFile(f); }} slot={slot} outcome={outcome} onForget={forget} />
+          <SpecUpdates key={`${collection._id}:${slot ? 'slot' : 'none'}`} collection={collection} workspaceId={workspaceId} slot={slot} />
 
           <div role="tablist" aria-label="OpenAPI tools" className="flex gap-1 border-b border-slate-800">
             {TABS.map(t => (
