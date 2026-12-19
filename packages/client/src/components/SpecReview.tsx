@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../store';
 import type { AppCollection } from '../types';
 import { baseOf, markSpecSynced, type SpecSlot } from '../utils/specMemory';
-import { applySpecUpdate, planSpecUpdate } from '../utils/specPlan';
-import { newOperations, withNewOperations } from '../utils/specSync';
+import { applySpecUpdate, planSpecUpdate, type UpdatePlan } from '../utils/specPlan';
+import { newOperations, withNewOperations, type NewOperation } from '../utils/specSync';
+import type { CollectionItem } from '../types';
 import { useToast } from './Toast';
 
 interface Props {
@@ -23,6 +24,11 @@ function Row({ checked, onChange, children }: { checked: boolean; onChange: () =
   );
 }
 
+/** The fields of every request the plan looks at. */
+function flatten(items: CollectionItem[]): unknown[] {
+  return items.flatMap(i => (i.item ? flatten(i.item) : [[i.id, i.name, i.request?.method, i.request?.url, i.request?.header, i.request?.body, i.request?.description, i.description]]));
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
@@ -37,17 +43,17 @@ export default function SpecReview({ collection, workspaceId, slot }: Props) {
   const source = slot.source;
   const base = baseOf(slot);
 
+  // What the plan reads from the collection: an edit elsewhere (a script, a response) does not need a new plan.
+  const planKey = useMemo(() => JSON.stringify(flatten(collection.item)), [collection.item]);
   const model = useMemo(() => {
-    try {
-      return {
-        plan: planSpecUpdate(collection, base.text, slot.pending.text, source),
-        news: newOperations(base.text, slot.pending.text, collection),
-        error: null as string | null,
-      };
-    } catch (e) {
-      return { plan: { requests: [], removed: [] }, news: [], error: e instanceof Error ? e.message : String(e) };
-    }
-  }, [collection, base.text, slot.pending.text, source]);
+    let plan: UpdatePlan = { requests: [], removed: [] };
+    let news: NewOperation[] = [];
+    const errors: string[] = [];
+    try { plan = planSpecUpdate(collection, base.text, slot.pending.text, source); } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+    try { news = newOperations(base.text, slot.pending.text, collection); } catch (e) { errors.push(e instanceof Error ? e.message : String(e)); }
+    return { plan, news, error: errors.length ? errors.join(' ') : null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, base.text, slot.pending.text, source]);
   const { plan, news } = model;
 
   // Defaults: new operations and untouched fields ticked; conflicts and removals unticked.
@@ -62,9 +68,14 @@ export default function SpecReview({ collection, workspaceId, slot }: Props) {
   const newIds = news.map(o => o.id).filter(id => !off.has(id));
   const nothing = acceptedIds.size === 0 && removeIds.size === 0 && newIds.length === 0;
 
-  function finish(message: string) {
-    markSpecSynced(workspaceId, collection._id);
+  /** Makes the pending version the reference. Returns false (and says so) when it could not be kept. */
+  function finish(message: string, applied: boolean): boolean {
+    if (!markSpecSynced(workspaceId, collection._id)) {
+      toast.warning(`${applied ? 'The collection was updated, but ' : ''}this version could not be saved as the reference (browser storage full or disabled), so the review stays open. Do not apply it again: ${applied ? 'the changes are already in' : 'check'} the collection.`, 12000);
+      return false;
+    }
     toast.success(message);
+    return true;
   }
 
   function applyAll() {
@@ -77,7 +88,7 @@ export default function SpecReview({ collection, workspaceId, slot }: Props) {
         added.added ? plural(added.added, 'request') + ' added' : '',
         merged.removed ? plural(merged.removed, 'request') + ' removed' : '',
       ].filter(Boolean);
-      finish(`"${collection.info.name}" updated${parts.length ? `: ${parts.join(', ')}` : ''}. This version is now the reference.`);
+      finish(`"${collection.info.name}" updated${parts.length ? `: ${parts.join(', ')}` : ''}. This version is now the reference.`, true);
       if (added.literalAddress > 0) toast.warning(`${plural(added.literalAddress, 'new request')} ${added.literalAddress === 1 ? 'has' : 'have'} a fixed server address (no variable could be applied): check before sending.`, 10000);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -165,7 +176,7 @@ export default function SpecReview({ collection, workspaceId, slot }: Props) {
             Add only the new requests
           </button>
         )}
-        <button onClick={() => finish('This version is now the reference; nothing was changed in the collection.')} className="px-3 py-1 rounded text-xs text-slate-300 underline hover:text-slate-100">
+        <button onClick={() => finish('This version is now the reference; nothing was changed in the collection.', false)} className="px-3 py-1 rounded text-xs text-slate-300 underline hover:text-slate-100">
           Ignore this version
         </button>
       </div>

@@ -118,4 +118,18 @@ describe('SpecReview', () => {
     for (const cb of [...within(screen.getByRole('group', { name: 'New operations' })).getAllByRole('checkbox'), ...within(screen.getByRole('group', { name: 'Changes to apply' })).getAllByRole('checkbox')]) fireEvent.click(cb);
     expect(screen.getByRole('button', { name: 'Apply the selected changes' })).toBeDisabled();
   });
+
+  it('does not claim success when the reference version could not be saved', () => {
+    setup(spec(true));
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new Error('quota'); };
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply the selected changes' }));
+    } finally {
+      Storage.prototype.setItem = real;
+    }
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('could not be saved as the reference'), expect.any(Number));
+    expect(getSpecSlot('ws', 'c1')?.pending).toBeDefined();
+  });
 });

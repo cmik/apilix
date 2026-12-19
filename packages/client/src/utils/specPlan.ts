@@ -84,7 +84,15 @@ export function splitUrl(raw: string): SplitUrl {
 const joinUrl = (head: string, params: Param[]) => (params.length ? `${head}?${params.map(p => p.text).join('&')}` : head);
 const paramMap = (ps: Param[]) => { const m = new Map<string, Param>(); for (const p of ps) if (!m.has(p.key)) m.set(p.key, p); return m; };
 
-/** Replaces the address of a request, keeping the `query` array (when there is one) in step. */
+const decode = (v: string) => { try { return decodeURIComponent(v.replace(/\+/g, ' ')); } catch { return v; } };
+
+/** The parameters the user switched off: they are in `url.query` only, never in `raw`. */
+const disabledParams = (item: CollectionItem) => {
+  const u = item.request?.url;
+  return typeof u === 'string' || !u?.query ? [] : u.query.filter(q => q.disabled);
+};
+
+/** Replaces the address of a request, keeping the `query` array (when there is one) in step and the parameters switched off. */
 function withRaw(item: CollectionItem, raw: string): CollectionItem {
   const req = item.request;
   if (!req) return item;
@@ -93,8 +101,9 @@ function withRaw(item: CollectionItem, raw: string): CollectionItem {
   const next = { ...url, raw };
   if (url.query) {
     const params = splitUrl(raw).params;
-    const old = new Map(url.query.map(q => [q.key, q]));
-    next.query = params.map(p => ({ ...(old.get(p.key) ?? {}), key: p.key, value: p.value }));
+    const old = new Map(url.query.filter(q => !q.disabled).map(q => [q.key, q]));
+    const enabled = params.map(p => ({ ...(old.get(p.key) ?? {}), key: p.key, value: decode(p.value) }));
+    next.query = [...enabled, ...url.query.filter(q => q.disabled)];
   }
   return { ...item, request: { ...req, url: next } };
 }
@@ -113,12 +122,14 @@ function urlChanges(id: string, b: CollectionItem, n: CollectionItem, r: Collect
   }
 
   const bm = paramMap(base.params), nm = paramMap(newer.params), rm = paramMap(mine.params);
+  const off = new Set(disabledParams(r).map(q => q.key)); // switched off by the user: their choice, left alone
   for (const [key, np] of nm) {
+    if (off.has(key)) continue;
     const bp = bm.get(key), rp = rm.get(key);
     if (!bp) {
       if (rp) continue; // the user already has it
       out.push({ id: `${id}::q:${key}`, kind: 'auto', label: `Query parameter ${key} (new)`, theirs: short(np.text),
-        apply: it => { const cur = splitUrl(rawOf(it)); return cur.params.some(p => p.key === key) ? it : withRaw(it, joinUrl(cur.head, [...cur.params, np])); } });
+        apply: it => { const cur = splitUrl(rawOf(it)); return cur.params.some(p => p.key === key) || disabledParams(it).some(q => q.key === key) ? it : withRaw(it, joinUrl(cur.head, [...cur.params, np])); } });
     } else if (bp.value !== np.value && rp?.value !== np.value) {
       const untouched = rp?.value === bp.value;
       if (!rp) continue; // the user removed it: their choice
@@ -158,7 +169,7 @@ function headerChanges(id: string, b: CollectionItem, n: CollectionItem, r: Coll
       const untouched = rh.value === bh.value;
       out.push({ id: `${id}::h:${k}`, kind: untouched ? 'auto' : 'conflict', label: `Header ${nh.key}`,
         ...(untouched ? {} : { mine: short(rh.value) }), theirs: short(nh.value),
-        apply: it => setHeaders(it, hs => hs.map(h => (h.key.toLowerCase() === k ? { ...h, value: nh.value } : h))) });
+        apply: it => setHeaders(it, hs => { const at = hs.findIndex(h => h.key.toLowerCase() === k); return at < 0 ? hs : hs.map((h, i) => (i === at ? { ...h, value: nh.value } : h)); }) });
     }
   }
   for (const [k, bh] of bm) {
@@ -168,7 +179,7 @@ function headerChanges(id: string, b: CollectionItem, n: CollectionItem, r: Coll
     const untouched = rh.value === bh.value;
     out.push({ id: `${id}::h:${k}`, kind: untouched ? 'auto' : 'conflict', label: `Header ${bh.key} (removed)`,
       ...(untouched ? {} : { mine: short(rh.value) }), theirs: '(removed)',
-      apply: it => setHeaders(it, hs => hs.filter(h => h.key.toLowerCase() !== k)) });
+      apply: it => setHeaders(it, hs => { const at = hs.findIndex(h => h.key.toLowerCase() === k); return at < 0 ? hs : hs.filter((_, i) => i !== at); }) });
   }
   return out;
 }
@@ -214,7 +225,20 @@ function flatRequests(items: CollectionItem[], out = new Map<string, CollectionI
 }
 
 /** The requests an import would build from `text`, by operation id (`oa:METHOD:/path`), with the import's address rewrites. */
+const builtCache = new Map<string, Map<string, CollectionItem>>();
+
 function builtFrom(text: string, source: Pick<SpecSource, 'hostReplacements'> | undefined): Map<string, CollectionItem> {
+  // Parsing a large specification is the slow part and the same two texts are asked for again at every refresh.
+  const cacheKey = `${JSON.stringify(source?.hostReplacements ?? [])}\n${text}`;
+  const hit = builtCache.get(cacheKey);
+  if (hit) return hit;
+  const built = buildItems(text, source);
+  builtCache.set(cacheKey, built);
+  if (builtCache.size > 4) builtCache.delete(builtCache.keys().next().value as string);
+  return built;
+}
+
+function buildItems(text: string, source: Pick<SpecSource, 'hostReplacements'> | undefined): Map<string, CollectionItem> {
   const parsed = parseOpenApiSpecWithPreview(text);
   const { items } = applyImportRewrites(parsed.items, source);
   const out = new Map<string, CollectionItem>();

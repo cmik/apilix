@@ -138,4 +138,31 @@ describe('applySpecUpdate', () => {
     expect(body.kind).toBe('conflict');
     expect(body.mine).toContain('{{petName}}');
   });
+
+  it('keeps the parameters the user switched off, and does not switch one back on', () => {
+    const col = importAndEdit(V1);
+    const list = find(col, 'List pets');
+    list.request!.url = {
+      raw: '{{baseUrl}}/pets?limit=10',
+      query: [{ key: 'limit', value: '10' }, { key: 'offset', value: '5', disabled: true, description: 'later' }, { key: 'debug', value: '1', disabled: true }],
+    };
+    const plan = planSpecUpdate(col, V1, V2, SOURCE);
+    const labels = plan.requests.find(r => r.name === 'List pets')!.changes.map(c => c.label);
+    expect(labels).not.toContain('Query parameter offset (new)'); // the user has it, switched off
+    const all = new Set(plan.requests.flatMap(r => r.changes.map(c => c.id)));
+    const { collection } = applySpecUpdate(col, plan, all, new Set());
+    const url = find(collection, 'List all pets').request!.url as { raw: string; query: Array<{ key: string; value: string; disabled?: boolean; description?: string }> };
+    expect(url.raw).toBe('{{baseUrl}}/pets?limit=20');
+    expect(url.query).toEqual([{ key: 'limit', value: '20' }, { key: 'offset', value: '5', disabled: true, description: 'later' }, { key: 'debug', value: '1', disabled: true }]);
+  });
+
+  it('removes or changes only the header that matched, not another one with the same name', () => {
+    const col = importAndEdit(V1);
+    const list = find(col, 'List pets');
+    list.request!.header = [{ key: 'X-Req', value: 'a' }, { key: 'x-req', value: 'mine' }];
+    const plan = planSpecUpdate(col, V1, V2, SOURCE);
+    const removal = plan.requests.find(r => r.name === 'List pets')!.changes.find(c => c.label === 'Header X-Req (removed)')!;
+    const { collection } = applySpecUpdate(col, plan, new Set([removal.id]), new Set());
+    expect(find(collection, 'List pets').request!.header).toEqual([{ key: 'x-req', value: 'mine' }]);
+  });
 });
