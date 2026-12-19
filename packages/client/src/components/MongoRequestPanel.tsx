@@ -173,12 +173,12 @@ export default function MongoRequestPanel({
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
       {/* ── Tab bar ──────────────────────────────────────────────────────── */}
-      <div className="flex border-b border-slate-700 bg-slate-800 shrink-0">
+      <div className="flex overflow-x-auto border-b border-slate-700 bg-slate-800 shrink-0">
         {TABS.map(({ id, hasError }) => (
           <button
             key={id}
             onClick={() => setActiveTab(id)}
-            className={`relative px-4 py-2 text-xs font-medium transition-colors ${
+            className={`relative px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeTab === id
                 ? 'text-orange-400 border-b-2 border-orange-400 -mb-px'
                 : 'text-slate-400 hover:text-slate-200'

@@ -167,9 +167,9 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
         </div>
       </div>
 
-      <div className="flex border-b border-slate-700 bg-slate-800 shrink-0">
+      <div className="flex overflow-x-auto border-b border-slate-700 bg-slate-800 shrink-0">
         {TABS.map(({ id, hasError }) => (
-          <button key={id} onClick={() => setTab(id)} className={`relative px-4 py-2 text-xs font-medium transition-colors ${tab === id ? 'text-orange-400 border-b-2 border-orange-400 -mb-px' : 'text-slate-400 hover:text-slate-200'}`}>
+          <button key={id} onClick={() => setTab(id)} className={`relative px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${tab === id ? 'text-orange-400 border-b-2 border-orange-400 -mb-px' : 'text-slate-400 hover:text-slate-200'}`}>
             {id}
             {hasError && <span className="absolute top-1.5 right-1 w-1.5 h-1.5 rounded-full bg-red-500" title="Syntax error in script" />}
           </button>

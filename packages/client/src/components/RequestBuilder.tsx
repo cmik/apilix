@@ -2290,7 +2290,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
               <option key={m} value={m} className="text-slate-100">{m}</option>
             ))}
           </select>
-          <div className="relative flex-1 min-w-[9rem]">
+          {/* Phone: the hint repeats what the tabs below already say and pushes the buttons onto several lines. */}
+          <div className={`relative flex-1 min-w-[9rem] ${edit.method === 'GRPC' || edit.method === 'MONGO' || isDatabaseMethod(edit.method) ? 'max-md:hidden' : ''}`}>
           {edit.method === 'GRPC' ? (
             <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-violet-300 font-mono italic opacity-60 select-none">
               gRPC — set the target, the method and the message below
