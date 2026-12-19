@@ -318,7 +318,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
             onChange={v => update({ database: v })}
             placeholder="mydb  or  {{mongoDb}}"
             variableSuggestions={variableSuggestions ?? []}
-            className="font-mono"
+            className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
           />
         </div>
         {needsCollection && (
@@ -337,7 +337,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               onChange={v => update({ collection: v })}
               placeholder="users"
               variableSuggestions={variableSuggestions ?? []}
-              className="font-mono"
+              className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
             />
           </div>
         )}
@@ -571,7 +571,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
               onChange={v => update({ distinctField: v })}
               placeholder="status"
               variableSuggestions={variableSuggestions ?? []}
-              className="font-mono"
+              className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
             />
           </div>
           <JsonTextarea

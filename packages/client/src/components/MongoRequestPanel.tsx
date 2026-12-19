@@ -249,7 +249,7 @@ export default function MongoRequestPanel({
                   onChange={v => patchConnection({ uri: v })}
                   placeholder="mongodb://localhost:27017  or  {{mongoUri}}"
                   variableSuggestions={variableSuggestions ?? []}
-                  className="font-mono"
+                  className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
                 />
                 <div className="mt-1 text-[10px] text-slate-500">
                   Use <span className="text-slate-400 font-mono">{'{{mongoUri}}'}</span> to swap the URI per environment.
@@ -283,7 +283,7 @@ export default function MongoRequestPanel({
                       onChange={v => patchConnection({ connectionId: v })}
                       placeholder="connection-id  (e.g. atlas-dev)"
                       variableSuggestions={variableSuggestions ?? []}
-                      className="font-mono"
+                      className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500 font-mono"
                     />
                     <div className="mt-1 text-[10px] text-slate-500">
                       No saved connections found. Add one via <span className="text-slate-400">Settings → Databases</span>.
@@ -328,6 +328,7 @@ export default function MongoRequestPanel({
                         onChange={v => patchAuth({ authSource: v })}
                         placeholder="admin"
                         variableSuggestions={variableSuggestions ?? []}
+                        className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
                       />
                     </div>
                   </div>
@@ -340,6 +341,7 @@ export default function MongoRequestPanel({
                           onChange={v => patchAuth({ username: v })}
                           placeholder="{{mongoUser}}"
                           variableSuggestions={variableSuggestions ?? []}
+                          className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
                         />
                       </div>
                       <div>
@@ -349,6 +351,7 @@ export default function MongoRequestPanel({
                           onChange={v => patchAuth({ password: v })}
                           placeholder="{{mongoPassword}}"
                           variableSuggestions={variableSuggestions ?? []}
+                          className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-orange-500"
                         />
                       </div>
                     </div>
