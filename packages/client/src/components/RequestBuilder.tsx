@@ -2244,6 +2244,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     setImportError('');
   }
 
+  // Methods with no URL: the URL slot holds a hint (hidden on a phone) and URL autocomplete does not apply.
+  const hasNoUrl = edit.method === 'GRPC' || edit.method === 'MONGO' || isDatabaseMethod(edit.method);
   const urlBarSection = (
     <div className="px-4 pt-3 pb-1 border-b border-slate-700 bg-slate-900">
       {/* Request name with breadcrumb prefix */}
@@ -2291,17 +2293,17 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             ))}
           </select>
           {/* Phone: the hint repeats what the tabs below already say and pushes the buttons onto several lines. */}
-          <div className={`relative flex-1 min-w-[9rem] ${edit.method === 'GRPC' || edit.method === 'MONGO' || isDatabaseMethod(edit.method) ? 'max-md:hidden' : ''}`}>
+          <div className={`relative flex-1 min-w-[9rem] ${hasNoUrl ? 'max-md:min-w-0' : ''}`}>
           {edit.method === 'GRPC' ? (
-            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-violet-300 font-mono italic opacity-60 select-none">
+            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm max-md:hidden text-violet-300 font-mono italic opacity-60 select-none">
               gRPC — set the target, the method and the message below
             </div>
           ) : edit.method === 'MONGO' ? (
-            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-emerald-400 font-mono italic opacity-60 select-none">
+            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm max-md:hidden text-emerald-400 font-mono italic opacity-60 select-none">
               MongoDB — configure request in the Connection and Body tabs
             </div>
           ) : isDatabaseMethod(edit.method) ? (
-            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-sky-300 font-mono italic opacity-60 select-none">
+            <div className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm max-md:hidden text-sky-300 font-mono italic opacity-60 select-none">
               Database request — configure connection and operation in dedicated tabs
             </div>
           ) : (
@@ -2316,7 +2318,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             className="w-full bg-slate-700 border border-slate-600 rounded px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-orange-500"
           />
           )}
-          {urlAcSuggestions.length > 0 && edit.method !== 'GRPC' && edit.method !== 'MONGO' && !isDatabaseMethod(edit.method) && (
+          {urlAcSuggestions.length > 0 && !hasNoUrl && (
             <div className="absolute top-full mt-1 z-50 bg-slate-800 border border-slate-600 rounded shadow-xl min-w-52 max-h-52 overflow-y-auto" style={{ left: urlAcLeft }}>
               {urlAcSuggestions.map((name, i) => (
                 <button
@@ -2404,7 +2406,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
                   <div className="absolute right-0 top-full mt-1 z-50 bg-slate-800 border border-slate-600 rounded-md shadow-2xl py-1 min-w-[190px]">
                     <button
                       onClick={() => { setShowSendMenu(false); handleSendToMock(); }}
-                      disabled={!state.mockServerRunning || edit.method === 'GRPC' || edit.method === 'MONGO' || isDatabaseMethod(edit.method)}
+                      disabled={!state.mockServerRunning || hasNoUrl}
                       title={edit.method === 'GRPC' ? 'gRPC requests cannot be sent to the mock server' : (edit.method === 'MONGO' || isDatabaseMethod(edit.method)) ? 'Database requests cannot be sent to mock server' : (state.mockServerRunning ? `Send to mock server on port ${state.mockPort}` : 'Start the mock server first')}
                       className="w-full text-left flex items-center gap-2.5 px-3 py-1.5 text-xs transition-colors hover:bg-slate-700 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                     >

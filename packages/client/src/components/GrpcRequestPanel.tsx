@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useScrollActiveTab } from '../hooks/useScrollActiveTab';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
@@ -46,6 +47,7 @@ const labelClass = 'text-xs text-slate-400 mb-1 block';
 export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   const { bodyRaw, preRequestScript, testScript, description, variableSuggestions, activeTabId, onBodyChange } = props;
   const [tab, setTab] = useState<MainTab>('Message');
+  const stripRef = useScrollActiveTab<HTMLDivElement>(tab);
   const [docsMode, setDocsMode] = useState<'edit' | 'preview'>('edit');
   const cfg = useMemo(() => parseGrpcConfig(bodyRaw), [bodyRaw]);
   const [desc, setDesc] = useState<GrpcDescription | null>(null);
@@ -167,9 +169,9 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
         </div>
       </div>
 
-      <div className="flex overflow-x-auto border-b border-slate-700 bg-slate-800 shrink-0">
+      <div ref={stripRef} className="flex overflow-x-auto border-b border-slate-700 bg-slate-800 shrink-0">
         {TABS.map(({ id, hasError }) => (
-          <button key={id} onClick={() => setTab(id)} className={`relative px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${tab === id ? 'text-orange-400 border-b-2 border-orange-400 -mb-px' : 'text-slate-400 hover:text-slate-200'}`}>
+          <button key={id} data-active-tab={tab === id} onClick={() => setTab(id)} className={`relative px-4 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${tab === id ? 'text-orange-400 border-b-2 border-orange-400' : 'text-slate-400 border-b-2 border-transparent hover:text-slate-200'}`}>
             {id}
             {hasError && <span className="absolute top-1.5 right-1 w-1.5 h-1.5 rounded-full bg-red-500" title="Syntax error in script" />}
           </button>
