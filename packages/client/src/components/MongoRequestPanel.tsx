@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import MongoPanel from './MongoPanel';
 import type { MongoConfig, ConnectionMode } from './MongoPanel';
@@ -12,7 +13,7 @@ import { resolveVariables } from '../utils/variableResolver';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type MainTab = 'Connection' | 'Query' | 'Pre-request' | 'Tests' | 'Docs';
+type MainTab = 'Connection' | 'Query' | 'Pre-request' | 'Tests' | 'Assertions' | 'Schema' | 'Docs';
 type ResolvedMongoAuth = {
   mode?: string;
   username?: string;
@@ -33,6 +34,9 @@ export interface MongoRequestPanelProps {
   requestItems: Array<{ id: string; name: string }>;
   /** Merged env+globals+collectionVars record for resolving variables in fetch buttons */
   resolvedVars: Record<string, string>;
+  /** Assertions and Schema tabs (as on an HTTP request); rendered by the builder, which owns the response. */
+  assertionsTab?: ReactNode;
+  schemaTab?: ReactNode;
   onBodyChange: (v: string) => void;
   onPreRequestChange: (v: string) => void;
   onTestChange: (v: string) => void;
@@ -57,6 +61,8 @@ export default function MongoRequestPanel({
   requestNames,
   requestItems,
   resolvedVars,
+  assertionsTab,
+  schemaTab,
   onBodyChange,
   onPreRequestChange,
   onTestChange,
@@ -158,6 +164,8 @@ export default function MongoRequestPanel({
     { id: 'Query' },
     { id: 'Pre-request', hasError: preRequestHasError && !!preRequestScript.trim() },
     { id: 'Tests', hasError: testHasError && !!testScript.trim() },
+    ...(assertionsTab ? [{ id: 'Assertions' as MainTab }] : []),
+    ...(schemaTab ? [{ id: 'Schema' as MainTab }] : []),
     { id: 'Docs' },
   ];
 
@@ -387,6 +395,9 @@ export default function MongoRequestPanel({
         )}
 
         {/* DOCS */}
+        {activeTab === 'Assertions' && assertionsTab && <div className="flex flex-col flex-1 p-3">{assertionsTab}</div>}
+        {activeTab === 'Schema' && schemaTab && <div className="flex flex-col flex-1 p-3">{schemaTab}</div>}
+
         {activeTab === 'Docs' && (
           <div className="flex flex-col gap-3 p-3 flex-1">
             <div className="flex items-center justify-between">

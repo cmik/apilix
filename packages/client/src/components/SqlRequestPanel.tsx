@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DatabaseConnection, DatabaseRequestConfig, SqlDatabaseType, SqlDialect } from '../types';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
@@ -6,7 +7,7 @@ import VarInput from './VarInput';
 import CodeEditor from './CodeEditor';
 import ScriptTab from './ScriptTab';
 
-type MainTab = 'Connection' | 'Query' | 'Pre-request' | 'Tests' | 'Docs';
+type MainTab = 'Connection' | 'Query' | 'Pre-request' | 'Tests' | 'Assertions' | 'Schema' | 'Docs';
 type DatabaseMethod = 'MYSQL' | 'POSTGRESQL' | 'SQLITE' | 'CASSANDRA' | 'ORACLE' | 'MSSQL' | 'REDIS' | 'DYNAMODB';
 type SqlMethod = Extract<DatabaseMethod, 'MYSQL' | 'POSTGRESQL' | 'SQLITE' | 'CASSANDRA' | 'ORACLE' | 'MSSQL'>;
 
@@ -107,6 +108,9 @@ interface SqlRequestPanelProps {
   requestNames: string[];
   requestItems: Array<{ id: string; name: string }>;
   databases: DatabaseConnection[];
+  /** Assertions and Schema tabs (as on an HTTP request); rendered by the builder, which owns the response. */
+  assertionsTab?: ReactNode;
+  schemaTab?: ReactNode;
   onBodyChange: (v: string) => void;
   onPreRequestChange: (v: string) => void;
   onTestChange: (v: string) => void;
@@ -128,6 +132,8 @@ export default function SqlRequestPanel({
   requestNames,
   requestItems,
   databases,
+  assertionsTab,
+  schemaTab,
   onBodyChange,
   onPreRequestChange,
   onTestChange,
@@ -158,6 +164,8 @@ export default function SqlRequestPanel({
     { id: 'Query', label: queryTabLabel },
     { id: 'Pre-request', hasError: preRequestHasError && !!preRequestScript.trim() },
     { id: 'Tests', hasError: testHasError && !!testScript.trim() },
+    ...(assertionsTab ? [{ id: 'Assertions' as MainTab }] : []),
+    ...(schemaTab ? [{ id: 'Schema' as MainTab }] : []),
     { id: 'Docs' },
   ];
 
@@ -358,6 +366,9 @@ export default function SqlRequestPanel({
             className="p-3"
           />
         )}
+
+        {activeTab === 'Assertions' && assertionsTab && <div className="flex flex-col flex-1 p-3">{assertionsTab}</div>}
+        {activeTab === 'Schema' && schemaTab && <div className="flex flex-col flex-1 p-3">{schemaTab}</div>}
 
         {activeTab === 'Docs' && (
           <div className="p-3 flex flex-col gap-3 flex-1">
