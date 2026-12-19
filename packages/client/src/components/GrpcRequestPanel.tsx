@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import ScriptTab from './ScriptTab';
 import VarInput from './VarInput';
@@ -10,7 +11,7 @@ import type { VariableSuggestion } from '../utils/variableAutocomplete';
 import type { GrpcRequestConfig } from '../types';
 import { matchImports, parseGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
 
-type MainTab = 'Message' | 'Metadata' | 'Proto' | 'Settings' | 'Pre-request' | 'Tests' | 'Docs';
+type MainTab = 'Message' | 'Metadata' | 'Proto' | 'Settings' | 'Pre-request' | 'Tests' | 'Assertions' | 'Schema' | 'Docs';
 
 export interface GrpcRequestPanelProps {
   bodyRaw: string;
@@ -27,6 +28,9 @@ export interface GrpcRequestPanelProps {
   resolvedVars?: Record<string, string>;
   /** metadata the app adds from the inherited authorization (sent with the call, so also with the reflection) */
   authMetadata?: Array<{ key: string; value: string }>;
+  /** Assertions and Schema tabs (as on an HTTP request); rendered by the builder, which owns the response. */
+  assertionsTab?: ReactNode;
+  schemaTab?: ReactNode;
   onBodyChange: (v: string) => void;
   onPreRequestChange: (v: string) => void;
   onTestChange: (v: string) => void;
@@ -137,6 +141,8 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
     { id: 'Message' }, { id: 'Metadata' }, { id: 'Proto' }, { id: 'Settings' },
     { id: 'Pre-request', hasError: props.preRequestHasError && !!preRequestScript.trim() },
     { id: 'Tests', hasError: props.testHasError && !!testScript.trim() },
+    ...(props.assertionsTab ? [{ id: 'Assertions' as MainTab }] : []),
+    ...(props.schemaTab ? [{ id: 'Schema' as MainTab }] : []),
     { id: 'Docs' },
   ];
 
@@ -264,6 +270,9 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
             placeholder={`apx.test("OK", () => {\n  apx.expect(apx.response.code).to.equal(200);\n});`}
             target="test" requestNames={props.requestNames} requestItems={props.requestItems} fill className="p-3" />
         )}
+
+        {tab === 'Assertions' && props.assertionsTab && <div className="flex flex-col flex-1 p-3">{props.assertionsTab}</div>}
+        {tab === 'Schema' && props.schemaTab && <div className="flex flex-col flex-1 p-3">{props.schemaTab}</div>}
 
         {tab === 'Docs' && (
           <div className="flex flex-col gap-3 p-3 flex-1">

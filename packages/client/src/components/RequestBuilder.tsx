@@ -2422,6 +2422,24 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     </div>
   );
 
+  // Assertions and Schema also apply to the Mongo, SQL/Redis and gRPC requests: their panels have no tab bar of the HTTP kind.
+  const dbAssertionsTab = (
+    <AssertionsTab
+      key={activeTab?.id ?? 'assertions'}
+      collectionId={activeReq.collectionId}
+      item={activeTab?.item ?? activeReq.item}
+      response={activeTab?.response ?? null}
+    />
+  );
+  const dbSchemaTab = (
+    <ResponseSchemaTab
+      key={activeTab?.id ?? 'schema'}
+      collectionId={activeReq.collectionId}
+      item={activeTab?.item ?? activeReq.item}
+      response={activeTab?.response ?? null}
+    />
+  );
+
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
       {urlBarPortalTarget ? createPortal(urlBarSection, urlBarPortalTarget) : urlBarSection}
@@ -2451,6 +2469,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           onDescriptionChange={v => setEdit(x => x ? { ...x, description: v } : x)}
           onPreRequestSyntaxCheck={setPreRequestHasError}
           onTestSyntaxCheck={setTestHasError}
+          assertionsTab={dbAssertionsTab}
+          schemaTab={dbSchemaTab}
         />
       )}
 
@@ -2475,6 +2495,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           onDescriptionChange={v => setEdit(x => x ? { ...x, description: v } : x)}
           onPreRequestSyntaxCheck={setPreRequestHasError}
           onTestSyntaxCheck={setTestHasError}
+          assertionsTab={dbAssertionsTab}
+          schemaTab={dbSchemaTab}
         />
       )}
 
@@ -2499,6 +2521,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           onDescriptionChange={v => setEdit(x => x ? { ...x, description: v } : x)}
           onPreRequestSyntaxCheck={setPreRequestHasError}
           onTestSyntaxCheck={setTestHasError}
+          assertionsTab={dbAssertionsTab}
+          schemaTab={dbSchemaTab}
         />
       )}
 
