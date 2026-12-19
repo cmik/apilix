@@ -598,6 +598,7 @@ export default function MongoPanel({ value, onChange, variableSuggestions, datab
           <CodeEditor
             value={cfg.script ?? ''}
             language="javascript"
+            variableSuggestions={variableSuggestions}
             onChange={e => update({ script: (e.target as HTMLTextAreaElement).value })}
             fill
             spellCheck={false}

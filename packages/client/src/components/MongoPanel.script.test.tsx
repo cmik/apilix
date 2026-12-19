@@ -23,12 +23,12 @@ describe('MongoPanel script operation', () => {
     expect(JSON.parse(onChange.mock.calls.at(-1)![0]).script).toBe('result = 1;');
   });
 
-  it('Enter is handled by the editor (auto-indent)', () => {
+  it('Enter keeps the indentation of the line (auto-indent)', () => {
     const onChange = vi.fn();
     const { container } = render(<MongoPanel value={cfg('if (a) {')} onChange={onChange} />);
     const ta = container.querySelector('textarea') as HTMLTextAreaElement;
     ta.setSelectionRange(8, 8);
-    const ev = fireEvent.keyDown(ta, { key: 'Enter' });
-    expect(ev).toBe(false); // default prevented: handled by the editor
+    expect(fireEvent.keyDown(ta, { key: 'Enter' })).toBe(false);
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).script).toBe('if (a) {\n  ');
   });
 });
