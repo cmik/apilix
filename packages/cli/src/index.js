@@ -24,6 +24,7 @@ const {
 } = require('@apilix/core');
 const { CLI_SNIPPET_LANGUAGES } = require('./docs-curl');
 const { planRerun } = require('./rerun');
+const { readDataSource } = require('./dataset');
 const { compareReports, parseReport } = require('./compare');
 const { analyzeReports } = require('./flaky');
 const { loadMonitorConfig, runMonitor } = require('./monitor');
@@ -83,6 +84,7 @@ function usage() {
     '  --exclude-tag <tags>         Skip the requests with any of these tags (comma-separated, repeatable)',
     '  --rerun-failed <report.json> Re-run only the requests that failed in a previous JSON report',
     '  --data <file>                JSON data file (array of objects) for per-row iterations',
+    '  --data-source <file>         Read the data rows from a database connection of --databases (JSON file: connectionId, mode table|collection|query, ...), read-only',
     '  --iterations <n>             Iteration count when no data file is provided (max 100)',
     '  --budget-max-ms <ms>         Fail any request slower than this (exit code 3 when it is the only kind of failure)',
     '  --budget-p95-ms <ms>         Fail the run when the 95th percentile of the response times is above this (exit code 3)',
@@ -620,6 +622,7 @@ function createProgram(io) {
     .option('--proxy-bypass <hosts>', 'Comma-separated hosts to bypass proxy (e.g., localhost,127.0.0.1)')
     .option('--bail', 'Stop execution on first test failure or request error')
     .option('--data <file>', 'JSON data file (array of objects) for per-row iterations')
+    .option('--data-source <file>', 'Read the data rows from a database connection of --databases (JSON file describing the table, collection or query), read-only')
     .option('--schema-mode <off|warn|strict>', 'Run-level ceiling for schema checks: off disables all, warn (default) downgrades strict links, strict applies each link\'s own mode', 'warn')
     .option('--schema-timeout <ms>', 'Time limit for one schema validation in ms (100-10000, default 2000; env APILIX_SCHEMA_TIMEOUT_MS)')
     .option('--retry <n>', 'Max retries per request on failure (0–10)', '0')
@@ -650,6 +653,7 @@ function createProgram(io) {
       parsed.databasesPath = opts.databases || null;
       parsed.csvPath = opts.csv;
       parsed.dataPath = opts.data;
+      parsed.dataSourcePath = opts.dataSource;
       parsed.iterations = opts.iterations;
       parsed.rerunFailedPath = opts.rerunFailed;
       parsed.budgetMaxMs = opts.budgetMaxMs;
@@ -1649,6 +1653,9 @@ async function runCli(argv, ioOverrides = {}) {
     if (args.csvPath && args.dataPath) {
       throw new Error('Use either --csv or --data, not both');
     }
+    if (args.dataSourcePath && (args.csvPath || args.dataPath || args.rerunFailedPath)) {
+      throw new Error('--data-source cannot be combined with --csv, --data or --rerun-failed');
+    }
     if (args.rerunFailedPath && (args.csvPath || args.dataPath || args.iterations !== undefined)) {
       throw new Error('--rerun-failed reuses the data of the previous run: do not combine it with --csv, --data or --iterations');
     }
@@ -1801,6 +1808,20 @@ async function runCli(argv, ioOverrides = {}) {
       applyMongoOverrides(payload.allCollectionItems);
     }
 
+    if (args.dataSourcePath) {
+      // read last, once every input is validated: a database that is down is not a usage mistake
+      const source = await readJsonFile(io, args.dataSourcePath, 'data source');
+      let read;
+      try {
+        read = await readDataSource(source, databases, baseRuntimeVars, mongoApi, resolveDatabaseConfigTemplates);
+      } catch (e) {
+        const wrapped = new Error(`Data source: ${e && e.message ? e.message : e}`);
+        wrapped.skipUsage = true;
+        throw wrapped;
+      }
+      jsonRows = read.rows;
+      if (read.truncated) io.stderr.write(`Warning: the data source has more rows than its limit: this run uses the first ${read.rows.length}.\n`);
+    }
     const startedAt = new Date().toISOString();
     const prepared = prepareCollectionRun(payload, { csvText, jsonRows });
     const run = await executePreparedCollectionRun(prepared);
@@ -1922,7 +1943,7 @@ async function runCli(argv, ioOverrides = {}) {
     return buildExitCode(summary, run.errors, budgetResult ? budgetResult.p95Breached : false);
   } catch (error) {
     io.stderr.write(`Error: ${error.message}\n`);
-    io.stderr.write(`${usage()}\n`);
+    if (!error.skipUsage) io.stderr.write(`${usage()}\n`);
     return 2;
   } finally {
     await closeDbResources();

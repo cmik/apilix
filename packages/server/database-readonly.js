@@ -12,6 +12,8 @@ const { dbTlsOptions } = require('@apilix/core/tls-utils');
  * - SQLite: the file opened read-only, `query_only`, and only statements that return rows.
  * A function with side effects, or an account allowed to write outside the transaction, is not stopped by this: the
  * account of the connection should itself be read-only. Other engines are refused.
+ *
+ * packages/cli/src/dataset.js has a copy of the PostgreSQL and MySQL readers: keep the guards of both in step.
  */
 
 const ENGINES = ['postgres', 'mysql', 'sqlite'];
