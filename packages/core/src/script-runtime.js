@@ -996,7 +996,48 @@ async function flushPendingRequests(pendingRequests, context) {
   }
 }
 
+// ─── Promises a script leaves rejected ──────────────────────────────────────
+// A promise of a script that rejects with nobody listening would end the whole Node process (the server, the CLI,
+// the desktop app's server). While a script runs, such a rejection is reported as a failed test of that script.
+const activeScriptRuns = new Set();
+let rejectionHandlerInstalled = false;
+
+function describeRejection(reason) {
+  if (reason && typeof reason === 'object' && typeof reason.message === 'string') return reason.message;
+  try { return typeof reason === 'string' ? reason : JSON.stringify(reason) || String(reason); } catch { return String(reason); }
+}
+
+function installRejectionHandler() {
+  if (rejectionHandlerInstalled) return;
+  rejectionHandlerInstalled = true;
+  process.on('unhandledRejection', (reason, promise) => {
+    const fromScript = !(promise instanceof Promise) || (reason && typeof reason.stack === 'string' && reason.stack.includes('apilix-script.js'));
+    if (activeScriptRuns.size === 0 && !fromScript) {
+      // not ours: keep Node's behaviour (a listener would otherwise hide the failure)
+      throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${describeRejection(reason)}`);
+    }
+    const message = `Unhandled promise rejection: ${describeRejection(reason)}`;
+    if (activeScriptRuns.size === 1) [...activeScriptRuns][0].errors.push(message);
+    else console.warn(`[script] ${message}`);
+  });
+}
+
 async function runScript(code, response, variables, deps, vmContext) {
+  installRejectionHandler();
+  const run = { errors: [] };
+  activeScriptRuns.add(run);
+  try {
+    const result = await runScriptInner(code, response, variables, deps, vmContext);
+    // Node reports a rejection nobody listens to once the microtasks are done: wait for that turn
+    await new Promise(resolve => setImmediate(resolve));
+    for (const error of run.errors) result.tests.push({ name: '__ScriptError__', passed: false, error });
+    return result;
+  } finally {
+    activeScriptRuns.delete(run);
+  }
+}
+
+async function runScriptInner(code, response, variables, deps, vmContext) {
   const tests = [];
   const updatedVariables = {};
   const updatedGlobalMutations = {};

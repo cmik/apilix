@@ -1,0 +1,51 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+// The scripts run in a child process: node:test treats any unhandled rejection of its own process as a failure
+// of the running test, which is exactly what these scripts provoke.
+const DRIVER = `
+const { runScript } = require(process.argv[1]);
+const deps = { dbQueryFn: async (id, sql) => { if (/FAIL/.test(sql)) throw new Error('db down'); return { rows: [], columns: [], rowCount: 1 }; } };
+const cases = JSON.parse(process.argv[2]);
+(async () => {
+  const out = [];
+  for (const code of cases) {
+    const r = await runScript(code, { status: 200, headers: {}, body: '' }, {}, deps);
+    out.push(r.tests.map(t => [t.name, t.passed, t.error || null]));
+  }
+  console.log(JSON.stringify(out));
+})();
+`;
+
+function runScripts(cases) {
+  const result = spawnSync(process.execPath, ['-e', DRIVER, path.resolve(__dirname, '../src/script-runtime.js'), JSON.stringify(cases)], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(result.status, 0, `the process must survive: ${result.stderr}`);
+  return JSON.parse(result.stdout.trim().split('\n').pop());
+}
+
+test('a rejected promise nobody listens to is reported as a failed test of the script, and the process lives on', () => {
+  const [a, b, c, d] = runScripts([
+    "Promise.resolve(1).then(() => { throw new Error('rejected in a then'); });",
+    "Promise.reject('plain text');",
+    "apx.db.query('c', 'INSERT x').then(o => { throw new Error('after the insert'); });",
+    "apx.test('fine', () => {});",
+  ]);
+  assert.deepEqual(a, [['__ScriptError__', false, 'Unhandled promise rejection: rejected in a then']]);
+  assert.deepEqual(b, [['__ScriptError__', false, 'Unhandled promise rejection: plain text']]);
+  assert.deepEqual(c, [['__ScriptError__', false, 'Unhandled promise rejection: after the insert']]);
+  assert.deepEqual(d, [['fine', true, null]]); // the next script is not affected
+});
+
+test('a rejection that is handled stays a normal result', () => {
+  const [a, b] = runScripts([
+    "Promise.reject(new Error('x')).catch(e => apx.test('caught ' + e.message, () => {}));",
+    // a database error is a resolved value ({ success: false }), so catch() is not reached
+    "apx.db.query('c', 'FAIL').then(o => apx.test('success is ' + o.success, () => {})).catch(() => apx.test('catch reached', () => {}));",
+  ]);
+  assert.deepEqual(a, [['caught x', true, null]]);
+  assert.deepEqual(b, [['success is false', true, null]]);
+});
