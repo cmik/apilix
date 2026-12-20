@@ -44,9 +44,24 @@ function snapshotNativeModules(nodeModulesDir, names) {
 		}
 	}
 	return function restore() {
-		for (const { file, copy } of saved) fs.copyFileSync(copy, file);
-		if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
-		return saved.length;
+		const failures = [];
+		let changed = 0;
+		for (const { file, copy } of saved) {
+			try {
+				// the rebuild may have removed build/Release; write beside the target and rename, so a signed Mach-O
+				// file is never modified in place (macOS can refuse to load it afterwards)
+				if (fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(copy))) continue;
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				const next = `${file}.apilix-restore`;
+				fs.copyFileSync(copy, next);
+				fs.renameSync(next, file);
+				changed++;
+			} catch (error) {
+				failures.push(`${file}: ${error.message}`);
+			}
+		}
+		if (tmp && failures.length === 0) fs.rmSync(tmp, { recursive: true, force: true });
+		return { changed, failures, kept: failures.length ? tmp : null };
 	};
 }
 
@@ -306,8 +321,9 @@ function main() {
 			);
 		}
 	} finally {
-		const restored = restoreRootNativeModules();
-		if (restored) console.log(`[dist:prepare:server] Put back ${restored} native file(s) of the repository's node_modules (they stay compiled for Node, not Electron).`);
+		const { changed, failures, kept } = restoreRootNativeModules();
+		if (changed) console.log(`[dist:prepare:server] Put back ${changed} native file(s) of the repository's node_modules that the Electron rebuild had replaced (they stay compiled for Node).`);
+		if (failures.length) console.error(`[dist:prepare:server] Could not put back the repository's better-sqlite3 (${failures.join('; ')}). Run "npm rebuild better-sqlite3" before npm start; the saved copy is in ${kept}.`);
 	}
 
 	console.log('[dist:prepare:server] Removing files that are never loaded (maps, typings, docs, tests)...');
