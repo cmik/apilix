@@ -23,7 +23,7 @@ const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
 const { registerLoadRoutes } = require('./load-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
-const { loadDataSourceRows } = require('@apilix/core/dataset-source');
+const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
 
@@ -450,6 +450,7 @@ async function loadPayloadDataSource(payload) {
   const { rows, truncated } = await loadDataSourceRows(payload.dataSource, makeDatasetDeps(databases, runtimeVars));
   if (rows.length === 0) throw new InputError('The data source returned no rows');
   Object.defineProperty(rows, 'truncated', { value: truncated, enumerable: false });
+  Object.defineProperty(rows, 'limitChosen', { value: isChosenLimit(payload.dataSource), enumerable: false });
   return rows;
 }
 
@@ -1035,7 +1036,7 @@ app.post('/api/run', upload.single('csvFile'), async (req, res) => {
     const sendEvent = (event, data) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
-    if (payload.dataSource) sendEvent('dataset', { rows: jsonRows.length, truncated: jsonRows.truncated === true });
+    if (payload.dataSource) sendEvent('dataset', { rows: jsonRows.length, truncated: jsonRows.truncated === true, limitChosen: jsonRows.limitChosen === true });
 
     await executePreparedCollectionRun(prepared, {
       runState,

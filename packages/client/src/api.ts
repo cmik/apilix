@@ -239,7 +239,7 @@ export interface RunStreamCallbacks {
   onNextRequest?: (data: { from: string; to: string; via: 'name' | 'id'; targetId?: string }) => void;
   onConditionalFlow?: (data: { from: string; via: 'name' | 'id'; reason: 'stopped-by-script' | 'target-not-found'; attemptedTarget?: string }) => void;
   /** The data source was read: how many rows, and whether it has more than its limit. */
-  onDataset?: (data: { rows: number; truncated: boolean }) => void;
+  onDataset?: (data: { rows: number; truncated: boolean; limitChosen?: boolean }) => void;
   onError?: (error: string) => void;
   onStopped?: () => void;
   onDone?: () => void;

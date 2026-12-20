@@ -1832,7 +1832,7 @@ async function runCli(argv, ioOverrides = {}) {
         throw wrapped;
       }
       jsonRows = read.rows;
-      if (read.truncated) io.stderr.write(`Warning: the data source has more rows than its limit: this run uses the first ${read.rows.length}.\n`);
+      if (read.truncated) io.stderr.write(`${read.limitChosen ? 'Note' : 'Warning'}: the data source has more rows than its limit: this run uses the first ${read.rows.length}.\n`);
     }
     const startedAt = new Date().toISOString();
     const prepared = prepareCollectionRun(payload, { csvText, jsonRows });

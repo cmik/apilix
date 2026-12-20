@@ -31,15 +31,19 @@ class DataSourceError extends InputError {
 const str = (v, max = MAX_TEXT) => (typeof v === 'string' ? v.slice(0, max) : undefined);
 
 /** A source from unknown input: only known fields, bounded sizes. Throws DataSourceError when it cannot be used. */
+/** The limit a source really uses. An empty or cleared limit is "not set", not 0 rows. */
+function normalizeLimit(value) {
+  const limit = value === null || value === undefined || value === '' ? NaN : Number(value);
+  return limit >= 1 ? Math.min(Math.floor(limit), MAX_LIMIT) : DEFAULT_LIMIT;
+}
+
 function sanitizeDataSource(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new DataSourceError('The data source must be an object');
   const connectionId = str(raw.connectionId, 200);
   if (!connectionId) throw new DataSourceError('The data source needs a database connection');
   if (!MODES.includes(raw.mode)) throw new DataSourceError(`The data source mode must be one of ${MODES.join(', ')}`);
   const out = { type: 'database', connectionId, mode: raw.mode };
-  // an empty or cleared limit is "not set", not 0 rows
-  const limit = raw.limit === null || raw.limit === undefined || raw.limit === '' ? NaN : Number(raw.limit);
-  out.limit = limit >= 1 ? Math.min(Math.floor(limit), MAX_LIMIT) : DEFAULT_LIMIT;
+  out.limit = normalizeLimit(raw.limit);
   for (const k of ['schema', 'table', 'database', 'collection']) { const v = str(raw[k], 300); if (v !== undefined && v.trim()) out[k] = v.trim(); }
   for (const k of ['where', 'orderBy', 'sql', 'filter', 'pipeline', 'sort']) { const v = str(raw[k]); if (v !== undefined && v.trim()) out[k] = v; }
   if (Array.isArray(raw.columns)) out.columns = raw.columns.filter(c => typeof c === 'string' && c.trim()).map(c => c.trim().slice(0, 300)).slice(0, MAX_COLUMNS);
@@ -215,4 +219,13 @@ function parseObject(text, what) {
   }
 }
 
-module.exports = { DataSourceError, MODES, SQL_ENGINES, DEFAULT_LIMIT, MAX_LIMIT, sanitizeDataSource, describeDataSource, buildTableQuery, normalizeRows, cellText, loadDataSourceRows };
+/**
+ * Heuristic: a limit other than the default (100) or the maximum (1000) was most likely typed on purpose.
+ * The saved source does not record whether the user touched the field, so 100 and 1000 typed by hand still count as "not chosen".
+ */
+function isChosenLimit(src) {
+  const limit = normalizeLimit(src ? src.limit : undefined);
+  return limit !== DEFAULT_LIMIT && limit !== MAX_LIMIT;
+}
+
+module.exports = { isChosenLimit, DataSourceError, MODES, SQL_ENGINES, DEFAULT_LIMIT, MAX_LIMIT, sanitizeDataSource, describeDataSource, buildTableQuery, normalizeRows, cellText, loadDataSourceRows };
