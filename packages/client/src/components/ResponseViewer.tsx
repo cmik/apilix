@@ -24,22 +24,29 @@ import { INJECT_TEST_SNIPPET } from '../utils/appEvents';
 import type { InjectTestSnippetDetail } from '../utils/appEvents';
 import { buildSuggestedFilename, saveResponseToFile } from '../utils/responseFileSave';
 import { IconSearch } from './Icons';
+import { mongoResultTable } from '../utils/mongoResultTable';
 
 type RespTab = 'Body' | 'Headers' | 'Test Results' | 'TLS' | 'Timeline' | 'Redirects';
+
+// A cell shows at most this much text: a nested document can be huge, the JSON view has it whole.
+const TABLE_CELL_MAX_CHARS = 2000;
 
 function DbResultTableView({
   columns,
   rows,
   rowCount,
+  note,
 }: {
   columns: string[];
   rows: Array<Record<string, unknown>>;
   rowCount: number;
+  note?: string;
 }) {
   return (
     <div className="p-3 flex flex-col gap-2">
       <div className="text-xs text-slate-500">
         Rows: <span className="text-slate-300 font-medium">{rowCount}</span>
+        {note && <span className="ml-2 text-amber-400/90">{note}</span>}
       </div>
       {columns.length === 0 ? (
         <p className="text-slate-500 text-sm">No columns returned.</p>
@@ -63,7 +70,9 @@ function DbResultTableView({
                   <tr key={index} className="border-b border-slate-800">
                     {columns.map(col => {
                       const value = row[col];
-                      const text = value == null ? 'null' : (typeof value === 'string' ? value : JSON.stringify(value));
+                      // a field a document does not have stays empty, a null is shown
+                      const full = value === undefined ? '' : value === null ? 'null' : (typeof value === 'string' ? value : JSON.stringify(value));
+                      const text = full.length > TABLE_CELL_MAX_CHARS ? `${full.slice(0, TABLE_CELL_MAX_CHARS)}…` : full;
                       return (
                         <td key={col} className="px-2 py-1.5 text-slate-200 font-mono align-top break-all">{text}</td>
                       );
@@ -1075,14 +1084,23 @@ export default function ResponseViewer() {
     return entries;
   }, [state.environments, state.activeEnvironmentId, state.collectionVariables, activeCollectionId, state.globalVariables]);
 
-  const hasDbTable = useMemo(() => {
-    if (!response || !response.resultTable) return false;
-    return Array.isArray(response.resultTable.columns) && Array.isArray(response.resultTable.rows);
-  }, [response]);
+  // SQL requests come with their table; the table of a MongoDB response is drawn from its JSON body, when it is one
+  const mongoTable = useMemo(() => (response && !response.resultTable && response.protocol === 'mongodb' ? mongoResultTable(response.body) : null), [response]);
+  const dbTable = useMemo(() => {
+    if (response?.resultTable && Array.isArray(response.resultTable.columns) && Array.isArray(response.resultTable.rows)) return response.resultTable;
+    return mongoTable;
+  }, [response, mongoTable]);
+  const hasDbTable = dbTable !== null;
+  // MongoDB responses keep the JSON tree unless the user chose the table; the choice stays for the next responses
+  const mongoModeRef = useRef<'table' | 'json'>('json');
+  const chooseDbBodyMode = (mode: 'table' | 'json') => {
+    if (!response?.resultTable) mongoModeRef.current = mode;
+    setDbBodyMode(mode);
+  };
 
   useEffect(() => {
     if (!response || !hasDbTable) return;
-    setDbBodyMode(response.resultView === 'json' ? 'json' : 'table');
+    setDbBodyMode(response.resultTable ? (response.resultView === 'json' ? 'json' : 'table') : mongoModeRef.current);
   }, [response, hasDbTable]);
 
   const totalMatches = useMemo(() => {
@@ -1365,13 +1383,13 @@ export default function ResponseViewer() {
             {hasDbTable && (
               <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
                 <button
-                  onClick={() => setDbBodyMode('table')}
+                  onClick={() => chooseDbBodyMode('table')}
                   className={`px-2 py-0.5 transition-colors ${dbBodyMode === 'table' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
                   Table
                 </button>
                 <button
-                  onClick={() => setDbBodyMode('json')}
+                  onClick={() => chooseDbBodyMode('json')}
                   className={`px-2 py-0.5 transition-colors ${dbBodyMode === 'json' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
                   JSON
@@ -1646,9 +1664,10 @@ export default function ResponseViewer() {
           if (hasDbTable && dbBodyMode === 'table') {
             return (
               <DbResultTableView
-                columns={response.resultTable?.columns || []}
-                rows={response.resultTable?.rows || []}
-                rowCount={response.resultTable?.rowCount || 0}
+                columns={dbTable?.columns || []}
+                rows={dbTable?.rows || []}
+                rowCount={dbTable?.rowCount || 0}
+                note={'note' in (dbTable || {}) ? (dbTable as { note?: string }).note : undefined}
               />
             );
           }

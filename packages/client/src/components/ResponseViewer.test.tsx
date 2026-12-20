@@ -40,6 +40,33 @@ function makeState(body: string) {
   } as any;
 }
 
+function makeMongoState(payload: unknown, extra: Record<string, unknown> = {}) {
+  const body = JSON.stringify(payload, null, 2);
+  return {
+    state: {
+      ai: { settings: DEFAULT_AI_SETTINGS },
+      activeTabId: 'tab-1',
+      tabs: [],
+      collections: [],
+      activeRequest: { collectionId: 'col-1' },
+      isLoading: false,
+      response: {
+        protocol: 'mongodb',
+        mongoOperation: 'find',
+        status: 2200,
+        statusText: 'MONGO_SUCCESS',
+        responseTime: 20,
+        size: body.length,
+        headers: {},
+        body,
+        error: null,
+        testResults: [],
+        ...extra,
+      },
+    },
+  } as any;
+}
+
 function makeSqlState() {
   const payload = {
     rowCount: 2,
@@ -484,5 +511,59 @@ describe('ResponseViewer JSON context menu: copy', () => {
     fireEvent.contextMenu(screen.getByText(/"?a"?/, { selector: 'span.text-emerald-400' }));
     expect(screen.getByRole('button', { name: 'Copy value' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy field and value' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ResponseViewer: MongoDB response as a table', () => {
+  beforeEach(() => { mockedUseApp.mockReset(); });
+  afterEach(() => { cleanup(); });
+
+  const docs = [{ _id: 'a1', name: 'Ada', address: { city: 'Paris' } }, { _id: 'b2', name: 'Bob', age: 41 }];
+
+  it('offers Table and JSON, starts on JSON and shows one row per document on Table', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    expect(screen.getByRole('button', { name: 'Table' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'name' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(screen.getByRole('columnheader', { name: 'name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'age' })).toBeInTheDocument();
+    expect(screen.getByText('Ada')).toBeInTheDocument();
+    expect(screen.getByText('{"city":"Paris"}')).toBeInTheDocument();
+    expect(screen.getByText('41')).toBeInTheDocument();
+  });
+
+  it('a field a document does not have stays empty, a null is written out', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState([{ name: 'Ada', email: null }, { name: 'Bob' }]));
+    render(<ResponseViewer />);
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    const cells = screen.getAllByRole('row').slice(1).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent));
+    expect(cells).toEqual([['Ada', 'null'], ['Bob', '']]);
+  });
+
+  it('keeps the table for the next response', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    const { rerender } = render(<ResponseViewer />);
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    mockedUseApp.mockReturnValue(makeMongoState([{ _id: 'z9', name: 'Zed' }]));
+    rerender(<ResponseViewer />);
+    expect(await screen.findByText('Zed')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'name' })).toBeInTheDocument();
+  });
+
+  it('no table for a result that is cut or that is not a document', () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs, { body: '[{"a":1}]\n/* truncated: exceeded 10MB limit */' }));
+    render(<ResponseViewer />);
+    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
+    cleanup();
+    mockedUseApp.mockReturnValue(makeMongoState([]));
+    render(<ResponseViewer />);
+    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
+  });
+
+  it('a response that is not a MongoDB one is left alone', () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs, { protocol: 'http' }));
+    render(<ResponseViewer />);
+    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
   });
 });
