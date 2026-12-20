@@ -1422,19 +1422,17 @@ export default function ResponseViewer() {
                 </button>
               </div>
             )}
-            {!isHtml && (
+            {!isHtml && !showDbTable && (
               <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
                 <button
                   onClick={() => setRawMode(false)}
                   className={`px-2 py-0.5 transition-colors ${!rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                  disabled={showDbTable}
                 >
                   Tree
                 </button>
                 <button
                   onClick={() => setRawMode(true)}
                   className={`px-2 py-0.5 transition-colors ${rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                  disabled={showDbTable}
                 >
                   Raw
                 </button>

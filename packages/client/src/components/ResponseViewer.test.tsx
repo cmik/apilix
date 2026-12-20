@@ -549,6 +549,27 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(cells).toEqual([['a', 'x', 'y'], ['b', '', '']]);
   });
 
+  it('Tree and Raw are not offered on the table, only on JSON', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument(); // opens on JSON
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(screen.queryByRole('button', { name: 'Tree' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Raw' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
+  });
+
+  it('the same for a SQL response', async () => {
+    mockedUseApp.mockReturnValue(makeSqlState());
+    render(<ResponseViewer />);
+    expect(screen.queryByRole('button', { name: 'Tree' })).not.toBeInTheDocument(); // SQL opens on the table
+    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
+  });
+
   it('keeps the table for the next response', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     const { rerender } = render(<ResponseViewer />);
