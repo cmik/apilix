@@ -1393,13 +1393,13 @@ export default function ResponseViewer() {
               <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
                 <button
                   onClick={() => chooseDbBodyMode('table')}
-                  className={`px-2 py-0.5 transition-colors ${dbBodyMode === 'table' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
+                  className={`px-2 py-0.5 transition-colors ${showDbTable ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
                   Table
                 </button>
                 <button
                   onClick={() => chooseDbBodyMode('json')}
-                  className={`px-2 py-0.5 transition-colors ${dbBodyMode === 'json' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
+                  className={`px-2 py-0.5 transition-colors ${!showDbTable ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
                   JSON
                 </button>
@@ -1422,15 +1422,18 @@ export default function ResponseViewer() {
                 </button>
               </div>
             )}
-            {!isHtml && !showDbTable && (
-              <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
+            {!isHtml && (
+              // on a table the group keeps its place but is invisible: the Table / JSON switch must not move under the cursor
+              <div className={`flex rounded overflow-hidden border border-slate-600 text-xs ${showDbTable ? 'invisible' : ''}`} aria-hidden={showDbTable}>
                 <button
+                  disabled={showDbTable}
                   onClick={() => setRawMode(false)}
                   className={`px-2 py-0.5 transition-colors ${!rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
                   Tree
                 </button>
                 <button
+                  disabled={showDbTable}
                   onClick={() => setRawMode(true)}
                   className={`px-2 py-0.5 transition-colors ${rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
                 >
@@ -1526,7 +1529,7 @@ export default function ResponseViewer() {
                 $.…
               </button>
             )}
-            {!(isHtml && htmlViewMode === 'preview') && (
+            {!(isHtml && htmlViewMode === 'preview') && !showDbTable && (
               <button
                 onClick={() => { setSearchOpen(o => !o); if (!searchOpen) setTimeout(() => searchInputRef.current?.focus(), 50); }}
                 className={`text-xs px-1.5 py-0.5 rounded transition-colors ${
