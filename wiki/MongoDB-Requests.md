@@ -693,7 +693,11 @@ A successful MongoDB request returns a JSON body containing the operation result
 | `distinct` | Array of distinct values |
 | `script` | Value of the `result` variable at the end of the script |
 
-The response panel shows the result as formatted, syntax-highlighted JSON. The status bar shows `MONGO_SUCCESS` for successful operations and `MONGO_ERROR` on failure.
+The response panel shows the result as formatted, syntax-highlighted JSON.
+
+**Table view.** When the result is documents (an array, or a single document), a **Table | JSON** switch appears above the body. *Table* shows one row per document; the columns are the keys of the documents, in order of appearance, a field a document does not have is left empty and a `null` is written `null`. Nested documents and arrays appear as compact JSON in their cell. The table shows the first 1,000 documents and the first 50 columns (a note says so); the JSON view always has everything. There is no table for an empty result, a scalar or a result cut at the size limit. The panel opens on JSON and remembers your choice for the next MongoDB responses.
+
+The status bar shows `MONGO_SUCCESS` for successful operations and `MONGO_ERROR` on failure.
 
 ---
 
