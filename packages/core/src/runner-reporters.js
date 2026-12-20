@@ -1,5 +1,15 @@
 'use strict';
 
+/** Every request launched under a result by apx.executeRequest(), at any depth (a request can launch itself). */
+function descendantsOf(result, depth = 0) {
+  if (!result || depth > 200) return [];
+  const out = [];
+  for (const child of [...(result.preChildRequests || []), ...(result.testChildRequests || [])]) {
+    out.push(child, ...descendantsOf(child && child.result, depth + 1));
+  }
+  return out;
+}
+
 function summarizeRun(iterations) {
   let requests = 0;
   let passed = 0;
@@ -26,7 +36,7 @@ function summarizeRun(iterations) {
         else if (test.passed === false) failed++;
       }
 
-      for (const child of [...(result.preChildRequests || []), ...(result.testChildRequests || [])]) {
+      for (const child of descendantsOf(result)) {
         requests++;
         if (child.result.error) errors++;
         for (const test of child.result.testResults || []) {
@@ -138,7 +148,7 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
         });
       }
 
-      for (const child of [...(result.preChildRequests || []), ...(result.testChildRequests || [])]) {
+      for (const child of descendantsOf(result)) {
         const childClass = `${executionClass}.${child.name}`;
         testCases.push({
           name: `[child-request] ${child.method} ${child.name}`,
@@ -219,6 +229,7 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
 
 module.exports = {
   summarizeRun,
+  descendantsOf,
   buildJsonReport,
   buildJUnitReport,
 };

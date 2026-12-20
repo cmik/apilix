@@ -53,6 +53,10 @@ export interface ChildRequestLog {
     resolvedUrl?: string;
     requestHeaders?: Record<string, string>;
     requestBody?: string;
+    scriptLogs?: ScriptLog[];
+    /** What this child request launched in turn (a request can launch itself, down to the depth set in Settings). */
+    preChildRequests?: ChildRequestLog[];
+    testChildRequests?: ChildRequestLog[];
   };
 }
 
