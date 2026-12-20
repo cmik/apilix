@@ -577,6 +577,31 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible');
   });
 
+  it('Cmd+F is left to the browser on a table, and opens the search on JSON', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    const press = () => { const e = new KeyboardEvent('keydown', { key: 'f', metaKey: true, cancelable: true, bubbles: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(press()).toBe(true); // JSON: the app's search
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(press()).toBe(false); // table: not swallowed
+  });
+
+  it('the same buttons are there on JSON and on the table, in Raw mode too', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    // the ▾ buttons are the nodes of the JSON tree (the body), not the toolbar
+    const toolbar = () => screen.getAllByRole('button', { hidden: true }).map(b => b.getAttribute('title') || b.textContent).filter(n => n !== '▾').join('|');
+    await userEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const onRawJson = toolbar();
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(toolbar()).toBe(onRawJson);
+    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tree' }));
+    const onTreeJson = toolbar();
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(toolbar()).toBe(onTreeJson);
+  });
+
   it('the choice between Tree and Raw survives a visit to the table', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);

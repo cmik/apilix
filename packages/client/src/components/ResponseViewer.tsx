@@ -1166,7 +1166,8 @@ export default function ResponseViewer() {
   // Global hotkey: Cmd+F / Ctrl+F
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
+      // a table has no search bar: leave the key to the browser instead of swallowing it
+      if ((e.metaKey || e.ctrlKey) && e.key === 'f' && !showDbTable) {
         e.preventDefault();
         setTab('Body');
         setSearchOpen(true);
@@ -1185,7 +1186,7 @@ export default function ResponseViewer() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [showDbTable]);
 
   // Reset search + raw/tree selection when changing request context
   // or when starting a fresh execution for the current request.
