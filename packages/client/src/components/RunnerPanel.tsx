@@ -24,8 +24,9 @@ import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findIte
 import { useToast } from './Toast';
 import { IconDatabase, IconFile } from './Icons';
 import DataSourceDialog from './DataSourceDialog';
+import { allDescendants, countDescendants, directChildren, inRunOrder, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
 import { describeDataSource } from '../utils/dataSourceLabel';
-import type { DataSourcePreview } from '../api';
+import type { ChildRequestLog, DataSourcePreview } from '../api';
 import RunSummaryPanel from './RunSummaryPanel';
 import LoadTestPanel from './LoadTestPanel';
 import DataGenDialog from './DataGenDialog';
@@ -269,10 +270,12 @@ function statusColor(status: number): string {
   return 'text-slate-400';
 }
 
-type ChildEntry = { tag: 'pre' | 'test'; name: string; method: string; result: { status: number; statusText: string; responseTime: number; error: string | null; testResults?: Array<{ passed: boolean | null; name: string; error?: string | null }> } };
+type ChildEntry = { tag: 'pre' | 'test'; name: string; method: string; result: ChildRequestLog['result'] };
 
-function ChildRow({ child, isLast }: { child: ChildEntry; isLast: boolean }) {
+function ChildRow({ child, isLast, depth = 0 }: { child: ChildEntry; isLast: boolean; depth?: number }) {
   const [expanded, setExpanded] = useState(false);
+  // what this child request launched in turn (a request that calls itself shows one level more each time)
+  const nested = depth < MAX_CHILD_DEPTH_SHOWN ? directChildren(child.result).map(n => ({ tag: n.tag, name: n.child.name, method: n.child.method, result: n.child.result })) : [];
   const tests = child.result.testResults ?? [];
   const passed = tests.filter(t => t.passed).length;
   const hasFailed = tests.some(t => !t.passed);
@@ -321,6 +324,11 @@ function ChildRow({ child, isLast }: { child: ChildEntry; isLast: boolean }) {
           ))}
         </div>
       )}
+      {nested.length > 0 && (
+        <div className="ml-6">
+          {nested.map((n, i) => <ChildRow key={i} child={n} isLast={i === nested.length - 1} depth={depth + 1} />)}
+        </div>
+      )}
     </div>
   );
 }
@@ -333,10 +341,8 @@ function ResultRow({ result, collection, unstable }: { result: RunnerIterationRe
   const total = result.testResults.filter(t => !t.skipped).length;
   const hasFailed = result.testResults.some(t => t.passed === false);
 
-  const children: ChildEntry[] = [
-    ...(result.preChildRequests ?? []).map(c => ({ tag: 'pre' as const, name: c.name, method: c.method, result: c.result })),
-    ...(result.testChildRequests ?? []).map(c => ({ tag: 'test' as const, name: c.name, method: c.method, result: c.result })),
-  ];
+  const children: ChildEntry[] = directChildren(result).map(n => ({ tag: n.tag, name: n.child.name, method: n.child.method, result: n.child.result }));
+  const childTotal = countDescendants(result);
   const hasChildren = children.length > 0;
   const hasMongoBody = result.protocol === 'mongodb' && result.body;
   const canExpand = total > 0 || hasChildren || hasMongoBody || explainable;
@@ -360,7 +366,7 @@ function ResultRow({ result, collection, unstable }: { result: RunnerIterationRe
         </span>
         <span className="flex-1 text-slate-300 truncate font-medium">{result.name}</span>
         {hasChildren && (
-          <span className="text-xs text-slate-500 shrink-0">{children.length} child{children.length !== 1 ? 'ren' : ''}</span>
+          <span className="text-xs text-slate-500 shrink-0">{childTotal} child{childTotal !== 1 ? 'ren' : ''}</span>
         )}
         <span className="text-slate-500 text-xs w-20 text-right shrink-0">{result.responseTime} ms</span>
         {unstable && (
@@ -435,14 +441,12 @@ function ResultRow({ result, collection, unstable }: { result: RunnerIterationRe
 
 function IterationBlock({ iter, collection, unstableIds }: { iter: RunnerIteration; collection?: AppCollection; unstableIds?: Map<string, FlakyItem> }) {
   const [open, setOpen] = useState(true);
-  const allChildren = iter.results.flatMap(r => [
-    ...(r.preChildRequests ?? []),
-    ...(r.testChildRequests ?? []),
-  ]);
-  const countTestResults = (testResults: { passed: boolean | null; skipped?: boolean }[]) => ({
-    passed: testResults.filter(t => t.passed === true).length,
-    total: testResults.filter(t => !t.skipped).length,
-  });
+  const allChildren = iter.results.flatMap(r => allDescendants(r));
+  // a depth-limit failure is copied up to every request above the one that hit it: it counts once
+  const countTestResults = (testResults: { passed: boolean | null; skipped?: boolean; propagated?: boolean }[]) => {
+    const own = testResults.filter(t => !t.propagated);
+    return { passed: own.filter(t => t.passed === true).length, total: own.filter(t => !t.skipped).length };
+  };
   const parentCounts = iter.results.reduce(
     (acc, r) => {
       const counts = countTestResults(r.testResults);
@@ -567,7 +571,7 @@ function computePerformanceMetrics(results: RunnerIteration[]): PerfMetrics | nu
       if (!r.error) {
         dataPoints.push({ name: r.name, method: r.method, time: r.responseTime });
       }
-      for (const c of [...(r.preChildRequests ?? []), ...(r.testChildRequests ?? [])]) {
+      for (const c of allDescendants(r)) {
         if (!c.result.error) {
           dataPoints.push({ name: c.name, method: c.method, time: c.result.responseTime, isChild: true });
         }
@@ -745,14 +749,16 @@ function buildRunSummary(iterations: RunnerIteration[]): RunnerRunSummary {
       requests++;
       if (r.error) errors++;
       for (const t of r.testResults) {
+        if ((t as { propagated?: boolean }).propagated) continue;
         if (t.schemaSeverity === 'warn' && t.error) schemaWarnings++;
         if (t.passed === true) passed++;
         else if (t.passed === false) failed++;
       }
-      for (const c of [...(r.preChildRequests ?? []), ...(r.testChildRequests ?? [])]) {
+      for (const c of allDescendants(r)) {
         requests++;
         if (c.result.error) errors++;
         for (const t of c.result.testResults ?? []) {
+          if ((t as { propagated?: boolean }).propagated) continue;
           if (t.passed === true) passed++;
           else if (t.passed === false) failed++;
         }
@@ -1366,8 +1372,8 @@ export default function RunnerPanel() {
             const logBase = Date.now();
             let logSeq = 0;
 
-            // Pre-request child requests (appear lowest/oldest)
-            (data.preChildRequests || []).forEach(child => {
+            const order = inRunOrder(data);
+            const logChild = (child: ChildRequestLog) => {
               dispatch({
                 type: 'ADD_CONSOLE_LOG',
                 payload: {
@@ -1377,7 +1383,7 @@ export default function RunnerPanel() {
                   url: child.result.resolvedUrl ?? child.name,
                   requestHeaders: Object.entries(child.result.requestHeaders ?? {}).map(([key, value]) => ({ key, value: String(value) })),
                   requestBody: child.result.requestBody,
-                  scriptLogs: [],
+                  scriptLogs: child.result.scriptLogs ?? [],
                   response: {
                     status: child.result.status,
                     statusText: child.result.statusText,
@@ -1390,7 +1396,10 @@ export default function RunnerPanel() {
                   },
                 },
               });
-            });
+            };
+
+            // Child requests launched by the pre-request script, at any depth (appear lowest/oldest)
+            order.before.forEach(logChild);
 
             // Main request
             dispatch({
@@ -1416,31 +1425,8 @@ export default function RunnerPanel() {
               },
             });
 
-            // Post-request (test script) child requests (appear topmost/newest)
-            (data.testChildRequests || []).forEach(child => {
-              dispatch({
-                type: 'ADD_CONSOLE_LOG',
-                payload: {
-                  id: (logBase + logSeq).toString(36) + Math.random().toString(36).slice(2),
-                  timestamp: logBase + logSeq++,
-                  method: child.method,
-                  url: child.result.resolvedUrl ?? child.name,
-                  requestHeaders: Object.entries(child.result.requestHeaders ?? {}).map(([key, value]) => ({ key, value: String(value) })),
-                  requestBody: child.result.requestBody,
-                  scriptLogs: [],
-                  response: {
-                    status: child.result.status,
-                    statusText: child.result.statusText,
-                    responseTime: child.result.responseTime,
-                    headers: child.result.headers ?? {},
-                    body: child.result.body ?? '',
-                    size: child.result.size ?? 0,
-                    testResults: child.result.testResults ?? [],
-                    error: child.result.error,
-                  },
-                },
-              });
-            });
+            // Child requests launched by the test script, at any depth (appear topmost/newest)
+            order.after.forEach(logChild);
           },
           onError(errorMsg) {
             runErrors.push(errorMsg);

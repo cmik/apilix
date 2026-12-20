@@ -192,12 +192,29 @@ function logLine(entry) {
   return asText(entry);
 }
 
-function renderChild(child) {
+/** Child requests under a result: its pre-request script's first, then its test script's. */
+function childrenOf(result) {
+  return [
+    ...((result && result.preChildRequests) || []).map(c => ['pre-request', c]),
+    ...((result && result.testChildRequests) || []).map(c => ['test', c]),
+  ];
+}
+
+/** How many requests were launched under a result, at any depth. */
+function countChildren(result, depth = 0) {
+  if (depth > 200) return 0;
+  return childrenOf(result).reduce((n, [, c]) => n + 1 + countChildren(c && c.result, depth + 1), 0);
+}
+
+function renderChild(child, depth = 0) {
   const r = child.result || {};
   const state = resultState(r);
+  const nested = depth < 200 ? childrenOf(r) : [];
   return `<li>${badge(state.failed ? 'failed' : 'passed', state.failed ? 'failed' : 'passed')} <code>${esc(child.method || r.method || '')}</code> ${esc(child.name || r.name || '')}`
     + ` <span class="muted">${esc(r.status ?? '')} · ${esc(fmtMs(r.responseTime))}</span>${r.error ? ` <span class="err">${esc(r.error)}</span>` : ''}`
-    + `${testsTable(testsOf(r))}</li>`;
+    + `${testsTable(testsOf(r))}`
+    + (nested.length ? `<ul class="children">${nested.map(([when, c]) => renderChild({ ...c, name: `${c.name || ''} (${when})` }, depth + 1)).join('')}</ul>` : '')
+    + '</li>';
 }
 
 function renderResult(result, maxTime) {
@@ -217,10 +234,7 @@ function renderResult(result, maxTime) {
   ].join(' ');
   const shownUrl = result.resolvedUrl || result.url || '';
 
-  const children = [
-    ...(result.preChildRequests || []).map(c => ['pre-request', c]),
-    ...(result.testChildRequests || []).map(c => ['test', c]),
-  ];
+  const children = childrenOf(result);
 
   const parts = [];
   parts.push(`<section><h4>Request</h4><p><code>${esc(result.method || '')}</code> ${esc(shownUrl)}</p>`
@@ -241,7 +255,7 @@ function renderResult(result, maxTime) {
     parts.push(`<section><h4>Script logs</h4><pre>${esc(result.scriptLogs.map(logLine).join('\n'))}</pre></section>`);
   }
   if (children.length) {
-    parts.push(`<section><h4>Child requests (${children.length})</h4><ul class="children">${children.map(([when, c]) => renderChild({ ...c, name: `${c.name || ''} (${when})` })).join('')}</ul></section>`);
+    parts.push(`<section><h4>Child requests (${countChildren(result)})</h4><ul class="children">${children.map(([when, c]) => renderChild({ ...c, name: `${c.name || ''} (${when})` })).join('')}</ul></section>`);
   }
 
   return `<details class="${classes.join(' ')}"><summary>`

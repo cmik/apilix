@@ -946,10 +946,11 @@ function pushRows(rows, result, namePrefix) {
       responseTime: child.result && child.result.responseTime,
       testResults: child.result && child.result.testResults,
       error: child.result && child.result.error,
-      preChildRequests: [],
-      testChildRequests: [],
+      // what this child launched in turn (a request that calls itself) is listed under it, one step further in
+      preChildRequests: (child.result && child.result.preChildRequests) || [],
+      testChildRequests: (child.result && child.result.testChildRequests) || [],
     };
-      pushRows(rows, childResult, '  -> ');
+    pushRows(rows, childResult, namePrefix ? (namePrefix.length >= 14 ? namePrefix : `  ${namePrefix}`) : '  -> ');
   }
 }
 

@@ -45,3 +45,14 @@ test('--max-child-depth refuses a value that is not a whole number from 0 to 100
     }
   });
 });
+
+test('the table lists the nested requests of a self-calling request, one step further in each time', async () => {
+  await withLoop(async (dir) => {
+    const out = [];
+    const io = { cwd: dir, stdout: { write: c => out.push(String(c)) }, stderr: { write: c => out.push(String(c)) } };
+    await runCli(['run', 'c.json', '--execute-child-requests', '--max-child-depth', '3', '--no-color'], io);
+    const text = out.join('');
+    assert.equal((text.match(/->/g) || []).length, 3);
+    assert.match(text, /\| {5}-> Loop/);
+  });
+});

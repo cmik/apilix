@@ -119,6 +119,19 @@ test('renders budgets, run errors, data rows and child requests', () => {
   assert.match(full, /Child requests \(1\)/);
 });
 
+test('shows the requests a child request launched in turn, and counts them all', () => {
+  const leaf = { name: 'Loop', method: 'GET', result: { status: 200, responseTime: 1, testResults: [{ name: 'depth leaf', passed: false, error: 'stop' }] } };
+  const mid = { name: 'Loop', method: 'GET', result: { status: 200, responseTime: 2, testResults: [], testChildRequests: [leaf] } };
+  const top = { name: 'Loop', method: 'GET', result: { status: 200, responseTime: 3, testResults: [], preChildRequests: [mid] } };
+  const html = buildHtmlReport(report([result({ testChildRequests: [top] })]), { includeCredentials: true });
+  assert.match(html, /Child requests \(3\)/);
+  assert.match(html, /depth leaf/);
+  assert.equal((html.match(/<ul class="children">/g) || []).length, 3);
+  // the masking keeps the nested levels
+  const masked = buildHtmlReport(report([result({ testChildRequests: [top] })]));
+  assert.match(masked, /Child requests \(3\)/);
+});
+
 test('cuts very long bodies and says so', () => {
   const html = buildHtmlReport(report([result({ body: 'x'.repeat(MAX_BODY_CHARS + 500) })]), { includeCredentials: true });
   assert.match(html, new RegExp(`Cut after ${MAX_BODY_CHARS} of ${MAX_BODY_CHARS + 500} characters`));
