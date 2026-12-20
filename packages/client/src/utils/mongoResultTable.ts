@@ -30,7 +30,9 @@ export function mongoResultTable(body: string | undefined | null): MongoResultTa
 
   const total = documents.length;
   const kept = documents.slice(0, MONGO_TABLE_MAX_ROWS);
-  const rows = kept.map((doc): Record<string, unknown> => (isPlainObject(doc) ? doc : { value: doc }));
+  // scalars (a distinct result) go to a "value" column; next to real documents, to "(value)" so a field named value is not mixed up
+  const scalarColumn = kept.some(isPlainObject) ? '(value)' : 'value';
+  const rows = kept.map((doc): Record<string, unknown> => (isPlainObject(doc) ? doc : { [scalarColumn]: doc }));
 
   const seen = new Set<string>();
   for (const row of rows) for (const key of Object.keys(row)) seen.add(key);

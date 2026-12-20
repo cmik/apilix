@@ -22,6 +22,12 @@ describe('mongoResultTable', () => {
     expect(t?.rows).toEqual([{ value: 'a' }, { value: 'b' }, { value: 3 }]);
   });
 
+  it('scalars next to documents go to a column that cannot clash with a field named value', () => {
+    const t = mongoResultTable('[1,{"value":2}]');
+    expect(t?.columns).toEqual(['(value)', 'value']);
+    expect(t?.rows).toEqual([{ '(value)': 1 }, { value: 2 }]);
+  });
+
   it('nothing for an empty result, a scalar, null or a body that is not JSON', () => {
     expect(mongoResultTable('[]')).toBeNull();
     expect(mongoResultTable('42')).toBeNull();

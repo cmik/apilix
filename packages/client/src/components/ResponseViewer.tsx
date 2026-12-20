@@ -69,9 +69,9 @@ function DbResultTableView({
                 rows.map((row, index) => (
                   <tr key={index} className="border-b border-slate-800">
                     {columns.map(col => {
-                      const value = row[col];
+                      const value = Object.hasOwn(row, col) ? row[col] : undefined;
                       // a field a document does not have stays empty, a null is shown
-                      const full = value === undefined ? '' : value === null ? 'null' : (typeof value === 'string' ? value : JSON.stringify(value));
+                      const full = value === undefined ? '' : value === null ? 'null' : (typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)));
                       const text = full.length > TABLE_CELL_MAX_CHARS ? `${full.slice(0, TABLE_CELL_MAX_CHARS)}…` : full;
                       return (
                         <td key={col} className="px-2 py-1.5 text-slate-200 font-mono align-top break-all">{text}</td>
@@ -1085,20 +1085,29 @@ export default function ResponseViewer() {
   }, [state.environments, state.activeEnvironmentId, state.collectionVariables, activeCollectionId, state.globalVariables]);
 
   // SQL requests come with their table; the table of a MongoDB response is drawn from its JSON body, when it is one
-  const mongoTable = useMemo(() => (response && !response.resultTable && response.protocol === 'mongodb' ? mongoResultTable(response.body) : null), [response]);
-  const dbTable = useMemo(() => {
-    if (response?.resultTable && Array.isArray(response.resultTable.columns) && Array.isArray(response.resultTable.rows)) return response.resultTable;
-    return mongoTable;
-  }, [response, mongoTable]);
-  const hasDbTable = dbTable !== null;
+  const sqlTable = response?.resultTable && Array.isArray(response.resultTable.columns) && Array.isArray(response.resultTable.rows) ? response.resultTable : null;
+  // the switch is offered on a cheap look at the body; the JSON is parsed again only when the table is asked for
+  const mongoCandidate = useMemo(() => {
+    if (!response || sqlTable || response.protocol !== 'mongodb' || typeof response.body !== 'string') return false;
+    const body = response.body.trim();
+    return (body.startsWith('[') && body.endsWith(']') && body !== '[]') || (body.startsWith('{') && body.endsWith('}') && body !== '{}');
+  }, [response, sqlTable]);
+  const hasDbTable = sqlTable !== null || mongoCandidate;
   // MongoDB responses keep the JSON tree unless the user chose the table; the choice stays for the next responses
   const mongoModeRef = useRef<'table' | 'json'>('json');
+  const dbTable = useMemo(() => {
+    if (sqlTable) return sqlTable;
+    return mongoCandidate && dbBodyMode === 'table' && response ? mongoResultTable(response.body) : null;
+  }, [sqlTable, mongoCandidate, dbBodyMode, response]);
+  // the table, unless the body turned out not to hold documents: then the JSON stays
+  const showDbTable = hasDbTable && dbBodyMode === 'table' && dbTable !== null;
   const chooseDbBodyMode = (mode: 'table' | 'json') => {
     if (!response?.resultTable) mongoModeRef.current = mode;
     setDbBodyMode(mode);
   };
 
-  useEffect(() => {
+  // before paint: a response must not flash in the previous response's mode
+  useLayoutEffect(() => {
     if (!response || !hasDbTable) return;
     setDbBodyMode(response.resultTable ? (response.resultView === 'json' ? 'json' : 'table') : mongoModeRef.current);
   }, [response, hasDbTable]);
@@ -1143,7 +1152,7 @@ export default function ResponseViewer() {
     }
   }, [searchQuery, isInvalidRegex, totalMatches]);
 
-  const isTreeViewActive = !rawMode && (isJson || isXml) && (!hasDbTable || dbBodyMode === 'json');
+  const isTreeViewActive = !rawMode && (isJson || isXml) && !showDbTable;
 
   // Derived: use tree-visible mark count in tree mode, raw body count in raw/fallback mode
   const displayMatchCount = isTreeViewActive ? treeMatchCount : totalMatches;
@@ -1418,14 +1427,14 @@ export default function ResponseViewer() {
                 <button
                   onClick={() => setRawMode(false)}
                   className={`px-2 py-0.5 transition-colors ${!rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                  disabled={hasDbTable && dbBodyMode === 'table'}
+                  disabled={showDbTable}
                 >
                   Tree
                 </button>
                 <button
                   onClick={() => setRawMode(true)}
                   className={`px-2 py-0.5 transition-colors ${rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                  disabled={hasDbTable && dbBodyMode === 'table'}
+                  disabled={showDbTable}
                 >
                   Raw
                 </button>
@@ -1494,7 +1503,7 @@ export default function ResponseViewer() {
                 </svg>
               )}
             </button>
-            {!rawMode && (!hasDbTable || dbBodyMode === 'json') && (isJson || isXml) && (
+            {!rawMode && !showDbTable && (isJson || isXml) && (
               <>
                 <button
                   onClick={() => setExpandSignal(n => n + 1)}
@@ -1508,7 +1517,7 @@ export default function ResponseViewer() {
                 >⊟</button>
               </>
             )}
-            {(!hasDbTable || dbBodyMode === 'json') && isJson && (
+            {!showDbTable && isJson && (
               <button
                 onClick={() => { setJsonPathOpen(o => !o); if (!jsonPathOpen) setTimeout(() => jsonPathInputRef.current?.focus(), 50); }}
                 className={`text-xs px-1.5 py-0.5 rounded transition-colors font-mono ${
@@ -1535,7 +1544,7 @@ export default function ResponseViewer() {
       </div>
 
       {/* JSONPath filter bar */}
-      {tab === 'Body' && (!hasDbTable || dbBodyMode === 'json') && jsonPathOpen && (
+      {tab === 'Body' && !showDbTable && jsonPathOpen && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-slate-700 bg-slate-800/80 shrink-0">
           <span className="text-xs text-slate-500 font-mono shrink-0">$.</span>
           <input
@@ -1574,7 +1583,7 @@ export default function ResponseViewer() {
       )}
 
       {/* Search bar */}
-      {tab === 'Body' && (!hasDbTable || dbBodyMode === 'json') && searchOpen && !(isHtml && htmlViewMode === 'preview') && (
+      {tab === 'Body' && !showDbTable && searchOpen && !(isHtml && htmlViewMode === 'preview') && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-slate-700 bg-slate-800/80 shrink-0">
           <input
             ref={searchInputRef}
@@ -1661,7 +1670,7 @@ export default function ResponseViewer() {
       {/* Content */}
       <div ref={bodyContentRef} className={`flex-1 ${isHtml && htmlViewMode === 'preview' && !rawMode ? 'overflow-hidden' : 'overflow-auto'}`}>
         {tab === 'Body' && (() => {
-          if (hasDbTable && dbBodyMode === 'table') {
+          if (showDbTable) {
             return (
               <DbResultTableView
                 columns={dbTable?.columns || []}

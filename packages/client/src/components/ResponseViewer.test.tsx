@@ -541,6 +541,14 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(cells).toEqual([['Ada', 'null'], ['Bob', '']]);
   });
 
+  it('keys named like inherited properties are ordinary columns and do not break the table', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState([{ name: 'a', constructor: 'x', toString: 'y' }, { name: 'b' }]));
+    render(<ResponseViewer />);
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    const cells = screen.getAllByRole('row').slice(1).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent));
+    expect(cells).toEqual([['a', 'x', 'y'], ['b', '', '']]);
+  });
+
   it('keeps the table for the next response', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     const { rerender } = render(<ResponseViewer />);
