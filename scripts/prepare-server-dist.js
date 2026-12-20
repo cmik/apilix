@@ -23,6 +23,48 @@ function run(command, options = {}) {
 	});
 }
 
+/**
+ * @electron/rebuild also walks up to the repository's own node_modules, so the native module a developer runs the
+ * dev server with (Node) was left compiled for Electron: `npm start` then failed with "compiled against a different
+ * Node.js version". Copy the compiled files first; the returned function puts them back.
+ */
+function snapshotNativeModules(nodeModulesDir, names) {
+	const saved = [];
+	let tmp = null;
+	for (const name of names) {
+		const releaseDir = path.join(nodeModulesDir, name, 'build', 'Release');
+		if (!fs.existsSync(releaseDir)) continue;
+		for (const entry of fs.readdirSync(releaseDir, { withFileTypes: true })) {
+			if (!entry.isFile() || !entry.name.endsWith('.node')) continue;
+			if (!tmp) tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-native-'));
+			const file = path.join(releaseDir, entry.name);
+			const copy = path.join(tmp, String(saved.length));
+			fs.copyFileSync(file, copy);
+			saved.push({ file, copy });
+		}
+	}
+	return function restore() {
+		const failures = [];
+		let changed = 0;
+		for (const { file, copy } of saved) {
+			try {
+				// the rebuild may have removed build/Release; write beside the target and rename, so a signed Mach-O
+				// file is never modified in place (macOS can refuse to load it afterwards)
+				if (fs.existsSync(file) && fs.readFileSync(file).equals(fs.readFileSync(copy))) continue;
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				const next = `${file}.apilix-restore`;
+				fs.copyFileSync(copy, next);
+				fs.renameSync(next, file);
+				changed++;
+			} catch (error) {
+				failures.push(`${file}: ${error.message}`);
+			}
+		}
+		if (tmp && failures.length === 0) fs.rmSync(tmp, { recursive: true, force: true });
+		return { changed, failures, kept: failures.length ? tmp : null };
+	};
+}
+
 function sanitizeSemver(value) {
 	return String(value || '').replace(/^[^0-9]*/, '');
 }
@@ -250,22 +292,12 @@ function main() {
 		throw new Error(`[dist:prepare:server] @apilix/ai dry-run worker missing (expected ${aiWorker}).`);
 	}
 
-	console.log(`[dist:prepare:server] Rebuilding better-sqlite3 for Electron ${electronVersion} on ${targetPlatform}/${targetArch}...`);
-	run(
-		`npx --yes @electron/rebuild -f -w better-sqlite3 -v ${electronVersion} -m ${JSON.stringify(serverDir)}`,
-		{
-			env: {
-				...process.env,
-				npm_config_platform: targetPlatform,
-				npm_config_arch: targetArch,
-			},
-		}
-	);
-
-	if (targetPlatform === 'win32') {
-		console.log(`[dist:prepare:server] Rebuilding node-pty for Electron ${electronVersion} on ${targetPlatform}/${targetArch}...`);
+	// node-pty is not saved on purpose: on Windows it is rebuilt for Electron in the repository's node_modules, to be packed.
+	const restoreRootNativeModules = snapshotNativeModules(path.join(rootDir, 'node_modules'), ['better-sqlite3']);
+	try {
+		console.log(`[dist:prepare:server] Rebuilding better-sqlite3 for Electron ${electronVersion} on ${targetPlatform}/${targetArch}...`);
 		run(
-			`npx --yes @electron/rebuild -f -w node-pty -v ${electronVersion} -m ${JSON.stringify(rootDir)}`,
+			`npx --yes @electron/rebuild -f -w better-sqlite3 -v ${electronVersion} -m ${JSON.stringify(serverDir)}`,
 			{
 				env: {
 					...process.env,
@@ -274,6 +306,24 @@ function main() {
 				},
 			}
 		);
+
+		if (targetPlatform === 'win32') {
+			console.log(`[dist:prepare:server] Rebuilding node-pty for Electron ${electronVersion} on ${targetPlatform}/${targetArch}...`);
+			run(
+				`npx --yes @electron/rebuild -f -w node-pty -v ${electronVersion} -m ${JSON.stringify(rootDir)}`,
+				{
+					env: {
+						...process.env,
+						npm_config_platform: targetPlatform,
+						npm_config_arch: targetArch,
+					},
+				}
+			);
+		}
+	} finally {
+		const { changed, failures, kept } = restoreRootNativeModules();
+		if (changed) console.log(`[dist:prepare:server] Put back ${changed} native file(s) of the repository's node_modules that the Electron rebuild had replaced (they stay compiled for Node).`);
+		if (failures.length) console.error(`[dist:prepare:server] Could not put back the repository's better-sqlite3 (${failures.join('; ')}). Run "npm rebuild better-sqlite3" before npm start; the saved copy is in ${kept}.`);
 	}
 
 	console.log('[dist:prepare:server] Removing files that are never loaded (maps, typings, docs, tests)...');
@@ -281,4 +331,6 @@ function main() {
 	assertServerModulesLoad(serverNodeModules);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { snapshotNativeModules };
