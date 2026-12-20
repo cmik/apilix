@@ -1101,6 +1101,8 @@ export default function ResponseViewer() {
   }, [sqlTable, mongoCandidate, dbBodyMode, response]);
   // the table, unless the body turned out not to hold documents: then the JSON stays
   const showDbTable = hasDbTable && dbBodyMode === 'table' && dbTable !== null;
+  // Buttons that mean nothing on a table keep their place (invisible, inactive): the Table / JSON switch must not move
+  const tableGhost = showDbTable ? 'invisible' : '';
   const chooseDbBodyMode = (mode: 'table' | 'json') => {
     if (!response?.resultTable) mongoModeRef.current = mode;
     setDbBodyMode(mode);
@@ -1424,7 +1426,7 @@ export default function ResponseViewer() {
             )}
             {!isHtml && (
               // on a table the group keeps its place but is invisible: the Table / JSON switch must not move under the cursor
-              <div className={`flex rounded overflow-hidden border border-slate-600 text-xs ${showDbTable ? 'invisible' : ''}`} aria-hidden={showDbTable}>
+              <div className={`flex rounded overflow-hidden border border-slate-600 text-xs ${tableGhost}`} aria-hidden={showDbTable}>
                 <button
                   disabled={showDbTable}
                   onClick={() => setRawMode(false)}
@@ -1504,37 +1506,45 @@ export default function ResponseViewer() {
                 </svg>
               )}
             </button>
-            {!rawMode && !showDbTable && (isJson || isXml) && (
+            {!rawMode && (isJson || isXml) && (
               <>
                 <button
                   onClick={() => setExpandSignal(n => n + 1)}
-                  className="text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300"
+                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300 ${tableGhost}`}
                   title="Expand all"
+                  disabled={showDbTable}
+                  aria-hidden={showDbTable}
                 >⊞</button>
                 <button
                   onClick={() => setCollapseSignal(n => n + 1)}
-                  className="text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300"
+                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300 ${tableGhost}`}
                   title="Collapse all"
+                  disabled={showDbTable}
+                  aria-hidden={showDbTable}
                 >⊟</button>
               </>
             )}
-            {!showDbTable && isJson && (
+            {isJson && (
               <button
                 onClick={() => { setJsonPathOpen(o => !o); if (!jsonPathOpen) setTimeout(() => jsonPathInputRef.current?.focus(), 50); }}
-                className={`text-xs px-1.5 py-0.5 rounded transition-colors font-mono ${
+                className={`text-xs px-1.5 py-0.5 rounded transition-colors font-mono ${tableGhost} ${
                   jsonPathOpen || jsonPathExpr ? 'text-orange-400 bg-orange-500/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
+                disabled={showDbTable}
+                aria-hidden={showDbTable}
                 title="Filter by JSONPath"
               >
                 $.…
               </button>
             )}
-            {!(isHtml && htmlViewMode === 'preview') && !showDbTable && (
+            {!(isHtml && htmlViewMode === 'preview') && (
               <button
                 onClick={() => { setSearchOpen(o => !o); if (!searchOpen) setTimeout(() => searchInputRef.current?.focus(), 50); }}
-                className={`text-xs px-1.5 py-0.5 rounded transition-colors ${
+                className={`text-xs px-1.5 py-0.5 rounded transition-colors ${tableGhost} ${
                   searchOpen ? 'text-orange-400 bg-orange-500/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
+                disabled={showDbTable}
+                aria-hidden={showDbTable}
                 title="Search in body (⌘F)"
               >
                 <IconSearch className="w-3.5 h-3.5" />

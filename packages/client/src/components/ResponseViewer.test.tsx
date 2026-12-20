@@ -561,6 +561,22 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
   });
 
+  it('the buttons that mean nothing on a table keep their place, invisible and inactive', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    const names = ['Expand all', 'Collapse all', 'Filter by JSONPath', 'Search in body (⌘F)'];
+    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible'); // on JSON they are there
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    for (const title of names) {
+      const button = screen.getByTitle(title);
+      expect(button).toHaveClass('invisible');
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('aria-hidden', 'true');
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible');
+  });
+
   it('the choice between Tree and Raw survives a visit to the table', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
