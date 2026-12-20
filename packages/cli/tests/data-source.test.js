@@ -109,6 +109,17 @@ test('the MongoDB adapter sends find and aggregate to the CLI client with a time
   assert.equal(seen[1].opts.maxTimeMS, 30000);
 });
 
+test('readDataSource tells a typed limit from the default one when rows are left out', async () => {
+  const docs = n => ({ mongoQuery: async () => ({ result: Array.from({ length: n }, (_, i) => ({ n: i })) }) });
+  const base = { type: 'database', connectionId: 'mo', mode: 'collection', collection: 'people' };
+  const typed = await readDataSource({ ...base, limit: 10 }, [mo], {}, docs(50), asIs);
+  assert.deepEqual([typed.rows.length, typed.truncated, typed.limitChosen], [10, true, true]);
+  const dflt = await readDataSource({ ...base, limit: 100 }, [mo], {}, docs(500), asIs);
+  assert.deepEqual([dflt.rows.length, dflt.truncated, dflt.limitChosen], [100, true, false]);
+  const unset = await readDataSource(base, [mo], {}, docs(500), asIs);
+  assert.deepEqual([unset.rows.length, unset.truncated, unset.limitChosen], [100, true, false]);
+});
+
 test('an empty result is an error', async () => {
   const mongoApi = { mongoQuery: async () => ({ result: [] }) };
   await assert.rejects(readDataSource({ type: 'database', connectionId: 'mo', mode: 'collection', collection: 'people' }, [mo], {}, mongoApi, asIs), /no rows/);

@@ -994,7 +994,7 @@ Instead of a file, the rows of a run can come from a table, a collection or a qu
 - **Table mode** takes the columns, a filter (the text after `WHERE`) and a sort (after `ORDER BY`). Set a sort if the order of the iterations matters. **Collection mode** (MongoDB) takes a filter and sort as JSON and the fields to read (`address.city`). **Query mode** takes a `SELECT`, or a MongoDB aggregation pipeline over a collection (`$out`, `$merge`, `$where`, `$function` are refused).
 - `{{variables}}` in the source and in the connection are replaced with the environment, collection and global values.
 - When the source has more rows than its limit, the run uses the first rows and says so (a warning when the limit is the default 100 or the maximum 1000, a plain note when you typed another number). An empty result stops the run with an error. A re-run of failed requests keeps the rows of the original run.
-- **CLI**: `--data-source <file>` with a JSON file such as `{ "type": "database", "connectionId": "pg", "mode": "table", "table": "users", "orderBy": "id", "limit": 50 }`, together with `--databases`. The CLI reads PostgreSQL, MySQL and MongoDB.
+- **CLI**: `--data-source <file>` with a JSON file such as `{ "type": "database", "connectionId": "pg", "mode": "table", "table": "users", "orderBy": "id", "limit": 50 }`, together with `--databases`. The CLI reads PostgreSQL, MySQL and MongoDB. When rows are left out, stderr says `Warning: the data source has more rows than its limit…` for the default (100) or maximum (1000) limit, and `Note: …` with the same text for any other limit.
 
 ### Accessing Data in Scripts
 
