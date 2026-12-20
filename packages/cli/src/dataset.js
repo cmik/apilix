@@ -1,7 +1,7 @@
 'use strict';
 
 const { dbTlsOptions } = require('@apilix/core/tls-utils');
-const { loadDataSourceRows, DataSourceError } = require('@apilix/core/dataset-source');
+const { loadDataSourceRows, isChosenLimit, DataSourceError } = require('@apilix/core/dataset-source');
 
 /**
  * Data set read from a database connection of --databases, for `apilix run --data-source <file>`.
@@ -94,7 +94,7 @@ async function readDataSource(source, databases, runtimeVars, mongoApi, resolveC
   if (!Array.isArray(databases) || databases.length === 0) throw new DataSourceError('A data source reads through a database connection: provide --databases <file>.');
   const { rows, truncated } = await loadDataSourceRows(source, datasetDeps(databases, runtimeVars, mongoApi, resolveConfig));
   if (rows.length === 0) throw new DataSourceError('The data source returned no rows');
-  return { rows, truncated };
+  return { rows, truncated, limitChosen: isChosenLimit(source) };
 }
 
 module.exports = { readDataSource, datasetDeps };

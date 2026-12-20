@@ -147,3 +147,16 @@ test('resolves {{variables}} in the connection through the caller', async () => 
   await loadDataSourceRows({ connectionId: 'pg', mode: 'query', sql: 'select 1' }, d);
   assert.equal(d.calls.sql[0].config.host, 'h-prod');
 });
+
+test('isChosenLimit: only a limit that is neither the default nor the maximum was typed on purpose', () => {
+  const { isChosenLimit } = require('../src/dataset-source');
+  assert.equal(isChosenLimit({ limit: 10 }), true);
+  assert.equal(isChosenLimit({ limit: '25' }), true);
+  assert.equal(isChosenLimit({ limit: 100 }), false);
+  assert.equal(isChosenLimit({ limit: 1000 }), false);
+  assert.equal(isChosenLimit({ limit: 5000 }), false); // clamped to the maximum
+  assert.equal(isChosenLimit({}), false);
+  assert.equal(isChosenLimit({ limit: '' }), false);
+  assert.equal(isChosenLimit({ limit: null }), false);
+  assert.equal(isChosenLimit(null), false);
+});

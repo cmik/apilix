@@ -215,4 +215,11 @@ function parseObject(text, what) {
   }
 }
 
-module.exports = { DataSourceError, MODES, SQL_ENGINES, DEFAULT_LIMIT, MAX_LIMIT, sanitizeDataSource, describeDataSource, buildTableQuery, normalizeRows, cellText, loadDataSourceRows };
+/** True when the limit was typed on purpose: neither the default (100) nor the maximum (1000), which people leave as they are. */
+function isChosenLimit(src) {
+  const n = src && src.limit !== '' && src.limit !== null ? Math.floor(Number(src.limit)) : NaN;
+  const limit = n >= 1 ? Math.min(n, MAX_LIMIT) : DEFAULT_LIMIT;
+  return limit !== DEFAULT_LIMIT && limit !== MAX_LIMIT;
+}
+
+module.exports = { isChosenLimit, DataSourceError, MODES, SQL_ENGINES, DEFAULT_LIMIT, MAX_LIMIT, sanitizeDataSource, describeDataSource, buildTableQuery, normalizeRows, cellText, loadDataSourceRows };

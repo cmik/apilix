@@ -1353,7 +1353,10 @@ export default function RunnerPanel() {
             setRunId(id);
           },
           onDataset(d) {
-            if (d.truncated) toast.warning(`The data source has more rows than its limit: this run uses the first ${d.rows}.`, 8000);
+            if (!d.truncated) return;
+            const msg = `The data source has more rows than its limit: this run uses the first ${d.rows}.`;
+            // a limit typed on purpose is no surprise: only the default or the maximum deserve a warning
+            if (d.limitChosen) toast.info(msg, 5000); else toast.warning(msg, 8000);
           },
           onIterationStart(data) {
             currentIteration = { iteration: data.iteration, dataRow: data.dataRow, results: [] };
