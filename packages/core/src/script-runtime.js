@@ -437,7 +437,7 @@ function createExpect(value, negated, onFail, schemaRegistry) {
 // ─── apx object factory ─────────────────────────────────────────────────────
 // apx is the primary API; pm is an alias for Postman compatibility
 
-function createApx(response, variables, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals) {
+function createApx(response, variables, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run) {
   // deps = { collectionItems, executeRequestFn, context, requestId, iteration }
   const collectionItems = (deps && deps.collectionItems) || [];
   const executeRequestFn = (deps && deps.executeRequestFn) || null;
@@ -450,7 +450,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
   function trackPendingPromise(promise) {
     pendingRequests.push(promise);
-    return promise;
+    // what the script gets (and every promise derived from it by then()) knows its run, see installRejectionHandler
+    return run ? runPromiseClass(run).resolve(promise) : promise;
   }
 
   const makeVarStore = (namespaceBucket, namespaceSrc) => {
@@ -998,46 +999,71 @@ async function flushPendingRequests(pendingRequests, context) {
 
 // ─── Promises a script leaves rejected ──────────────────────────────────────
 // A promise of a script that rejects with nobody listening would end the whole Node process (the server, the CLI,
-// the desktop app's server). While a script runs, such a rejection is reported as a failed test of that script.
+// the desktop app's server). A rejection that comes from a script is reported as a failed test of that script:
+//  - a promise made inside the sandbox is of another realm (not `instanceof Promise`): it is given to the only script
+//    running at that moment, and only logged when several run at once;
+//  - the promises `apx.db.*` hands out, and everything derived from them, are instances of a class of their run, so
+//    they always reach the right script, however many run at once.
+// Any other unhandled rejection of the process keeps Node's behaviour. The listener is process-wide: it replaces
+// Node's default "throw" for the host, hence the explicit rethrow below.
+const RUN = Symbol('apilix.scriptRun');
 const activeScriptRuns = new Set();
 let rejectionHandlerInstalled = false;
+
+function runPromiseClass(run) {
+  if (!run.PromiseClass) {
+    run.PromiseClass = class RunPromise extends Promise {};
+    run.PromiseClass[RUN] = run;
+  }
+  return run.PromiseClass;
+}
 
 function describeRejection(reason) {
   if (reason && typeof reason === 'object' && typeof reason.message === 'string') return reason.message;
   try { return typeof reason === 'string' ? reason : JSON.stringify(reason) || String(reason); } catch { return String(reason); }
 }
 
+function reportToRun(run, message) {
+  if (run.finished || run.errors.includes(message)) {
+    if (run.finished) console.warn(`[script] ${message} (after the script had ended)`);
+    return;
+  }
+  run.errors.push(message);
+}
+
 function installRejectionHandler() {
   if (rejectionHandlerInstalled) return;
   rejectionHandlerInstalled = true;
   process.on('unhandledRejection', (reason, promise) => {
-    const fromScript = !(promise instanceof Promise) || (reason && typeof reason.stack === 'string' && reason.stack.includes('apilix-script.js'));
-    if (activeScriptRuns.size === 0 && !fromScript) {
-      // not ours: keep Node's behaviour (a listener would otherwise hide the failure)
-      throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${describeRejection(reason)}`);
-    }
+    const hostPromise = promise instanceof Promise;
+    const run = hostPromise ? promise.constructor && promise.constructor[RUN] : undefined;
+    if (hostPromise && !run) throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${describeRejection(reason)}`);
     const message = `Unhandled promise rejection: ${describeRejection(reason)}`;
-    if (activeScriptRuns.size === 1) [...activeScriptRuns][0].errors.push(message);
+    if (run) reportToRun(run, message);
+    else if (activeScriptRuns.size === 1) reportToRun([...activeScriptRuns][0], message);
     else console.warn(`[script] ${message}`);
   });
 }
 
 async function runScript(code, response, variables, deps, vmContext) {
   installRejectionHandler();
-  const run = { errors: [] };
+  const run = { errors: [], finished: false, PromiseClass: null };
   activeScriptRuns.add(run);
   try {
-    const result = await runScriptInner(code, response, variables, deps, vmContext);
+    const result = await runScriptInner(code, response, variables, deps, vmContext, run);
     // Node reports a rejection nobody listens to once the microtasks are done: wait for that turn
     await new Promise(resolve => setImmediate(resolve));
-    for (const error of run.errors) result.tests.push({ name: '__ScriptError__', passed: false, error });
+    for (const error of run.errors) {
+      if (!result.tests.some(t => t.name === '__ScriptError__' && t.error === error)) result.tests.push({ name: '__ScriptError__', passed: false, error });
+    }
     return result;
   } finally {
+    run.finished = true;
     activeScriptRuns.delete(run);
   }
 }
 
-async function runScriptInner(code, response, variables, deps, vmContext) {
+async function runScriptInner(code, response, variables, deps, vmContext, run) {
   const tests = [];
   const updatedVariables = {};
   const updatedGlobalMutations = {};
@@ -1048,7 +1074,7 @@ async function runScriptInner(code, response, variables, deps, vmContext) {
   const childRequests = [];
   const executionSignals = { skipRequest: false, nextRequest: undefined, nextRequestById: undefined };
 
-  const apx = createApx(response, variables || {}, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals);
+  const apx = createApx(response, variables || {}, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run);
   // pm is a full alias to apx for Postman script compatibility
   const pm = apx;
 
