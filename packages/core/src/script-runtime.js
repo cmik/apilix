@@ -776,7 +776,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
           // The depth limit hit further down is reported by every level up to the request of the run.
           if (result && Array.isArray(result.testResults)) {
-            for (const t of result.testResults) if (t && t.depthLimit === true) tests.push({ ...t });
+            for (const t of result.testResults) if (t && t.depthLimit === true) tests.push({ ...t, propagated: true });
           }
 
           // Propagate mutations made by the child request (env/collVars/globals set

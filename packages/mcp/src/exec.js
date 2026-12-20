@@ -7,6 +7,7 @@
  */
 
 const core = require('@apilix/core');
+const { descendantsOf } = require('@apilix/core/runner-reporters');
 const { findHostOverride } = require('./model');
 const { trackSockets } = require('./host-guard');
 
@@ -142,7 +143,7 @@ function shapeResult(r, redactor, { includeBody, maxBodyBytes }) {
   }
   const logs = (r.scriptLogs || []).slice(0, 20).map((l) => ({ level: l.level, message: redactor.scriptText((l.args || []).join(' '), 500) }));
   if (logs.length) out.scriptLogs = logs;
-  const children = [...(r.preChildRequests || []), ...(r.testChildRequests || [])];
+  const children = descendantsOf(r);
   if (children.length) {
     out.childRequests = children.slice(0, 10).map((c) => ({
       name: redactor.text(String(c.name || ''), 200), method: c.method, status: c.result && c.result.status,
@@ -238,7 +239,7 @@ async function runTree(ctx, job) {
 
       const onEvent = (event, data) => {
         if (event === 'result') {
-          session.requestsUsed += 1 + (data.preChildRequests || []).length + (data.testChildRequests || []).length;
+          session.requestsUsed += 1 + descendantsOf(data).length;
           if (!abandoned) results.push(data);
           if (session.requestsUsed >= opts.maxRequests) { state.budgetExceeded = true; runState.stopped = true; }
         } else if (event === 'error' && !abandoned) {

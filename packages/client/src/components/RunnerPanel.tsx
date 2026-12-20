@@ -24,7 +24,7 @@ import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findIte
 import { useToast } from './Toast';
 import { IconDatabase, IconFile } from './Icons';
 import DataSourceDialog from './DataSourceDialog';
-import { allDescendants, countDescendants, directChildren, inRunOrder } from '../utils/childRequests';
+import { allDescendants, countDescendants, directChildren, inRunOrder, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
 import { describeDataSource } from '../utils/dataSourceLabel';
 import type { ChildRequestLog, DataSourcePreview } from '../api';
 import RunSummaryPanel from './RunSummaryPanel';
@@ -275,7 +275,7 @@ type ChildEntry = { tag: 'pre' | 'test'; name: string; method: string; result: C
 function ChildRow({ child, isLast, depth = 0 }: { child: ChildEntry; isLast: boolean; depth?: number }) {
   const [expanded, setExpanded] = useState(false);
   // what this child request launched in turn (a request that calls itself shows one level more each time)
-  const nested = depth < 50 ? directChildren(child.result).map(n => ({ tag: n.tag, name: n.child.name, method: n.child.method, result: n.child.result })) : [];
+  const nested = depth < MAX_CHILD_DEPTH_SHOWN ? directChildren(child.result).map(n => ({ tag: n.tag, name: n.child.name, method: n.child.method, result: n.child.result })) : [];
   const tests = child.result.testResults ?? [];
   const passed = tests.filter(t => t.passed).length;
   const hasFailed = tests.some(t => !t.passed);
@@ -442,10 +442,11 @@ function ResultRow({ result, collection, unstable }: { result: RunnerIterationRe
 function IterationBlock({ iter, collection, unstableIds }: { iter: RunnerIteration; collection?: AppCollection; unstableIds?: Map<string, FlakyItem> }) {
   const [open, setOpen] = useState(true);
   const allChildren = iter.results.flatMap(r => allDescendants(r));
-  const countTestResults = (testResults: { passed: boolean | null; skipped?: boolean }[]) => ({
-    passed: testResults.filter(t => t.passed === true).length,
-    total: testResults.filter(t => !t.skipped).length,
-  });
+  // a depth-limit failure is copied up to every request above the one that hit it: it counts once
+  const countTestResults = (testResults: { passed: boolean | null; skipped?: boolean; propagated?: boolean }[]) => {
+    const own = testResults.filter(t => !t.propagated);
+    return { passed: own.filter(t => t.passed === true).length, total: own.filter(t => !t.skipped).length };
+  };
   const parentCounts = iter.results.reduce(
     (acc, r) => {
       const counts = countTestResults(r.testResults);
@@ -748,6 +749,7 @@ function buildRunSummary(iterations: RunnerIteration[]): RunnerRunSummary {
       requests++;
       if (r.error) errors++;
       for (const t of r.testResults) {
+        if ((t as { propagated?: boolean }).propagated) continue;
         if (t.schemaSeverity === 'warn' && t.error) schemaWarnings++;
         if (t.passed === true) passed++;
         else if (t.passed === false) failed++;
@@ -756,6 +758,7 @@ function buildRunSummary(iterations: RunnerIteration[]): RunnerRunSummary {
         requests++;
         if (c.result.error) errors++;
         for (const t of c.result.testResults ?? []) {
+          if ((t as { propagated?: boolean }).propagated) continue;
           if (t.passed === true) passed++;
           else if (t.passed === false) failed++;
         }

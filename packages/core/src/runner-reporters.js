@@ -1,14 +1,24 @@
 'use strict';
 
 /** Every request launched under a result by apx.executeRequest(), at any depth (a request can launch itself). */
-function descendantsOf(result, depth = 0) {
+function descendantsOf(result) {
+  return descendantsWithPath(result).map(d => d.child);
+}
+
+/** Same, each with the names of the requests above it ("Login > Loop > Loop"), so equal names stay told apart. */
+function descendantsWithPath(result, trail = '', depth = 0) {
   if (!result || depth > 200) return [];
   const out = [];
   for (const child of [...(result.preChildRequests || []), ...(result.testChildRequests || [])]) {
-    out.push(child, ...descendantsOf(child && child.result, depth + 1));
+    if (!child || !child.result) continue;
+    const path = trail ? `${trail} > ${child.name}` : String(child.name);
+    out.push({ child, path }, ...descendantsWithPath(child.result, path, depth + 1));
   }
   return out;
 }
+
+/** A depth-limit failure is copied up to every request above the one that hit it, for display: it is one failure, counted once. */
+const isCopy = (test) => !!test && test.propagated === true;
 
 function summarizeRun(iterations) {
   let requests = 0;
@@ -30,6 +40,7 @@ function summarizeRun(iterations) {
       requests++;
       if (result.error) errors++;
       for (const test of result.testResults || []) {
+        if (isCopy(test)) continue;
         tally(test);
         if (test.skipped) skipped++;
         else if (test.passed === true) passed++;
@@ -40,6 +51,7 @@ function summarizeRun(iterations) {
         requests++;
         if (child.result.error) errors++;
         for (const test of child.result.testResults || []) {
+          if (isCopy(test)) continue;
           tally(test);
           if (test.skipped) skipped++;
           else if (test.passed === true) passed++;
@@ -137,6 +149,7 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
       });
 
       for (const test of result.testResults || []) {
+        if (isCopy(test)) continue;
         testCases.push({
           name: `[test] ${result.name} :: ${test.name}`,
           classname: executionClass,
@@ -148,18 +161,19 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
         });
       }
 
-      for (const child of descendantsOf(result)) {
-        const childClass = `${executionClass}.${child.name}`;
+      for (const { child, path } of descendantsWithPath(result)) {
+        const childClass = `${executionClass}.${path}`;
         testCases.push({
-          name: `[child-request] ${child.method} ${child.name}`,
+          name: `[child-request] ${child.method} ${path}`,
           classname: childClass,
           timeMs: child.result.responseTime,
           errorMessage: child.result.error,
           errorBody: child.result.error || child.result.body || '',
         });
         for (const test of child.result.testResults || []) {
+          if (isCopy(test)) continue;
           testCases.push({
-            name: `[child-test] ${child.name} :: ${test.name}`,
+            name: `[child-test] ${path} :: ${test.name}`,
             classname: childClass,
             timeMs: child.result.responseTime,
             skipped: test.skipped === true,
@@ -230,6 +244,7 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
 module.exports = {
   summarizeRun,
   descendantsOf,
+  descendantsWithPath,
   buildJsonReport,
   buildJUnitReport,
 };

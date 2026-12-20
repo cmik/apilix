@@ -950,7 +950,7 @@ function pushRows(rows, result, namePrefix) {
       preChildRequests: (child.result && child.result.preChildRequests) || [],
       testChildRequests: (child.result && child.result.testChildRequests) || [],
     };
-      pushRows(rows, childResult, namePrefix ? `  ${namePrefix}` : '  -> ');
+    pushRows(rows, childResult, namePrefix ? (namePrefix.length >= 14 ? namePrefix : `  ${namePrefix}`) : '  -> ');
   }
 }
 

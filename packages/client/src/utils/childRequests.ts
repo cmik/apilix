@@ -1,7 +1,7 @@
 import type { ChildRequestLog } from '../api';
 
 /** Requests launched by a script with apx.executeRequest() can launch others: the tree is read to this depth at most. */
-const MAX_DEPTH = 200;
+export const MAX_DEPTH = 200;
 
 interface WithChildren {
   preChildRequests?: ChildRequestLog[];
@@ -24,6 +24,7 @@ export function allDescendants(result: WithChildren | undefined, depth = 0): Chi
   if (!result || depth > MAX_DEPTH) return [];
   const out: ChildRequestLog[] = [];
   for (const { child } of directChildren(result)) {
+    if (!child || !child.result) continue;
     out.push(child, ...allDescendants(child.result as WithChildren, depth + 1));
   }
   return out;
