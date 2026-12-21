@@ -1,14 +1,16 @@
 import { resolveVariables } from '../utils/variableResolver';
 import { readAssertions, evaluateAssertions } from '@apilix/core/assertions';
 import type { ExecutePayload, ExecuteResult } from '../api';
+import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
 
 /**
  * Browser engine of the light mode (prototype). Sends a plain HTTP request with fetch.
  *
  * Supported: {{variables}}, path variables, headers, query, raw / urlencoded / form-data (text fields) / GraphQL
- * bodies, bearer / basic / API-key auth, redirects (followed by the browser), declarative assertions.
+ * bodies, bearer / basic / API-key auth, redirects (followed by the browser), declarative assertions, pre-request
+ * and test scripts (the real `apx` / `pm` API, in a Web Worker: see scriptRunner.ts).
  *
- * Not supported yet (a clear warning comes back instead): scripts, cookies jar, OAuth, digest, file bodies,
+ * Not supported yet (a clear warning comes back instead): cookies jar, OAuth, digest, file bodies,
  * databases, MongoDB, gRPC, WebSocket, proxies, TLS options, timings. The browser also hides some headers
  * (Cookie, Host, ...), follows redirects without telling, and refuses cross-origin calls the target does not allow.
  */
@@ -42,26 +44,84 @@ function resolveUrl(urlObj: any, vars: Record<string, string>): string {
 
 const get = (list: Pair[] | undefined, key: string) => (list || []).find(b => b.key === key)?.value;
 
-export async function executeInBrowser(payload: ExecutePayload): Promise<ExecuteResult> {
+const scriptCode = (item: any, listen: string): string => {
+  const e = (item?.event || []).find((ev: any) => ev.listen === listen);
+  const exec = e?.script?.exec;
+  return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
+};
+
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
-  const environment = { ...(payload.environment || {}) };
-  const collectionVariables = { ...(payload.collectionVariables || {}) };
-  const globals = { ...(payload.globals || {}) };
+  let environment = { ...(payload.environment || {}) };
+  let collectionVariables = { ...(payload.collectionVariables || {}) };
+  let globals = { ...(payload.globals || {}) };
   const collVars: Record<string, string> = {};
   for (const v of payload.collVars || []) if (v.key && !v.disabled) collVars[v.key] = v.value;
-  const vars = { ...collVars, ...globals, ...collectionVariables, ...environment, ...(payload.dataRow || {}) };
+  let vars = { ...collVars, ...globals, ...collectionVariables, ...environment, ...(payload.dataRow || {}) };
+  const originalEnvKeys = new Set(Object.keys(environment));
   const warnings: string[] = [];
-  const common = { updatedEnvironment: environment, updatedCollectionVariables: collectionVariables, updatedGlobals: globals, updatedCookies: payload.cookies, scriptLogs: [], warnings } as Partial<ExecuteResult>;
+  let scriptLogs: ScriptOutcome['consoleLogs'] = [];
+  let preChildRequests: unknown[] = [];
+  // the scopes as they stand now (scripts change them): read when a result is built
+  const common = () => ({ updatedEnvironment: environment, updatedCollectionVariables: collectionVariables, updatedGlobals: globals, updatedCookies: payload.cookies, scriptLogs, preChildRequests, warnings }) as Partial<ExecuteResult>;
+
+  // Same routing as the server engine: a script's changes go to the scope they belong to
+  const applyMutations = (o: ScriptOutcome) => {
+    const tracked = new Set([...Object.keys(o.updatedEnvMutations), ...Object.keys(o.updatedCollVarMutations), ...Object.keys(o.updatedGlobalMutations)]);
+    const env = { ...environment, ...o.updatedEnvMutations };
+    const coll = { ...collectionVariables, ...o.updatedCollVarMutations };
+    for (const [k, v] of Object.entries(o.updatedVariables)) {
+      if (tracked.has(k)) continue;
+      if (originalEnvKeys.has(k)) env[k] = v; else coll[k] = v;
+    }
+    environment = env;
+    collectionVariables = coll;
+    globals = { ...globals, ...o.updatedGlobalMutations };
+    vars = { ...vars, ...o.updatedVariables, ...o.updatedGlobalMutations };
+  };
+  const childDepth = internal.childDepth || 0;
+  const scriptDeps = (code: string, extra: Record<string, unknown> = {}) => ({
+    // the collection travels to the Worker only for a script that launches requests
+    ...(code.includes('executeRequest') ? { collectionItems: payload.collectionItems || [] } : {}),
+    schemaRegistry: payload.schemas || [],
+    childDepth,
+    maxChildDepth: 10,
+    context: { environment, collectionVariables, globals, dataRow: payload.dataRow || {}, collVars: payload.collVars || [], cookies: payload.cookies || {}, mockBase: null, mongoConnections: {}, databases: [], ...extra },
+    requestId: item?.id || '',
+    iteration: 1,
+  });
+  // apx.executeRequest: the child request goes through this same engine, scripts included
+  const child = async (childItem: unknown, ctx: any) => executeInBrowser({
+    item: childItem as never, environment: ctx.environment, collectionVariables: ctx.collectionVariables, globals: ctx.globals,
+    dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
+  }, { childDepth: ctx.childDepth });
 
   const unsupported = (what: string) => ({
     status: 0, statusText: 'Not available in the web version', responseTime: 0, headers: {}, body: `${what} is not available in the web version of Apilix. Use the desktop app or the local server.`,
-    size: 0, testResults: [], error: `${what} is not available in the web version`, ...common,
+    size: 0, testResults: [], error: `${what} is not available in the web version`, ...common(),
   } as unknown as ExecuteResult);
   const requestType = req.requestType;
   if (requestType && requestType !== 'http') return unsupported(`A ${requestType} request`);
   if (req.mongodb || req.database || req.grpc) return unsupported('This kind of request');
+
+  // Pre-request script: it can change the variables, add headers or skip the request
+  let scriptHeaders: Record<string, string> | null = null;
+  let preTests: Array<Record<string, unknown>> = [];
+  const preCode = scriptCode(item, 'prerequest');
+  if (preCode) {
+    const o = await runScriptInWorker(preCode, null, vars, scriptDeps(preCode), child);
+    applyMutations(o);
+    scriptLogs = [...scriptLogs, ...o.consoleLogs];
+    preChildRequests = o.childRequests;
+    scriptHeaders = o.headers;
+    // the errors of a pre-request script are shown too (the request is still sent, as on the server)
+    preTests = o.tests.filter(t => t && (t.synthetic === true || t.depthLimit === true || t.name === '__ScriptError__'));
+    if (o.skipRequest === true) {
+      return { status: 0, statusText: 'Skipped', responseTime: 0, resolvedUrl: '', requestHeaders: {}, headers: {}, body: '', size: 0, testResults: preTests, skipped: true, error: null, ...common() } as unknown as ExecuteResult;
+    }
+  }
 
   const method = String(req.method || 'GET').toUpperCase();
   let url = resolveUrl(req.url, vars);
@@ -86,6 +146,12 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
         try { const u = new URL(url); u.searchParams.set(name, value); url = u.toString(); } catch { /* the request below reports the bad URL */ }
       } else headers[name] = value;
     } else warnings.push(`Auth type "${auth.type}" is not available in the web version: request sent without authentication.`);
+  }
+
+  for (const [name, value] of Object.entries(scriptHeaders || {})) {
+    if (!name || value === undefined || value === null) continue;
+    for (const existing of Object.keys(headers)) if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
+    headers[name] = String(value);
   }
 
   let body: string | URLSearchParams | FormData | undefined;
@@ -126,7 +192,6 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
     } else if (b.mode === 'file') warnings.push('File bodies are not available in the web version: request sent without a body.');
     else warnings.push(`Body type "${b.mode}" is not available in the web version: request sent without a body.`);
   }
-  if (item.event?.some((e: any) => (e.script?.exec || []).join('').trim())) warnings.push('Scripts do not run in the web version yet.');
 
   const settings = { ...(req.requestSettings || {}), ...(payload.requestSettings || {}) };
   const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : 30000;
@@ -135,7 +200,7 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
     const message = `Invalid URL: "${url}". Check the address and the variables it uses.`;
     return {
       protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: Date.now() - started, resolvedUrl: url, requestHeaders: headers,
-      headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common,
+      headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
     } as unknown as ExecuteResult;
   }
   const ctl = new AbortController();
@@ -153,16 +218,35 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
     if (isText) { try { const j = JSON.parse(text); shown = typeof j === 'string' ? j : JSON.stringify(j, null, 2); } catch { /* not JSON */ } }
     let bin = '';
     if (!isText) for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    let testResults: unknown[] = [];
+    clearTimeout(timer);
+    let testResults: unknown[] = [...preTests];
+    let testChildRequests: unknown[] = [];
+    let nextRequest: unknown;
+    let nextRequestById: unknown;
+    const requestBodyText = typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : body ? '[form data]' : undefined;
+    const testCode = scriptCode(item, 'test');
+    if (testCode) {
+      let jsonData: unknown = shown;
+      if (isText) { try { jsonData = JSON.parse(text); } catch { /* stays text */ } }
+      const o = await runScriptInWorker(testCode,
+        { code: res.status, status: res.statusText, responseTime, headers: resHeaders, body: shown, jsonData },
+        vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child);
+      applyMutations(o);
+      scriptLogs = [...scriptLogs, ...o.consoleLogs];
+      testResults = [...testResults, ...o.tests];
+      testChildRequests = o.childRequests;
+      nextRequest = o.nextRequest;
+      nextRequestById = o.nextRequestById;
+    }
     const assertions = readAssertions(item);
     if (assertions.length) {
-      testResults = evaluateAssertions(assertions, { status: res.status, headers: resHeaders, responseTime, body: text }, { resolve: (t: string) => resolveVariables(t, vars) });
+      testResults = [...testResults, ...evaluateAssertions(assertions, { status: res.status, headers: resHeaders, responseTime, body: text }, { resolve: (t: string) => resolveVariables(t, vars) })];
     }
     return {
       protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
-      requestHeaders: headers, requestBody: typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : body ? '[form data]' : undefined,
+      requestHeaders: headers, requestBody: requestBodyText,
       headers: resHeaders, body: shown, bodyBase64: isText ? undefined : btoa(bin), size: bytes.length,
-      testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], error: null, ...common,
+      testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], testChildRequests, nextRequest, nextRequestById, error: null, ...common(),
     } as unknown as ExecuteResult;
   } catch (err) {
     const responseTime = Date.now() - started;
@@ -176,7 +260,7 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
         : (err as Error).message;
     return {
       protocol: 'http', status: 0, statusText: 'Request Failed', responseTime, resolvedUrl: url, requestHeaders: headers,
-      headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: responseTime }, redirectChain: [], error: message, ...common,
+      headers: {}, body: message, size: 0, testResults: preTests, networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: responseTime }, redirectChain: [], error: message, ...common(),
     } as unknown as ExecuteResult;
   } finally {
     if (timer) clearTimeout(timer);

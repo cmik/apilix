@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeInBrowser } from './webEngine';
 import type { ExecutePayload } from '../api';
+import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
+
+vi.mock('./scriptRunner', () => ({ runScriptInWorker: vi.fn() }));
 
 function payload(request: Record<string, unknown>, extra: Partial<ExecutePayload> = {}): ExecutePayload {
   return { item: { id: 'r1', name: 'r', request } as never, environment: {}, collectionVariables: {}, globals: {}, ...extra };
@@ -119,13 +122,88 @@ describe('web engine (light mode)', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it('warns that scripts do not run, and keeps a binary response as base64', async () => {
+  it('keeps a binary response as base64', async () => {
     mockFetch(new Response(new Uint8Array([0, 255, 1]), { headers: { 'content-type': 'application/octet-stream' } }));
     const r = await executeInBrowser(payload({ method: 'GET', url: 'https://a.test' }) as never);
     expect(r.bodyBase64).toBe(btoa(String.fromCharCode(0, 255, 1)));
+  });
+});
+
+// The Worker itself is exercised in a real browser; here the engine is checked against what the runner returns.
+const outcome = (extra: Partial<ScriptOutcome> = {}): ScriptOutcome => ({
+  tests: [], updatedVariables: {}, updatedEnvMutations: {}, updatedCollVarMutations: {}, updatedGlobalMutations: {},
+  consoleLogs: [], childRequests: [], headers: null, ...extra,
+});
+const withScripts = (request: Record<string, unknown>, events: Array<[string, string]>) => ({
+  id: 'r1', name: 'r', request, event: events.map(([listen, code]) => ({ listen, script: { exec: [code] } })),
+}) as never;
+
+describe('web engine: scripts', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.mocked(runScriptInWorker).mockReset(); });
+
+  it('a pre-request script sets a variable the request then uses, and adds a header', async () => {
+    const fn = mockFetch(new Response('{}', { headers: { 'content-type': 'application/json' } }));
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ updatedEnvMutations: { base: 'https://api.test' }, updatedVariables: { base: 'https://api.test' }, headers: { 'X-Pre': 'yes' }, consoleLogs: [{ level: 'log', args: ['hi'] }] }));
+    const item = withScripts({ method: 'GET', url: '{{base}}/x' }, [['prerequest', 'pm.environment.set("base","https://api.test")']]);
+    const r = await executeInBrowser({ item, environment: {}, collectionVariables: {}, globals: {} });
+    expect(fn.mock.calls[0][0]).toBe('https://api.test/x');
+    expect(fn.mock.calls[0][1].headers).toEqual({ 'X-Pre': 'yes' });
+    expect(r.updatedEnvironment).toEqual({ base: 'https://api.test' });
+    expect(r.scriptLogs).toEqual([{ level: 'log', args: ['hi'] }]);
+  });
+
+  it('skipRequest sends nothing; the error of a pre-request script is shown', async () => {
+    const fn = mockFetch(new Response('x'));
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ skipRequest: true, tests: [{ name: '__ScriptError__', passed: false, error: 'boom' }, { name: 'other', passed: true }] }));
+    const item = withScripts({ method: 'GET', url: 'https://a.test' }, [['prerequest', 'x']]);
+    const r = await executeInBrowser({ item, environment: {}, collectionVariables: {}, globals: {} });
+    expect(fn).not.toHaveBeenCalled();
+    expect(r.statusText).toBe('Skipped');
+    expect(r.testResults).toEqual([{ name: '__ScriptError__', passed: false, error: 'boom' }]);
+  });
+
+  it('a test script gets the response, its tests come back with the assertions, its variables land in the right scope', async () => {
+    mockFetch(new Response('{"name":"Ada"}', { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' } }));
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({
+      tests: [{ name: 'ok', passed: true }], updatedVariables: { seen: '1', fromEnv: '2' }, updatedGlobalMutations: { g: '3' }, nextRequest: 'Next',
+    }));
+    const item = withScripts({ method: 'GET', url: 'https://a.test' }, [['test', 'pm.test()']]);
+    (item as { apilix?: unknown }).apilix = { assertions: [{ type: 'status', op: 'equals', value: 200 }] };
+    const r = await executeInBrowser({ item, environment: { fromEnv: '0' }, collectionVariables: {}, globals: {} });
+    const [code, response, , deps] = vi.mocked(runScriptInWorker).mock.calls[0];
+    expect(code).toBe('pm.test()');
+    expect(response).toMatchObject({ code: 200, status: 'OK', jsonData: { name: 'Ada' } });
+    expect((deps as { context: { url: string; method: string } }).context).toMatchObject({ url: 'https://a.test', method: 'GET' });
+    expect(r.testResults.map((t: { name: string }) => t.name)).toEqual(['ok', expect.any(String)]);
+    expect(r.updatedEnvironment).toEqual({ fromEnv: '2' }); // an existing environment key stays in the environment
+    expect(r.updatedCollectionVariables).toEqual({ seen: '1' });
+    expect(r.updatedGlobals).toEqual({ g: '3' });
+    expect((r as { nextRequest?: unknown }).nextRequest).toBe('Next');
+  });
+
+  it('the collection goes to the Worker only for a script that launches requests, and a child runs through the engine', async () => {
+    const fn = vi.fn().mockImplementation(async () => new Response('{}')); // a Response body can be read once
+    vi.stubGlobal('fetch', fn);
+    vi.mocked(runScriptInWorker).mockResolvedValue(outcome());
+    const plain = withScripts({ method: 'GET', url: 'https://a.test' }, [['test', 'pm.test()']]);
+    await executeInBrowser({ item: plain, environment: {}, collectionVariables: {}, globals: {}, collectionItems: [{ id: 'z' } as never] });
+    expect((vi.mocked(runScriptInWorker).mock.calls[0][3] as { collectionItems?: unknown }).collectionItems).toBeUndefined();
+    const launcher = withScripts({ method: 'GET', url: 'https://a.test' }, [['test', 'pm.executeRequest("z")']]);
+    await executeInBrowser({ item: launcher, environment: {}, collectionVariables: {}, globals: {}, collectionItems: [{ id: 'z' } as never] });
+    const call = vi.mocked(runScriptInWorker).mock.calls[1];
+    expect((call[3] as { collectionItems?: unknown[] }).collectionItems).toHaveLength(1);
+    const child = call[4] as (item: unknown, ctx: unknown) => Promise<{ status: number }>;
+    const res = await child({ id: 'z', name: 'z', request: { method: 'GET', url: 'https://child.test' } }, { environment: {}, collectionVariables: {}, globals: {}, childDepth: 1 });
+    expect(res.status).toBe(200);
+    expect(fn.mock.calls.at(-1)?.[0]).toBe('https://child.test');
+  });
+
+  it('a script that cannot run says so as a failed test, the request is still sent', async () => {
     mockFetch(new Response('x'));
-    const item = { id: 'r', name: 'r', request: { method: 'GET', url: 'https://a.test' }, event: [{ listen: 'test', script: { exec: ['pm.test(1)'] } }] } as never;
-    const r2 = await executeInBrowser({ item, environment: {}, collectionVariables: {}, globals: {} });
-    expect((r2 as { warnings?: string[] }).warnings?.join()).toContain('Scripts');
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ tests: [{ name: '__ScriptError__', passed: false, error: 'Script execution timed out after 30000 ms' }] }));
+    const item = withScripts({ method: 'GET', url: 'https://a.test' }, [['prerequest', 'while(true){}']]);
+    const r = await executeInBrowser({ item, environment: {}, collectionVariables: {}, globals: {} });
+    expect(r.status).toBe(200);
+    expect(r.testResults[0]).toMatchObject({ name: '__ScriptError__', passed: false });
   });
 });

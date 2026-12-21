@@ -12,11 +12,17 @@ export default defineConfig(({ command }) => ({
     __APILIX_DEV_TOKEN__: JSON.stringify(command === 'serve' ? process.env.APILIX_ACCESS_TOKEN || '' : ''),
   },
   resolve: {
-    alias: {
-      '@apilix/core/types': resolve(__dirname, '../core/types/index.ts'),
-    },
+    alias: [
+      { find: '@apilix/core/types', replacement: resolve(__dirname, '../core/types/index.ts') },
+      // The browser script engine (light mode) bundles the real script runtime: Node's own modules are replaced.
+      { find: /^vm$/, replacement: resolve(__dirname, 'src/light/shims/vm.ts') },
+      { find: /^https$/, replacement: resolve(__dirname, 'src/light/shims/https.ts') },
+      { find: /^crypto$/, replacement: resolve(__dirname, 'src/light/shims/crypto.ts') },
+      { find: /^node:(path|worker_threads)$/, replacement: resolve(__dirname, 'src/light/shims/empty.ts') },
+    ],
   },
   plugins: [react()],
+  worker: { format: 'es' },
   base: './',
   build: {
     chunkSizeWarningLimit: 700,

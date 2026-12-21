@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { createContext, Script, runInContext } from './vm';
+
+const wrap = (body: string) => `(async function(){\n'use strict';\n${body}\n})();`;
+const run = (body: string, sandbox: object = {}) => new Script(wrap(body)).runInContext(createContext(sandbox)) as Promise<unknown>;
+
+describe('vm shim for the script Worker', () => {
+  it('runs an async script and hands its promise back', async () => {
+    const out: unknown[] = [];
+    await run('out.push(await Promise.resolve(41 + 1));', { out });
+    expect(out).toEqual([42]);
+  });
+
+  it('a name that is not in the context is undefined, host globals included', async () => {
+    const out: Record<string, unknown> = {};
+    await run('out.a = typeof fetch; out.b = typeof self; out.c = typeof postMessage; out.d = typeof importScripts; out.e = typeof document;', { out });
+    expect(out).toEqual({ a: 'undefined', b: 'undefined', c: 'undefined', d: 'undefined', e: 'undefined' });
+  });
+
+  it('the names the context gives are there, and so are the language built-ins', async () => {
+    const out: Record<string, unknown> = {};
+    await run('out.x = apx.v; out.m = new Map([[1, 2]]).get(1); out.s = typeof Symbol(); out.big = typeof 1n; out.g = typeof globalThis;', { out, apx: { v: 7 } });
+    expect(out).toEqual({ x: 7, m: 2, s: 'symbol', big: 'bigint', g: 'object' });
+  });
+
+  it('globalThis is the context, not the Worker', async () => {
+    const out: Record<string, unknown> = {};
+    await run('out.f = typeof globalThis.fetch; out.v = globalThis.apx.v;', { out, apx: { v: 1 } });
+    expect(out).toEqual({ f: 'undefined', v: 1 });
+  });
+
+  it('an error of the script rejects its promise', async () => {
+    await expect(run("throw new Error('boom');", { Error })).rejects.toThrow('boom');
+  });
+
+  it('runInContext with empty code does nothing', () => {
+    expect(runInContext('', createContext({}))).toBeUndefined();
+  });
+});
