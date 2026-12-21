@@ -3,6 +3,7 @@ import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
 import VarInput from './components/VarInput';
 import { API_BASE } from './api';
+import { isLightMode } from './light/mode';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
 import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
@@ -451,7 +452,7 @@ const MIN_REQUEST_PANE_WIDTH = 300;
 const MIN_RESPONSE_PANE_WIDTH = 300;
 const DEFAULT_REQUEST_SPLIT_WIDTH = 500;
 
-type ServerStatus = 'checking' | 'online' | 'offline';
+type ServerStatus = 'checking' | 'online' | 'offline' | 'web';
 
 // ─── Workspace switch guard modal ────────────────────────────────────────────
 
@@ -801,6 +802,8 @@ export default function App() {
   }
 
   useEffect(() => {
+    // the web version has no server to watch
+    if (isLightMode()) { setServerStatus('web'); return; }
     let cancelled = false;
     async function check() {
       try {

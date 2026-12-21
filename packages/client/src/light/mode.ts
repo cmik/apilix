@@ -6,3 +6,11 @@
  * still expect a server and fail in this build until they are gated or replaced.
  */
 export const isLightMode = (): boolean => import.meta.env.VITE_APILIX_LIGHT === '1';
+
+/** What a call to the local server fails with in the web version: it has none. Callers see it like a server that is down. */
+export class WebVersionError extends Error {
+  constructor(what = 'This') {
+    super(`${what} is not available in the web version of Apilix. Use the desktop app or run the local server.`);
+    this.name = 'WebVersionError';
+  }
+}

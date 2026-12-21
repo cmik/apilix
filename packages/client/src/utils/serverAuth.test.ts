@@ -82,3 +82,29 @@ describe('event stream from the local server', () => {
     expect(onerror).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('web version (no server)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('a call to the server fails at once, without any network call', async () => {
+    vi.stubEnv('VITE_APILIX_LIGHT', '1');
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    await expect(apiFetch('/api/health')).rejects.toThrow(/not available in the web version/);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('an event stream reports an error once and never connects', async () => {
+    vi.stubEnv('VITE_APILIX_LIGHT', '1');
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const { openEventStream } = await import('./serverAuth');
+    const stream = openEventStream('/api/cdp/stream');
+    const errors: unknown[] = [];
+    stream.onerror = (e) => { errors.push(e); };
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(errors).toHaveLength(1);
+    expect(f).not.toHaveBeenCalled();
+    stream.close();
+  });
+});

@@ -1,6 +1,6 @@
 import type { ConsoleEntry } from '../types';
 
-type ServerStatus = 'checking' | 'online' | 'offline';
+type ServerStatus = 'checking' | 'online' | 'offline' | 'web';
 
 interface StatusBarProps {
   consoleOpen: boolean;
@@ -47,11 +47,13 @@ export default function StatusBar({
       ? 'bg-green-500'
       : serverStatus === 'offline'
       ? 'bg-red-500'
+      : serverStatus === 'web'
+      ? 'bg-sky-500'
       : 'bg-yellow-500 animate-pulse';
   const serverLabel =
-    serverStatus === 'online' ? 'Server online' : serverStatus === 'offline' ? 'Server offline' : 'Checking…';
+    serverStatus === 'online' ? 'Server online' : serverStatus === 'offline' ? 'Server offline' : serverStatus === 'web' ? 'Web version' : 'Checking…';
   const serverTextColor =
-    serverStatus === 'online' ? 'text-green-400' : serverStatus === 'offline' ? 'text-red-400' : 'text-yellow-400';
+    serverStatus === 'online' ? 'text-green-400' : serverStatus === 'offline' ? 'text-red-400' : serverStatus === 'web' ? 'text-sky-400' : 'text-yellow-400';
   return (
     <div className="flex items-center h-6 px-1 bg-slate-950 border-t border-slate-800 shrink-0 select-none text-xs">
       {/* Console toggle */}

@@ -1,3 +1,4 @@
+import { isLightMode, WebVersionError } from '../light/mode';
 /** Header carrying the per-launch access token (see packages/server/local-access.js). */
 export const ACCESS_TOKEN_HEADER = 'X-Apilix-Token';
 
@@ -18,6 +19,8 @@ export function authHeaders(): Record<string, string> {
 
 /** fetch() for the local server. Without a token the call is passed through untouched. */
 export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // the web version has no server: fail at once instead of asking the host of the page
+  if (isLightMode()) return Promise.reject(new WebVersionError());
   const extra = authHeaders();
   if (!Object.keys(extra).length) return fetch(input, init);
   const given = init?.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : Array.isArray(init?.headers) ? Object.fromEntries(init!.headers as [string, string][]) : (init?.headers as Record<string, string> | undefined) ?? {};
@@ -39,6 +42,12 @@ const RETRY_MS = 3000;
  * Like EventSource, the fetch version reconnects after a drop and calls onerror each time.
  */
 export function openEventStream(url: string): EventStream {
+  if (isLightMode()) {
+    // no server to listen to: report the error once, like a stream that could not connect
+    const none: EventStream = { onerror: null, addEventListener() {}, close() {} };
+    setTimeout(() => none.onerror?.(new Event('error')), 0);
+    return none;
+  }
   if (!serverToken()) return new EventSource(url);
   const listeners = new Map<string, Array<(e: { data: string }) => void>>();
   const controller = new AbortController();

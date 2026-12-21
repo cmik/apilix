@@ -4,7 +4,7 @@ import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValid
 import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
-import { isLightMode } from './light/mode';
+import { isLightMode, WebVersionError } from './light/mode';
 import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
@@ -19,6 +19,8 @@ export const API_BASE = window.location.protocol === 'file:'
 const api = axios.create({ baseURL: API_BASE });
 
 api.interceptors.request.use((config) => {
+  // the web version has no server: fail at once instead of asking the host of the page
+  if (isLightMode()) return Promise.reject(new WebVersionError());
   const extra = authHeaders();
   for (const [k, v] of Object.entries(extra)) config.headers.set(k, v);
   return config;
