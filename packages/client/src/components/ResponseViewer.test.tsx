@@ -17,6 +17,10 @@ vi.mock('../store', () => ({
 import { DEFAULT_AI_SETTINGS } from '../utils/aiDefaults';
 import ResponseViewer, { applyJsonPathForTest } from './ResponseViewer';
 
+const viewSelect = () => screen.getByRole('combobox', { name: 'Response view' }) as HTMLSelectElement;
+const optionLabels = () => Array.from(viewSelect().options).map(o => o.text);
+const pick = (label: string) => userEvent.selectOptions(viewSelect(), label);
+
 function makeState(body: string) {
   return {
     state: {
@@ -188,7 +192,7 @@ describe('ResponseViewer search with folded trees', () => {
     expect(screen.getByText('Alice')).toBeInTheDocument();
     expect(screen.getByText('Bob')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'JSON' }));
+    await pick('Tree');
 
     expect(screen.queryByText('Alice')).not.toBeInTheDocument();
     expect(screen.getByText(/rowCount/)).toBeInTheDocument();
@@ -200,11 +204,10 @@ describe('ResponseViewer search with folded trees', () => {
 
     render(<ResponseViewer />);
 
-    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
+    expect(optionLabels()).toEqual(['Tree', 'Raw']);
 
-    await user.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(screen.getByRole('button', { name: 'Raw' })).toHaveClass('bg-slate-600');
+    await pick('Raw');
+    expect(viewSelect()).toHaveValue('raw');
   });
 
   it('shows Source/Preview for HTML and hides Raw control', async () => {
@@ -212,11 +215,10 @@ describe('ResponseViewer search with folded trees', () => {
 
     render(<ResponseViewer />);
 
-    const previewButton = screen.getByRole('button', { name: 'Preview' });
-    const sourceButton = screen.getByRole('button', { name: 'Source' });
-    expect(previewButton).toBeInTheDocument();
-    expect(sourceButton).toBeInTheDocument();
-    expect(sourceButton).toHaveClass('bg-slate-600');
+    expect(optionLabels()).toEqual(['Source', 'Preview']);
+    expect(viewSelect()).toHaveValue('source');
+    await pick('Preview');
+    expect(viewSelect()).toHaveValue('preview');
 
     const rawCheckbox = screen.queryByRole('checkbox');
     expect(rawCheckbox).not.toBeInTheDocument();
@@ -523,9 +525,10 @@ describe('ResponseViewer: MongoDB response as a table', () => {
   it('offers Table and JSON, starts on JSON and shows one row per document on Table', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
-    expect(screen.getByRole('button', { name: 'Table' })).toBeInTheDocument();
+    expect(optionLabels()).toEqual(['Table', 'Tree', 'Raw']);
+    expect(viewSelect()).toHaveValue('tree'); // opens on the JSON tree
     expect(screen.queryByRole('columnheader', { name: 'name' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     expect(screen.getByRole('columnheader', { name: 'name' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'age' })).toBeInTheDocument();
     expect(screen.getByText('Ada')).toBeInTheDocument();
@@ -536,7 +539,7 @@ describe('ResponseViewer: MongoDB response as a table', () => {
   it('a field a document does not have stays empty, a null is written out', async () => {
     mockedUseApp.mockReturnValue(makeMongoState([{ name: 'Ada', email: null }, { name: 'Bob' }]));
     render(<ResponseViewer />);
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     const cells = screen.getAllByRole('row').slice(1).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent));
     expect(cells).toEqual([['Ada', 'null'], ['Bob', '']]);
   });
@@ -544,21 +547,22 @@ describe('ResponseViewer: MongoDB response as a table', () => {
   it('keys named like inherited properties are ordinary columns and do not break the table', async () => {
     mockedUseApp.mockReturnValue(makeMongoState([{ name: 'a', constructor: 'x', toString: 'y' }, { name: 'b' }]));
     render(<ResponseViewer />);
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     const cells = screen.getAllByRole('row').slice(1).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent));
     expect(cells).toEqual([['a', 'x', 'y'], ['b', '', '']]);
   });
 
-  it('Tree and Raw are not offered on the table, only on JSON', async () => {
+  it('one list on the far right holds the views, and no other view button remains', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
-    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument(); // opens on JSON
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
-    expect(screen.queryByRole('button', { name: 'Tree' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Raw' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
+    for (const name of ['Table', 'JSON', 'Tree', 'Raw']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    const toolbar = viewSelect().parentElement!;
+    expect(toolbar.lastElementChild).toBe(viewSelect());
+    await pick('Table');
+    expect(viewSelect()).toHaveValue('table');
+    expect(toolbar.lastElementChild).toBe(viewSelect());
+    await pick('Raw');
+    expect(viewSelect()).toHaveValue('raw');
   });
 
   it('the buttons that mean nothing on a table keep their place, invisible and inactive', async () => {
@@ -566,14 +570,14 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     render(<ResponseViewer />);
     const names = ['Expand all', 'Collapse all', 'Filter by JSONPath', 'Search in body (⌘F)'];
     for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible'); // on JSON they are there
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     for (const title of names) {
       const button = screen.getByTitle(title);
       expect(button).toHaveClass('invisible');
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute('aria-hidden', 'true');
     }
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    await pick('Tree');
     for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible');
   });
 
@@ -582,7 +586,7 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     render(<ResponseViewer />);
     const press = () => { const e = new KeyboardEvent('keydown', { key: 'f', metaKey: true, cancelable: true, bubbles: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     expect(press()).toBe(true); // JSON: the app's search
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     expect(press()).toBe(false); // table: not swallowed
   });
 
@@ -591,47 +595,36 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     render(<ResponseViewer />);
     // the ▾ buttons are the nodes of the JSON tree (the body), not the toolbar
     const toolbar = () => screen.getAllByRole('button', { hidden: true }).map(b => b.getAttribute('title') || b.textContent).filter(n => n !== '▾').join('|');
-    await userEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    await pick('Raw');
     const onRawJson = toolbar();
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     expect(toolbar()).toBe(onRawJson);
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tree' }));
+    await pick('Tree');
     const onTreeJson = toolbar();
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     expect(toolbar()).toBe(onTreeJson);
   });
 
-  it('the choice between Tree and Raw survives a visit to the table', async () => {
-    mockedUseApp.mockReturnValue(makeMongoState(docs));
-    render(<ResponseViewer />);
-    await userEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    expect(screen.getByRole('button', { name: 'Raw' })).toHaveClass('bg-slate-600');
-  });
-
-  it('a body that holds no document keeps JSON selected and Tree / Raw available', async () => {
+  it('a body that holds no document keeps the JSON view selected', async () => {
     mockedUseApp.mockReturnValue(makeMongoState([], { body: '[1,]' })); // looks like an array, is not JSON
     render(<ResponseViewer />);
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
-    expect(screen.getByRole('button', { name: 'JSON' })).toHaveClass('bg-slate-600');
-    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
+    await pick('Table');
+    expect(viewSelect()).toHaveValue('tree');
   });
 
   it('the same for a SQL response', async () => {
     mockedUseApp.mockReturnValue(makeSqlState());
     render(<ResponseViewer />);
-    expect(screen.queryByRole('button', { name: 'Tree' })).not.toBeInTheDocument(); // SQL opens on the table
-    await userEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    expect(screen.getByRole('button', { name: 'Tree' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Raw' })).toBeInTheDocument();
+    expect(optionLabels()).toEqual(['Table', 'Tree', 'Raw']);
+    expect(viewSelect()).toHaveValue('table'); // SQL opens on the table
+    await pick('Tree');
+    expect(viewSelect()).toHaveValue('tree');
   });
 
   it('keeps the table for the next response', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     const { rerender } = render(<ResponseViewer />);
-    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    await pick('Table');
     mockedUseApp.mockReturnValue(makeMongoState([{ _id: 'z9', name: 'Zed' }]));
     rerender(<ResponseViewer />);
     expect(await screen.findByText('Zed')).toBeInTheDocument();
@@ -641,16 +634,16 @@ describe('ResponseViewer: MongoDB response as a table', () => {
   it('no table for a result that is cut or that is not a document', () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs, { body: '[{"a":1}]\n/* truncated: exceeded 10MB limit */' }));
     render(<ResponseViewer />);
-    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
+    expect(optionLabels()).not.toContain('Table');
     cleanup();
     mockedUseApp.mockReturnValue(makeMongoState([]));
     render(<ResponseViewer />);
-    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
+    expect(optionLabels()).not.toContain('Table');
   });
 
   it('a response that is not a MongoDB one is left alone', () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs, { protocol: 'http' }));
     render(<ResponseViewer />);
-    expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument();
+    expect(optionLabels()).not.toContain('Table');
   });
 });

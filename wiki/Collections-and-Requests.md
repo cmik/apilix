@@ -331,9 +331,10 @@ The summary bar at the top of the response shows:
 
 ### Body Tab
 
-The response body is displayed with **syntax highlighting** for JSON, XML, and HTML. The toggles shown depend on the response type:
+The response body is displayed with **syntax highlighting** for JSON, XML, and HTML. One **view list**, always the last control on the right of the Body toolbar, chooses how it is shown; the entries depend on the response type:
 
-- **Tree / Raw** (JSON and XML) — **Tree** is a collapsible, highlighted view; **Raw** is the unformatted text
+- **Tree / Raw** (JSON, XML and text) — **Tree** is a collapsible, highlighted view; **Raw** is the unformatted text
+- **Table / Tree / Raw** (SQL and MongoDB results) — **Table** shows the rows as a table; the other two show the JSON
 - **Source / Preview** (HTML) — **Source** shows the HTML text; **Preview** renders the page
 
 Long JSON responses are fully scrollable. Use **Response Search** (`Ctrl+F`) to find text within large bodies.

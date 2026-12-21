@@ -1108,6 +1108,18 @@ export default function ResponseViewer() {
     setDbBodyMode(mode);
   };
 
+  // One view list for all responses: Table (SQL, MongoDB), Tree / Raw (text), Source / Preview (HTML)
+  const viewOptions: { value: string; label: string }[] = isHtml && !hasDbTable
+    ? [{ value: 'source', label: 'Source' }, { value: 'preview', label: 'Preview' }]
+    : [...(hasDbTable ? [{ value: 'table', label: 'Table' }] : []), { value: 'tree', label: 'Tree' }, { value: 'raw', label: 'Raw' }];
+  const viewValue = isHtml && !hasDbTable ? htmlViewMode : showDbTable ? 'table' : rawMode ? 'raw' : 'tree';
+  const chooseView = (v: string) => {
+    if (v === 'source' || v === 'preview') { setHtmlViewMode(v); return; }
+    if (v === 'table') { chooseDbBodyMode('table'); return; }
+    if (hasDbTable) chooseDbBodyMode('json');
+    setRawMode(v === 'raw');
+  };
+
   // before paint: a response must not flash in the previous response's mode
   useLayoutEffect(() => {
     if (!response || !hasDbTable) return;
@@ -1392,58 +1404,6 @@ export default function ResponseViewer() {
         ))}
         {tab === 'Body' && (
           <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pr-3 py-1 min-w-0 max-w-full self-center">
-            {hasDbTable && (
-              <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
-                <button
-                  onClick={() => chooseDbBodyMode('table')}
-                  className={`px-2 py-0.5 transition-colors ${showDbTable ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                >
-                  Table
-                </button>
-                <button
-                  onClick={() => chooseDbBodyMode('json')}
-                  className={`px-2 py-0.5 transition-colors ${!showDbTable ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                >
-                  JSON
-                </button>
-              </div>
-            )}
-            {isHtml && !hasDbTable && (
-              <div className="flex rounded overflow-hidden border border-slate-600 text-xs">
-                <button
-                  onClick={() => setHtmlViewMode('source')}
-                  className={`px-2 py-0.5 transition-colors ${htmlViewMode === 'source' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                >
-                  Source
-                </button>
-                <button
-                  onClick={() => setHtmlViewMode('preview')}
-                  className={`px-2 py-0.5 transition-colors ${htmlViewMode === 'preview' ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                  title="Render as webpage (scripts sandboxed)"
-                >
-                  Preview
-                </button>
-              </div>
-            )}
-            {!isHtml && (
-              // on a table the group keeps its place but is invisible: the Table / JSON switch must not move under the cursor
-              <div className={`flex rounded overflow-hidden border border-slate-600 text-xs ${tableGhost}`} aria-hidden={showDbTable}>
-                <button
-                  disabled={showDbTable}
-                  onClick={() => setRawMode(false)}
-                  className={`px-2 py-0.5 transition-colors ${!rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                >
-                  Tree
-                </button>
-                <button
-                  disabled={showDbTable}
-                  onClick={() => setRawMode(true)}
-                  className={`px-2 py-0.5 transition-colors ${rawMode ? 'bg-slate-600 text-slate-100' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}
-                >
-                  Raw
-                </button>
-              </div>
-            )}
             <button
               onClick={copyBody}
               className={`text-xs px-1.5 py-0.5 rounded transition-colors ${
@@ -1551,6 +1511,16 @@ export default function ResponseViewer() {
                 <IconSearch className="w-3.5 h-3.5" />
               </button>
             )}
+            {/* One list for every kind of response, always the last control on the right */}
+            <select
+              aria-label="Response view"
+              title="Response view"
+              value={viewValue}
+              onChange={e => chooseView(e.target.value)}
+              className="w-20 text-xs bg-slate-800 text-slate-200 border border-slate-600 rounded px-1 py-0.5 outline-none focus:border-orange-500"
+            >
+              {viewOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
           </div>
         )}
       </div>
