@@ -1107,8 +1107,6 @@ export default function ResponseViewer() {
   }, [sqlTable, mongoCandidate, dbBodyMode, response]);
   // the table, unless the body turned out not to hold documents: then the JSON stays
   const showDbTable = hasDbTable && dbBodyMode === 'table' && dbTable !== null;
-  // Buttons that mean nothing on a table are hidden; the rest stays aligned to the right and the view list, always last, does not move
-  const tableGhost = showDbTable ? 'hidden' : '';
   const chooseDbBodyMode = (mode: 'table' | 'json') => {
     if (!response?.resultTable) mongoModeRef.current = mode;
     setDbBodyMode(mode);
@@ -1481,45 +1479,37 @@ export default function ResponseViewer() {
                 </svg>
               )}
             </button>
-            {!rawMode && (isJson || isXml) && (
+            {!rawMode && (isJson || isXml) && !showDbTable && (
               <>
                 <button
                   onClick={() => setExpandSignal(n => n + 1)}
-                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300 ${tableGhost}`}
+                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300`}
                   title="Expand all"
-                  disabled={showDbTable}
-                  aria-hidden={showDbTable}
                 >⊞</button>
                 <button
                   onClick={() => setCollapseSignal(n => n + 1)}
-                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300 ${tableGhost}`}
+                  className={`text-xs px-1.5 py-0.5 rounded transition-colors text-slate-500 hover:text-slate-300`}
                   title="Collapse all"
-                  disabled={showDbTable}
-                  aria-hidden={showDbTable}
                 >⊟</button>
               </>
             )}
-            {isJson && (
+            {isJson && !showDbTable && (
               <button
                 onClick={() => { setJsonPathOpen(o => !o); if (!jsonPathOpen) setTimeout(() => jsonPathInputRef.current?.focus(), 50); }}
-                className={`text-xs px-1.5 py-0.5 rounded transition-colors font-mono ${tableGhost} ${
+                className={`text-xs px-1.5 py-0.5 rounded transition-colors font-mono ${
                   jsonPathOpen || jsonPathExpr ? 'text-orange-400 bg-orange-500/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
-                disabled={showDbTable}
-                aria-hidden={showDbTable}
                 title="Filter by JSONPath"
               >
                 $.…
               </button>
             )}
-            {!(isHtml && htmlViewMode === 'preview') && (
+            {!(isHtml && htmlViewMode === 'preview') && !showDbTable && (
               <button
                 onClick={() => { setSearchOpen(o => !o); if (!searchOpen) setTimeout(() => searchInputRef.current?.focus(), 50); }}
-                className={`text-xs px-1.5 py-0.5 rounded transition-colors ${tableGhost} ${
+                className={`text-xs px-1.5 py-0.5 rounded transition-colors ${
                   searchOpen ? 'text-orange-400 bg-orange-500/10' : 'text-slate-500 hover:text-slate-300'
                 }`}
-                disabled={showDbTable}
-                aria-hidden={showDbTable}
                 title="Search in body (⌘F)"
               >
                 <IconSearch className="w-3.5 h-3.5" />

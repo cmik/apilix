@@ -616,20 +616,15 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(viewSelect()).toHaveValue('raw');
   });
 
-  it('the buttons that mean nothing on a table are hidden on a table, which leaves no gap on the right', async () => {
+  it('the buttons that mean nothing on a table are removed, which leaves no gap on the right', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
     const names = ['Expand all', 'Collapse all', 'Filter by JSONPath', 'Search in body (⌘F)'];
-    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('hidden'); // on JSON they are there
+    for (const title of names) expect(screen.getByTitle(title)).toBeInTheDocument(); // on JSON they are there
     await pick('Table');
-    for (const title of names) {
-      const button = screen.getByTitle(title);
-      expect(button).toHaveClass('hidden');
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('aria-hidden', 'true');
-    }
+    for (const title of names) expect(screen.queryByTitle(title)).not.toBeInTheDocument(); // not rendered: no gap
     await pick('Tree');
-    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('hidden');
+    for (const title of names) expect(screen.getByTitle(title)).toBeInTheDocument();
   });
 
   it('Cmd+F is left to the browser on a table, and opens the search on JSON', async () => {
@@ -641,7 +636,7 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(press()).toBe(false); // table: not swallowed
   });
 
-  it('the same buttons are there on JSON and on the table, in Raw mode too', async () => {
+  it('the table keeps every other toolbar button, in Raw mode too', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
     // the ▾ buttons are the nodes of the JSON tree (the body), not the toolbar
@@ -649,11 +644,13 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     await pick('Raw');
     const onRawJson = toolbar();
     await pick('Table');
-    expect(toolbar()).toBe(onRawJson);
+    const dropped = ['Expand all', 'Collapse all', 'Filter by JSONPath', 'Search in body (⌘F)'];
+    const without = (list: string) => list.split('|').filter(n => !dropped.includes(n)).join('|');
+    expect(toolbar()).toBe(without(onRawJson));
     await pick('Tree');
     const onTreeJson = toolbar();
     await pick('Table');
-    expect(toolbar()).toBe(onTreeJson);
+    expect(toolbar()).toBe(without(onTreeJson));
   });
 
   it('Raw, then the table, then back to a JSON view', async () => {
