@@ -504,6 +504,47 @@ describe('ResponseViewer JSON context menu: copy', () => {
     expect(await navigator.clipboard.readText()).toBe('"age": 42');
   });
 
+  it('copies a whole object from its line: the value, or the field and its value', async () => {
+    const user = userEvent.setup();
+    mockedUseApp.mockReturnValue(makeState('{"user":{"name":"Ann","tags":["a","b"]}}'));
+    render(<ResponseViewer />);
+
+    fireEvent.contextMenu(screen.getByText('user'));
+    // variables are for plain values: a node only offers the copies
+    expect(screen.queryByRole('button', { name: /Save as variable/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Copy value' }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({ name: 'Ann', tags: ['a', 'b'] });
+
+    fireEvent.contextMenu(screen.getByText('user'));
+    await user.click(screen.getByRole('button', { name: 'Copy field and value' }));
+    const text = await navigator.clipboard.readText();
+    expect(text.startsWith('"user": {')).toBe(true);
+    expect(JSON.parse(`{${text}}`)).toEqual({ user: { name: 'Ann', tags: ['a', 'b'] } });
+  });
+
+  it('copies an array, a collapsed node and an empty one', async () => {
+    const user = userEvent.setup();
+    mockedUseApp.mockReturnValue(makeState('{"tags":["a","b"],"none":{},"list":[]}'));
+    render(<ResponseViewer />);
+
+    fireEvent.contextMenu(screen.getByText('tags'));
+    await user.click(screen.getByRole('button', { name: 'Copy value' }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual(['a', 'b']);
+
+    fireEvent.contextMenu(screen.getByText('none'));
+    await user.click(screen.getByRole('button', { name: 'Copy value' }));
+    expect(await navigator.clipboard.readText()).toBe('{}');
+
+    fireEvent.contextMenu(screen.getByText('list'));
+    await user.click(screen.getByRole('button', { name: 'Copy field and value' }));
+    expect(await navigator.clipboard.readText()).toBe('"list": []');
+
+    await user.click(screen.getAllByText('▾')[0]); // collapse the root, copy it from its line
+    fireEvent.contextMenu(screen.getByText(/3 keys/));
+    await user.click(screen.getByRole('button', { name: 'Copy value' }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({ tags: ['a', 'b'], none: {}, list: [] });
+  });
+
   it('does not offer "Copy field and value" for an array item', async () => {
     mockedUseApp.mockReturnValue(makeState('{"tags":["a","b"]}'));
     render(<ResponseViewer />);

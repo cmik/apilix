@@ -415,11 +415,11 @@ function JsonNode({ data, name, depth, isLast, searchQuery, searchOptions, path,
 
   if (Array.isArray(data)) {
     if (data.length === 0) {
-      return <div style={{ paddingLeft }} className="leading-5">{keyEl}<span className="text-slate-300">[]</span>{comma}</div>;
+      return <div style={{ paddingLeft }} className={`leading-5${leafCls}`} {...leafCtx}>{keyEl}<span className="text-slate-300">[]</span>{comma}</div>;
     }
     return (
       <>
-        <div style={{ paddingLeft }} className="flex items-center leading-5">
+        <div style={{ paddingLeft }} className={`flex items-center leading-5${leafCls}`} {...leafCtx}>
           <button
             onClick={() => setOpen(o => !o)}
             className="text-slate-500 hover:text-orange-400 w-3.5 shrink-0 text-center select-none"
@@ -457,11 +457,11 @@ function JsonNode({ data, name, depth, isLast, searchQuery, searchOptions, path,
   if (typeof data === 'object') {
     const entries = Object.entries(data as Record<string, unknown>);
     if (entries.length === 0) {
-      return <div style={{ paddingLeft }} className="leading-5">{keyEl}<span className="text-slate-300">{'{}'}</span>{comma}</div>;
+      return <div style={{ paddingLeft }} className={`leading-5${leafCls}`} {...leafCtx}>{keyEl}<span className="text-slate-300">{'{}'}</span>{comma}</div>;
     }
     return (
       <>
-        <div style={{ paddingLeft }} className="flex items-center leading-5">
+        <div style={{ paddingLeft }} className={`flex items-center leading-5${leafCls}`} {...leafCtx}>
           <button
             onClick={() => setOpen(o => !o)}
             className="text-slate-500 hover:text-orange-400 w-3.5 shrink-0 text-center select-none"
@@ -1762,6 +1762,8 @@ export default function ResponseViewer() {
             className="fixed z-50 bg-slate-800 border border-slate-600 rounded shadow-xl text-xs py-1"
             style={{ left: ctxMenu.left, top: ctxMenu.top }}
           >
+            {!(typeof ctxMenu.value === 'object' && ctxMenu.value !== null) && (
+              <>
             <button
               className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
               onClick={() => {
@@ -1790,6 +1792,8 @@ export default function ResponseViewer() {
               Update existing variable…
             </button>
             <div className="my-1 border-t border-slate-700" role="separator" />
+              </>
+            )}
             <button
               className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
               onClick={() => {
