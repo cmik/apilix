@@ -1107,8 +1107,8 @@ export default function ResponseViewer() {
   }, [sqlTable, mongoCandidate, dbBodyMode, response]);
   // the table, unless the body turned out not to hold documents: then the JSON stays
   const showDbTable = hasDbTable && dbBodyMode === 'table' && dbTable !== null;
-  // Buttons that mean nothing on a table keep their place (invisible, inactive): the Table / JSON switch must not move
-  const tableGhost = showDbTable ? 'invisible' : '';
+  // Buttons that mean nothing on a table are hidden; the rest stays aligned to the right and the view list, always last, does not move
+  const tableGhost = showDbTable ? 'hidden' : '';
   const chooseDbBodyMode = (mode: 'table' | 'json') => {
     if (!response?.resultTable) mongoModeRef.current = mode;
     setDbBodyMode(mode);

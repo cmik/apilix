@@ -616,20 +616,20 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(viewSelect()).toHaveValue('raw');
   });
 
-  it('the buttons that mean nothing on a table keep their place, invisible and inactive', async () => {
+  it('the buttons that mean nothing on a table are hidden on a table, which leaves no gap on the right', async () => {
     mockedUseApp.mockReturnValue(makeMongoState(docs));
     render(<ResponseViewer />);
     const names = ['Expand all', 'Collapse all', 'Filter by JSONPath', 'Search in body (⌘F)'];
-    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible'); // on JSON they are there
+    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('hidden'); // on JSON they are there
     await pick('Table');
     for (const title of names) {
       const button = screen.getByTitle(title);
-      expect(button).toHaveClass('invisible');
+      expect(button).toHaveClass('hidden');
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute('aria-hidden', 'true');
     }
     await pick('Tree');
-    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('invisible');
+    for (const title of names) expect(screen.getByTitle(title)).not.toHaveClass('hidden');
   });
 
   it('Cmd+F is left to the browser on a table, and opens the search on JSON', async () => {
