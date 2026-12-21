@@ -16,6 +16,7 @@ import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
  */
 
 type Pair = { key?: string; value?: string; disabled?: boolean; type?: string };
+const DB_METHODS = new Set(['MONGO', 'GRPC', 'WS', 'MYSQL', 'POSTGRESQL', 'SQLITE', 'CASSANDRA', 'ORACLE', 'MSSQL', 'REDIS', 'DYNAMODB']);
 const TEXT_TYPE = /^(text\/|application\/(?:[^/]+\+)?(?:json|xml)$|application\/(?:javascript|x-javascript|graphql|x-www-form-urlencoded|yaml|x-yaml)$)/i;
 
 function resolveUrl(urlObj: any, vars: Record<string, string>): string {
@@ -104,7 +105,8 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   } as unknown as ExecuteResult);
   const requestType = req.requestType;
   if (requestType && requestType !== 'http') return unsupported(`A ${requestType} request`);
-  if (req.mongodb || req.database || req.grpc) return unsupported('This kind of request');
+  // the same kinds as the server's: the typed ones, the legacy `sql` block and the database methods
+  if (req.mongodb || req.database || req.grpc || req.sql || DB_METHODS.has(String(req.method || '').toUpperCase())) return unsupported('This kind of request');
 
   // Pre-request script: it can change the variables, add headers or skip the request
   let scriptHeaders: Record<string, string> | null = null;
@@ -205,51 +207,14 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   }
   const ctl = new AbortController();
   const timer = timeout > 0 ? setTimeout(() => ctl.abort(), timeout) : undefined; // 0 means no limit, as on the server
+  const sentAt = Date.now(); // the time of the call alone: not the scripts, not the child requests
+  let res: Response;
+  let bytes: Uint8Array;
   try {
-    const res = await fetch(url, { method, headers, body, signal: ctl.signal, redirect: 'follow' });
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const responseTime = Date.now() - started;
-    const resHeaders: Record<string, string> = {};
-    res.headers.forEach((v, k) => { resHeaders[k] = v; });
-    const contentType = resHeaders['content-type'] || '';
-    const isText = TEXT_TYPE.test(contentType.split(';', 1)[0].trim());
-    const text = new TextDecoder().decode(bytes);
-    let shown = text;
-    if (isText) { try { const j = JSON.parse(text); shown = typeof j === 'string' ? j : JSON.stringify(j, null, 2); } catch { /* not JSON */ } }
-    let bin = '';
-    if (!isText) for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    clearTimeout(timer);
-    let testResults: unknown[] = [...preTests];
-    let testChildRequests: unknown[] = [];
-    let nextRequest: unknown;
-    let nextRequestById: unknown;
-    const requestBodyText = typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : body ? '[form data]' : undefined;
-    const testCode = scriptCode(item, 'test');
-    if (testCode) {
-      let jsonData: unknown = shown;
-      if (isText) { try { jsonData = JSON.parse(text); } catch { /* stays text */ } }
-      const o = await runScriptInWorker(testCode,
-        { code: res.status, status: res.statusText, responseTime, headers: resHeaders, body: shown, jsonData },
-        vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child);
-      applyMutations(o);
-      scriptLogs = [...scriptLogs, ...o.consoleLogs];
-      testResults = [...testResults, ...o.tests];
-      testChildRequests = o.childRequests;
-      nextRequest = o.nextRequest;
-      nextRequestById = o.nextRequestById;
-    }
-    const assertions = readAssertions(item);
-    if (assertions.length) {
-      testResults = [...testResults, ...evaluateAssertions(assertions, { status: res.status, headers: resHeaders, responseTime, body: text }, { resolve: (t: string) => resolveVariables(t, vars) })];
-    }
-    return {
-      protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
-      requestHeaders: headers, requestBody: requestBodyText,
-      headers: resHeaders, body: shown, bodyBase64: isText ? undefined : btoa(bin), size: bytes.length,
-      testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], testChildRequests, nextRequest, nextRequestById, error: null, ...common(),
-    } as unknown as ExecuteResult;
+    res = await fetch(url, { method, headers, body, signal: ctl.signal, redirect: 'follow' });
+    bytes = new Uint8Array(await res.arrayBuffer());
   } catch (err) {
-    const responseTime = Date.now() - started;
+    const responseTime = Date.now() - sentAt;
     const aborted = err instanceof DOMException && err.name === 'AbortError';
     // a browser reports a blocked cross-origin call as a bare network error: say what is likely
     const networkError = err instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(err.message);
@@ -265,4 +230,43 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   } finally {
     if (timer) clearTimeout(timer);
   }
+  const responseTime = Date.now() - sentAt;
+  const resHeaders: Record<string, string> = {};
+  res.headers.forEach((v, k) => { resHeaders[k] = v; });
+  const contentType = resHeaders['content-type'] || '';
+  const isText = TEXT_TYPE.test(contentType.split(';', 1)[0].trim());
+  const text = new TextDecoder().decode(bytes);
+  let shown = text;
+  if (isText) { try { const j = JSON.parse(text); shown = typeof j === 'string' ? j : JSON.stringify(j, null, 2); } catch { /* not JSON */ } }
+  let bin = '';
+  if (!isText) for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  let testResults: unknown[] = [...preTests];
+  let testChildRequests: unknown[] = [];
+  let nextRequest: unknown;
+  let nextRequestById: unknown;
+  const requestBodyText = typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : body ? '[form data]' : undefined;
+  const testCode = scriptCode(item, 'test');
+  if (testCode) {
+    let jsonData: unknown = shown;
+    if (isText) { try { jsonData = JSON.parse(text); } catch { /* stays text */ } }
+    const o = await runScriptInWorker(testCode,
+      { code: res.status, status: res.statusText, responseTime, headers: resHeaders, body: shown, jsonData },
+      vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child);
+    applyMutations(o);
+    scriptLogs = [...scriptLogs, ...o.consoleLogs];
+    testResults = [...testResults, ...o.tests];
+    testChildRequests = o.childRequests;
+    nextRequest = o.nextRequest;
+    nextRequestById = o.nextRequestById;
+  }
+  const assertions = readAssertions(item);
+  if (assertions.length) {
+    testResults = [...testResults, ...evaluateAssertions(assertions, { status: res.status, headers: resHeaders, responseTime, body: text }, { resolve: (t: string) => resolveVariables(t, vars) })];
+  }
+  return {
+    protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
+    requestHeaders: headers, requestBody: requestBodyText,
+    headers: resHeaders, body: shown, bodyBase64: isText ? undefined : btoa(bin), size: bytes.length,
+    testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], testChildRequests, nextRequest, nextRequestById, error: null, ...common(),
+  } as unknown as ExecuteResult;
 }
