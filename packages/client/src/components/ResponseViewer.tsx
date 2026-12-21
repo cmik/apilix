@@ -1094,6 +1094,7 @@ export default function ResponseViewer() {
   }, [response, sqlTable]);
   const hasDbTable = sqlTable !== null || mongoCandidate;
   // MongoDB responses keep the JSON tree unless the user chose the table; the choice stays for the next responses
+  const [noTableFor, setNoTableFor] = useState<typeof response>(null as unknown as typeof response);
   const mongoModeRef = useRef<'table' | 'json'>('json');
   const dbTable = useMemo(() => {
     if (sqlTable) return sqlTable;
@@ -1111,7 +1112,7 @@ export default function ResponseViewer() {
   // One view list for all responses: Table (SQL, MongoDB), Tree / Raw (text), Source / Preview (HTML)
   const viewOptions: { value: string; label: string }[] = isHtml && !hasDbTable
     ? [{ value: 'source', label: 'Source' }, { value: 'preview', label: 'Preview' }]
-    : [...(hasDbTable ? [{ value: 'table', label: 'Table' }] : []), { value: 'tree', label: 'Tree' }, { value: 'raw', label: 'Raw' }];
+    : [...(hasDbTable && noTableFor !== response ? [{ value: 'table', label: 'Table' }] : []), { value: 'tree', label: 'Tree' }, { value: 'raw', label: 'Raw' }];
   const viewValue = isHtml && !hasDbTable ? htmlViewMode : showDbTable ? 'table' : rawMode ? 'raw' : 'tree';
   const chooseView = (v: string) => {
     if (v === 'source' || v === 'preview') { setHtmlViewMode(v); return; }
@@ -1119,6 +1120,14 @@ export default function ResponseViewer() {
     if (hasDbTable) chooseDbBodyMode('json');
     setRawMode(v === 'raw');
   };
+
+  // a body that looked like documents but is not: no table, the JSON stays and the entry is withdrawn
+  useEffect(() => {
+    if (response && mongoCandidate && dbBodyMode === 'table' && mongoModeRef.current === 'table' && dbTable === null) {
+      setNoTableFor(response);
+      setDbBodyMode('json');
+    }
+  }, [response, mongoCandidate, dbBodyMode, dbTable]);
 
   // before paint: a response must not flash in the previous response's mode
   useLayoutEffect(() => {
@@ -1517,9 +1526,9 @@ export default function ResponseViewer() {
               title="Response view"
               value={viewValue}
               onChange={e => chooseView(e.target.value)}
-              className="w-20 text-xs bg-slate-800 text-slate-200 border border-slate-600 rounded px-1 py-0.5 outline-none focus:border-orange-500"
+              className="min-w-[5rem] text-xs bg-slate-800 text-slate-200 border border-slate-600 rounded px-1 py-0.5 outline-none focus:border-orange-500"
             >
-              {viewOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {viewOptions.map(o => <option key={o.value} value={o.value} title={o.value === 'preview' ? 'Render as webpage (scripts sandboxed)' : undefined}>{o.label}</option>)}
             </select>
           </div>
         )}

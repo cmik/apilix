@@ -183,7 +183,6 @@ describe('ResponseViewer search with folded trees', () => {
   });
 
   it('renders SQL result as table and switches to JSON mode', async () => {
-    const user = userEvent.setup();
     mockedUseApp.mockReturnValue(makeSqlState());
 
     render(<ResponseViewer />);
@@ -199,7 +198,6 @@ describe('ResponseViewer search with folded trees', () => {
   });
 
   it('shows Tree/Raw segmented buttons for non-HTML responses', async () => {
-    const user = userEvent.setup();
     mockedUseApp.mockReturnValue(makeState('{"message":"ok"}'));
 
     render(<ResponseViewer />);
@@ -605,11 +603,25 @@ describe('ResponseViewer: MongoDB response as a table', () => {
     expect(toolbar()).toBe(onTreeJson);
   });
 
+  it('Raw, then the table, then back to a JSON view', async () => {
+    mockedUseApp.mockReturnValue(makeMongoState(docs));
+    render(<ResponseViewer />);
+    await pick('Raw');
+    await pick('Table');
+    expect(viewSelect()).toHaveValue('table');
+    await pick('Raw');
+    expect(viewSelect()).toHaveValue('raw');
+    await pick('Tree');
+    expect(viewSelect()).toHaveValue('tree');
+  });
+
   it('a body that holds no document keeps the JSON view selected', async () => {
     mockedUseApp.mockReturnValue(makeMongoState([], { body: '[1,]' })); // looks like an array, is not JSON
     render(<ResponseViewer />);
+    expect(optionLabels()).toContain('Table'); // offered on a cheap look at the body
     await pick('Table');
     expect(viewSelect()).toHaveValue('tree');
+    expect(optionLabels()).toEqual(['Tree', 'Raw']); // no table: the entry is withdrawn instead of doing nothing
   });
 
   it('the same for a SQL response', async () => {
