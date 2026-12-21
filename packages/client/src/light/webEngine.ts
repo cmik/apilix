@@ -34,8 +34,8 @@ function resolveUrl(urlObj: any, vars: Record<string, string>): string {
     const key = resolveVariables(v.key || '', vars);
     if (!key) continue;
     const value = encodeURIComponent(resolveVariables(v.value || '', vars));
-    // the key is matched literally (no pattern is built from it)
-    url = url.split(/(?=[/?#])|(?<=[/?#])/).map(seg => (seg === `:${key}` ? value : seg)).join('');
+    // like the server: the key is escaped, and must end the path segment or the value
+    url = url.replace(new RegExp(`:${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/|$|\\?|#|&)`, 'g'), value);
   }
   return url;
 }
@@ -93,7 +93,12 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
   if (b && b.mode && b.mode !== 'none' && method !== 'GET' && method !== 'HEAD') {
     if (b.mode === 'raw') {
       body = resolveVariables(b.raw || '', vars);
-      if (!hasHeader('content-type')) {
+      if (b.soap) {
+        // like the server: protocol headers whatever the user typed
+        for (const k of Object.keys(headers)) if (/^(content-type|soapaction)$/i.test(k)) delete headers[k];
+        if (b.soap.version === '1.2') headers['Content-Type'] = `application/soap+xml; charset=utf-8${b.soap.action ? `; action="${b.soap.action}"` : ''}`;
+        else { headers['Content-Type'] = 'text/xml; charset=utf-8'; if (b.soap.action) headers['SOAPAction'] = `"${b.soap.action}"`; }
+      } else if (!hasHeader('content-type')) {
         const lang = b.options?.raw?.language;
         headers['Content-Type'] = lang === 'json' ? 'application/json' : lang === 'xml' ? 'application/xml' : lang === 'html' ? 'text/html' : 'text/plain';
       }
@@ -101,6 +106,8 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
       const p = new URLSearchParams();
       for (const e of (b.urlencoded || []) as Pair[]) if (!e.disabled) p.append(resolveVariables(e.key || '', vars), resolveVariables(e.value || '', vars));
       body = p;
+      for (const k of Object.keys(headers)) if (k.toLowerCase() === 'content-type') delete headers[k];
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
     } else if (b.mode === 'formdata') {
       const f = new FormData(); // the browser sets the boundary itself
       for (const e of (b.formdata || []) as Pair[]) {
@@ -110,18 +117,29 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
         else f.append(key, resolveVariables(e.value || '', vars));
       }
       body = f;
+      for (const k of Object.keys(headers)) if (k.toLowerCase() === 'content-type') delete headers[k]; // the browser adds the boundary itself
     } else if (b.mode === 'graphql') {
       const payloadGql: Record<string, unknown> = { query: b.graphql?.query || '' };
       if (b.graphql?.variables) { try { payloadGql.variables = JSON.parse(b.graphql.variables); } catch { /* sent without variables */ } }
       body = JSON.stringify(payloadGql);
       headers['Content-Type'] = 'application/json';
-    } else warnings.push(`Body type "${b.mode}" is not available in the web version: request sent without a body.`);
+    } else if (b.mode === 'file') warnings.push('File bodies are not available in the web version: request sent without a body.');
+    else warnings.push(`Body type "${b.mode}" is not available in the web version: request sent without a body.`);
   }
   if (item.event?.some((e: any) => (e.script?.exec || []).join('').trim())) warnings.push('Scripts do not run in the web version yet.');
 
-  const timeout = payload.requestSettings?.timeout ?? 30000;
+  const settings = { ...(req.requestSettings || {}), ...(payload.requestSettings || {}) };
+  const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : 30000;
+  if (settings.followRedirects === false) warnings.push('"Follow redirects: off" is not available in the web version: redirects are followed.');
+  try { new URL(url); } catch {
+    const message = `Invalid URL: "${url}". Check the address and the variables it uses.`;
+    return {
+      protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: Date.now() - started, resolvedUrl: url, requestHeaders: headers,
+      headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common,
+    } as unknown as ExecuteResult;
+  }
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeout);
+  const timer = timeout > 0 ? setTimeout(() => ctl.abort(), timeout) : undefined; // 0 means no limit, as on the server
   try {
     const res = await fetch(url, { method, headers, body, signal: ctl.signal, redirect: 'follow' });
     const bytes = new Uint8Array(await res.arrayBuffer());
@@ -142,7 +160,7 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
     }
     return {
       protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
-      requestHeaders: headers, requestBody: typeof body === 'string' ? body : body ? '[form data]' : undefined,
+      requestHeaders: headers, requestBody: typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : body ? '[form data]' : undefined,
       headers: resHeaders, body: shown, bodyBase64: isText ? undefined : btoa(bin), size: bytes.length,
       testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], error: null, ...common,
     } as unknown as ExecuteResult;
@@ -150,14 +168,17 @@ export async function executeInBrowser(payload: ExecutePayload): Promise<Execute
     const responseTime = Date.now() - started;
     const aborted = err instanceof DOMException && err.name === 'AbortError';
     // a browser reports a blocked cross-origin call as a bare network error: say what is likely
+    const networkError = err instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(err.message);
     const message = aborted
       ? `Timed out after ${timeout} ms`
-      : `${(err as Error).message}. In the browser this is often a cross-origin (CORS) refusal: the API must allow this site, or use the desktop app.`;
+      : networkError
+        ? `${(err as Error).message}. In the browser this is often a cross-origin (CORS) refusal: the API must allow this site, or use the desktop app.`
+        : (err as Error).message;
     return {
       protocol: 'http', status: 0, statusText: 'Request Failed', responseTime, resolvedUrl: url, requestHeaders: headers,
       headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: responseTime }, redirectChain: [], error: message, ...common,
     } as unknown as ExecuteResult;
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }

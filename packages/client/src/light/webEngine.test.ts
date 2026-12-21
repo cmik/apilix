@@ -70,6 +70,36 @@ describe('web engine (light mode)', () => {
     expect(r.testResults.map((t: { passed: boolean | null }) => t.passed)).toEqual([true, false]);
   });
 
+  it('refuses a URL without a scheme instead of sending it to the page host', async () => {
+    const fn = mockFetch(new Response('x'));
+    const r = await executeInBrowser(payload({ method: 'GET', url: '{{base}}/users' }));
+    expect(r.error).toMatch(/Invalid URL/);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('honours the saved timeout, 0 meaning no limit, and warns about redirects off', async () => {
+    const fn = mockFetch(new Response('x'));
+    const r = await executeInBrowser(payload({ method: 'GET', url: 'https://a.test', requestSettings: { timeout: 0, followRedirects: false } }));
+    expect(r.status).toBe(200);
+    expect((r as { warnings?: string[] }).warnings?.join()).toContain('Follow redirects');
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('SOAP headers, a path variable as a query value, form bodies without a user Content-Type', async () => {
+    const fn = mockFetch(new Response('x'));
+    await executeInBrowser(payload({ method: 'POST', url: 'https://a.test', header: [{ key: 'content-type', value: 'text/plain' }], body: { mode: 'raw', raw: '<a/>', soap: { version: '1.1', action: 'Do' } } }));
+    expect(fn.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: '"Do"' });
+    await executeInBrowser(payload({ method: 'GET', url: { raw: 'https://a.test/i?parent=:id&x=1', variable: [{ key: 'id', value: '7' }] } }));
+    expect(fn.mock.calls[1][0]).toBe('https://a.test/i?parent=7&x=1');
+    await executeInBrowser(payload({ method: 'POST', url: 'https://a.test', header: [{ key: 'Content-Type', value: 'multipart/form-data' }], body: { mode: 'formdata', formdata: [{ key: 'a', value: '1' }] } }));
+    expect(fn.mock.calls[2][1].headers).toEqual({});
+  });
+
+  it('only a network error gets the CORS hint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError("Failed to execute 'fetch': Invalid value")));
+    expect((await executeInBrowser(payload({ method: 'GET', url: 'https://a.test' }))).error).not.toMatch(/CORS/);
+  });
+
   it('says what is likely when the browser refuses the call, and on a timeout', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     const r = await executeInBrowser(payload({ method: 'GET', url: 'https://a.test' }));
