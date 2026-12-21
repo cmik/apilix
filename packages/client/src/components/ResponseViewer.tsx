@@ -386,7 +386,10 @@ function JsonNode({ data, name, depth, isLast, searchQuery, searchOptions, path,
 
   const leafCtx = onSaveToVar
     ? {
-        onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); onSaveToVar(path ?? [], data, e.clientX, e.clientY); },
+        onContextMenu: (e: React.MouseEvent) => {
+          // some text is selected: leave the browser's own menu, so that it can be copied
+          if (window.getSelection()?.toString()) return;
+          e.preventDefault(); onSaveToVar(path ?? [], data, e.clientX, e.clientY); },
         title: 'Right-click for value actions',
       }
     : {};
@@ -798,6 +801,8 @@ export default function ResponseViewer() {
   const [searchFallbackNotice, setSearchFallbackNotice] = useState<string | null>(null);
   const jsonPathInputRef = useRef<HTMLInputElement>(null);
   const [ctxMenu, setCtxMenu] = useState<{ left: number; top: number; path: (string | number)[]; value: unknown; tabId: string | null; collectionId: string | null } | null>(null);
+  // an object or an array: the menu only offers the copies
+  const ctxMenuIsNode = typeof ctxMenu?.value === 'object' && ctxMenu.value !== null;
   const [saveToVarTarget, setSaveToVarTarget] = useState<{ path: (string | number)[]; value: unknown; tabId: string | null; collectionId: string | null } | null>(null);
   const [testValueTarget, setTestValueTarget] = useState<{ path: (string | number)[]; value: unknown; tabId: string | null } | null>(null);
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -1762,36 +1767,36 @@ export default function ResponseViewer() {
             className="fixed z-50 bg-slate-800 border border-slate-600 rounded shadow-xl text-xs py-1"
             style={{ left: ctxMenu.left, top: ctxMenu.top }}
           >
-            {!(typeof ctxMenu.value === 'object' && ctxMenu.value !== null) && (
+            {!ctxMenuIsNode && (
               <>
-            <button
-              className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
-              onClick={() => {
-                setSaveToVarTarget({ path: ctxMenu.path, value: ctxMenu.value, tabId: ctxMenu.tabId, collectionId: ctxMenu.collectionId });
-                setCtxMenu(null);
-              }}
-            >
-              Save as variable…
-            </button>
-            <button
-              className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
-              onClick={() => {
-                setTestValueTarget({ path: ctxMenu.path, value: ctxMenu.value, tabId: ctxMenu.tabId });
-                setCtxMenu(null);
-              }}
-            >
-              Test this value…
-            </button>
-            <button
-              className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
-              onClick={() => {
-                setUpdateVarTarget({ path: ctxMenu.path, value: ctxMenu.value, collectionId: ctxMenu.collectionId });
-                setCtxMenu(null);
-              }}
-            >
-              Update existing variable…
-            </button>
-            <div className="my-1 border-t border-slate-700" role="separator" />
+              <button
+                className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setSaveToVarTarget({ path: ctxMenu.path, value: ctxMenu.value, tabId: ctxMenu.tabId, collectionId: ctxMenu.collectionId });
+                  setCtxMenu(null);
+                }}
+              >
+                Save as variable…
+              </button>
+              <button
+                className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setTestValueTarget({ path: ctxMenu.path, value: ctxMenu.value, tabId: ctxMenu.tabId });
+                  setCtxMenu(null);
+                }}
+              >
+                Test this value…
+              </button>
+              <button
+                className="block w-full text-left px-4 py-2 text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setUpdateVarTarget({ path: ctxMenu.path, value: ctxMenu.value, collectionId: ctxMenu.collectionId });
+                  setCtxMenu(null);
+                }}
+              >
+                Update existing variable…
+              </button>
+              <div className="my-1 border-t border-slate-700" role="separator" />
               </>
             )}
             <button

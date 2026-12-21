@@ -522,6 +522,18 @@ describe('ResponseViewer JSON context menu: copy', () => {
     expect(JSON.parse(`{${text}}`)).toEqual({ user: { name: 'Ann', tags: ['a', 'b'] } });
   });
 
+  it('leaves the browser menu when some text is selected', () => {
+    mockedUseApp.mockReturnValue(makeState('{"user":{"name":"Ann"}}'));
+    render(<ResponseViewer />);
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'user' } as unknown as Selection);
+    try {
+      expect(fireEvent.contextMenu(screen.getByText('user'))).toBe(true); // not cancelled
+      expect(screen.queryByRole('button', { name: 'Copy value' })).not.toBeInTheDocument();
+    } finally { spy.mockRestore(); }
+    expect(fireEvent.contextMenu(screen.getByText('user'))).toBe(false);
+    expect(screen.getByRole('button', { name: 'Copy value' })).toBeInTheDocument();
+  });
+
   it('copies an array, a collapsed node and an empty one', async () => {
     const user = userEvent.setup();
     mockedUseApp.mockReturnValue(makeState('{"tags":["a","b"],"none":{},"list":[]}'));
