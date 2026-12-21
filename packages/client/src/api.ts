@@ -4,6 +4,7 @@ import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValid
 import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
+import { isLightMode } from './light/mode';
 import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
@@ -74,6 +75,8 @@ export interface ExecuteResult extends Omit<RequestResponse, never> {
 }
 
 export async function executeRequest(payload: ExecutePayload): Promise<ExecuteResult> {
+  // light mode (no server): the browser sends the request itself
+  if (isLightMode()) return (await import('./light/webEngine')).executeInBrowser(payload);
   const response = await api.post<ExecuteResult>('/execute', payload);
   return response.data;
 }
