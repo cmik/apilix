@@ -5,6 +5,7 @@ import VarInput from './components/VarInput';
 import { API_BASE } from './api';
 import { isWebOnly } from './light/mode';
 import { getAgent, onAgentChange } from './light/agent';
+import { RequiresAgent, OPEN_LOCAL_AGENT_EVENT } from './components/NeedsAgent';
 import { apiFetch } from './utils/serverAuth';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
@@ -642,6 +643,13 @@ export default function App() {
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }, []);
+
+  // a feature that needs the agent asks for its settings
+  useEffect(() => {
+    const open = () => openSettings('localAgent');
+    window.addEventListener(OPEN_LOCAL_AGENT_EVENT, open);
+    return () => window.removeEventListener(OPEN_LOCAL_AGENT_EVENT, open);
+  }, [openSettings]);
 
   // Phone: picking a request (or switching tab) shows it, so the drawer closes.
   useEffect(() => { if (isMobile && state.activeTabId) setDrawerOpen(false); }, [isMobile, state.activeTabId]);
@@ -1414,7 +1422,7 @@ export default function App() {
         {state.view === 'mock' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
-              <MockServerPanel />
+              <RequiresAgent feature="The mock server" why="It is a server that keeps running and answers requests."><MockServerPanel /></RequiresAgent>
             </Suspense>
           </div>
         )}
@@ -1428,21 +1436,21 @@ export default function App() {
         {state.view === 'schemas' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
-              <SchemaLibraryPanel />
+              <RequiresAgent feature="The schema library" why="Schemas are stored, checked and linked by the server."><SchemaLibraryPanel /></RequiresAgent>
             </Suspense>
           </div>
         )}
         {state.view === 'schedules' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
-              <SchedulesPanel />
+              <RequiresAgent feature="Schedules" why="Scheduled runs need a process that keeps running."><SchedulesPanel /></RequiresAgent>
             </Suspense>
           </div>
         )}
         {state.view === 'database' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
-              <DatabasePanel />
+              <RequiresAgent feature="Databases" why="A browser cannot open database connections."><DatabasePanel /></RequiresAgent>
             </Suspense>
           </div>
         )}
