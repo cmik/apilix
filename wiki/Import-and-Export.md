@@ -211,9 +211,9 @@ Both Insomnia and Apilix use `{{variableName}}` syntax for variable references. 
 
 ## Import — cURL
 
-The **cURL** tab converts a single `curl` command into a collection request.
+On the **Paste** tab, the **cURL** format converts a single `curl` command into a collection request.
 
-![Import — cURL tab](images/import-curl.png)
+![Import — Paste tab with the cURL format](images/import-curl.png)
 
 ### Steps
 
@@ -241,7 +241,7 @@ The imported request is named from the last path segment of the URL (e.g. `POST 
 
 [HURL](https://hurl.dev/) is a plain-text HTTP request format. A single `.hurl` file can contain multiple requests separated by blank lines.
 
-![Import — HURL tab](images/import-hurl.png)
+![Import — Paste tab with the HURL format](images/import-hurl.png)
 
 ### Steps
 
@@ -274,9 +274,9 @@ Requests are appended to an existing collection or a new `HURL Import` collectio
 
 ## Import — OpenAPI / Swagger
 
-The **OpenAPI** tab imports an OpenAPI 3.x or Swagger 2.0 specification and converts each endpoint into a collection request.
+On the **Paste** tab (or **URL**), the **OpenAPI** format imports an OpenAPI 3.x or Swagger 2.0 specification and converts each endpoint into a collection request.
 
-![Import — OpenAPI tab](images/import-openapi.png)
+![Import — Paste tab with the OpenAPI format](images/import-openapi.png)
 
 ### Paste spec text
 
@@ -356,9 +356,9 @@ Every request is validated against the Postman v2.1 schema; requests that fail a
 
 ## Import — HAR
 
-The **HAR** tab imports an HTTP Archive file that was exported from browser DevTools, Apilix Browser Capture, or another proxy tool.
+On the **Paste** tab (or **Upload File**), the **HAR** format imports an HTTP Archive file that was exported from browser DevTools, Apilix Browser Capture, or another proxy tool.
 
-![Import — HAR tab](images/import-har.png)
+![Import — Paste tab with the HAR format](images/import-har.png)
 
 ### Steps
 
