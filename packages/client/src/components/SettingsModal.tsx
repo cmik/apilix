@@ -11,6 +11,7 @@ import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsF
 import AiSettingsTab from './AiSettingsTab';
 import AgentRightsEditor from './AgentRightsEditor';
 import LocalAgentTab from './LocalAgentTab';
+import { NeedsAgent, useWebOnly } from './NeedsAgent';
 import { isLightMode } from '../light/mode';
 import { historyModeOf, defaultHistoryMode, isDesktopApp } from '../utils/runHistory';
 
@@ -323,6 +324,8 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
   }
 
   const clientCerts = s.clientCertificates ?? [];
+  // the web version has no control over redirects, certificates or TLS: the browser decides, only an agent does
+  const webOnly = useWebOnly();
 
   return (
     <div className="space-y-5">
@@ -336,6 +339,7 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
             placeholder="30000"
           />
         </div>
+        {!webOnly && (
         <div>
           <Label>Schema validation time limit (ms), 100 to 10000</Label>
           <NumberInput
@@ -346,6 +350,7 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           />
           <p className="text-xs text-slate-500 mt-1">Stops a response-schema check that takes too long (for example a regular expression that backtracks forever). Values outside the range are clamped.</p>
         </div>
+        )}
         <div>
           <Label>Requests launched by requests: levels deep — 0 means no limit</Label>
           <NumberInput
@@ -357,13 +362,18 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           />
           <p className="text-xs text-slate-500 mt-1">How far <code>apx.executeRequest()</code> may go (a request that launches one that launches one...). A request that calls itself stops there with a failed test instead of running forever.</p>
         </div>
+        {!webOnly && (<>
         <Row label="Follow redirects">
           <Toggle checked={s.followRedirects !== false} onChange={v => u({ followRedirects: v })} />
         </Row>
         <Row label="SSL certificate verification">
           <Toggle checked={s.sslVerification === true} onChange={v => u({ sslVerification: v })} />
         </Row>
+        </>)}
+        {webOnly && <p className="text-xs text-slate-500 leading-relaxed">In the web version the browser follows redirects and checks certificates itself. Redirect control, SSL verification, custom CA certificates, client certificates (mTLS) and the schema check time limit need the local agent.</p>}
       </Section>
+
+      {!webOnly && (<>
 
       <Section title="Custom CA Certificates">
         <p className="text-xs text-slate-400 leading-relaxed">
@@ -558,6 +568,8 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
         </button>
       </Section>
 
+      </>)}
+
       <Section title="Security">
         <Row label="Mask secret variable values in console, logs, and history">
           <Toggle checked={s.maskSecrets !== false} onChange={v => u({ maskSecrets: v })} />
@@ -568,6 +580,7 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
 }
 
 function ProxyTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
+  if (useWebOnly()) return <NeedsAgent feature="The proxy" why="Requests leave from your browser, which uses the system's network settings." />;
   return (
     <div className="space-y-5">
       <Section title="Proxy">
@@ -608,6 +621,7 @@ function ProxyTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
 }
 
 function CorsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
+  if (useWebOnly()) return <NeedsAgent feature="Allowed origins" why="They are the origins the local Apilix server accepts: there is no server here. The agent takes its own list at start (npm run agent)." />;
   return (
     <div className="space-y-5">
       <Section title="Allowed Origins">
