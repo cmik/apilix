@@ -53,6 +53,28 @@ describe('web engine (light mode)', () => {
     expect(fn.mock.calls[3][1].body).toBeUndefined();
   });
 
+  it('headers the browser sets itself are not shown as sent; User-Agent is left alone; a body on GET is reported', async () => {
+    const fn = mockFetch(new Response('ok'));
+    const r = await executeInBrowser(payload({ method: 'GET', url: 'https://a.test', header: [{ key: 'Cookie', value: 'a=b' }, { key: 'User-Agent', value: 'me' }, { key: 'X-Ok', value: '1' }], body: { mode: 'raw', raw: 'x' } }));
+    expect(fn.mock.calls[0][1].headers).toEqual({ 'User-Agent': 'me', 'X-Ok': '1' });
+    expect(r.requestHeaders).toEqual({ 'User-Agent': 'me', 'X-Ok': '1' });
+    const warnings = (r as unknown as { warnings?: string[] }).warnings ?? [];
+    expect(warnings.some(w => /"Cookie" header itself/.test(w))).toBe(true);
+    expect(warnings.some(w => /GET request is sent without a body/.test(w))).toBe(true);
+    expect(warnings.some(w => /User-Agent/.test(w))).toBe(false);
+  });
+
+  it('the signal of a run cancels the request in flight', async () => {
+    vi.stubGlobal('fetch', vi.fn((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+      init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
+    })));
+    const ctl = new AbortController();
+    const pending = executeInBrowser(payload({ method: 'GET', url: 'https://a.test' }), { signal: ctl.signal });
+    ctl.abort();
+    const r = await pending;
+    expect(r.error).toBe('Cancelled');
+  });
+
   it('applies bearer, basic and API-key auth, and warns for the others', async () => {
     const fn = mockFetch(new Response('ok'));
     await executeInBrowser(payload({ method: 'GET', url: 'https://a.test', auth: { type: 'bearer', bearer: [{ key: 'token', value: 'T' }] } }));

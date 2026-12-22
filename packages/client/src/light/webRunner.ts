@@ -1,5 +1,6 @@
 import './shims/globals'; // Buffer and process for the runner's CSV reader and schema guard: a page has neither
 import type { RunPayload, RunStreamCallbacks } from '../api';
+import { setRunSignal } from './shims/requestEngine';
 
 /**
  * The Runner of the light mode: the real collection runner of @apilix/core (iterations, data rows, retries,
@@ -8,10 +9,11 @@ import type { RunPayload, RunStreamCallbacks } from '../api';
  */
 interface RunState { paused: boolean; stopped: boolean }
 const runStates = new Map<string, RunState>();
+const runAborts = new Map<string, AbortController>();
 
 export function pauseWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = true; }
 export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = false; }
-export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } }
+export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } runAborts.get(runId)?.abort(); }
 
 export function dispatchRunEvent(callbacks: RunStreamCallbacks, event: string, parsed: any) {
   switch (event) {
@@ -52,6 +54,9 @@ export async function runCollectionInBrowser(payload: RunPayload, dataFile: File
   if (prepared.requests.length === 0) { callbacks.onDone?.(); return; }
   const runState: RunState = { paused: false, stopped: false };
   runStates.set(prepared.runId, runState);
+  const abort = new AbortController();
+  runAborts.set(prepared.runId, abort);
+  setRunSignal(abort.signal);
   try {
     await executePreparedCollectionRun(prepared, {
       runState,
@@ -63,6 +68,8 @@ export async function runCollectionInBrowser(payload: RunPayload, dataFile: File
     // like the server: a failure after the start reaches the Runner as an error event
     callbacks.onError?.(err instanceof Error ? err.message : String(err));
   } finally {
+    setRunSignal(undefined);
+    runAborts.delete(prepared.runId);
     runStates.delete(prepared.runId);
   }
 }

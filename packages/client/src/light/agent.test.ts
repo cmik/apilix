@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getAgent, setAgent, normalizeAgentUrl, toAgentUrl, onAgentChange } from './agent';
+import { getAgent, getSavedAgentUrl, setAgent, normalizeAgentUrl, toAgentUrl, onAgentChange } from './agent';
 import { isWebOnly } from './mode';
 import { apiFetch, serverToken } from '../utils/serverAuth';
 
@@ -60,5 +60,17 @@ describe('token storage', () => {
     setAgent({ url: 'http://127.0.0.1:3001', token: 'tok', remember: true });
     sessionStorage.clear();
     expect(getAgent()).toMatchObject({ token: 'tok', remember: true });
+  });
+
+  it('the address outlives the token: a new tab still knows it, and a change of storage is seen at once', () => {
+    setAgent({ url: 'http://127.0.0.1:3011', token: 'tok' });
+    expect(getAgent()?.token).toBe('tok');
+    sessionStorage.clear(); // a new tab: the token stayed in the first one
+    expect(getAgent()).toBeNull();
+    expect(getSavedAgentUrl()).toBe('http://127.0.0.1:3011');
+    sessionStorage.setItem('apilix.agent', 'other');
+    expect(getAgent()?.token).toBe('other');
+    setAgent(null);
+    expect(getSavedAgentUrl()).toBeNull();
   });
 });

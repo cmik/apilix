@@ -50,3 +50,10 @@ test('a flag without a value, or a port out of range, is refused', () => {
   assert.throws(() => configure(['https://a.test', '--port', '70000'], env), /1 to 65535/);
   assert.equal(configure(['https://a.test', '--port', '3011'], env).port, '3011');
 });
+
+test('the token can come from APILIX_AGENT_TOKEN instead of the command line', () => {
+  const long = 'k'.repeat(20);
+  assert.equal(configure(['https://a.test'], { APILIX_AGENT_TOKEN: long }).token, long);
+  assert.equal(configure(['https://a.test', '--token', 'm'.repeat(20)], { APILIX_AGENT_TOKEN: long }).token, 'm'.repeat(20));
+  assert.throws(() => configure(['https://a.test'], { APILIX_AGENT_TOKEN: 'short' }), /at least 16/);
+});

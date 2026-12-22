@@ -744,7 +744,7 @@ function HtmlPreviewView({ body }: { body: string }) {
     <div className="flex flex-col w-full h-full">
       {isLightMode() && (
         <div className="shrink-0 px-3 py-1.5 text-xs text-amber-300 bg-slate-800 border-b border-slate-700" data-testid="html-preview-scripts-note">
-          Scripts in this page may not run in the web version, so it can look incomplete.
+          Scripts and files from other sites (styles, images, fonts) may not load in this preview of the web version, so the page can look incomplete.
         </div>
       )}
       <iframe
