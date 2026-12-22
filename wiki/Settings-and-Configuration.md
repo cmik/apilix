@@ -35,6 +35,21 @@ Choose how Apilix renders its UI:
 | ☀️ **Light** | Light theme |
 | 🖥 **System** | Follows your OS light/dark preference |
 
+**Request layout**
+
+| Option | Behaviour |
+|---|---|
+| ⬜ **Stacked** | The response appears below the request (default) |
+| ◫ **Split** | The request and the response sit side by side |
+
+**Workspace behavior**
+
+**Restore tabs on workspace switch / restart** reopens the tabs you had open (off by default).
+
+**Runner history**
+
+**Runs used to find unstable requests** chooses what the Runner looks at to spot requests that fail now and then: *Simple* uses the last 5 runs and the runs you saved (the default on the web), *Complete* also keeps a compact copy of every finished run (up to 50 per collection).
+
 ---
 
 ## Requests

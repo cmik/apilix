@@ -823,7 +823,7 @@ See [MongoDB Requests](MongoDB-Requests) for MongoDB-specific behavior.
 
 ## Opening the Runner
 
-Click the **Runner** icon in the Activity Bar (left sidebar) to open the Runner panel. The panel slides in from the right and overlays the main interface.
+Click the **Runner** icon in the Activity Bar (left sidebar) to open the Runner panel. The Runner opens as its own view in place of the request builder.
 
 You can also right-click any collection or folder in the Collection Tree and choose **Execute in Runner** to open the Runner pre-configured with that collection (or folder) and all its requests selected.
 

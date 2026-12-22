@@ -91,7 +91,6 @@ Click the **gear icon** next to the workspace name in the sidebar, then select t
 
 Each workspace has independent sync configuration. The settings and credentials are stored per-workspace and are never shared between workspaces.
 
-![Manage Workspaces — Sync tab](images/sync-settings-tab.png)
 
 ---
 
