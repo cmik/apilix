@@ -36,9 +36,16 @@ for (const name of pages) {
 const imagesSource = path.join(source, 'images');
 let images = 0;
 if (fs.existsSync(imagesSource)) {
-  fs.mkdirSync(path.join(target, 'images'), { recursive: true });
-  for (const name of fs.readdirSync(imagesSource)) {
-    if (!/^[\w.-]+\.(png|jpe?g|gif|svg|webp)$/i.test(name)) continue;
+  const imagesTarget = path.join(target, 'images');
+  fs.mkdirSync(imagesTarget, { recursive: true });
+  const wanted = (name) => /^[\w.-]+\.(png|jpe?g|gif|svg|webp)$/i.test(name);
+  const present = fs.readdirSync(imagesSource);
+  // the repository owns the images: one that was removed or renamed there goes from the wiki too
+  for (const name of fs.readdirSync(imagesTarget)) {
+    if (wanted(name) && !present.includes(name)) fs.rmSync(path.join(imagesTarget, name));
+  }
+  for (const name of present) {
+    if (!wanted(name)) { console.warn(`Image skipped (use letters, digits, "-", "_" and "." in the name): ${name}`); continue; }
     fs.copyFileSync(path.join(imagesSource, name), path.join(target, 'images', name));
     images += 1;
   }

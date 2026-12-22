@@ -482,7 +482,7 @@ This is useful for:
 
 Apilix supports multiple request tabs open simultaneously.
 
-![Tab bar with multiple open requests](images/request-view.png)
+![Requests view with several requests open in tabs](images/request-view.png)
 
 | Action | Shortcut |
 |---|---|
