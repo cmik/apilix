@@ -1,0 +1,63 @@
+import { Buffer } from 'buffer';
+import type { RunPayload, RunStreamCallbacks } from '../api';
+
+// the CSV reader of the runner uses Buffer, which a browser does not have
+const host = globalThis as { Buffer?: typeof Buffer };
+if (!host.Buffer) host.Buffer = Buffer;
+
+/**
+ * The Runner of the light mode: the real collection runner of @apilix/core (iterations, data rows, retries,
+ * setNextRequest, bail, budgets, schema checks), bundled for the browser and fed by the browser engine
+ * (see shims/requestEngine.ts). It sends the same events as the server's /run, so the Runner panel is unchanged.
+ */
+interface RunState { paused: boolean; stopped: boolean }
+const runStates = new Map<string, RunState>();
+
+export function pauseWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = true; }
+export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = false; }
+export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } }
+
+export function dispatchRunEvent(callbacks: RunStreamCallbacks, event: string, parsed: any) {
+  switch (event) {
+    case 'run-id': callbacks.onRunId?.(parsed.runId); break;
+    case 'dataset': callbacks.onDataset?.(parsed); break;
+    case 'iteration-start': callbacks.onIterationStart?.(parsed); break;
+    case 'result': callbacks.onResult?.(parsed); break;
+    case 'iteration-end': callbacks.onIterationEnd?.(parsed); break;
+    case 'error': callbacks.onError?.(parsed.error); break;
+    case 'next-request': callbacks.onNextRequest?.(parsed); break;
+    case 'conditional-flow': callbacks.onConditionalFlow?.(parsed); break;
+    case 'stopped': callbacks.onStopped?.(); break;
+    case 'done': callbacks.onDone?.(); break;
+  }
+}
+
+export async function runCollectionInBrowser(payload: RunPayload, dataFile: File | undefined, callbacks: RunStreamCallbacks): Promise<void> {
+  if ((payload as { dataSource?: unknown }).dataSource) throw new Error('A database data source is not available in the web version. Use a CSV or JSON file.');
+  const { prepareCollectionRun, executePreparedCollectionRun } = await import('@apilix/core/collection-runner');
+  let csvText: string | null = null;
+  let jsonRows: unknown[] | null = null;
+  if (dataFile) {
+    const content = (await dataFile.text()).trim();
+    if (content.startsWith('[')) {
+      const parsed = JSON.parse(content);
+      if (!Array.isArray(parsed)) throw new Error('JSON data file must be an array');
+      jsonRows = parsed;
+    } else csvText = content;
+  }
+  // the browser has no databases to give the scripts or the requests
+  const prepared = prepareCollectionRun({ ...payload, mongoConnections: {}, databases: [] } as never, { csvText, jsonRows } as never);
+  if (prepared.requests.length === 0) { callbacks.onDone?.(); return; }
+  const runState: RunState = { paused: false, stopped: false };
+  runStates.set(prepared.runId, runState);
+  try {
+    await executePreparedCollectionRun(prepared, {
+      runState,
+      onEvent: (event: string, data: unknown) => dispatchRunEvent(callbacks, event, data),
+      collectIterations: false,
+      collectResults: false,
+    } as never);
+  } finally {
+    runStates.delete(prepared.runId);
+  }
+}

@@ -255,6 +255,11 @@ export async function runCollectionStream(
   csvFile: File | undefined,
   callbacks: RunStreamCallbacks,
 ): Promise<void> {
+  // light mode (no server): the collection runner runs in the browser
+  if (isLightMode()) {
+    const { runCollectionInBrowser } = await import('./light/webRunner');
+    return runCollectionInBrowser(payload, csvFile, callbacks);
+  }
   const formData = new FormData();
   formData.append('data', JSON.stringify(payload));
   if (csvFile) {
@@ -416,14 +421,17 @@ export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: tru
 }
 
 export async function pauseRun(runId: string): Promise<void> {
+  if (isLightMode()) return (await import('./light/webRunner')).pauseWebRun(runId);
   await api.post(`/run/${runId}/pause`);
 }
 
 export async function resumeRun(runId: string): Promise<void> {
+  if (isLightMode()) return (await import('./light/webRunner')).resumeWebRun(runId);
   await api.post(`/run/${runId}/resume`);
 }
 
 export async function stopRun(runId: string): Promise<void> {
+  if (isLightMode()) return (await import('./light/webRunner')).stopWebRun(runId);
   await api.post(`/run/${runId}/stop`);
 }
 

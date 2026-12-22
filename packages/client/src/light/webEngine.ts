@@ -51,7 +51,7 @@ const scriptCode = (item: any, listen: string): string => {
   return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
 };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number } = {}): Promise<ExecuteResult> {
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -91,7 +91,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     maxChildDepth: 10,
     context: { environment, collectionVariables, globals, dataRow: payload.dataRow || {}, collVars: payload.collVars || [], cookies: payload.cookies || {}, mockBase: null, mongoConnections: {}, databases: [], ...extra },
     requestId: item?.id || '',
-    iteration: 1,
+    iteration: internal.iteration || 1,
   });
   // apx.executeRequest: the child request goes through this same engine, scripts included
   const child = async (childItem: unknown, ctx: any) => executeInBrowser({
@@ -120,7 +120,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     scriptHeaders = o.headers;
     // the errors of a pre-request script are shown too (the request is still sent, as on the server)
     preTests = o.tests.filter(t => t && (t.synthetic === true || t.depthLimit === true || t.name === '__ScriptError__'));
-    if (o.skipRequest === true) {
+    if (o.skipRequest === true && internal.conditionalExecution !== false) {
       return { status: 0, statusText: 'Skipped', responseTime: 0, resolvedUrl: '', requestHeaders: {}, headers: {}, body: '', size: 0, testResults: preTests, skipped: true, error: null, ...common() } as unknown as ExecuteResult;
     }
   }
