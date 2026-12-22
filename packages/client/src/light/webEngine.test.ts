@@ -162,6 +162,16 @@ describe('web engine: scripts', () => {
     expect(r.testResults).toEqual([{ name: '__ScriptError__', passed: false, error: 'boom' }]);
   });
 
+  it('an invalid URL still shows the error of the pre-request script', async () => {
+    const fn = mockFetch(new Response('x'));
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ tests: [{ name: '__ScriptError__', passed: false, error: 'boom' }, { name: 'other', passed: true }] }));
+    const item = withScripts({ method: 'GET', url: '{{base}}/users' }, [['prerequest', 'x']]);
+    const r = await executeInBrowser({ item, environment: {}, collectionVariables: {}, globals: {} });
+    expect(r.error).toMatch(/Invalid URL/);
+    expect(fn).not.toHaveBeenCalled();
+    expect(r.testResults).toEqual([{ name: '__ScriptError__', passed: false, error: 'boom' }]);
+  });
+
   it('a test script gets the response, its tests come back with the assertions, its variables land in the right scope', async () => {
     mockFetch(new Response('{"name":"Ada"}', { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' } }));
     vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({

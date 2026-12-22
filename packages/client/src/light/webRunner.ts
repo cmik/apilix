@@ -30,6 +30,12 @@ export function dispatchRunEvent(callbacks: RunStreamCallbacks, event: string, p
 
 export async function runCollectionInBrowser(payload: RunPayload, dataFile: File | undefined, callbacks: RunStreamCallbacks): Promise<void> {
   if ((payload as { dataSource?: unknown }).dataSource) throw new Error('A database data source is not available in the web version. Use a CSV or JSON file.');
+  // the same checks as POST /api/run
+  const p = payload as unknown as Record<string, unknown>;
+  if (p.allCollectionItems !== undefined && !Array.isArray(p.allCollectionItems)) throw new Error('allCollectionItems must be an array');
+  if (p.schemaMode !== undefined && !['off', 'warn', 'strict'].includes(p.schemaMode as string)) throw new Error("schemaMode must be 'off', 'warn' or 'strict'");
+  if (p.schemas !== undefined && !Array.isArray(p.schemas)) throw new Error('schemas must be an array');
+  if (p.links !== undefined && (typeof p.links !== 'object' || p.links === null || Array.isArray(p.links))) throw new Error('links must be an object keyed by request id');
   const { prepareCollectionRun, executePreparedCollectionRun } = await import('@apilix/core/collection-runner');
   let csvText: string | null = null;
   let jsonRows: unknown[] | null = null;
@@ -53,6 +59,9 @@ export async function runCollectionInBrowser(payload: RunPayload, dataFile: File
       collectIterations: false,
       collectResults: false,
     } as never);
+  } catch (err) {
+    // like the server: a failure after the start reaches the Runner as an error event
+    callbacks.onError?.(err instanceof Error ? err.message : String(err));
   } finally {
     runStates.delete(prepared.runId);
   }

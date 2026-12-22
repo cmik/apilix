@@ -87,4 +87,20 @@ describe('Runner in the browser', () => {
     await runCollectionInBrowser(payload([]), undefined, callbacks);
     expect(events).toEqual(['done']);
   });
+
+  it('refuses a malformed payload with the same messages as the server', async () => {
+    const run = (extra: Record<string, unknown>) => runCollectionInBrowser(payload([item('1', 'One', '/a')], extra as never), undefined, record().callbacks);
+    await expect(run({ schemaMode: 'loud' })).rejects.toThrow(/schemaMode must be/);
+    await expect(run({ schemas: {} })).rejects.toThrow(/schemas must be an array/);
+    await expect(run({ links: [] })).rejects.toThrow(/links must be an object/);
+    await expect(run({ allCollectionItems: 'x' })).rejects.toThrow(/allCollectionItems must be an array/);
+    expect(seen).toEqual([]);
+  });
+
+  it('an error during the run reaches the Runner as an error event, not as a rejection', async () => {
+    const { events, callbacks } = record();
+    const failing = { ...callbacks, onIterationStart: () => { throw new Error('boom'); } };
+    await expect(runCollectionInBrowser(payload([item('1', 'One', '/a')]), undefined, failing)).resolves.toBeUndefined();
+    expect(events.some(e => e.startsWith('error '))).toBe(true);
+  });
 });

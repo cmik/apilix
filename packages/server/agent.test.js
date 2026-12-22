@@ -41,3 +41,12 @@ test('the private network preflight is answered yes only when the browser asks',
     assert.equal((await call('GET', { 'access-control-request-private-network': 'true' }))['access-control-allow-private-network'], undefined);
   } finally { server.close(); }
 });
+
+test('a flag without a value, or a port out of range, is refused', () => {
+  const env = {};
+  assert.throws(() => configure(['https://a.test', '--token'], env), /--token needs a value/);
+  assert.throws(() => configure(['https://a.test', '--port', '--token', 'x'.repeat(20)], env), /--port needs a value/);
+  assert.throws(() => configure(['https://a.test', '--port', '0'], env), /1 to 65535/);
+  assert.throws(() => configure(['https://a.test', '--port', '70000'], env), /1 to 65535/);
+  assert.equal(configure(['https://a.test', '--port', '3011'], env).port, '3011');
+});

@@ -219,7 +219,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     const message = `Invalid URL: "${url}". Check the address and the variables it uses.`;
     return {
       protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: Date.now() - started, resolvedUrl: url, requestHeaders: headers,
-      headers: {}, body: message, size: 0, testResults: [], networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
+      headers: {}, body: message, size: 0, testResults: preTests, networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
     } as unknown as ExecuteResult;
   }
   const ctl = new AbortController();
