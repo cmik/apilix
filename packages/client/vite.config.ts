@@ -1,14 +1,18 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
 
-// VITE_APILIX_LIGHT=1: the web version without a server (see src/light)
-const light = process.env.VITE_APILIX_LIGHT === '1';
-
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => {
+  // VITE_APILIX_LIGHT=1: the web version without a server (see src/light). Read like the page does: shell variable or .env file.
+  const light = (process.env.VITE_APILIX_LIGHT ?? loadEnv(mode, __dirname, 'VITE_').VITE_APILIX_LIGHT) === '1';
+  if (light && command === 'serve') {
+    // The engine and Runner load CommonJS files of the core package; the dev server does not bundle them for the browser ("require is not defined").
+    console.warn('[apilix] VITE_APILIX_LIGHT=1 is for `vite build`. In dev the browser script engine and Runner do not load: build it and use `vite preview`.');
+  }
+  return {
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     // Web mode (no desktop app): the same APILIX_ACCESS_TOKEN the server was started with, if any. Dev server only, never written into a build.
@@ -72,4 +76,5 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-}));
+  };
+});

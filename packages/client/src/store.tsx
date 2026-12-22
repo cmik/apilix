@@ -1687,7 +1687,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.proxyEnabled, state.settings.httpProxy, state.settings.httpsProxy, state.settings.noProxy,
       state.settings.corsAllowedOrigins, state.settings.requestTimeout, state.settings.followRedirects,
-      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady]);
+      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady,
+      webOnly /* the agent was just chosen or removed: send it the settings */]);
 
   // ── AI configuration ─────────────────────────────────────────────────────
   latestAiSettingsRef.current = state.ai.settings;
@@ -1719,9 +1720,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // so nothing can reach a provider while the feature is off.
   useEffect(() => {
     if (!aiLoaded) return;
+    // No agent: there is no server to send it to. Choosing one runs this again.
+    if (webOnly) return;
     // Serialized, superseding and retried with backoff (see utils/aiConfigPush.ts).
     return aiPusherRef.current.push(() => sendAiConfig(state.ai.settings));
-  }, [state.ai.settings, aiLoaded, aiKeyVersion]);
+  }, [state.ai.settings, aiLoaded, aiKeyVersion, webOnly]);
 
   function sendAiConfig(settings: AppState['ai']['settings']): Promise<unknown> {
     return settings.enabled && validateAiSettings(settings) === null

@@ -14,9 +14,12 @@ function parse(argv) {
   const out = { origins: [], port: undefined, token: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--port') out.port = argv[++i];
-    else if (a === '--token') out.token = argv[++i];
-    else out.origins.push(a);
+    if (a === '--port' || a === '--token') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
+      out[a.slice(2)] = v;
+      i++;
+    } else out.origins.push(a);
   }
   return out;
 }
@@ -39,7 +42,7 @@ function configure(argv, env) {
   if (token !== undefined && String(token).length < 16) throw new Error('--token must be at least 16 characters');
   const finalToken = token || crypto.randomBytes(32).toString('hex');
   const finalPort = port || env.PORT || '3001';
-  if (!/^\d{1,5}$/.test(String(finalPort))) throw new Error('--port must be a number');
+  if (!/^\d{1,5}$/.test(String(finalPort)) || +finalPort < 1 || +finalPort > 65535) throw new Error('--port must be a number from 1 to 65535');
   // localhost origins keep working (the local web app): an explicit list replaces that default, so list them too
   return { origins: [...new Set(clean)], token: finalToken, port: String(finalPort) };
 }
