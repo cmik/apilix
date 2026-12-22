@@ -220,6 +220,16 @@ describe('ResponseViewer search with folded trees', () => {
 
     const rawCheckbox = screen.queryByRole('checkbox');
     expect(rawCheckbox).not.toBeInTheDocument();
+    expect(screen.queryByTestId('html-preview-scripts-note')).not.toBeInTheDocument();
+  });
+
+  it('web version: the HTML preview says that scripts of the page may not run', async () => {
+    vi.stubEnv('VITE_APILIX_LIGHT', '1');
+    mockedUseApp.mockReturnValue(makeHtmlState());
+    render(<ResponseViewer />);
+    await pick('Preview');
+    expect(screen.getByTestId('html-preview-scripts-note')).toHaveTextContent(/Scripts in this page may not run/);
+    vi.unstubAllEnvs();
   });
 });
 
