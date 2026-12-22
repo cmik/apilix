@@ -4,6 +4,7 @@
       "@apilix/core": ["./packages/core/src/index.js"],
       "@apilix/core/types": ["./packages/core/types/index.ts"],
       "@apilix/core/request-engine": ["./packages/core/src/request-engine.js"],
+      "@apilix/core/flatten-items": ["./packages/core/src/flatten-items.js"],
       "@apilix/core/script-runtime": ["./packages/core/src/script-runtime.js"],
       "@apilix/core/collection-runner": ["./packages/core/src/collection-runner.js"],
       "@apilix/core/oauth": ["./packages/core/src/oauth.js"],

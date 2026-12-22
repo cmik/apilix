@@ -9,6 +9,10 @@
       "require": "./src/index.js",
       "default": "./src/index.js"
     },
+    "./flatten-items": {
+      "require": "./src/flatten-items.js",
+      "default": "./src/flatten-items.js"
+    },
     "./request-engine": {
       "require": "./src/request-engine.js",
       "default": "./src/request-engine.js"

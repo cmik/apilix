@@ -61,6 +61,17 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
+describe('AiSettingsTab in the web version', () => {
+  afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); sessionStorage.clear(); });
+
+  it('cannot be enabled without a local agent: a message replaces the toggle', () => {
+    vi.stubEnv('VITE_APILIX_LIGHT', '1');
+    render(<AiSettingsTab />);
+    expect(screen.getByText('AI features needs the local agent')).toBeInTheDocument();
+    expect(screen.queryByText('Enable AI features')).toBeNull();
+  });
+});
+
 describe('AiSettingsTab', () => {
   it('is off by default and the test button is disabled', () => {
     render(<AiSettingsTab />);

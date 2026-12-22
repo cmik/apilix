@@ -1,22 +1,46 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => {
+  // VITE_APILIX_LIGHT=1: the web version without a server (see src/light). Read like the page does: shell variable or .env file.
+  const light = (process.env.VITE_APILIX_LIGHT ?? loadEnv(mode, __dirname, 'VITE_').VITE_APILIX_LIGHT) === '1';
+  if (light && command === 'serve') {
+    // The engine and Runner load CommonJS files of the core package; the dev server does not bundle them for the browser ("require is not defined").
+    console.warn('[apilix] VITE_APILIX_LIGHT=1 is for `vite build`. In dev the browser script engine and Runner do not load: build it and use `vite preview`.');
+  }
+  return {
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     // Web mode (no desktop app): the same APILIX_ACCESS_TOKEN the server was started with, if any. Dev server only, never written into a build.
     __APILIX_DEV_TOKEN__: JSON.stringify(command === 'serve' ? process.env.APILIX_ACCESS_TOKEN || '' : ''),
   },
   resolve: {
-    alias: {
-      '@apilix/core/types': resolve(__dirname, '../core/types/index.ts'),
-    },
+    alias: [
+      { find: '@apilix/core/types', replacement: resolve(__dirname, '../core/types/index.ts') },
+      ...(light ? [
+        // The browser script engine and Runner (light mode) bundle the real script runtime and collection runner:
+        // Node's own modules are replaced.
+        { find: /^vm$/, replacement: resolve(__dirname, 'src/light/shims/vm.ts') },
+        { find: /^https$/, replacement: resolve(__dirname, 'src/light/shims/https.ts') },
+        { find: /^crypto$/, replacement: resolve(__dirname, 'src/light/shims/crypto.ts') },
+        // ... and the collection runner, which asks for the HTTP engine and the script sandbox by relative path
+        { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },
+        { find: /^\.\/script-runtime(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/scriptRuntime.ts') },
+        // csv-parse: the collection runner's fallback path is for the packaged CLI, the package export is the one to use
+        { find: /^csv-parse\/dist\/cjs\/sync\.cjs$/, replacement: 'csv-parse/sync' },
+        { find: /^node:(path|worker_threads)$/, replacement: resolve(__dirname, 'src/light/shims/empty.ts') },
+      ] : [
+        // every other build (desktop app, local web app) leaves the light engine out: it is never loaded there
+        { find: /^\.\/light\/(webEngine|webRunner)$/, replacement: resolve(__dirname, 'src/light/shims/disabled.ts') },
+      ]),
+    ],
   },
   plugins: [react()],
+  worker: { format: 'es' },
   base: './',
   build: {
     chunkSizeWarningLimit: 700,
@@ -52,4 +76,5 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-}));
+  };
+});

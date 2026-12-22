@@ -178,6 +178,8 @@ try { wt = require('node:worker_threads'); } catch (_) { wt = null; }
 
 /** Workers cannot load scripts from the pkg snapshot; opt out with APILIX_SCHEMA_NO_WORKER=1 (also used by tests). */
 function workersAvailable() {
+  // no `process` at all: a browser page (the web version), where worker_threads is not there
+  if (typeof process === 'undefined') return false;
   return !!wt && typeof SharedArrayBuffer === 'function' && !process.pkg && process.env.APILIX_SCHEMA_NO_WORKER !== '1';
 }
 

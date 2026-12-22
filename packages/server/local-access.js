@@ -96,4 +96,18 @@ async function listenAll(makeServer, port, addresses) {
   return servers;
 }
 
-module.exports = { TOKEN_HEADER, TOKEN_EXEMPT, accessToken, LOOPBACK, bindAddresses, hostnameOf, hostCheck, hostGuard, listenAll };
+/**
+ * A public web page asking for a loopback address first sends a preflight carrying
+ * Access-Control-Request-Private-Network: Chrome wants the answer to say yes. Mounted before cors (which ends
+ * the preflight itself): the header alone grants nothing, the origin allow-list and the token still decide.
+ */
+function privateNetworkAccess() {
+  return (req, res, next) => {
+    if (req.method === 'OPTIONS' && String(req.headers['access-control-request-private-network'] || '').toLowerCase() === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    next();
+  };
+}
+
+module.exports = { privateNetworkAccess, TOKEN_HEADER, TOKEN_EXEMPT, accessToken, LOOPBACK, bindAddresses, hostnameOf, hostCheck, hostGuard, listenAll };

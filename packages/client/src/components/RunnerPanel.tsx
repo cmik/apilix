@@ -1,3 +1,4 @@
+import { RequiresAgent, useWebOnly } from './NeedsAgent';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { environmentName } from '../utils/activeEnvironment';
 import PendingScriptsNotice from './PendingScriptsNotice';
@@ -791,6 +792,7 @@ interface RunParams {
 }
 
 export default function RunnerPanel() {
+  const webOnly = useWebOnly();
   const { state, dispatch, getEnvironmentVars, getCollectionVars } = useApp();
   const toast = useToast();
   const [mode, setMode] = useState<'run' | 'load'>('run');
@@ -1591,7 +1593,7 @@ export default function RunnerPanel() {
     return (
       <div className="flex-1 flex flex-col overflow-y-auto p-4 gap-4">
         {modeSwitch}
-        <LoadTestPanel onRunningChange={setLoadRunning} />
+        <RequiresAgent feature="Load tests" why="They send many requests at once, with timings a browser does not give."><LoadTestPanel onRunningChange={setLoadRunning} /></RequiresAgent>
       </div>
     );
   }
@@ -1773,7 +1775,8 @@ export default function RunnerPanel() {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs text-slate-400 font-medium">Data File (CSV or JSON)</label>
-              <span className="flex items-center gap-3">
+              {/* both need the server: the web version without an agent has neither */}
+              {!webOnly && <span className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setDataSourceOpen(true)}
@@ -1791,7 +1794,7 @@ export default function RunnerPanel() {
               >
                 Generate dataset…
               </button>
-              </span>
+              </span>}
             </div>
             {dataGenOpen && selectedCollection && (
               <DataGenDialog

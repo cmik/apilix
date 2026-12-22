@@ -1,8 +1,13 @@
+import { isWebOnly, WebVersionError } from '../light/mode';
+import { getAgent, toAgentUrl } from '../light/agent';
 /** Header carrying the per-launch access token (see packages/server/local-access.js). */
 export const ACCESS_TOKEN_HEADER = 'X-Apilix-Token';
 
 /** The token the desktop app gave us, if any; without one the server asks for nothing. */
 export function serverToken(): string | undefined {
+  // the web version: the token of the local agent the user chose
+  const agent = getAgent();
+  if (agent) return agent.token;
   const token = (window as any).electronAPI?.serverToken;
   if (typeof token === 'string' && token) return token;
   // Web mode: the dev server hands over the token the API server was started with (APILIX_ACCESS_TOKEN), if any.
@@ -18,6 +23,9 @@ export function authHeaders(): Record<string, string> {
 
 /** fetch() for the local server. Without a token the call is passed through untouched. */
 export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // the web version has no server: fail at once instead of asking the host of the page
+  if (isWebOnly()) return Promise.reject(new WebVersionError());
+  input = toAgentUrl(input);
   const extra = authHeaders();
   if (!Object.keys(extra).length) return fetch(input, init);
   const given = init?.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : Array.isArray(init?.headers) ? Object.fromEntries(init!.headers as [string, string][]) : (init?.headers as Record<string, string> | undefined) ?? {};
@@ -39,6 +47,14 @@ const RETRY_MS = 3000;
  * Like EventSource, the fetch version reconnects after a drop and calls onerror each time.
  */
 export function openEventStream(url: string): EventStream {
+  if (isWebOnly()) {
+    // no server to listen to: report the error once, like a stream that could not connect
+    let closed = false;
+    const none: EventStream = { onerror: null, addEventListener() {}, close() { closed = true; } };
+    setTimeout(() => { if (!closed) none.onerror?.(new Event('error')); }, 0);
+    return none;
+  }
+  url = toAgentUrl(url) as string;
   if (!serverToken()) return new EventSource(url);
   const listeners = new Map<string, Array<(e: { data: string }) => void>>();
   const controller = new AbortController();

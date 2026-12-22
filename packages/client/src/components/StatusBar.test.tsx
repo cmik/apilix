@@ -42,3 +42,11 @@ describe('StatusBar update badge', () => {
     expect(screen.queryByRole('link', { name: /v1\.2\.3 available/i })).not.toBeInTheDocument();
   });
 });
+
+describe('StatusBar in the web version', () => {
+  it('says Web version instead of a server state', () => {
+    render(<StatusBar {...baseProps} serverStatus="web" />);
+    expect(screen.getByTitle('Web version')).toBeInTheDocument();
+    expect(screen.queryByTitle('Server offline')).not.toBeInTheDocument();
+  });
+});

@@ -38,6 +38,8 @@ import type { SaveExistingRequestTabsResult, UnsavedRequestTabSummary } from '..
 import { buildAllVariableSuggestions, DYNAMIC_VARIABLE_SUGGESTIONS, type VariableSuggestion } from '../utils/variableAutocomplete';
 import VarInput from './VarInput';
 import { buildBodyPreview, highlightUnresolved } from '../utils/bodyPreview';
+import { useWebOnly } from '../light/useWebOnly';
+import { availableMethods } from '../light/serverMethods';
 import { INJECT_TEST_SNIPPET } from '../utils/appEvents';
 import { resolveFixScriptTab, useAiFixScriptListener, clearConsumedFix } from '../utils/ai/fixScript';
 import { mergeTestSnippet } from '../utils/testSnippetUtils';
@@ -978,6 +980,7 @@ interface RequestBuilderProps {
 }
 
 export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: RequestBuilderProps) {
+  const webOnly = useWebOnly(); // no local agent: the request types that need the server are not offered
   const { state, dispatch, getEnvironmentVars, getCollectionVars } = useApp();
   const toast = useToast();
 
@@ -2288,7 +2291,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             onChange={e => setEdit(x => x ? buildEditStateForMethod(x, e.target.value) : x)}
             className={`bg-slate-700 border border-slate-600 rounded px-2 py-2 text-sm font-bold focus:outline-none ${METHOD_COLORS[edit.method] || 'text-slate-300'}`}
           >
-            {METHODS.map(m => (
+            {availableMethods(METHODS, webOnly, edit.method).map(m => (
               <option key={m} value={m} className="text-slate-100">{m}</option>
             ))}
           </select>

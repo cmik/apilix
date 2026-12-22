@@ -6,6 +6,8 @@ import * as StorageDriver from './utils/storageDriver';
 import * as SnapshotEngine from './utils/snapshotEngine';
 import { API_BASE, aiPutConfig, aiClearConfig } from './api';
 import { apiFetch } from './utils/serverAuth';
+import { useWebOnly } from './light/useWebOnly';
+import { setWebSettings } from './light/webSettings';
 import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
@@ -1296,6 +1298,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
+  // The AI features go through the server: in the web version without a local agent they are off, whatever was saved.
+  const webOnly = useWebOnly();
+  const exposedState = useMemo(() => (webOnly && state.ai.settings.enabled ? { ...state, ai: { ...state.ai, settings: { ...state.ai.settings, enabled: false } } } : state), [state, webOnly]);
   // Track whether a debounced write is in flight to avoid unnecessary I/O
   const [saveTimer, setSaveTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   // AI: the API key is intentionally kept out of `state` (which is serialised and shown in devtools).
@@ -1668,6 +1673,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!state.storageReady) return;
     const { proxyEnabled, httpProxy, httpsProxy, noProxy, corsAllowedOrigins,
             requestTimeout, followRedirects, sslVerification, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
+    setWebSettings({ requestTimeout: requestTimeout ?? 30000, childRequestMaxDepth: childRequestMaxDepth ?? 10 }); // the web version has no server to send them to
     apiFetch(`${API_BASE}/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1681,7 +1687,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.proxyEnabled, state.settings.httpProxy, state.settings.httpsProxy, state.settings.noProxy,
       state.settings.corsAllowedOrigins, state.settings.requestTimeout, state.settings.followRedirects,
-      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady]);
+      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady,
+      webOnly /* the agent was just chosen or removed: send it the settings */]);
 
   // ── AI configuration ─────────────────────────────────────────────────────
   latestAiSettingsRef.current = state.ai.settings;
@@ -1713,9 +1720,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // so nothing can reach a provider while the feature is off.
   useEffect(() => {
     if (!aiLoaded) return;
+    // No agent: there is no server to send it to. Choosing one runs this again.
+    if (webOnly) return;
     // Serialized, superseding and retried with backoff (see utils/aiConfigPush.ts).
     return aiPusherRef.current.push(() => sendAiConfig(state.ai.settings));
-  }, [state.ai.settings, aiLoaded, aiKeyVersion]);
+  }, [state.ai.settings, aiLoaded, aiKeyVersion, webOnly]);
 
   function sendAiConfig(settings: AppState['ai']['settings']): Promise<unknown> {
     return settings.enabled && validateAiSettings(settings) === null
@@ -1790,7 +1799,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppContext.Provider value={{ state, dispatch, getActiveEnvironment, getEnvironmentVars, getCollectionVars, secretSet, saveAiKey, syncAiConfig }}>
+    <AppContext.Provider value={{ state: exposedState, dispatch, getActiveEnvironment, getEnvironmentVars, getCollectionVars, secretSet, saveAiKey, syncAiConfig }}>
       {children}
     </AppContext.Provider>
   );
