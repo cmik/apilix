@@ -92,7 +92,7 @@ Key capabilities:
 | **Child requests** | Requests triggered by `apx.executeRequest()` inside scripts are shown nested under their parent |
 | **Database requests** | SQL-like, MongoDB, Redis, and DynamoDB operations run in the same sequence as HTTP requests, with protocol-specific status labels in the results stream. |
 
-![Collection Runner overview](images/runner-overview.png)
+![Collection Runner overview](images/runner-results.png)
 
 ## Run Collections from the CLI
 
@@ -1039,7 +1039,7 @@ While a run is in progress, the configuration panel is hidden. Click the **⚙ C
 
 Results stream in as each request completes. The results panel is divided into collapsible **Iteration Blocks**.
 
-![Runner results panel — live](images/runner-results-live.png)
+![Runner results panel — live](images/runner-results.png)
 
 ### Iteration Blocks
 

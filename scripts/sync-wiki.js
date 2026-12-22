@@ -32,4 +32,15 @@ if (!pages.length) {
 for (const name of pages) {
   fs.writeFileSync(path.join(target, name), adjustLinks(fs.readFileSync(path.join(source, name), 'utf8')));
 }
-console.log(`${pages.length} wiki pages copied for ${ref}`);
+// screenshots: wiki/images/* is copied as is (the pages link to them as images/<name>)
+const imagesSource = path.join(source, 'images');
+let images = 0;
+if (fs.existsSync(imagesSource)) {
+  fs.mkdirSync(path.join(target, 'images'), { recursive: true });
+  for (const name of fs.readdirSync(imagesSource)) {
+    if (!/^[\w.-]+\.(png|jpe?g|gif|svg|webp)$/i.test(name)) continue;
+    fs.copyFileSync(path.join(imagesSource, name), path.join(target, 'images', name));
+    images += 1;
+  }
+}
+console.log(`${pages.length} wiki pages and ${images} images copied for ${ref}`);
