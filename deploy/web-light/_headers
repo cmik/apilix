@@ -1,0 +1,12 @@
+# Security headers for the web-light build on Cloudflare Pages.
+# Copied next to index.html by `npm run build:web`.
+
+# 'unsafe-eval': the request scripts run in a Worker through `new Function`, and the
+# Postman import validator (Ajv) compiles its schemas the same way. Precompiling
+# the validator would let the page drop it (the Worker would keep its own policy).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss: data: blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin

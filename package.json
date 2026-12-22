@@ -23,6 +23,7 @@
     "cli:build:win": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-win-x64 --output dist/cli/apilix-win.exe",
     "server": "node packages/server/index.js",
     "agent": "node packages/server/agent.js",
+    "build:web": "node scripts/build-web-light.js",
     "test": "npm test -w @apilix/server && npm test -w @apilix/client",
     "test:server": "npm test -w @apilix/server",
     "test:client": "npm test -w @apilix/client",
