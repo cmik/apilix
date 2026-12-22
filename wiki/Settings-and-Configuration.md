@@ -48,7 +48,7 @@ Choose how Apilix renders its UI:
 
 **Runner history**
 
-**Runs used to find unstable requests** chooses what the Runner looks at to spot requests that fail now and then: *Simple* uses the last 5 runs and the runs you saved (the default on the web), *Complete* also keeps a compact copy of every finished run (up to 50 per collection).
+**Runs used to find unstable requests** chooses what the Runner looks at to spot requests that fail now and then: *Simple* uses the last 5 runs and the runs you saved (the default on the web), *Complete* also keeps a compact copy of every finished run, up to 50 per collection (the default in the desktop app).
 
 ---
 

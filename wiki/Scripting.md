@@ -87,7 +87,6 @@ Scripts execute in the following order for every request send:
 
 Collection and folder scripts are useful for shared setup and teardown logic (e.g. setting a timestamp at the collection level so every request has it).
 
-
 ---
 
 ## The Script Editor
