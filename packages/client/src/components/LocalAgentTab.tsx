@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Label, TextInput, Section } from './settingsFormParts';
-import { getAgent, setAgent, normalizeAgentUrl, onAgentChange } from '../light/agent';
+import { getAgent, getSavedAgentUrl, setAgent, normalizeAgentUrl, onAgentChange } from '../light/agent';
 
 type Check = { state: 'idle' } | { state: 'checking' } | { state: 'ok' } | { state: 'error'; message: string };
 
@@ -10,7 +10,7 @@ export default function LocalAgentTab() {
   const [remember, setRemember] = useState(getAgent()?.remember ?? false);
   const [done, setDone] = useState('');
   useEffect(() => onAgentChange(() => setSaved(getAgent())), []);
-  const [url, setUrl] = useState(saved?.url ?? 'http://127.0.0.1:3001');
+  const [url, setUrl] = useState(saved?.url ?? getSavedAgentUrl() ?? 'http://127.0.0.1:3001');
   const [token, setToken] = useState(saved?.token ?? '');
   const [check, setCheck] = useState<Check>({ state: 'idle' });
   const [error, setError] = useState('');
@@ -67,6 +67,7 @@ export default function LocalAgentTab() {
         {check.state === 'error' && <p className="text-xs text-red-400">{check.message}</p>}
         {error && <p className="text-xs text-red-400">{error}</p>}
         {done && !error && <p className="text-xs text-green-400">{done}</p>}
+        {!saved && getSavedAgentUrl() && <p className="text-xs text-amber-300">The address was kept, but not the access token (it stays in the tab that entered it unless "Remember" is ticked). Enter it again.</p>}
         {saved && <p className="text-xs text-slate-500">In use: {saved.url}. The status bar shows whether it answers.</p>}
       </Section>
     </div>

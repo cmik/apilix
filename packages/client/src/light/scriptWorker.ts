@@ -1,5 +1,8 @@
 import './shims/globals'; // must stay first: the Node globals script-runtime expects
 import { runScript } from '@apilix/core/script-runtime';
+import { lockDownWorker } from './lockdown';
+
+lockDownWorker(); // after the runtime is loaded: the Worker has nothing but postMessage to talk to the page
 
 /**
  * Worker of the light mode: runs one pre-request or test script with the real script runtime (the `apx` / `pm` API

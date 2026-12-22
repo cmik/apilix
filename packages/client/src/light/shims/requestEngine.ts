@@ -21,6 +21,10 @@ interface RunnerContext {
   schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null;
 }
 
+// The Runner stops the request in flight through the signal of the run it is executing (set by webRunner).
+let runSignal: AbortSignal | undefined;
+export function setRunSignal(signal: AbortSignal | undefined) { runSignal = signal; }
+
 export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerContext) {
   return executeInBrowser({
     item,
@@ -32,7 +36,7 @@ export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerCo
     cookies: ctx.cookies,
     collectionItems: ctx.collectionItems,
     schemas: ctx.schemaRegistry,
-  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck });
+  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, signal: runSignal });
 }
 
 export { flattenItems, flattenItemsWithScripts };

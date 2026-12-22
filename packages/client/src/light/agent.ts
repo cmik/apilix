@@ -22,15 +22,34 @@ export function normalizeAgentUrl(input: string): string | null {
   } catch { return null; }
 }
 
+// Read on every call (the app asks often: each request, each render of a few components), parsed again only when the storage changed.
+let lastRaw: string | null = null;
+let lastSession: string | null = null;
+let lastAgent: Agent | null = null;
+
 export function getAgent(): Agent | null {
   try {
     const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY);
+    const session = raw && typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(KEY) : null;
+    if (raw === lastRaw && session === lastSession) return lastAgent;
+    lastRaw = raw; lastSession = session;
+    lastAgent = null;
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Agent>;
     const url = typeof v.url === 'string' ? normalizeAgentUrl(v.url) : null;
     const remembered = typeof v.token === 'string' && v.token ? v.token : '';
-    const token = remembered || sessionStorage.getItem(KEY) || '';
-    return url && token ? { url, token, remember: !!remembered } : null;
+    const token = remembered || session || '';
+    lastAgent = url && token ? { url, token, remember: !!remembered } : null;
+    return lastAgent;
+  } catch { return null; }
+}
+
+/** The address kept in this browser, even when its token is not (new tab, restart without "Remember"). */
+export function getSavedAgentUrl(): string | null {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY);
+    const v = raw ? JSON.parse(raw) as Partial<Agent> : null;
+    return v && typeof v.url === 'string' ? normalizeAgentUrl(v.url) : null;
   } catch { return null; }
 }
 

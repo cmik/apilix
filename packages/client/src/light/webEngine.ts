@@ -52,7 +52,7 @@ const scriptCode = (item: any, listen: string): string => {
   return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
 };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null } = {}): Promise<ExecuteResult> {
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -147,7 +147,9 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   const hasHeader = (name: string) => Object.keys(headers).some(k => k.toLowerCase() === name.toLowerCase());
 
   if (Object.values(payload.cookies || {}).some(list => Array.isArray(list) && list.length > 0)) warnings.push('The cookie jar is not available in the web version: cookies are neither sent nor stored (the browser keeps its own for each site).');
-  for (const forbidden of Object.keys(headers)) if (/^(cookie|host|origin|referer|user-agent|connection|content-length)$/i.test(forbidden)) warnings.push(`The browser sets the "${forbidden}" header itself: yours is ignored.`);
+  for (const forbidden of Object.keys(headers)) {
+    if (/^(cookie|host|origin|referer|connection|content-length)$/i.test(forbidden)) { warnings.push(`The browser sets the "${forbidden}" header itself: yours is ignored.`); delete headers[forbidden]; } // not shown as sent: it is not
+  }
 
   const auth = req.auth;
   if (auth && auth.type && auth.type !== 'noauth') {
@@ -174,6 +176,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
 
   let body: string | URLSearchParams | FormData | undefined;
   const b = req.body;
+  if (b && b.mode && b.mode !== 'none' && (method === 'GET' || method === 'HEAD')) warnings.push(`A ${method} request is sent without a body in the web version.`);
   if (b && b.mode && b.mode !== 'none' && method !== 'GET' && method !== 'HEAD') {
     if (b.mode === 'raw') {
       body = resolveVariables(b.raw || '', vars);
@@ -223,6 +226,8 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     } as unknown as ExecuteResult;
   }
   const ctl = new AbortController();
+  // the Runner's Stop cancels the request in flight (a call without time limit would block it for ever)
+  if (internal.signal?.aborted) ctl.abort(); else internal.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
   const timer = timeout > 0 ? setTimeout(() => ctl.abort(), timeout) : undefined; // 0 means no limit, as on the server
   const sentAt = Date.now(); // the time of the call alone: not the scripts, not the child requests
   let res: Response;
@@ -236,7 +241,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     // a browser reports a blocked cross-origin call as a bare network error: say what is likely
     const networkError = err instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(err.message);
     const message = aborted
-      ? `Timed out after ${timeout} ms`
+      ? (internal.signal?.aborted ? 'Cancelled' : `Timed out after ${timeout} ms`)
       : networkError
         ? `${(err as Error).message}. In the browser this is often a cross-origin (CORS) refusal: the API must allow this site, or use the desktop app.`
         : (err as Error).message;

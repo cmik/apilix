@@ -223,12 +223,12 @@ describe('ResponseViewer search with folded trees', () => {
     expect(screen.queryByTestId('html-preview-scripts-note')).not.toBeInTheDocument();
   });
 
-  it('web version: the HTML preview says that scripts of the page may not run', async () => {
+  it('web version: the HTML preview says that scripts and files from other sites may not load', async () => {
     vi.stubEnv('VITE_APILIX_LIGHT', '1');
     mockedUseApp.mockReturnValue(makeHtmlState());
     render(<ResponseViewer />);
     await pick('Preview');
-    expect(screen.getByTestId('html-preview-scripts-note')).toHaveTextContent(/Scripts in this page may not run/);
+    expect(screen.getByTestId('html-preview-scripts-note')).toHaveTextContent(/Scripts and files from other sites/);
     vi.unstubAllEnvs();
   });
 });

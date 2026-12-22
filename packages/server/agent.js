@@ -2,8 +2,8 @@
 'use strict';
 
 /**
- * Starts the Apilix server as the local agent of the web version: the site you name is the only origin allowed
- * (besides localhost), and the access token is always on. Prints the address and the token to give to the site.
+ * Starts the Apilix server as the local agent of the web version: the sites you name are the only origins allowed
+ * (list the local ones too if you also use them), and the access token is always on. Prints the address and the token to give to the site.
  *
  *   npm run agent -- https://apilix.example.com [--port 3001] [--token <value>]
  */
@@ -34,12 +34,13 @@ function cleanOrigin(value) {
 }
 
 function configure(argv, env) {
-  const { origins, port, token } = parse(argv);
+  const { origins, port, token: tokenArg } = parse(argv);
+  const token = tokenArg ?? env.APILIX_AGENT_TOKEN; // an environment variable keeps it out of the process list
   if (!origins.length) throw new Error('Give the address of the web version, e.g.: npm run agent -- https://apilix.example.com');
   const clean = origins.map(cleanOrigin);
   const bad = origins.filter((_, i) => !clean[i]);
   if (bad.length) throw new Error(`Not an origin (expected scheme://host[:port], nothing else): ${bad.join(', ')}`);
-  if (token !== undefined && String(token).length < 16) throw new Error('--token must be at least 16 characters');
+  if (token !== undefined && String(token).length < 16) throw new Error('--token (or APILIX_AGENT_TOKEN) must be at least 16 characters');
   const finalToken = token || crypto.randomBytes(32).toString('hex');
   const finalPort = port || env.PORT || '3001';
   if (!/^\d{1,5}$/.test(String(finalPort)) || +finalPort < 1 || +finalPort > 65535) throw new Error('--port must be a number from 1 to 65535');
