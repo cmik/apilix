@@ -213,8 +213,6 @@ All data is stored in `localStorage`:
 
 Apilix saves a snapshot of the active workspace automatically after every change (debounced ~300 ms after the last edit). No manual action is needed.
 
-![Workspace manager — History tab](images/workspaces-history-tab.png)
-
 ### Viewing and restoring snapshots
 
 Open **Manage Workspaces → History** to see the timeline, newest first. Each entry shows:
