@@ -18,6 +18,7 @@ interface RunnerContext {
   schemaRegistry?: ExecutePayload['schemas'];
   childDepth?: number;
   iteration?: number;
+  schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null;
 }
 
 export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerContext) {
@@ -31,7 +32,7 @@ export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerCo
     cookies: ctx.cookies,
     collectionItems: ctx.collectionItems,
     schemas: ctx.schemaRegistry,
-  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration });
+  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck });
 }
 
 export { flattenItems, flattenItemsWithScripts };

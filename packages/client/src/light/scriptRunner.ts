@@ -52,6 +52,7 @@ export function runScriptInWorker(
     const id = nextId++;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
+    let childrenRunning = 0; // child requests the script waits for: the clock runs only when there is none
     const finish = (outcome: ScriptOutcome, reusable: boolean) => {
       if (done) return;
       done = true;
@@ -65,7 +66,8 @@ export function runScriptInWorker(
       const m = event.data as { type: string; id: number; callId?: number; item?: unknown; context?: unknown; result?: ScriptOutcome; headers?: Record<string, string> | null; error?: string };
       if (m.id !== id || done) return;
       if (m.type === 'exec') {
-        const reply = (r: Omit<ExecReplyMessage, 'type' | 'callId'>) => { if (!done) { w.postMessage({ type: 'execResult', callId: m.callId as number, ...r } satisfies ExecReplyMessage); arm(); } };
+        const reply = (r: Omit<ExecReplyMessage, 'type' | 'callId'>) => { if (!done) { w.postMessage({ type: 'execResult', callId: m.callId as number, ...r } satisfies ExecReplyMessage); childrenRunning--; if (childrenRunning === 0) arm(); } };
+        childrenRunning++;
         if (!child) { reply({ error: 'Child requests are not available here' }); return; }
         clearTimeout(timer); // the child request is not this script's time
         child(m.item, m.context).then(result => reply({ result }), err => reply({ error: (err as Error).message }));

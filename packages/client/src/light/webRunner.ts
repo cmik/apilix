@@ -1,9 +1,5 @@
-import { Buffer } from 'buffer';
+import './shims/globals'; // Buffer and process for the runner's CSV reader and schema guard: a page has neither
 import type { RunPayload, RunStreamCallbacks } from '../api';
-
-// the CSV reader of the runner uses Buffer, which a browser does not have
-const host = globalThis as { Buffer?: typeof Buffer };
-if (!host.Buffer) host.Buffer = Buffer;
 
 /**
  * The Runner of the light mode: the real collection runner of @apilix/core (iterations, data rows, retries,

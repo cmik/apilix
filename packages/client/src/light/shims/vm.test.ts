@@ -29,6 +29,14 @@ describe('vm shim for the script Worker', () => {
     expect(out).toEqual({ f: 'undefined', v: 1 });
   });
 
+  it('an unknown name is a ReferenceError, to read and to assign, like in a Node vm context', async () => {
+    await expect(run('const x = typo + 1;', { Error })).rejects.toThrow(/typo is not defined/);
+    await expect(run('tokn = 5;', { Error })).rejects.toThrow(/tokn is not defined/);
+    const out: Record<string, unknown> = {};
+    await run('out.t = typeof typo;', { out });
+    expect(out.t).toBe('undefined');
+  });
+
   it('an error of the script rejects its promise', async () => {
     await expect(run("throw new Error('boom');", { Error })).rejects.toThrow('boom');
   });

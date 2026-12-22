@@ -44,8 +44,9 @@ const RETRY_MS = 3000;
 export function openEventStream(url: string): EventStream {
   if (isLightMode()) {
     // no server to listen to: report the error once, like a stream that could not connect
-    const none: EventStream = { onerror: null, addEventListener() {}, close() {} };
-    setTimeout(() => none.onerror?.(new Event('error')), 0);
+    let closed = false;
+    const none: EventStream = { onerror: null, addEventListener() {}, close() { closed = true; } };
+    setTimeout(() => { if (!closed) none.onerror?.(new Event('error')); }, 0);
     return none;
   }
   if (!serverToken()) return new EventSource(url);

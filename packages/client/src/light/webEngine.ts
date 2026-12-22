@@ -2,6 +2,7 @@ import { resolveVariables } from '../utils/variableResolver';
 import { readAssertions, evaluateAssertions } from '@apilix/core/assertions';
 import type { ExecutePayload, ExecuteResult } from '../api';
 import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
+import { webSettings } from './webSettings';
 
 /**
  * Browser engine of the light mode (prototype). Sends a plain HTTP request with fetch.
@@ -51,7 +52,7 @@ const scriptCode = (item: any, listen: string): string => {
   return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
 };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number } = {}): Promise<ExecuteResult> {
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -88,16 +89,26 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     ...(code.includes('executeRequest') ? { collectionItems: payload.collectionItems || [] } : {}),
     schemaRegistry: payload.schemas || [],
     childDepth,
-    maxChildDepth: 10,
+    maxChildDepth: webSettings.childRequestMaxDepth,
     context: { environment, collectionVariables, globals, dataRow: payload.dataRow || {}, collVars: payload.collVars || [], cookies: payload.cookies || {}, mockBase: null, mongoConnections: {}, databases: [], ...extra },
     requestId: item?.id || '',
     iteration: internal.iteration || 1,
   });
   // apx.executeRequest: the child request goes through this same engine, scripts included
-  const child = async (childItem: unknown, ctx: any) => executeInBrowser({
-    item: childItem as never, environment: ctx.environment, collectionVariables: ctx.collectionVariables, globals: ctx.globals,
-    dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
-  }, { childDepth: ctx.childDepth });
+  const child = async (childItem: unknown, ctx: any) => {
+    const result = await executeInBrowser({
+      item: childItem as never, environment: ctx.environment, collectionVariables: ctx.collectionVariables, globals: ctx.globals,
+      dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
+    }, { childDepth: ctx.childDepth, schemaCheck: internal.schemaCheck });
+    // the schema linked to the child request is checked here: a function cannot go to the Worker. The mismatch is a
+    // test of the child's result; it does not fail the calling request as it does on the server.
+    if (internal.schemaCheck) {
+      let t: { name: string } | null = null;
+      try { t = internal.schemaCheck(childItem, result); } catch { t = null; }
+      if (t) result.testResults = [...(result.testResults || []), t] as never;
+    }
+    return result;
+  };
 
   const unsupported = (what: string) => ({
     status: 0, statusText: 'Not available in the web version', responseTime: 0, headers: {}, body: `${what} is not available in the web version of Apilix. Use the desktop app or the local server.`,
@@ -132,6 +143,9 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     if (!h.disabled && h.key) headers[resolveVariables(h.key, vars)] = resolveVariables(h.value || '', vars);
   }
   const hasHeader = (name: string) => Object.keys(headers).some(k => k.toLowerCase() === name.toLowerCase());
+
+  if (Object.values(payload.cookies || {}).some(list => Array.isArray(list) && list.length > 0)) warnings.push('The cookie jar is not available in the web version: cookies are neither sent nor stored (the browser keeps its own for each site).');
+  for (const forbidden of Object.keys(headers)) if (/^(cookie|host|origin|referer|user-agent|connection|content-length)$/i.test(forbidden)) warnings.push(`The browser sets the "${forbidden}" header itself: yours is ignored.`);
 
   const auth = req.auth;
   if (auth && auth.type && auth.type !== 'noauth') {
@@ -196,7 +210,8 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   }
 
   const settings = { ...(req.requestSettings || {}), ...(payload.requestSettings || {}) };
-  const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : 30000;
+  const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : webSettings.requestTimeout;
+  if (settings.sslVerification === true || settings.proxyEnabled === true) warnings.push('Proxy and certificate settings are not available in the web version: the browser decides.');
   if (settings.followRedirects === false) warnings.push('"Follow redirects: off" is not available in the web version: redirects are followed.');
   try { new URL(url); } catch {
     const message = `Invalid URL: "${url}". Check the address and the variables it uses.`;
@@ -235,11 +250,13 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   res.headers.forEach((v, k) => { resHeaders[k] = v; });
   const contentType = resHeaders['content-type'] || '';
   const isText = TEXT_TYPE.test(contentType.split(';', 1)[0].trim());
+  // a text file offered for download keeps its exact bytes, as on the server
+  const isDownload = /attachment|filename\*?\s*=/i.test(resHeaders['content-disposition'] || '');
   const text = new TextDecoder().decode(bytes);
   let shown = text;
   if (isText) { try { const j = JSON.parse(text); shown = typeof j === 'string' ? j : JSON.stringify(j, null, 2); } catch { /* not JSON */ } }
   let bin = '';
-  if (!isText) for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  if (!isText || isDownload) for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   let testResults: unknown[] = [...preTests];
   let testChildRequests: unknown[] = [];
   let nextRequest: unknown;
@@ -266,7 +283,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   return {
     protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
     requestHeaders: headers, requestBody: requestBodyText,
-    headers: resHeaders, body: shown, bodyBase64: isText ? undefined : btoa(bin), size: bytes.length,
+    headers: resHeaders, body: shown, bodyBase64: isText && !isDownload ? undefined : btoa(bin), size: bytes.length,
     testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], testChildRequests, nextRequest, nextRequestById, error: null, ...common(),
   } as unknown as ExecuteResult;
 }

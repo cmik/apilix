@@ -29,7 +29,10 @@ export class Script {
   }
   runInContext(context: object, _options?: { timeout?: number }): unknown {
     const guard: object = new Proxy(context as Record<PropertyKey, unknown>, {
-      has: (_t, key) => key !== Symbol.unscopables,
+      // Names of the context and the built-ins are the script's; the Worker's own globals (fetch, self, postMessage...)
+      // are claimed too, and read as undefined, so a script cannot reach them by name. Any other name is unknown:
+      // reading it throws ReferenceError and so does assigning it in strict mode, as in a Node vm context.
+      has: (t, key) => key !== Symbol.unscopables && (key in t || (typeof key === 'string' && (BUILTINS.has(key) || key in globalThis))),
       get: (t, key) => {
         if (key === Symbol.unscopables) return undefined;
         if (key === 'globalThis') return guard;

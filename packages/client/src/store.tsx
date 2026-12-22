@@ -6,6 +6,7 @@ import * as StorageDriver from './utils/storageDriver';
 import * as SnapshotEngine from './utils/snapshotEngine';
 import { API_BASE, aiPutConfig, aiClearConfig } from './api';
 import { apiFetch } from './utils/serverAuth';
+import { setWebSettings } from './light/webSettings';
 import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
@@ -1668,6 +1669,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!state.storageReady) return;
     const { proxyEnabled, httpProxy, httpsProxy, noProxy, corsAllowedOrigins,
             requestTimeout, followRedirects, sslVerification, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
+    setWebSettings({ requestTimeout: requestTimeout ?? 30000, childRequestMaxDepth: childRequestMaxDepth ?? 10 }); // the web version has no server to send them to
     apiFetch(`${API_BASE}/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
