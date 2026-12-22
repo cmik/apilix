@@ -60,16 +60,14 @@ Not covered: collections received by synchronisation, backup restores, and files
 
 ## Opening the Import Dialog
 
-Click **Import** in the Sidebar toolbar (or use the keyboard shortcut) to open the Import modal. Six tabs are available across the top of the modal:
+Click **Import** in the Sidebar toolbar (or use the keyboard shortcut) to open the Import modal. Four tabs are available across the top of the modal:
 
 | Tab | What it imports |
 |---|---|
 | **Upload File** | Any supported file type via file picker or drag-and-drop |
-| **JSON** | Postman Collection v2.1, Environment JSON, or Insomnia export (v4 JSON / v5 YAML) pasted as text |
-| **cURL** | A single `curl` command pasted as text |
-| **HURL** | One or more requests in HURL format |
-| **OpenAPI** | OpenAPI 3.x or Swagger 2.0 spec (YAML or JSON) — paste, URL, or file |
-| **HAR** | HTTP Archive (HAR) JSON pasted as text |
+| **URL** | A spec or collection fetched from a URL (for example an OpenAPI document) |
+| **Paste** | Text pasted into a box, with a **Format** selector: **Postman JSON** (also Environment JSON and Insomnia exports, v4 JSON / v5 YAML), **cURL**, **HURL**, **OpenAPI**, **HAR** or **WSDL** |
+| **From docs** | Requests described in API documentation text (examples such as `curl` commands), turned into requests; credentials found are replaced by variables |
 
 ---
 
@@ -105,7 +103,7 @@ Each file is processed independently. Success and error messages are shown after
 
 ## Import — JSON (Paste)
 
-The **JSON** tab accepts raw JSON pasted into a text area.
+On the **Paste** tab, the **Postman JSON** format accepts raw JSON pasted into a text area.
 
 **Supported payloads (auto-detected):**
 
@@ -211,9 +209,9 @@ Both Insomnia and Apilix use `{{variableName}}` syntax for variable references. 
 
 ## Import — cURL
 
-The **cURL** tab converts a single `curl` command into a collection request.
+On the **Paste** tab, the **cURL** format converts a single `curl` command into a collection request.
 
-![Import — cURL tab](images/import-curl.png)
+![Import — Paste tab with the cURL format](images/import-curl.png)
 
 ### Steps
 
@@ -241,7 +239,7 @@ The imported request is named from the last path segment of the URL (e.g. `POST 
 
 [HURL](https://hurl.dev/) is a plain-text HTTP request format. A single `.hurl` file can contain multiple requests separated by blank lines.
 
-![Import — HURL tab](images/import-hurl.png)
+![Import — Paste tab with the HURL format](images/import-hurl.png)
 
 ### Steps
 
@@ -274,9 +272,9 @@ Requests are appended to an existing collection or a new `HURL Import` collectio
 
 ## Import — OpenAPI / Swagger
 
-The **OpenAPI** tab imports an OpenAPI 3.x or Swagger 2.0 specification and converts each endpoint into a collection request.
+On the **Paste** tab (or **URL**), the **OpenAPI** format imports an OpenAPI 3.x or Swagger 2.0 specification and converts each endpoint into a collection request.
 
-![Import — OpenAPI tab](images/import-openapi.png)
+![Import — Paste tab with the OpenAPI format](images/import-openapi.png)
 
 ### Paste spec text
 
@@ -356,9 +354,9 @@ Every request is validated against the Postman v2.1 schema; requests that fail a
 
 ## Import — HAR
 
-The **HAR** tab imports an HTTP Archive file that was exported from browser DevTools, Apilix Browser Capture, or another proxy tool.
+On the **Paste** tab (or **Upload File**), the **HAR** format imports an HTTP Archive file that was exported from browser DevTools, Apilix Browser Capture, or another proxy tool.
 
-![Import — HAR tab](images/import-har.png)
+![Import — Paste tab with the HAR format](images/import-har.png)
 
 ### Steps
 
@@ -513,7 +511,7 @@ To also migrate environments:
 
 **Import only specific endpoints:**
 
-1. **Import → OpenAPI → URL tab**.
+1. **Import → URL tab**.
 2. Check **Select requests before import**.
 3. Enter the spec URL and click **Fetch**.
 4. Uncheck or filter out the endpoints you do not need.
@@ -521,7 +519,7 @@ To also migrate environments:
 
 **Make requests environment-aware (replace hardcoded hosts):**
 
-1. **Import → OpenAPI → URL tab**.
+1. **Import → URL tab**.
 2. Check **Rewrite hosts before import**.
 3. Enter the spec URL and click **Fetch**.
 4. Type `{{baseUrl}}` (or another variable token) in the replacement field next to the detected host.
@@ -540,7 +538,7 @@ Alternatively, use [Browser Capture](Browser-Capture.md) to record directly into
 ### Convert a cURL snippet from the browser
 
 1. In your browser DevTools → **Network** tab → right-click a request → **Copy as cURL**.
-2. In Apilix: **Import → cURL** → select a target collection → paste → **Import**.
+2. In Apilix: **Import → Paste** → format **cURL** → select a target collection if asked → paste → **Import**.
 
 ### Export for use in CI
 

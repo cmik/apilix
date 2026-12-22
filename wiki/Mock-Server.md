@@ -57,7 +57,7 @@ The Apilix Mock Server lets you define HTTP and WebSocket endpoints that return 
 
 ## Overview
 
-The Mock Server runs as a local HTTP/WebSocket server on a configurable port (default: `3001`). It handles incoming requests by matching them against your defined routes and returning the configured response.
+The Mock Server runs as a local HTTP/WebSocket server on a configurable port (default: `3002`, since `3001` is used by the Apilix server). It handles incoming requests by matching them against your defined routes and returning the configured response.
 
 | Feature | Description |
 |---|---|
@@ -70,8 +70,6 @@ The Mock Server runs as a local HTTP/WebSocket server on a configurable port (de
 | **Import from collection** | Generate stub routes automatically from an existing request collection |
 | **Import from HAR** | Replay real API traffic as mock responses |
 | **Import from OpenAPI** | Build the routes and example bodies from an OpenAPI 3.x or Swagger 2 file |
-
-![Mock Server panel overview](images/mock-server-overview.png)
 
 ---
 
@@ -89,7 +87,7 @@ Use the toggle at the top of the panel to start or stop the server.
 
 | Control | Description |
 |---|---|
-| **Port** | The local port to listen on. Default: `3001`. Change before starting. |
+| **Port** | The local port to listen on. Default: `3002`. Change before starting. |
 | **Start** | Launches the server. Turns green when running. |
 | **Stop** | Shuts down the server. All active connections are closed. |
 
