@@ -68,7 +68,7 @@ Collections are stored inside the active workspace. Switching workspaces shows a
 1. In the **Sidebar**, click the **+** button at the top of the collection tree, or right-click anywhere in the tree and select **New Collection**.
 2. Type a name and press `Enter`.
 
-![Creating a new collection](images/collections-new-collection.png)
+![Creating a new collection](images/getting-started-new-collection.png)
 
 The new collection appears in the tree and is ready to receive requests.
 
@@ -319,7 +319,7 @@ While the request is in flight, a loading indicator appears in the tab. You can 
 
 The Response Viewer appears below the Request Builder after a request completes.
 
-![Response viewer overview](images/collections-response-viewer.png)
+![Response viewer overview](images/getting-started-response.png)
 
 The summary bar at the top of the response shows:
 
