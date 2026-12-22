@@ -25,6 +25,7 @@ import type { InjectTestSnippetDetail } from '../utils/appEvents';
 import { buildSuggestedFilename, saveResponseToFile } from '../utils/responseFileSave';
 import { IconSearch } from './Icons';
 import { mongoResultTable } from '../utils/mongoResultTable';
+import { isLightMode } from '../light/mode';
 
 type RespTab = 'Body' | 'Headers' | 'Test Results' | 'TLS' | 'Timeline' | 'Redirects';
 
@@ -740,12 +741,19 @@ function applyJsonPath(root: unknown, expr: string): { value: unknown; error?: s
 // ── HTML preview ────────────────────────────────────────────────────────────
 function HtmlPreviewView({ body }: { body: string }) {
   return (
-    <iframe
-      srcDoc={body}
-      sandbox="allow-scripts allow-forms"
-      className="w-full h-full border-0 bg-white"
-      title="HTML preview"
-    />
+    <div className="flex flex-col w-full h-full">
+      {isLightMode() && (
+        <div className="shrink-0 px-3 py-1.5 text-xs text-amber-300 bg-slate-800 border-b border-slate-700" data-testid="html-preview-scripts-note">
+          Scripts in this page may not run in the web version, so it can look incomplete.
+        </div>
+      )}
+      <iframe
+        srcDoc={body}
+        sandbox="allow-scripts allow-forms"
+        className="w-full flex-1 min-h-0 border-0 bg-white"
+        title="HTML preview"
+      />
+    </div>
   );
 }
 // ─────────────────────────────────────────────────────────────────────────────
