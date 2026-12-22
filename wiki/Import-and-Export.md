@@ -60,16 +60,14 @@ Not covered: collections received by synchronisation, backup restores, and files
 
 ## Opening the Import Dialog
 
-Click **Import** in the Sidebar toolbar (or use the keyboard shortcut) to open the Import modal. Six tabs are available across the top of the modal:
+Click **Import** in the Sidebar toolbar (or use the keyboard shortcut) to open the Import modal. Four tabs are available across the top of the modal:
 
 | Tab | What it imports |
 |---|---|
 | **Upload File** | Any supported file type via file picker or drag-and-drop |
-| **JSON** | Postman Collection v2.1, Environment JSON, or Insomnia export (v4 JSON / v5 YAML) pasted as text |
-| **cURL** | A single `curl` command pasted as text |
-| **HURL** | One or more requests in HURL format |
-| **OpenAPI** | OpenAPI 3.x or Swagger 2.0 spec (YAML or JSON) — paste, URL, or file |
-| **HAR** | HTTP Archive (HAR) JSON pasted as text |
+| **URL** | A spec or collection fetched from a URL (for example an OpenAPI document) |
+| **Paste** | Text pasted into a box, with a **Format** selector: **Postman JSON** (also Environment JSON and Insomnia exports, v4 JSON / v5 YAML), **cURL**, **HURL**, **OpenAPI**, **HAR** or **WSDL** |
+| **From docs** | Requests described in API documentation text (examples such as `curl` commands), turned into requests; credentials found are replaced by variables |
 
 ---
 
@@ -105,7 +103,7 @@ Each file is processed independently. Success and error messages are shown after
 
 ## Import — JSON (Paste)
 
-The **JSON** tab accepts raw JSON pasted into a text area.
+On the **Paste** tab, the **Postman JSON** format accepts raw JSON pasted into a text area.
 
 **Supported payloads (auto-detected):**
 
@@ -513,7 +511,7 @@ To also migrate environments:
 
 **Import only specific endpoints:**
 
-1. **Import → OpenAPI → URL tab**.
+1. **Import → URL tab**.
 2. Check **Select requests before import**.
 3. Enter the spec URL and click **Fetch**.
 4. Uncheck or filter out the endpoints you do not need.
@@ -521,7 +519,7 @@ To also migrate environments:
 
 **Make requests environment-aware (replace hardcoded hosts):**
 
-1. **Import → OpenAPI → URL tab**.
+1. **Import → URL tab**.
 2. Check **Rewrite hosts before import**.
 3. Enter the spec URL and click **Fetch**.
 4. Type `{{baseUrl}}` (or another variable token) in the replacement field next to the detected host.
@@ -540,7 +538,7 @@ Alternatively, use [Browser Capture](Browser-Capture.md) to record directly into
 ### Convert a cURL snippet from the browser
 
 1. In your browser DevTools → **Network** tab → right-click a request → **Copy as cURL**.
-2. In Apilix: **Import → cURL** → select a target collection → paste → **Import**.
+2. In Apilix: **Import → Paste** → format **cURL** → select a target collection if asked → paste → **Import**.
 
 ### Export for use in CI
 

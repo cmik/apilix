@@ -71,8 +71,6 @@ The Mock Server runs as a local HTTP/WebSocket server on a configurable port (de
 | **Import from HAR** | Replay real API traffic as mock responses |
 | **Import from OpenAPI** | Build the routes and example bodies from an OpenAPI 3.x or Swagger 2 file |
 
-![Mock Server panel overview](images/mock-server-overview.png)
-
 ---
 
 ## Opening the Mock Server
