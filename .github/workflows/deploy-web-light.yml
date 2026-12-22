@@ -66,6 +66,12 @@ jobs:
         if: steps.secrets.outputs.enabled == 'true'
         run: npm run build:web
 
+      # wrangler needs a newer Node than the one the app is built and tested with
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+
       - name: Deploy to Cloudflare Pages
         if: steps.secrets.outputs.enabled == 'true'
         env:
