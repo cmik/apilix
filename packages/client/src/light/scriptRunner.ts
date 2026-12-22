@@ -61,7 +61,9 @@ export function runScriptInWorker(
       if (reusable && idle.length < MAX_IDLE) idle.push(w); else w.terminate();
       resolve(outcome);
     };
-    const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(failOutcome(`Script execution timed out after ${timeoutMs} ms`), false), timeoutMs); };
+    let used = 0; // script time spent before the last child request started
+    let startedAt = Date.now();
+    const arm = () => { clearTimeout(timer); startedAt = Date.now(); timer = setTimeout(() => finish(failOutcome(`Script execution timed out after ${timeoutMs} ms`), false), Math.max(1, timeoutMs - used)); };
     w.onmessage = (event: MessageEvent) => {
       const m = event.data as { type: string; id: number; callId?: number; item?: unknown; context?: unknown; result?: ScriptOutcome; headers?: Record<string, string> | null; error?: string };
       if (m.id !== id || done) return;
@@ -69,11 +71,12 @@ export function runScriptInWorker(
         const reply = (r: Omit<ExecReplyMessage, 'type' | 'callId'>) => { if (!done) { w.postMessage({ type: 'execResult', callId: m.callId as number, ...r } satisfies ExecReplyMessage); childrenRunning--; if (childrenRunning === 0) arm(); } };
         childrenRunning++;
         if (!child) { reply({ error: 'Child requests are not available here' }); return; }
-        clearTimeout(timer); // the child request is not this script's time
+        if (childrenRunning === 1) { used += Date.now() - startedAt; clearTimeout(timer); } // the child request is not this script's time
         child(m.item, m.context).then(result => reply({ result }), err => reply({ error: (err as Error).message }));
         return;
       }
-      finish(m.error !== undefined || !m.result ? failOutcome(m.error ?? 'The script returned nothing') : { ...m.result, headers: m.headers ?? null }, true);
+      // a Worker whose script left child requests unanswered is dropped: their late answer or rejection is not the next script's
+      finish(m.error !== undefined || !m.result ? failOutcome(m.error ?? 'The script returned nothing') : { ...m.result, headers: m.headers ?? null }, childrenRunning === 0);
     };
     w.onerror = (e) => finish(failOutcome(`The script engine failed: ${e.message || 'unknown error'}`), false);
     arm();

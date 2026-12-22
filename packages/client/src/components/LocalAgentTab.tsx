@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Label, TextInput, Section } from './settingsFormParts';
-import { getAgent, setAgent, normalizeAgentUrl } from '../light/agent';
+import { getAgent, setAgent, normalizeAgentUrl, onAgentChange } from '../light/agent';
 
 type Check = { state: 'idle' } | { state: 'checking' } | { state: 'ok' } | { state: 'error'; message: string };
 
 /** Web version only: the Apilix server on this machine that the site calls for databases, cookies, proxy, mock... */
 export default function LocalAgentTab() {
-  const saved = getAgent();
+  const [saved, setSaved] = useState(getAgent);
+  const [remember, setRemember] = useState(getAgent()?.remember ?? false);
+  const [done, setDone] = useState('');
+  useEffect(() => onAgentChange(() => setSaved(getAgent())), []);
   const [url, setUrl] = useState(saved?.url ?? 'http://127.0.0.1:3001');
   const [token, setToken] = useState(saved?.token ?? '');
   const [check, setCheck] = useState<Check>({ state: 'idle' });
@@ -27,10 +30,10 @@ export default function LocalAgentTab() {
   }
 
   function save() {
-    setError('');
-    try { setAgent({ url, token }); } catch (e) { setError((e as Error).message); }
+    setError(''); setDone('');
+    try { setAgent({ url, token, remember }); setDone('Saved: calls now go to this agent.'); } catch (e) { setError((e as Error).message); }
   }
-  function remove() { setAgent(null); setToken(''); setCheck({ state: 'idle' }); }
+  function remove() { setAgent(null); setToken(''); setCheck({ state: 'idle' }); setDone('The agent is no longer used.'); }
 
   return (
     <div className="space-y-5">
@@ -49,6 +52,11 @@ export default function LocalAgentTab() {
           <Label>Access token</Label>
           <TextInput value={token} onChange={setToken} placeholder="printed by the agent at start" type="password" />
         </div>
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+          Remember the token in this browser (otherwise it is forgotten when the tab closes)
+        </label>
+        <p className="text-xs text-slate-500">The agent runs scripts and reaches your files and databases with your rights: only enter its token on a site you trust, and give the agent that site's address only.</p>
         <div className="flex items-center gap-2">
           <button onClick={test} className="px-3 py-1.5 text-xs rounded bg-slate-700 hover:bg-slate-600 text-slate-100">Test connection</button>
           <button onClick={save} className="px-3 py-1.5 text-xs rounded bg-orange-600 hover:bg-orange-500 text-white">{saved ? 'Update' : 'Use this agent'}</button>
@@ -58,6 +66,7 @@ export default function LocalAgentTab() {
         {check.state === 'ok' && <p className="text-xs text-green-400">Connected: the agent accepts this site and this token.</p>}
         {check.state === 'error' && <p className="text-xs text-red-400">{check.message}</p>}
         {error && <p className="text-xs text-red-400">{error}</p>}
+        {done && !error && <p className="text-xs text-green-400">{done}</p>}
         {saved && <p className="text-xs text-slate-500">In use: {saved.url}. The status bar shows whether it answers.</p>}
       </Section>
     </div>

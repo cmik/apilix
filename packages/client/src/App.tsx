@@ -4,7 +4,8 @@ import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransiti
 import VarInput from './components/VarInput';
 import { API_BASE } from './api';
 import { isWebOnly } from './light/mode';
-import { onAgentChange, toAgentUrl } from './light/agent';
+import { getAgent, onAgentChange } from './light/agent';
+import { apiFetch } from './utils/serverAuth';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
 import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
@@ -453,7 +454,7 @@ const MIN_REQUEST_PANE_WIDTH = 300;
 const MIN_RESPONSE_PANE_WIDTH = 300;
 const DEFAULT_REQUEST_SPLIT_WIDTH = 500;
 
-type ServerStatus = 'checking' | 'online' | 'offline' | 'web';
+type ServerStatus = 'checking' | 'online' | 'offline' | 'web' | 'token';
 
 // ─── Workspace switch guard modal ────────────────────────────────────────────
 
@@ -813,8 +814,11 @@ export default function App() {
     let cancelled = false;
     async function check() {
       try {
-        const res = await fetch(toAgentUrl(`${API_BASE}/health`) as string, { signal: AbortSignal.timeout(3000) });
-        if (!cancelled) setServerStatus(res.ok ? 'online' : 'offline');
+        // with an agent, /health is open to anyone: probe a route that needs the token to tell a stale token apart
+        const res = getAgent()
+          ? await apiFetch(`${API_BASE}/schedules`, { signal: AbortSignal.timeout(3000) })
+          : await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(3000) });
+        if (!cancelled) setServerStatus(res.ok ? 'online' : res.status === 401 ? 'token' : 'offline');
       } catch {
         if (!cancelled) setServerStatus('offline');
       }

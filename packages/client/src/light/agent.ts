@@ -5,9 +5,12 @@
  * With an agent, the web version behaves like the local web app: every server call goes to it.
  */
 const KEY = 'apilix.agent';
+// The token opens the whole local server: by default it lives in this tab only (sessionStorage); the address is kept
+// in localStorage, and the token too only if the user asks to be remembered.
+const REMEMBER_KEY = 'apilix.agent.remember';
 const EVENT = 'apilix-agent-change';
 
-export interface Agent { url: string; token: string }
+export interface Agent { url: string; token: string; remember?: boolean }
 
 /** Only a plain origin, over http(s): no path, no credentials, nothing the page could be tricked into calling. */
 export function normalizeAgentUrl(input: string): string | null {
@@ -25,7 +28,9 @@ export function getAgent(): Agent | null {
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<Agent>;
     const url = typeof v.url === 'string' ? normalizeAgentUrl(v.url) : null;
-    return url && typeof v.token === 'string' && v.token ? { url, token: v.token } : null;
+    const remembered = typeof v.token === 'string' && v.token ? v.token : '';
+    const token = remembered || sessionStorage.getItem(KEY) || '';
+    return url && token ? { url, token, remember: !!remembered } : null;
   } catch { return null; }
 }
 
@@ -33,8 +38,10 @@ export function setAgent(agent: Agent | null): void {
   if (agent) {
     const url = normalizeAgentUrl(agent.url);
     if (!url || !agent.token.trim()) throw new Error('The agent needs an address like http://127.0.0.1:3001 and its access token.');
-    localStorage.setItem(KEY, JSON.stringify({ url, token: agent.token.trim() }));
-  } else localStorage.removeItem(KEY);
+    const token = agent.token.trim();
+    localStorage.setItem(KEY, JSON.stringify(agent.remember ? { url, token } : { url }));
+    if (agent.remember) sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, token);
+  } else { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); }
   window.dispatchEvent(new Event(EVENT));
 }
 

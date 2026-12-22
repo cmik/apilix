@@ -4,7 +4,7 @@ import { getAgent, setAgent, normalizeAgentUrl, toAgentUrl, onAgentChange } from
 import { isWebOnly } from './mode';
 import { apiFetch, serverToken } from '../utils/serverAuth';
 
-afterEach(() => { localStorage.clear(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { localStorage.clear(); sessionStorage.clear(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('local agent of the web version', () => {
   it('keeps only a plain http(s) origin', () => {
@@ -19,7 +19,7 @@ describe('local agent of the web version', () => {
     expect(() => setAgent({ url: 'nope', token: 'x' })).toThrow();
     expect(() => setAgent({ url: 'http://127.0.0.1:3001', token: ' ' })).toThrow();
     setAgent({ url: 'http://127.0.0.1:3001/', token: ' tok ' });
-    expect(getAgent()).toEqual({ url: 'http://127.0.0.1:3001', token: 'tok' });
+    expect(getAgent()).toMatchObject({ url: 'http://127.0.0.1:3001', token: 'tok' });
     setAgent(null);
     expect(getAgent()).toBeNull();
     expect(seen).toHaveBeenCalledTimes(2);
@@ -47,5 +47,18 @@ describe('local agent of the web version', () => {
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ 'X-Apilix-Token': 'tok' });
     // only the app's own /api address is redirected, never another URL
     expect(toAgentUrl('https://example.com/api/x')).toBe('https://example.com/api/x');
+  });
+});
+
+describe('token storage', () => {
+  it('stays in the tab unless the user asks to remember it', () => {
+    setAgent({ url: 'http://127.0.0.1:3001', token: 'tok' });
+    expect(localStorage.getItem('apilix.agent')).not.toContain('tok');
+    expect(getAgent()).toMatchObject({ token: 'tok', remember: false });
+    sessionStorage.clear();
+    expect(getAgent()).toBeNull(); // a new tab: the token is gone
+    setAgent({ url: 'http://127.0.0.1:3001', token: 'tok', remember: true });
+    sessionStorage.clear();
+    expect(getAgent()).toMatchObject({ token: 'tok', remember: true });
   });
 });

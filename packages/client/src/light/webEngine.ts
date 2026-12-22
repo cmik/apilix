@@ -142,6 +142,8 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   for (const h of (req.header || []) as Pair[]) {
     if (!h.disabled && h.key) headers[resolveVariables(h.key, vars)] = resolveVariables(h.value || '', vars);
   }
+  // one value per header whatever the case of the name: the engine's own value replaces a user's, never joins it
+  const setHeader = (name: string, value: string) => { for (const k of Object.keys(headers)) if (k.toLowerCase() === name.toLowerCase()) delete headers[k]; headers[name] = value; };
   const hasHeader = (name: string) => Object.keys(headers).some(k => k.toLowerCase() === name.toLowerCase());
 
   if (Object.values(payload.cookies || {}).some(list => Array.isArray(list) && list.length > 0)) warnings.push('The cookie jar is not available in the web version: cookies are neither sent nor stored (the browser keeps its own for each site).');
@@ -151,16 +153,16 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   if (auth && auth.type && auth.type !== 'noauth') {
     if (auth.type === 'bearer') {
       const token = get(auth.bearer, 'token');
-      if (token) headers['Authorization'] = `Bearer ${resolveVariables(token, vars)}`;
+      if (token) setHeader('Authorization', `Bearer ${resolveVariables(token, vars)}`);
     } else if (auth.type === 'basic') {
       const raw = `${resolveVariables(get(auth.basic, 'username') || '', vars)}:${resolveVariables(get(auth.basic, 'password') || '', vars)}`;
-      headers['Authorization'] = `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(raw)))}`;
+      setHeader('Authorization', `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(raw)))}`);
     } else if (auth.type === 'apikey') {
       const name = resolveVariables(get(auth.apikey, 'key') || 'X-API-Key', vars);
       const value = resolveVariables(get(auth.apikey, 'value') || '', vars);
       if ((resolveVariables(get(auth.apikey, 'in') || 'header', vars) || 'header').trim() === 'query') {
         try { const u = new URL(url); u.searchParams.set(name, value); url = u.toString(); } catch { /* the request below reports the bad URL */ }
-      } else headers[name] = value;
+      } else setHeader(name, value);
     } else warnings.push(`Auth type "${auth.type}" is not available in the web version: request sent without authentication.`);
   }
 
@@ -182,7 +184,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
         else { headers['Content-Type'] = 'text/xml; charset=utf-8'; if (b.soap.action) headers['SOAPAction'] = `"${b.soap.action}"`; }
       } else if (!hasHeader('content-type')) {
         const lang = b.options?.raw?.language;
-        headers['Content-Type'] = lang === 'json' ? 'application/json' : lang === 'xml' ? 'application/xml' : lang === 'html' ? 'text/html' : 'text/plain';
+        setHeader('Content-Type', lang === 'json' ? 'application/json' : lang === 'xml' ? 'application/xml' : lang === 'html' ? 'text/html' : 'text/plain');
       }
     } else if (b.mode === 'urlencoded') {
       const p = new URLSearchParams();
@@ -204,7 +206,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       const payloadGql: Record<string, unknown> = { query: b.graphql?.query || '' };
       if (b.graphql?.variables) { try { payloadGql.variables = JSON.parse(b.graphql.variables); } catch { /* sent without variables */ } }
       body = JSON.stringify(payloadGql);
-      headers['Content-Type'] = 'application/json';
+      setHeader('Content-Type', 'application/json');
     } else if (b.mode === 'file') warnings.push('File bodies are not available in the web version: request sent without a body.');
     else warnings.push(`Body type "${b.mode}" is not available in the web version: request sent without a body.`);
   }

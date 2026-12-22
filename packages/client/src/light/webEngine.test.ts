@@ -207,3 +207,14 @@ describe('web engine: scripts', () => {
     expect(r.testResults[0]).toMatchObject({ name: '__ScriptError__', passed: false });
   });
 });
+
+describe('header names', () => {
+  it('the engine own header replaces one the user typed with another case, it is never joined', async () => {
+    const fn = vi.fn().mockImplementation(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fn);
+    await executeInBrowser({ item: { id: 'a', name: 'a', request: { method: 'GET', url: 'https://a.test', header: [{ key: 'authorization', value: 'Bearer old' }], auth: { type: 'bearer', bearer: [{ key: 'token', value: 'new' }] } } }, environment: {}, collectionVariables: {}, globals: {} } as never);
+    const sent = fn.mock.calls[0][1].headers as Record<string, string>;
+    expect(Object.keys(sent).filter(k => k.toLowerCase() === 'authorization')).toEqual(['Authorization']);
+    expect(sent.Authorization).toBe('Bearer new');
+  });
+});
