@@ -1,15 +1,9 @@
-import { isWebOnly } from '../light/mode';
-import { onAgentChange } from '../light/agent';
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { useWebOnly } from '../light/useWebOnly';
+
+export { useWebOnly };
 
 export const OPEN_LOCAL_AGENT_EVENT = 'apilix-open-local-agent';
-
-/** True in the web version while no local agent is chosen; follows the agent being set or removed. */
-export function useWebOnly(): boolean {
-  const [, bump] = useState(0);
-  useEffect(() => onAgentChange(() => bump(v => v + 1)), []);
-  return isWebOnly();
-}
 
 /** What a feature that needs the server shows in the web version without an agent, in place of its screen. */
 export function NeedsAgent({ feature, why }: { feature: string; why: string }) {

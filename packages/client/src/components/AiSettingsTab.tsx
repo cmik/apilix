@@ -1,3 +1,4 @@
+import { NeedsAgent, useWebOnly } from './NeedsAgent';
 import { useState } from 'react';
 import { useApp } from '../store';
 import { aiTest, toAiApiError } from '../api';
@@ -43,6 +44,7 @@ function isElectron(): boolean {
 export default function AiSettingsTab() {
   const { state, dispatch, saveAiKey, syncAiConfig } = useApp();
   const { settings: s, keyStatus, inFlight, lastError } = state.ai;
+  const webOnly = useWebOnly();
 
   const [keyInput, setKeyInput] = useState('');
   const [remember, setRemember] = useState(true);
@@ -110,6 +112,8 @@ export default function AiSettingsTab() {
     'needs-reentry': { text: 'The stored key can’t be read on this installation. Enter it again.', tone: 'text-amber-400' },
     unavailable: { text: 'OS keychain unavailable: the key is kept in memory for this session only.', tone: 'text-amber-400' },
   };
+
+  if (webOnly) return <NeedsAgent feature="AI features" why="The AI calls, and the provider key, are handled by the Apilix server on your machine." />;
 
   return (
     <div className="space-y-5">

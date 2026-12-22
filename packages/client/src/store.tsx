@@ -6,6 +6,7 @@ import * as StorageDriver from './utils/storageDriver';
 import * as SnapshotEngine from './utils/snapshotEngine';
 import { API_BASE, aiPutConfig, aiClearConfig } from './api';
 import { apiFetch } from './utils/serverAuth';
+import { useWebOnly } from './light/useWebOnly';
 import { setWebSettings } from './light/webSettings';
 import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
@@ -1297,6 +1298,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
+  // The AI features go through the server: in the web version without a local agent they are off, whatever was saved.
+  const webOnly = useWebOnly();
+  const exposedState = useMemo(() => (webOnly && state.ai.settings.enabled ? { ...state, ai: { ...state.ai, settings: { ...state.ai.settings, enabled: false } } } : state), [state, webOnly]);
   // Track whether a debounced write is in flight to avoid unnecessary I/O
   const [saveTimer, setSaveTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   // AI: the API key is intentionally kept out of `state` (which is serialised and shown in devtools).
@@ -1792,7 +1796,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppContext.Provider value={{ state, dispatch, getActiveEnvironment, getEnvironmentVars, getCollectionVars, secretSet, saveAiKey, syncAiConfig }}>
+    <AppContext.Provider value={{ state: exposedState, dispatch, getActiveEnvironment, getEnvironmentVars, getCollectionVars, secretSet, saveAiKey, syncAiConfig }}>
       {children}
     </AppContext.Provider>
   );
