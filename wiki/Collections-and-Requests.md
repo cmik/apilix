@@ -552,7 +552,7 @@ Right-clicking any item in the collection tree reveals a context menu:
 
 ## Cookie Manager
 
-Click the **🍪 Cookies** button in the status bar (or open it from collection settings) to manage the workspace cookie jar.
+Click the cookie icon at the bottom of the Activity Bar (or open it from collection settings) to manage the workspace cookie jar.
 
 ![Cookie manager modal](images/collections-cookie-manager.png)
 
@@ -574,7 +574,7 @@ The **Console** panel logs every request and response sent during the session, i
 ![Console panel](images/collections-console.png)
 
 **Opening the console:**
-- Click the console button in the **Status Bar** (bottom right)
+- Click the **Console** button in the **Status Bar** (bottom left)
 - The button shows an unread-count badge when there are new entries
 
 **Features:**

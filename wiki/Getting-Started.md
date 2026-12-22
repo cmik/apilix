@@ -180,14 +180,14 @@ When Apilix opens for the first time, a **default workspace** is created automat
 
 | # | Zone | Description |
 |---|---|---|
-| 1 | **Activity Bar** | Far-left icon strip. Click icons to switch the main view: Collections, Environments, Request History, Collection Runner, Mock Server, Browser Capture, and Database. |
+| 1 | **Activity Bar** | Far-left icon strip. Click icons to switch the main view: Requests, Envs, History, Runner, Mock, Database, Schemas, and Schedules. Settings, Cookies and Console toggles sit at the bottom. |
 | 2 | **Workspace Switcher** | Dropdown at the top of the sidebar to create or switch workspaces. |
 | 3 | **Sidebar** | Collection tree — shows all collections, folders, and requests. Right-click items for a context menu. |
 | 4 | **Tab Bar** | Each open request gets its own tab. Tabs are independent — you can have multiple requests open simultaneously. An unsaved tab shows a dot indicator. |
-| 5 | **Request Builder** | The main editing area. Contains the URL bar, method picker, and sub-tabs: **Params**, **Headers**, **Body**, **Auth**, **Pre-req**, **Tests**, **Settings**. |
+| 5 | **Request Builder** | The main editing area. Contains the URL bar, method picker, and sub-tabs: **Params**, **Auth**, **Headers**, **Body**, **Pre-request**, **Tests**, **Assertions**, **Schema**, **Settings**, **Docs**. |
 | 6 | **Send Button** | Click to send the request. Keyboard shortcut: `Cmd+Enter` (macOS) / `Ctrl+Enter` (Windows/Linux). |
-| 7 | **Response Viewer** | Displays the response body (with syntax highlighting), headers, cookies, network timeline, TLS certificate chain, and redirect chain. |
-| 8 | **Status Bar** | Bottom bar — shows the active environment, the last response status/time/size, and a console toggle button with an unread-count badge. |
+| 7 | **Response Viewer** | Displays the response body (with syntax highlighting), headers, test results, TLS certificate chain, and network timeline. |
+| 8 | **Status Bar** | Bottom bar — shows the console toggle (with an unread-count badge), the app version, and the last response status/time. The active environment is chosen at the top right. |
 
 ### Database View
 
@@ -207,7 +207,7 @@ Let's send a simple GET request to a public API.
 
 **Step 1 — Create a collection:**
 
-1. In the Sidebar, click **+ New Collection**.
+1. In the Sidebar, click **+ New**.
 2. Name it `My First Collection` and press Enter.
 
 ![Create collection](images/getting-started-new-collection.png)

@@ -264,11 +264,10 @@ See [Collection Runner](Collection-Runner) for the full CSV workflow.
 
 ## Variable Scope Inspector
 
-The **Scope Inspector** shows every variable currently defined across all four scopes, de-duplicated, displaying which scope wins for each name.
+The **Scope Inspector** shows every variable currently defined across the Environment, Collection and Global scopes, de-duplicated, displaying which scope wins for each name.
 
 **Opening the Scope Inspector:**
-- Click the **🔍 Scope Inspector** tab in the Environments/Globals/Variables panel.
-- Or click the **Variables** icon in the Activity Bar.
+- Open **Envs** in the Activity Bar, then click the **Scope Inspector** tab.
 
 ![Variable Scope Inspector](images/variables-scope-inspector.png)
 
@@ -276,10 +275,11 @@ Each variable is listed with:
 
 | Column | Description |
 |---|---|
-| **Name** | The `{{variableName}}` key |
-| **Resolved value** | The value that will actually be used (from the winning scope) |
-| **Scope badge** | `ENV`, `COLL`, or `GLOBAL` — indicates which scope is providing the resolved value |
-| **Overridden values** | Lower-priority scopes that define the same name (shown greyed out) |
+| **Key** | The `{{variableName}}` key |
+| **Value** | The value that will actually be used (from the winning scope) |
+| **Scope** | `ENV`, `COLL`, or `GLOBAL` — indicates which scope is providing the resolved value |
+
+Below the resolved table, a **By scope** section lists the variables of each scope separately.
 
 **Filtering:** Type in the search box to filter variables by name.
 
