@@ -2,7 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
-const { LOOPBACK, bindAddresses, hostCheck, hostGuard, accessToken, listenAll } = require('./local-access');
+const { LOOPBACK, bindAddresses, hostCheck, hostGuard, accessToken, listenAll, privateNetworkAccess } = require('./local-access');
 const multer = require('multer');
 const vm = require('vm');
 const axios = require('axios');
@@ -61,6 +61,7 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
 const runStates = new Map();
 
 app.use(hostGuard({ host: process.env.APILIX_HOST, allowedHosts: process.env.APILIX_ALLOWED_HOSTS }));
+app.use(privateNetworkAccess()); // before cors: the cors middleware ends the preflight itself
 app.use(cors({
   origin: (origin, callback) => {
     // Allow requests with no origin (Electron renderer via file://, curl, Postman, …)

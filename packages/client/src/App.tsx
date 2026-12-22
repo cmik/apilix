@@ -3,7 +3,8 @@ import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
 import VarInput from './components/VarInput';
 import { API_BASE } from './api';
-import { isLightMode } from './light/mode';
+import { isWebOnly } from './light/mode';
+import { onAgentChange, toAgentUrl } from './light/agent';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
 import { normalizeVariableName, storageKeyError } from './utils/variableUtils';
@@ -801,13 +802,18 @@ export default function App() {
     api?.respondClose?.(confirmed);
   }
 
+  // the local agent of the web version was chosen, changed or removed: watch the right server
+  const [agentVersion, setAgentVersion] = useState(0);
+  useEffect(() => onAgentChange(() => setAgentVersion(v => v + 1)), []);
+
   useEffect(() => {
     // the web version has no server to watch
-    if (isLightMode()) { setServerStatus('web'); return; }
+    if (isWebOnly()) { setServerStatus('web'); return; }
+    setServerStatus('checking');
     let cancelled = false;
     async function check() {
       try {
-        const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(3000) });
+        const res = await fetch(toAgentUrl(`${API_BASE}/health`) as string, { signal: AbortSignal.timeout(3000) });
         if (!cancelled) setServerStatus(res.ok ? 'online' : 'offline');
       } catch {
         if (!cancelled) setServerStatus('offline');
@@ -816,7 +822,7 @@ export default function App() {
     check();
     const id = setInterval(check, 10000);
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
+  }, [agentVersion]);
 
   useEffect(() => {
     const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : null;

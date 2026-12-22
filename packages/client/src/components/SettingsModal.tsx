@@ -10,9 +10,11 @@ import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtil
 import { Label, TextInput, NumberInput, Toggle, Row, Section } from './settingsFormParts';
 import AiSettingsTab from './AiSettingsTab';
 import AgentRightsEditor from './AgentRightsEditor';
+import LocalAgentTab from './LocalAgentTab';
+import { isLightMode } from '../light/mode';
 import { historyModeOf, defaultHistoryMode, isDesktopApp } from '../utils/runHistory';
 
-export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'about';
+export type SettingsTab = 'appearance' | 'requests' | 'proxy' | 'cors' | 'databases' | 'shortcuts' | 'terminal' | 'ai' | 'agent' | 'localAgent' | 'about';
 
 const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'appearance', label: 'Appearance' },
@@ -23,6 +25,7 @@ const TABS: { key: SettingsTab; label: string }[] = [
   { key: 'terminal',   label: 'Terminal'   },
   { key: 'ai',         label: 'AI'         },
   { key: 'agent',      label: 'Agent'      },
+  { key: 'localAgent', label: 'Local agent' },
   { key: 'about',      label: 'About'      },
 ];
 
@@ -792,11 +795,11 @@ function ShortcutsTab() {
 export default function SettingsModal({ onClose, initialTab }: Props) {
   const agentAccess = useAgentAccess();
   // Desktop-only tabs have nothing behind them in a plain browser.
-  const visibleTabs = TABS.filter(t => (t.key !== 'terminal' || hasTerminal()) && (t.key !== 'agent' || agentAccess.available));
+  const visibleTabs = TABS.filter(t => (t.key !== 'terminal' || hasTerminal()) && (t.key !== 'agent' || agentAccess.available) && (t.key !== 'localAgent' || isLightMode()));
   const { state, dispatch } = useApp();
   const [chosenTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'appearance');
   // A link to a tab that is hidden here (Terminal, Agent in a plain browser) shows the first tab instead of nothing.
-  const activeTab: SettingsTab = (chosenTab === 'terminal' && !hasTerminal()) || (chosenTab === 'agent' && !agentAccess.available) ? 'appearance' : chosenTab;
+  const activeTab: SettingsTab = (chosenTab === 'terminal' && !hasTerminal()) || (chosenTab === 'agent' && !agentAccess.available) || (chosenTab === 'localAgent' && !isLightMode()) ? 'appearance' : chosenTab;
 
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
@@ -851,6 +854,7 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
           {activeTab === 'terminal'   && hasTerminal() && <TerminalTab   s={settings} u={update} />}
           {activeTab === 'ai'         && <AiSettingsTab />}
           {activeTab === 'agent'      && agentAccess.available && <AgentTab s={settings} u={update} />}
+          {activeTab === 'localAgent' && isLightMode() && <LocalAgentTab />}
           {activeTab === 'about'      && <AboutTab />}
         </div>
       </div>

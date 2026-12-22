@@ -4,7 +4,8 @@ import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValid
 import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
-import { isLightMode, WebVersionError } from './light/mode';
+import { isWebOnly, WebVersionError } from './light/mode';
+import { getAgent } from './light/agent';
 import type { LoadProgress, LoadReport } from './utils/loadTest';
 
 // When loaded via file:// (packaged Electron app), relative /api won't work.
@@ -20,7 +21,9 @@ const api = axios.create({ baseURL: API_BASE });
 
 api.interceptors.request.use((config) => {
   // the web version has no server: fail at once instead of asking the host of the page
-  if (isLightMode()) return Promise.reject(new WebVersionError());
+  if (isWebOnly()) return Promise.reject(new WebVersionError());
+  const agent = getAgent();
+  if (agent) config.baseURL = `${agent.url}/api`;
   const extra = authHeaders();
   for (const [k, v] of Object.entries(extra)) config.headers.set(k, v);
   return config;
@@ -78,7 +81,7 @@ export interface ExecuteResult extends Omit<RequestResponse, never> {
 
 export async function executeRequest(payload: ExecutePayload): Promise<ExecuteResult> {
   // light mode (no server): the browser sends the request itself
-  if (isLightMode()) return (await import('./light/webEngine')).executeInBrowser(payload);
+  if (isWebOnly()) return (await import('./light/webEngine')).executeInBrowser(payload);
   const response = await api.post<ExecuteResult>('/execute', payload);
   return response.data;
 }
@@ -256,7 +259,7 @@ export async function runCollectionStream(
   callbacks: RunStreamCallbacks,
 ): Promise<void> {
   // light mode (no server): the collection runner runs in the browser
-  if (isLightMode()) {
+  if (isWebOnly()) {
     const { runCollectionInBrowser } = await import('./light/webRunner');
     return runCollectionInBrowser(payload, csvFile, callbacks);
   }
@@ -421,17 +424,17 @@ export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: tru
 }
 
 export async function pauseRun(runId: string): Promise<void> {
-  if (isLightMode()) return (await import('./light/webRunner')).pauseWebRun(runId);
+  if (isWebOnly()) return (await import('./light/webRunner')).pauseWebRun(runId);
   await api.post(`/run/${runId}/pause`);
 }
 
 export async function resumeRun(runId: string): Promise<void> {
-  if (isLightMode()) return (await import('./light/webRunner')).resumeWebRun(runId);
+  if (isWebOnly()) return (await import('./light/webRunner')).resumeWebRun(runId);
   await api.post(`/run/${runId}/resume`);
 }
 
 export async function stopRun(runId: string): Promise<void> {
-  if (isLightMode()) return (await import('./light/webRunner')).stopWebRun(runId);
+  if (isWebOnly()) return (await import('./light/webRunner')).stopWebRun(runId);
   await api.post(`/run/${runId}/stop`);
 }
 
