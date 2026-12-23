@@ -30,6 +30,7 @@ A lightweight, open-source alternative API testing tool — available as a **des
 - **Workspace sync** — back up and share workspaces via Git, S3 / S3-compatible (MinIO, Backblaze B2, Cloudflare R2, etc.), HTTP Endpoint, or a self-hosted Team Server
 - **Advanced workspace sync conflicts** — three-way merge UI at request/code level, stale-version recovery, and recent sync activity telemetry
 - **Response schemas** — keep named JSON Schemas in a workspace library, infer one from a response, link it to a request per status (`200`, `4xx`, `default`), and check responses in the app, in the Collection Runner, in the CLI (`--schema-mode off|warn|strict`) and with `apx.expect(...).to.matchSchema("Name")`. See the [Response Schemas](wiki/Response-Schemas.md) page
+- **Web version (no install, no server)** — a prototype that runs in the browser at `https://apilix.cmik.me`: requests, scripts in a Web Worker and the Collection Runner, with your data kept in the browser. Databases, cookies, proxies, mock and schedules need an optional local agent (`npm run agent`). See the [Web Version](wiki/Web-Version.md) page
 - **Load testing** — `apilix load` runs a collection with virtual users (constant, ramp or steps), reports throughput, p50-p99 latency and errors, and can fail a pipeline on a threshold. Limited to 50 users and 60 s unless confirmed, and asks before targeting a host that is not yours. See the [Load Testing](wiki/Load-Testing.md) page
 
 ---

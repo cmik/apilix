@@ -133,6 +133,7 @@ The Apilix UI is divided into five main zones:
 
 ### Getting Started
 - [Getting Started](Getting-Started) — Installation, first request, interface walkthrough
+- [Web Version](Web-Version) — Apilix in the browser with no install or server, what it cannot do, and the optional local agent
 
 ### Core Concepts
 - [Workspaces](Workspaces) — Create, switch, sync, and snapshot workspaces
