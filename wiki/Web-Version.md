@@ -2,7 +2,7 @@
 
 Apilix also runs as a **web page with no installation and no server**: open the site, import a collection and send requests from the browser. Everything the browser cannot do on its own (databases, cookies, proxies...) comes back when you connect an optional **local agent** running on your machine.
 
-The public site is at `https://apilix.cmik.me`. It is rebuilt from `main` and published to Cloudflare Pages by the "Deploy web version" workflow. You can also build it yourself (see [Build it yourself](#build-it-yourself)).
+The public site is at `https://apilix.cmik.me`. It is rebuilt and published to Cloudflare Pages by the "Deploy web version" workflow when the client, the core or the web-version files change on `main` (or when the workflow is run by hand). You can also build it yourself (see [Build it yourself](#build-it-yourself)).
 
 > This is a prototype. The desktop app and the local web app (`npm start`) are unchanged and remain the complete versions.
 
@@ -65,12 +65,12 @@ It prints an address (default `http://127.0.0.1:3001`) and an **access token**. 
 | `--token <value>` | Use this token (or set `APILIX_AGENT_TOKEN`, which keeps it out of the process list) |
 | Several origins | List each site that may call the agent, e.g. `npm run agent -- https://apilix.cmik.me http://localhost:5173` |
 
-Only the origins you list are allowed (plain origins only: no path, no `*`), and the token is **always required**.
+Only the origins you list are allowed (listing any origin replaces the default: the local web app at `http://localhost:5173` is refused unless you list it too) (plain origins only: no path, no `*`), and the token is **always required**.
 
 ### Connect the site
 
 1. Open **Settings → Local agent**.
-2. Enter the address and the access token, then press **Test connection**: it tells you whether the agent accepts this site and this token (a wrong token gives a 401, an unknown site a 403).
+2. Enter the address and the access token, then press **Test connection**: it tells you whether the agent accepts this site and this token (a wrong token gives a message about the token; a site the agent does not allow gives "No answer from …", which names the address to pass to `npm run agent`).
 3. Press **Use this agent**. The status bar shows the agent's state instead of "Web version".
 
 The address is kept in the browser. The token stays in the current tab only, unless you tick **Remember**. If you reopen the site without it, enter the token again.
@@ -82,7 +82,7 @@ The agent runs scripts and reaches your files and databases **with your rights**
 ### Browser support
 
 - **Chrome:** tried with the site and the agent on the same machine. The server answers Chrome's private-network preflight. Chrome may ask for the "local network" permission when an HTTPS site calls the agent; that prompt has not been tried on the deployed site yet.
-- **Other browsers:** Firefox is not tested. Safari is not tested either, and it blocks an HTTPS page that calls `http://127.0.0.1`, so the agent cannot be used from the public site there. Use the local web app instead.
+- **Other browsers:** Firefox is not tested. Safari is not tested either, and it is known to block an HTTPS page that calls `http://127.0.0.1`. The address field also accepts an `https://` address for the agent, but that case has not been tried. The local web app (`npm start`) is the way to use the server features in these browsers.
 
 ---
 
