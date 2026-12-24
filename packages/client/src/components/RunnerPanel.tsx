@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { environmentName } from '../utils/activeEnvironment';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts } from '../utils/scriptQuarantine';
+import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { useApp, generateId } from '../store';
 import { saveSchemaRunMode } from '../utils/responseSchemas';
 import type { SchemaRunMode } from '../types';
@@ -1328,6 +1329,7 @@ export default function RunnerPanel() {
           environment: envVars,
           collectionVariables: collVars,
           globals: state.globalVariables,
+          secretKeys: scriptSecretKeys(state, selectedCollection._id, state.environments.find(e => e._id === state.activeEnvironmentId), selectedCollection.variable),
           cookies: state.cookieJar,
           databases: state.databases,
           delay,

@@ -104,6 +104,7 @@ function usage() {
     '  --schema-mode <off|warn|strict>  Run-level ceiling for response-schema checks (default: warn). off disables all; warn downgrades strict links to warn; strict lets each link\'s own mode apply (a link set to off stays off)',
     '  --schema-timeout <ms>        Time limit for one schema validation, 100-10000 (default: 2000; env APILIX_SCHEMA_TIMEOUT_MS)',
     '  --max-child-depth <n>        Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)',
+    '  --allow-script-secrets       Let scripts read the variables flagged secret (run, load, monitor; by default they cannot)',
     '  --retry <n>                  Max retries per request on failure (0–10, default 0)',
     '  --retry-delay <ms>           Base delay between retries in ms (default 1000)',
     '  --retry-backoff <fixed|exponential>  Backoff strategy (default: fixed)',
@@ -228,6 +229,19 @@ function normalizeEnvironment(input) {
     return { name: environment.name || null, vars: valuesArrayToMap(environment.values) };
   }
   return { name: null, vars: normalizeVariableMap(environment, 'environment') };
+}
+
+/** Names of the rows flagged secret in environment / globals files: what scripts must not read. */
+function secretVariableNames(...files) {
+  const names = new Set();
+  for (const file of files) {
+    const doc = file && file.environment && file.environment.values ? file.environment : file;
+    const rows = doc && (Array.isArray(doc.values) ? doc.values : doc.variable);
+    for (const row of (Array.isArray(rows) ? rows : [])) {
+      if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || row.type === 'secret')) names.add(row.key.trim());
+    }
+  }
+  return [...names];
 }
 
 function ensureReporter(value) {
@@ -631,6 +645,7 @@ function createProgram(io) {
     .option('--bail', 'Stop execution on first test failure or request error')
     .option('--data <file>', 'JSON data file (array of objects) for per-row iterations')
     .option('--data-source <file>', 'Read the data rows from a database connection of --databases (JSON file describing the table, collection or query), read-only')
+    .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
     .option('--schema-mode <off|warn|strict>', 'Run-level ceiling for schema checks: off disables all, warn (default) downgrades strict links, strict applies each link\'s own mode', 'warn')
     .option('--schema-timeout <ms>', 'Time limit for one schema validation in ms (100-10000, default 2000; env APILIX_SCHEMA_TIMEOUT_MS)')
     .option('--max-child-depth <n>', 'Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)')
@@ -690,6 +705,7 @@ function createProgram(io) {
       parsed.followRedirects = opts.followRedirects !== false;
       parsed.conditionalExecution = opts.conditionalExecution !== false;
       parsed.executeChildRequests = opts.executeChildRequests === true;
+      parsed.allowScriptSecrets = opts.allowScriptSecrets === true;
       parsed.sslVerification = opts.sslVerification === true;
       parsed.color = opts.color !== false;
       parsed.caCertPath          = opts.caCert             || null;
@@ -828,11 +844,12 @@ function createProgram(io) {
   program
     .command('monitor <config>')
     .description('Run the collections of a configuration file on a schedule, keep their JSON reports, and send a webhook alert when a target starts failing and when it recovers')
+    .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
     .option('--once', 'Run every target once and exit (code 1 when one of them fails): for cron or a CI schedule')
     .option('--out-dir <dir>', 'Where reports and the state are kept (default: monitor-reports next to the configuration, or "outDir")')
     .action((config, opts) => {
       parsed.command = 'monitor';
-      parsed.monitor = { configPath: config, once: opts.once === true, outDir: opts.outDir };
+      parsed.monitor = { configPath: config, once: opts.once === true, outDir: opts.outDir, allowScriptSecrets: opts.allowScriptSecrets === true };
     });
 
   program
@@ -850,6 +867,7 @@ function createProgram(io) {
     .option('--ramp <time>', 'Climb from 1 user to --users over this time, then hold until --duration')
     .option('--steps <list>', 'Steps instead of --users/--duration: <users>:<duration>,... for example 10:20s,50:30s,0:10s')
     .option('--delay <ms>', 'Think time between the requests of an iteration (max 5000)')
+    .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
     .option('--no-scripts', 'Run without scripts, assertions and schema checks: measures the server, not the script sandbox')
     .option('--budget-p95-ms <ms>', 'Threshold: exit code 3 when the p95 latency is above this')
     .option('--budget-max-ms <ms>', 'Threshold: exit code 3 when the slowest response is above this')
@@ -1376,7 +1394,7 @@ async function runMonitorCommand(args, io) {
     log,
     runRun: async (argv) => {
       const err = [];
-      const exitCode = await runCli(argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
+      const exitCode = await runCli(m.allowScriptSecrets && !argv.includes('--allow-script-secrets') ? [...argv, '--allow-script-secrets'] : argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
       return { exitCode, stderr: err.join('') };
     },
   };
@@ -1413,9 +1431,12 @@ async function runLoadCommand(args, io) {
   }
 
   const collection = normalizeCollection(await readJsonFile(io, l.collectionPath, 'collection'));
-  const environment = normalizeEnvironment(l.environment ? await readJsonFile(io, l.environment, 'environment') : null);
-  const globals = normalizeVariableMap(l.globals ? await readJsonFile(io, l.globals, 'globals') : null, 'globals');
-  const collectionVariables = normalizeVariableMap(l.collectionVars ? await readJsonFile(io, l.collectionVars, 'collection variables') : null, 'collection variables');
+  const environmentJson = l.environment ? await readJsonFile(io, l.environment, 'environment') : null;
+  const globalsJson = l.globals ? await readJsonFile(io, l.globals, 'globals') : null;
+  const environment = normalizeEnvironment(environmentJson);
+  const globals = normalizeVariableMap(globalsJson, 'globals');
+  const collectionVarsJson = l.collectionVars ? await readJsonFile(io, l.collectionVars, 'collection variables') : null;
+  const collectionVariables = normalizeVariableMap(collectionVarsJson, 'collection variables');
   const csvText = l.csv ? await readTextFile(io, l.csv, 'csv') : null;
   let jsonRows = null;
   if (l.data) {
@@ -1446,6 +1467,7 @@ async function runLoadCommand(args, io) {
     environment: environment.vars,
     collectionVariables,
     globals,
+    secretKeys: l.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
     cookies: {},
     delay: Math.max(0, parseInt(l.delay, 10) || 0),
     conditionalExecution: true,
@@ -1775,6 +1797,7 @@ async function runCli(argv, ioOverrides = {}) {
       environment: environment.vars,
       collectionVariables,
       globals,
+      secretKeys: args.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
       cookies: {},
       delay: Math.max(0, parseInt(args.delay, 10) || 0),
       iterations: Math.max(1, parseInt(args.iterations, 10) || 1),

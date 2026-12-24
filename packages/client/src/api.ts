@@ -50,6 +50,8 @@ export interface ExecutePayload {
   schemas?: ResponseSchema[];
   /** Check the responses of child requests (apx.executeRequest) against their linked schema: off | warn | strict. */
   schemaMode?: SchemaRunMode;
+  /** Names of the variables the scripts must not be able to read (see utils/scriptSecrets). */
+  secretKeys?: string[];
 }
 
 export interface ChildRequestLog {
@@ -87,6 +89,8 @@ export async function executeRequest(payload: ExecutePayload): Promise<ExecuteRe
 }
 
 export interface RunPayload {
+  /** Names of the variables the scripts must not be able to read (see utils/scriptSecrets). */
+  secretKeys?: string[];
   collection: BaseCollection;
   environment: Record<string, string>;
   collectionVariables: Record<string, string>;

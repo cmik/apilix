@@ -183,3 +183,14 @@ test('an upload over the size limit is a JSON 400 that says so', async () => {
     assert.match((await res.json()).error, /too large/);
   } finally { await new Promise(r => server.close(r)); }
 });
+
+test('the secret names sent by the app reach the engine', async () => {
+  await withTarget((_q, r) => r.end('ok'), async (target, hits) => withApp(async (base) => {
+    const collection = collectionOf(`${target}/x`);
+    collection.item[0].event = [{ listen: 'prerequest', script: { exec: [`apx.sendRequest('${target}/seen-' + apx.environment.get('token'), () => {});`] } }];
+    const res = await fetch(base, { method: 'POST', body: form(payloadOf(`${target}/x`, { collection, environment: { token: 'sk-very-secret' }, secretKeys: ['token'], profile: { users: 1, duration: '1s' } })) });
+    await readEvents(res);
+    assert.ok(hits.includes('/seen-undefined'), hits.slice(0, 3).join());
+    assert.ok(!hits.some(h => h.includes('sk-very-secret')));
+  }));
+});

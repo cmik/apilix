@@ -89,6 +89,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     ...(code.includes('executeRequest') ? { collectionItems: payload.collectionItems || [] } : {}),
     schemaRegistry: payload.schemas || [],
     childDepth,
+    secretKeys: payload.secretKeys || [],
     maxChildDepth: webSettings.childRequestMaxDepth,
     context: { environment, collectionVariables, globals, dataRow: payload.dataRow || {}, collVars: payload.collVars || [], cookies: payload.cookies || {}, mockBase: null, mongoConnections: {}, databases: [], ...extra },
     requestId: item?.id || '',
@@ -99,6 +100,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     const result = await executeInBrowser({
       item: childItem as never, environment: ctx.environment, collectionVariables: ctx.collectionVariables, globals: ctx.globals,
       dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
+      secretKeys: ctx.secretKeys,
     }, { childDepth: ctx.childDepth, schemaCheck: internal.schemaCheck });
     // the schema linked to the child request is checked here: a function cannot go to the Worker. The mismatch is a
     // test of the child's result; it does not fail the calling request as it does on the server.

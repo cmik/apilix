@@ -5,6 +5,7 @@ const http = require('http');
 const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
+const { omit } = require('./script-secrets');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
@@ -1247,7 +1248,9 @@ async function executeRequestCore(item, context) {
     iteration = 1,
     requestId = item.id || '',
     vmContext = null,
+    secretKeys: rawSecretKeys,
   } = context;
+  const secretKeys = Array.isArray(rawSecretKeys) ? rawSecretKeys : [];
   let vars = buildVariables(environment, collectionVariables, globals, dataRow, collVars);
   // Keep original key sets for scope routing — used when splitting script mutations
   // back into their respective scopes. Must be captured before any script runs.
@@ -1291,6 +1294,7 @@ async function executeRequestCore(item, context) {
         schemaRegistry: context.schemaRegistry || [],
         schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
+        secretKeys,
         childDepth: context.childDepth || 0,
         maxChildDepth: executorConfig.maxChildDepth,
         context: {
@@ -1470,6 +1474,7 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
             context: {
@@ -1559,9 +1564,14 @@ async function executeRequestCore(item, context) {
     }
 
     if (isMongo) {
+      // a column of the data row is not the secret that shares its name
+      const isSecretName = (k) => secretKeys.includes(k.trim()) && !Object.prototype.hasOwnProperty.call(dataRow || {}, k.trim());
       const resolvedMongoScript = req.mongodb?.operation === 'script'
-        ? resolveVariables(req.mongodb?.script || '', vars)
+        ? resolveVariables(req.mongodb?.script || '', omit(vars, isSecretName))
         : undefined;
+      // sending the {{name}} as it is would write it into the database: refuse and say why
+      const refusedSecret = [...String(resolvedMongoScript ?? '').matchAll(/\{\{([^{}]{1,200})\}\}/g)].map((m) => m[1].trim()).find(isSecretName);
+      if (refusedSecret) throw new Error(`This MongoDB script uses the secret variable "${refusedSecret}", which scripts cannot read. Allow it in the collection settings, or turn the protection off (CLI: --allow-script-secrets).`);
       const mongoResponse = await executeMongoOperation(req.mongodb || {}, vars, context, {
         resolvedScript: resolvedMongoScript,
       });
@@ -1583,6 +1593,7 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
             context: {
@@ -1791,6 +1802,7 @@ async function executeRequestCore(item, context) {
           schemaRegistry: context.schemaRegistry || [],
           schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
+        secretKeys,
           childDepth: context.childDepth || 0,
           maxChildDepth: executorConfig.maxChildDepth,
           context: {

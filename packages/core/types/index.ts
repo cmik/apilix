@@ -679,6 +679,10 @@ export interface AppSettings {
   sslVerification?: boolean;
   /** How many levels deep requests launched by requests (`apx.executeRequest`) may go, 0 = no limit. Default 10. */
   childRequestMaxDepth?: number;
+  /** Variables flagged secret are hidden from scripts. Default true; `false` turns the protection off for every collection. */
+  protectScriptSecrets?: boolean;
+  /** Ids of the collections whose scripts may read secret variables while the protection is on. Kept here, never in a collection. */
+  scriptSecretsAllowed?: string[];
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.

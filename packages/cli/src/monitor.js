@@ -99,6 +99,7 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       collectionVars: file('collectionVars'),
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
+      allowScriptSecrets: t.allowScriptSecrets === true,
       schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
       everyMs: parseInterval(t.every === undefined ? '15m' : t.every, `${at}.every`),
@@ -170,6 +171,7 @@ async function monitorTarget(config, target, state, deps) {
   if (target.collectionVars) argv.push('--collection-vars', target.collectionVars);
   if (target.csv) argv.push('--csv', target.csv);
   if (target.preset) argv.push('--preset', target.preset);
+  if (target.allowScriptSecrets) argv.push('--allow-script-secrets');
   if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
 

@@ -109,9 +109,16 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       target.collectionVars = file;
     }
     if (Object.keys(ctx.globals).length > 0) {
-      if (!globalsFile) { globalsFile = 'globals.json'; add(globalsFile, json(ctx.globals)); }
+      if (!globalsFile) { globalsFile = 'globals.json'; // the secret flags travel with the values, so that the CLI hides these from scripts too
+        const secret = (key: string) => ctx.globalVariableMeta?.[key]?.secret === true;
+        add(globalsFile, json(Object.keys(ctx.globals).some(secret)
+          ? { values: Object.entries(ctx.globals).map(([key, value]) => ({ key, value, enabled: true, ...(secret(key) ? { secret: true } : {}) })) }
+          : ctx.globals));
+      }
       target.globals = globalsFile;
     }
+    // what the app allows for this collection goes with it
+    if (ctx.settings?.protectScriptSecrets === false || ctx.settings?.scriptSecretsAllowed?.includes(collection._id)) target.allowScriptSecrets = true;
     target.alerts = {
       webhooks,
       alertAfter: s.alertAfter,
@@ -135,6 +142,9 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     '2. Copy .env.example to .env and fill in the webhook URLs.',
     '3. Start it:   set -a; . ./.env; set +a; apilix monitor monitor.json',
     '   (Ctrl+C or SIGTERM stops it cleanly; --once runs every target once and exits 1 if one fails, for cron.)',
+    '',
+    'Scripts cannot read secret variables, unless a target in monitor.json has "allowScriptSecrets": true',
+    '(set for the collections you allowed in the app).',
     '',
     'The environments and variables are written as they are in the app, secrets included: keep this folder private.',
     'Reports and the alert state are kept in monitor-reports/. Database connections of the app are not part of a',

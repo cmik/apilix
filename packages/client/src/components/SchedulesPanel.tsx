@@ -222,6 +222,8 @@ export default function SchedulesPanel() {
       databases: state.databases,
       schemas: state.responseSchemas ?? [],
       schemaMode: state.schemaRunMode,
+      settings: state.settings,
+      globalVariableMeta: state.globalVariableMeta,
     });
     if (bundle.exported === 0) { toast.warning('Nothing to export: every schedule is paused or cannot run.'); return; }
     const saved = await saveResponseToFile('apilix-monitor.tar', tar, 'application/x-tar');

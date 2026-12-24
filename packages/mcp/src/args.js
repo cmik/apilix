@@ -47,6 +47,7 @@ function helpText() {
     '                           Cannot be combined with --allow-host.',
     '  --no-run                 Disable run_request / run_collection explicitly (no network, no script execution).',
     '                           Takes priority; cannot be combined with --allow-host / --allow-any-host.',
+    '  --allow-script-secrets   Let collection scripts read the variables flagged secret (by default they cannot).',
     '  --allow-write            Enable import_collection (writes inside the workspace; no overwrite without overwrite:true).',
     '                           Refused together with the run tools (write + run = arbitrary code execution with your',
     '                           rights), unless --unsafe-allow-write-and-run is added.',
@@ -142,6 +143,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     unsafeAllowWriteAndRun: false,
     noRun: false,
     allowAnyHost: false,
+    allowScriptSecrets: false,
     allowHosts: [],
     sslVerification: false,
     includeCredentials: false,
@@ -200,6 +202,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
       case '--unsafe-allow-write-and-run': o.unsafeAllowWriteAndRun = true; break;
       case '--no-run': o.noRun = true; break;
       case '--allow-any-host': o.allowAnyHost = true; break;
+      case '--allow-script-secrets': o.allowScriptSecrets = true; break;
       case '--allow-host': {
         const v = value(i).trim().toLowerCase();
         if (!/^(\*\.)?[a-z0-9._\-\[\]:]+$/.test(v) || v === '*' || v.includes('/')) throw new Error(`--allow-host: invalid pattern "${v}" (use host, *.domain or host:port; a bare "*" is not accepted)`);

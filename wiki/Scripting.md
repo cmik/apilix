@@ -1183,3 +1183,17 @@ See [MongoDB Requests](MongoDB-Requests#scripting-for-mongodb-requests) for the 
 - [Response Schemas](Response-Schemas) — schema library, per-status links, and `matchSchema("Name")`
 - [Collections & Requests](Collections-and-Requests) — where scripts are attached (collection, folder, request)
 - [MongoDB Requests](MongoDB-Requests#scripting-for-mongodb-requests) — scripting patterns for MongoDB operations
+
+---
+
+## Secret variables
+
+Scripts cannot read a variable marked **secret** (environment, global or collection variable). `apx.environment.get` returns `undefined` for it and the console says why; the request itself still uses the value. In `apx.request`, secret values and the `Authorization` header are masked (a value shorter than 4 characters is left as it is, it would match too much).
+
+To let scripts read them, for example to sign a request:
+
+- **One collection:** open its settings, Pre-request Script or Tests tab, and tick **Scripts of this collection may read secret variables**. The choice is stored in your app settings, not in the collection, so an imported file cannot grant it to itself.
+- **Everywhere:** untick **Settings > Requests > Hide secret variables from scripts**. This wins over the collection settings.
+- **CLI and MCP:** pass `--allow-script-secrets` to `apilix run`, `load`, `monitor` or `mcp`.
+
+This limits what a script reads through `apx` / `pm`. It does not isolate scripts, and it does not stop a secret from being sent: the request still carries it, and a response that echoes it can be read. Only enable scripts you have read.

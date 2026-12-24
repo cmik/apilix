@@ -1525,6 +1525,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
         <Suspense fallback={null}>
           <ItemSettingsModal
             kind="collection"
+            collectionId={collection._id}
             name={collection.info.name}
             auth={collection.auth}
             event={collection.event}

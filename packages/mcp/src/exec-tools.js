@@ -51,7 +51,11 @@ async function loadVariables(ctx, id, collectionEntry) {
   const rows = id ? (await ctx.loadEnvironment(id, RUN_LOAD)).value.values : [];
   const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
   const undecryptable = [...rows, ...scope.globalRows].filter((r) => r && r.undecryptable).map((r) => ctx.redactor.text(String(r.key), 200));
+  const secretKeys = ctx.opts.allowScriptSecrets ? [] : [...rows, ...scope.globalRows, ...(scope.collectionVariableRows || []), ...((collectionEntry.value && collectionEntry.value.variable) || [])]
+    .filter((r) => r && typeof r.key === 'string' && r.enabled !== false && (r.secret === true || r.type === 'secret'))
+    .map((r) => r.key.trim());
   return {
+    secretKeys,
     environment: exec.valuesToMap(rows),
     globals: exec.valuesToMap(scope.globalRows),
     scopeVariables: scope.collectionVariables,
@@ -114,7 +118,7 @@ const tools = [
       const entry = findNode(c.value, args.request, { type: 'request' });
       const { collection, skippedNonHttp } = buildRunTree(c.value, entry.pos, runLimits(ctx));
       if (skippedNonHttp.length) throw new exec.ExpectedError('Only HTTP requests can be run through MCP (database/MongoDB requests are not supported).');
-      const { environment, globals, scopeVariables, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
+      const { environment, globals, scopeVariables, secretKeys, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
       const variables = exec.stringMap(args.variables);
       const dataRows = args.data ? [exec.stringMap(args.data)] : null;
       const started = new Date().toISOString();
@@ -126,6 +130,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        secretKeys,
         schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
@@ -193,7 +198,7 @@ const tools = [
       let pos = null;
       if (args.folder) pos = findNode(c.value, args.folder, { type: 'folder' }).pos;
       const { collection, skippedNonHttp } = buildRunTree(c.value, pos, runLimits(ctx));
-      const { environment, globals, scopeVariables, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
+      const { environment, globals, scopeVariables, secretKeys, undecryptableSecrets } = await loadVariables(ctx, args.environment, c);
       const dataRows = args.data ? args.data.map((r) => exec.stringMap(r)) : null;
       const iterations = dataRows ? dataRows.length : (args.iterations || 1);
       if (dataRows && dataRows.length === 0) throw new exec.ExpectedError('data must contain at least one row');
@@ -207,6 +212,7 @@ const tools = [
         environment,
         globals,
         scopeVariables,
+        secretKeys,
         schemas: await librarySchemas(ctx, c),
         variables,
         dataRows,
