@@ -17,10 +17,18 @@ describe('PendingScriptsNotice', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('warns when an agent address is saved but its token is not in this tab', () => {
+    vi.stubEnv('VITE_APILIX_LIGHT', '1');
+    vi.spyOn(agent, 'getAgent').mockReturnValue(null);
+    vi.spyOn(agent, 'getSavedAgentUrl').mockReturnValue('http://127.0.0.1:3001');
+    open();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
   it('warns when the web version has a local agent connected', () => {
     vi.stubEnv('VITE_APILIX_LIGHT', '1');
     vi.spyOn(agent, 'getAgent').mockReturnValue({ url: 'http://127.0.0.1:3001', token: 't' });
     open();
-    expect(screen.getByRole('alert').textContent).toMatch(/local agent is connected/);
+    expect(screen.getByRole('alert').textContent).toMatch(/local agent is set up/);
   });
 });
