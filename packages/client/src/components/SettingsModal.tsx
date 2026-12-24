@@ -691,7 +691,7 @@ function AboutTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => vo
           <div className="text-base font-semibold text-slate-200">Apilix</div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Version {version}</span>
-            {updateStatus === 'idle' || updateStatus === 'error' ? (
+            {isLightMode() ? null : updateStatus === 'idle' || updateStatus === 'error' ? (
               <button
                 onClick={checkForUpdate}
                 className="text-xs text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-1"

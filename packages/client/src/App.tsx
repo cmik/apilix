@@ -1494,7 +1494,7 @@ export default function App() {
         agentActive={consoleOpen && consolePanelMode === 'agent'}
       />
 
-      <UpdateNotice latest={latestVersion} />
+      <UpdateNotice latest={latestVersion} raised={agentAccess.available && agentAccess.enabled} />
 
       {/* Env quick panel */}
       {envQuickOpen && state.activeEnvironmentId && (() => {

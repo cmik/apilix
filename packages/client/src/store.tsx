@@ -1674,7 +1674,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!state.storageReady) return;
     if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);
     settingsSaveTimerRef.current = setTimeout(() => {
-      StorageDriver.writeSettings(state.settings);
+      // the capture view lives in its own state: the copy in the settings is the one read at start
+      StorageDriver.writeSettings({ ...state.settings, captureViewState: latestCaptureViewStateRef.current });
     }, 300);
     return () => {
       if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);

@@ -3,8 +3,9 @@ import { useApp } from '../store';
 import { isVersionGreater } from '../utils/versionUtils';
 import { APP_VERSION } from '../utils/whatsNew';
 
-/** Card shown at start when a newer version is published. It stays until answered and blocks nothing. */
-export default function UpdateNotice({ latest }: { latest: string | null }) {
+/** Card shown at start when a newer version is published. It stays until answered and stays under every dialog.
+ * `raised`: leaves the corner to the notices of the agent access (McpBridge). */
+export default function UpdateNotice({ latest, raised = false }: { latest: string | null; raised?: boolean }) {
   const { state, dispatch } = useApp();
   const [closed, setClosed] = useState(false);
   const skipped = state.settings.skippedVersion;
@@ -12,7 +13,7 @@ export default function UpdateNotice({ latest }: { latest: string | null }) {
   return (
     <div
       role="status"
-      className="fixed bottom-8 right-4 max-md:bottom-[calc(6rem+env(safe-area-inset-bottom))] max-md:left-4 md:w-80 z-40 rounded-lg border border-slate-600 bg-slate-800 p-4 shadow-2xl"
+      className={`fixed ${raised ? 'bottom-40' : 'bottom-8 max-md:bottom-[calc(6rem+env(safe-area-inset-bottom))]'} right-4 max-md:left-4 md:w-80 z-30 rounded-lg border border-slate-600 bg-slate-800 p-4 shadow-2xl`}
     >
       <button onClick={() => setClosed(true)} aria-label="Close" title="Close" className="absolute top-2 right-2 w-6 h-6 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-700">×</button>
       <p className="pr-6 text-sm font-medium text-slate-100">A new version is available</p>
