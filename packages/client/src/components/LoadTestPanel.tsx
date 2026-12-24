@@ -121,7 +121,7 @@ export default function LoadTestPanel({ onRunningChange }: { onRunningChange?: (
         environment: getEnvironmentVars(),
         collectionVariables: getCollectionVars(collection._id),
         globals: state.globalVariables,
-        secretKeys: scriptSecretKeys(state, collection._id, state.environments?.find(e => e._id === state.activeEnvironmentId)),
+        secretKeys: scriptSecretKeys(state, collection._id, state.environments?.find(e => e._id === state.activeEnvironmentId), collection.variable),
         cookies: {},
         delay: built.delay,
         profile: built.profile,

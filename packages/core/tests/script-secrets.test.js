@@ -66,3 +66,24 @@ test('a request launched by a script uses the secret without showing it to the c
     assert.strictEqual(result.updatedEnvironment.token, 'sk-very-secret');
   });
 });
+
+test('writing the same name in another scope does not reveal the stored value', async () => {
+  await withServer(async (base) => {
+    const result = await executeRequest(item(base, [script('test', [
+      'apx.globals.set("token", "x"); console.log(String(apx.environment.get("token")));',
+      'apx.environment.set("token", "y"); console.log(String(apx.iterationData.get("token")), JSON.stringify(apx.collectionVariables.toObject()), String(apx.collectionVariables.get("token")));',
+    ])]), { environment, secretKeys: ['token'] });
+    assert.ok(!logs(result).join('\n').includes('sk-very-secret'), logs(result).join('\n'));
+  });
+});
+
+test('a name with spaces around it, an encoded body and a data column', async () => {
+  await withServer(async (base) => {
+    const body = { mode: 'urlencoded', urlencoded: [{ key: 'p', value: '{{pass}}' }] };
+    const result = await executeRequest(item(base, [script('test', ['console.log(apx.request.body, JSON.stringify(apx.environment.toObject()), apx.iterationData.get("token"))'])], { method: 'POST', body }),
+      { environment: { 'pass ': 'x', pass: 'P@ss word!', ' token ': 'spaced-secret' }, dataRow: { token: 'from-the-file' }, secretKeys: ['pass', 'token'] });
+    const printed = logs(result).join('\n');
+    for (const leaked of ['P@ss', 'P%40ss', 'spaced-secret']) assert.ok(!printed.includes(leaked), printed);
+    assert.ok(printed.includes('from-the-file'));
+  });
+});

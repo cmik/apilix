@@ -236,7 +236,8 @@ function secretVariableNames(...files) {
   const names = new Set();
   for (const file of files) {
     const doc = file && file.environment && file.environment.values ? file.environment : file;
-    for (const row of (doc && Array.isArray(doc.values) ? doc.values : [])) {
+    const rows = doc && (Array.isArray(doc.values) ? doc.values : doc.variable);
+    for (const row of (Array.isArray(rows) ? rows : [])) {
       if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || row.type === 'secret')) names.add(row.key.trim());
     }
   }
@@ -1393,7 +1394,7 @@ async function runMonitorCommand(args, io) {
     log,
     runRun: async (argv) => {
       const err = [];
-      const exitCode = await runCli(m.allowScriptSecrets ? [...argv, '--allow-script-secrets'] : argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
+      const exitCode = await runCli(m.allowScriptSecrets && !argv.includes('--allow-script-secrets') ? [...argv, '--allow-script-secrets'] : argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
       return { exitCode, stderr: err.join('') };
     },
   };
@@ -1434,7 +1435,8 @@ async function runLoadCommand(args, io) {
   const globalsJson = l.globals ? await readJsonFile(io, l.globals, 'globals') : null;
   const environment = normalizeEnvironment(environmentJson);
   const globals = normalizeVariableMap(globalsJson, 'globals');
-  const collectionVariables = normalizeVariableMap(l.collectionVars ? await readJsonFile(io, l.collectionVars, 'collection variables') : null, 'collection variables');
+  const collectionVarsJson = l.collectionVars ? await readJsonFile(io, l.collectionVars, 'collection variables') : null;
+  const collectionVariables = normalizeVariableMap(collectionVarsJson, 'collection variables');
   const csvText = l.csv ? await readTextFile(io, l.csv, 'csv') : null;
   let jsonRows = null;
   if (l.data) {
@@ -1465,7 +1467,7 @@ async function runLoadCommand(args, io) {
     environment: environment.vars,
     collectionVariables,
     globals,
-    secretKeys: l.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson),
+    secretKeys: l.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
     cookies: {},
     delay: Math.max(0, parseInt(l.delay, 10) || 0),
     conditionalExecution: true,
@@ -1795,7 +1797,7 @@ async function runCli(argv, ioOverrides = {}) {
       environment: environment.vars,
       collectionVariables,
       globals,
-      secretKeys: args.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson),
+      secretKeys: args.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
       cookies: {},
       delay: Math.max(0, parseInt(args.delay, 10) || 0),
       iterations: Math.max(1, parseInt(args.iterations, 10) || 1),

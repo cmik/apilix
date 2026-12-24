@@ -1329,7 +1329,7 @@ export default function RunnerPanel() {
           environment: envVars,
           collectionVariables: collVars,
           globals: state.globalVariables,
-          secretKeys: scriptSecretKeys(state, selectedCollection._id, state.environments.find(e => e._id === state.activeEnvironmentId)),
+          secretKeys: scriptSecretKeys(state, selectedCollection._id, state.environments.find(e => e._id === state.activeEnvironmentId), selectedCollection.variable),
           cookies: state.cookieJar,
           databases: state.databases,
           delay,

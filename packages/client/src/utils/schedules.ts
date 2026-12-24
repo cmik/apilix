@@ -137,7 +137,7 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
         environment,
         collectionVariables: ctx.collectionVariables[collection._id] ?? {},
         globals: ctx.globals,
-        secretKeys: scriptSecretKeys(ctx, collection._id, env),
+        secretKeys: scriptSecretKeys(ctx, collection._id, env, collection.variable),
         cookies: {},
         databases: ctx.databases,
         delay: options.delay,

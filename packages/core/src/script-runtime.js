@@ -451,9 +451,12 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
   // Secret variables: not readable here, except a value this script wrote itself.
   const hidden = nameSet(deps && deps.secretKeys);
-  const ownWrites = new Set();
+  // What the script itself wrote into a hidden name: all apx.variables may give back, never the stored value.
+  const scriptWrites = new Map();
   const warned = new Set();
-  const isHidden = (key) => hidden.has(key) && !ownWrites.has(key);
+  const isHidden = (key) => hidden.has(key);
+  const dataRow = execContext.dataRow || {};
+  const inDataRow = (key) => Object.prototype.hasOwnProperty.call(dataRow, key);
   function refused(key) {
     if (!isHidden(key)) return false;
     if (consoleLogs && !warned.has(key)) {
@@ -463,7 +466,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
     return true;
   }
   const hiddenValues = hidden.size
-    ? secretValues(hidden, [variables, execContext.environment, execContext.collectionVariables, execContext.globals])
+    ? secretValues(hidden, [variables, execContext.environment, execContext.collectionVariables, execContext.globals,
+      Object.fromEntries((execContext.collVars || []).filter(v => v && v.key).map(v => [v.key, v.value]))])
     : [];
   const shownHeaders = () => maskHeaders(execContext.requestHeaders || {}, hiddenValues);
   const shownBody = () => (typeof execContext.requestBody === 'string' ? maskText(execContext.requestBody, hiddenValues) : null);
@@ -477,10 +481,17 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
   const makeVarStore = (namespaceBucket, namespaceSrc) => {
     const isNamespaced = namespaceSrc !== undefined;
     const deletedKeys = new Set();
+    // a hidden name only ever gives back what was written into this very scope by this script
+    const ownWrites = new Map();
+    const written = (k) => (isNamespaced ? ownWrites : scriptWrites);
     return {
       get(key) {
         const k = String(key).trim();
-        if (refused(k)) return undefined;
+        if (isHidden(k)) {
+          if (written(k).has(k)) return written(k).get(k);
+          refused(k);
+          return undefined;
+        }
         if (isNamespaced) {
           if (deletedKeys.has(k)) return undefined;
           if (namespaceBucket && Object.prototype.hasOwnProperty.call(namespaceBucket, k)) return namespaceBucket[k];
@@ -494,7 +505,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
       set(key, value) {
         const k = String(key).trim();
         updatedVariables[k] = String(value);
-        ownWrites.add(k);
+        ownWrites.set(k, String(value));
+        scriptWrites.set(k, String(value));
         deletedKeys.delete(k);
         if (namespaceBucket) namespaceBucket[k] = String(value);
       },
@@ -502,12 +514,17 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
         const k = String(key).trim();
         delete updatedVariables[k];
         ownWrites.delete(k);
+        scriptWrites.delete(k);
         if (namespaceBucket) delete namespaceBucket[k];
         if (isNamespaced) deletedKeys.add(k);
       },
       has(key) {
         const k = String(key).trim();
-        if (refused(k)) return false;
+        if (isHidden(k)) {
+          if (written(k).has(k)) return true;
+          refused(k);
+          return false;
+        }
         if (isNamespaced) {
           if (deletedKeys.has(k)) return false;
           if (namespaceBucket && Object.prototype.hasOwnProperty.call(namespaceBucket, k)) return true;
@@ -530,7 +547,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
           const result = { ...(namespaceSrc || {}) };
           Object.assign(result, namespaceBucket || {});
           deletedKeys.forEach(k => delete result[k]);
-          return omit(result, isHidden);
+          return { ...omit(result, (name) => isHidden(name.trim())), ...Object.fromEntries(ownWrites) };
         }
         return {};
       },
@@ -590,8 +607,16 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
     })(),
     variables: makeVarStore(null), // generic store — falls back to flat routing in executeRequest
     iterationData: {
-      get(key) { return refused(String(key)) ? undefined : variables[key]; },
-      has(key) { return !refused(String(key)) && key in variables; },
+      // a column of the data row is not the secret that shares its name
+      get(key) {
+        const k = String(key);
+        if (inDataRow(k)) return dataRow[k];
+        return refused(k.trim()) ? undefined : variables[key];
+      },
+      has(key) {
+        const k = String(key);
+        return inDataRow(k) || (!refused(k.trim()) && key in variables);
+      },
     },
 
     info: {

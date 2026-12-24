@@ -1565,8 +1565,11 @@ async function executeRequestCore(item, context) {
 
     if (isMongo) {
       const resolvedMongoScript = req.mongodb?.operation === 'script'
-        ? resolveVariables(req.mongodb?.script || '', omit(vars, (k) => secretKeys.includes(k)))
+        ? resolveVariables(req.mongodb?.script || '', omit(vars, (k) => secretKeys.includes(k.trim())))
         : undefined;
+      // sending the {{name}} as it is would write it into the database: refuse and say why
+      const refusedSecret = resolvedMongoScript === undefined ? undefined : secretKeys.find((k) => resolvedMongoScript.includes(`{{${k}}}`));
+      if (refusedSecret) throw new Error(`This MongoDB script uses the secret variable "${refusedSecret}", which scripts cannot read. Allow it in the collection settings, or turn the protection off (CLI: --allow-script-secrets).`);
       const mongoResponse = await executeMongoOperation(req.mongodb || {}, vars, context, {
         resolvedScript: resolvedMongoScript,
       });
