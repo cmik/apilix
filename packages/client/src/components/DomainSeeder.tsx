@@ -3,21 +3,26 @@ import { useApp } from '../store';
 import { collectionDomains, mergeDomains } from '../utils/domains';
 
 /**
- * Once per workspace: the collections that exist when the domain check arrives keep working, with the domains written
- * in them allowed. Collections added afterwards start with an empty list.
+ * The collections that exist when the domain check arrives keep working, with the domains written in them allowed. The
+ * workspaces of that moment are noted once and each is done when it is first open; a workspace or a collection added
+ * afterwards (an import above all) starts with an empty list.
  */
 export default function DomainSeeder() {
   const { state, dispatch } = useApp();
   const { storageReady, settingsLoaded, activeWorkspaceId, settings } = state;
   useEffect(() => {
     if (!storageReady || !settingsLoaded || !activeWorkspaceId) return;
-    if (settings.domainSeededWorkspaces?.includes(activeWorkspaceId)) return;
+    const pending = settings.domainSeedPending ?? state.workspaces.map(w => w.id);
+    if (!pending.includes(activeWorkspaceId)) {
+      if (!settings.domainSeedPending) dispatch({ type: 'UPDATE_SETTINGS', payload: { domainSeedPending: pending } });
+      return;
+    }
     const allowedDomains = { ...settings.allowedDomains };
     for (const c of state.collections) {
       allowedDomains[c._id] = mergeDomains(allowedDomains[c._id] ?? [],
         collectionDomains(c, state.environments, state.globalVariables, state.collectionVariables[c._id]));
     }
-    dispatch({ type: 'UPDATE_SETTINGS', payload: { allowedDomains, domainSeededWorkspaces: [...(settings.domainSeededWorkspaces ?? []), activeWorkspaceId] } });
-  }, [storageReady, settingsLoaded, activeWorkspaceId, settings, state.collections, state.environments, state.globalVariables, state.collectionVariables, dispatch]);
+    dispatch({ type: 'UPDATE_SETTINGS', payload: { allowedDomains, domainSeedPending: pending.filter(id => id !== activeWorkspaceId) } });
+  }, [storageReady, settingsLoaded, activeWorkspaceId, settings, state.workspaces, state.collections, state.environments, state.globalVariables, state.collectionVariables, dispatch]);
   return null;
 }

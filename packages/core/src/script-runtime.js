@@ -712,6 +712,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             }
           }
 
+          url = String(url); // once: what is checked is what is sent
           checkDomain(url, allowedDomains, blockedSink);
           const axiosRes = await httpClient.request({ method, url, headers: reqHeaders, data: body,
             // Node follows redirects itself: each one is checked (a browser does not let a page do that)

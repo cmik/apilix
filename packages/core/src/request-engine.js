@@ -6,7 +6,7 @@ const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
 const { omit } = require('./script-secrets');
-const { checkDomain, DomainBlockedError } = require('./domain-allowlist');
+const { checkDomain } = require('./domain-allowlist');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
@@ -1012,11 +1012,9 @@ async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
         const configForRefresh = hasRefreshToken
           ? { ...oauth2, grantType: 'refresh_token' }
           : oauth2;
-        checkUrl(resolveVariables(String(configForRefresh.tokenUrl || ''), vars));
-        const refreshResult = await refreshOAuth2Token(configForRefresh, vars);
+        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { checkUrl });
         token = refreshResult.accessToken;
       } catch (error) {
-        if (error instanceof DomainBlockedError) throw error;
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a
         // visible request error rather than silently dropping the auth header.
         const cause = error.message.replace(/^OAuth 2\.0 token refresh failed:\s*/i, '');
@@ -1237,6 +1235,8 @@ function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = ex
 
 // ─── Main executor ───────────────────────────────────────────────────────────
 
+const originOf = (url) => { try { return new URL(url).origin; } catch (_) { return ''; } };
+
 async function executeRequestCore(item, context) {
   let environment = context.environment ?? {};
   let collectionVariables = context.collectionVariables ?? {};
@@ -1417,8 +1417,17 @@ async function executeRequestCore(item, context) {
   }
 
   const authWarnings = [];
+  let authError = null;
   if (!isMongo && !isDatabase) {
-    url = await applyAuth(req.auth, headers, vars, url, authWarnings, (target) => checkDomain(target, allowedDomains, blockedSink));
+    let tokenBlocked = false;
+    try {
+      url = await applyAuth(req.auth, headers, vars, url, authWarnings, (target) => {
+        try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; }
+      });
+    } catch (err) {
+      if (!tokenBlocked) throw err;
+      authError = err; // reported below like a request that failed, with what the pre-request script did
+    }
   }
 
   // Inject cookies from cookie jar
@@ -1461,6 +1470,7 @@ async function executeRequestCore(item, context) {
   let nextRequestByIdSignal = undefined; // set by pm.execution.setNextRequestById()
 
   try {
+    if (authError) throw authError;
     if (isDatabase) {
       const databaseResponse = await executeDatabaseOperation(databaseCfg || {}, vars, context, method);
 
@@ -1719,7 +1729,8 @@ async function executeRequestCore(item, context) {
         return p ? { proxy: p } : { proxy: false };
       })();
       // every hop: a redirect must not lead where the collection may not go
-      if (!isGrpc && !mockBase) checkDomain(curUrl, allowedDomains, blockedSink);
+      const toMock = mockBase && originOf(curUrl) === originOf(mockBase);
+      if (!isGrpc && !toMock) checkDomain(curUrl, allowedDomains, blockedSink);
       const hopStart = Date.now();
       axiosResponse = isGrpc ? await runGrpcAsResponse(req.grpc, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
@@ -2062,14 +2073,7 @@ function withWireText(result, text) {
  */
 async function executeRequest(item, context) {
   const blocked = new Set();
-  let result;
-  try {
-    result = await executeRequestCore(item, { ...context, blockedSink: blocked });
-  } catch (err) {
-    // the token request of OAuth is made before the request itself
-    if (!(err instanceof DomainBlockedError)) throw err;
-    result = { protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: 0, resolvedUrl: '', requestHeaders: {}, headers: {}, body: err.message, size: 0, testResults: [], scriptLogs: [], preChildRequests: [], testChildRequests: [], redirectChain: [], warnings: [], error: err.message };
-  }
+  const result = await executeRequestCore(item, { ...context, blockedSink: blocked });
   if (result && blocked.size) result.blockedHosts = [...blocked];
   const assertions = readAssertions(item);
   if (assertions.length === 0 || !result || result.error || result.skipped) return result;

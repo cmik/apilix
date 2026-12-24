@@ -12,10 +12,12 @@ function hostOf(url) {
   const text = String(url ?? '').trim();
   if (!text) return null;
   try {
+    // the authority only: an undefined {{variable}} in it leaves no domain to read
     const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
     let host = u.hostname.toLowerCase();
     while (host.endsWith('.')) host = host.slice(0, -1);
-    return host ? { host, port: u.port } : null;
+    if (!host || host.includes('{') || host.includes('%7b')) return null;
+    return { host, port: u.port, effectivePort: u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? '443' : '80') };
   } catch (_) {
     return null;
   }
@@ -31,9 +33,20 @@ function normalizePattern(input) {
   const wildcard = text.startsWith('*.');
   if (wildcard) text = text.slice(2);
   if (text.includes('*') || text.includes('{') || /\s/.test(text)) return null;
-  const parsed = hostOf(text);
+  // a port that was typed is kept, 80 and 443 included: without one, every port is allowed
+  const scheme = text.indexOf('://');
+  const authority = (scheme >= 0 ? text.slice(scheme + 3) : text).split(/[/?#]/, 1)[0];
+  const parsed = hostOf(`http://${authority}`);
   if (!parsed) return null;
-  return wildcard ? `*.${parsed.host}` : label(parsed);
+  const colon = authority.lastIndexOf(':');
+  const typed = colon > authority.lastIndexOf(']') && colon > authority.lastIndexOf('@') ? authority.slice(colon + 1) : '';
+  return `${wildcard ? '*.' : ''}${parsed.host}${typed ? `:${Number(typed)}` : ''}`;
+}
+
+/** { host, port } of a normalized pattern without its "*.". */
+function splitPattern(pattern) {
+  const colon = pattern.lastIndexOf(':');
+  return colon > pattern.lastIndexOf(']') ? { host: pattern.slice(0, colon), port: pattern.slice(colon + 1) } : { host: pattern, port: '' };
 }
 
 function isDomainAllowed(url, patterns) {
@@ -42,12 +55,9 @@ function isDomainAllowed(url, patterns) {
   for (const raw of patterns.slice(0, MAX_PATTERNS)) {
     const pattern = normalizePattern(raw);
     if (!pattern) continue;
-    if (pattern.startsWith('*.')) {
-      if (target.host.endsWith(pattern.slice(1))) return true;
-      continue;
-    }
-    const wanted = hostOf(pattern);
-    if (wanted && wanted.host === target.host && (!wanted.port || wanted.port === target.port)) return true;
+    const wanted = splitPattern(pattern);
+    if (wanted.port && wanted.port !== target.effectivePort) continue;
+    if (wanted.host.startsWith('*.') ? target.host.endsWith(wanted.host.slice(1)) : target.host === wanted.host) return true;
   }
   return false;
 }
@@ -56,7 +66,7 @@ class DomainBlockedError extends Error {
   constructor(name) {
     super(name
       ? `Blocked: ${name} is not in the allowed domains of this collection (collection settings; CLI: --allow-domain ${name})`
-      : 'Blocked: the domain of this URL cannot be read, so it cannot be checked against the allowed domains');
+      : 'Blocked: the domain of this URL cannot be read (an undefined variable?), so it cannot be checked against the allowed domains');
     this.name = 'DomainBlockedError';
     this.blockedHost = name;
   }

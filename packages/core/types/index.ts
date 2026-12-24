@@ -690,8 +690,8 @@ export interface AppSettings {
   checkDomains?: boolean;
   /** Allowed domains per collection id. Kept here, never in a collection. */
   allowedDomains?: Record<string, string[]>;
-  /** Workspaces whose existing collections have had their written domains allowed. */
-  domainSeededWorkspaces?: string[];
+  /** Workspaces that existed when the check arrived and whose collections still have to be given their written domains. */
+  domainSeedPending?: string[];
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.

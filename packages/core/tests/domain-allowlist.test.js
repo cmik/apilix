@@ -74,3 +74,41 @@ test('the OAuth token address follows the list', async () => {
     assert.strictEqual(hits.length, 0);
   });
 });
+
+test('ports are kept and compared with the one that is called', () => {
+  assert.ok(isDomainAllowed('https://api.example.com/x', ['api.example.com:443']));
+  assert.ok(!isDomainAllowed('http://localhost:6379', ['localhost:80']));
+  assert.strictEqual(normalizePattern('*.internal.test:8443'), '*.internal.test:8443');
+  assert.ok(!isDomainAllowed('http://db.internal.test:9200', ['*.internal.test:8443']));
+  assert.ok(isDomainAllowed('http://[::1]:3000/', ['[::1]:3000']));
+  assert.ok(isDomainAllowed('http://[::1]:3000/', ['[::1]']));
+});
+
+test('an undefined variable is no domain to allow', async () => {
+  const result = await executeRequest(item('{{baseUrl}}/users'), { allowedDomains: [] });
+  assert.match(result.error, /undefined variable/);
+  assert.strictEqual(result.blockedHosts, undefined);
+});
+
+test('a refused token address keeps what the pre-request script did', async () => {
+  await withServer(async (base, hits, port) => {
+    for (const tokenUrl of [`http://localhost:${port}/token`, `${base}/away`]) {
+      const withAuth = item(`${base}/x`, [script('prerequest', ['apx.environment.set("nonce", "n1"); console.log("ran");'])]);
+      withAuth.request.auth = { type: 'oauth2', oauth2: { grantType: 'client_credentials', tokenUrl, clientId: 'id', clientSecret: 's' } };
+      const result = await executeRequest(withAuth, { allowedDomains: ['127.0.0.1'] });
+      assert.deepStrictEqual(result.blockedHosts, [`localhost:${port}`]);
+      assert.strictEqual(result.updatedEnvironment.nonce, 'n1');
+      assert.strictEqual(result.scriptLogs.length, 1);
+    }
+    assert.ok(!hits.some((h) => h.startsWith('localhost')), hits.join());
+  });
+});
+
+test('the mock server is exempt, not where it redirects', async () => {
+  await withServer(async (base, hits, port) => {
+    const ok = await executeRequest(item('https://api.example.com/x'), { allowedDomains: [], mockBase: base });
+    assert.strictEqual(ok.status, 200);
+    const away = await executeRequest(item('https://api.example.com/away'), { allowedDomains: [], mockBase: base });
+    assert.deepStrictEqual(away.blockedHosts, [`localhost:${port}`]);
+  });
+});

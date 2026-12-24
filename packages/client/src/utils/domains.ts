@@ -32,9 +32,9 @@ export function collectionDomains(collection: AppCollection, environments: AppEn
   collectionVariables: Record<string, string> = {}): string[] {
   const own = Object.fromEntries((collection.variable ?? []).filter(v => !v.disabled && v.key).map(v => [v.key, v.value]));
   const scopes = [undefined, ...environments].map(env => ({
-    ...own, ...collectionVariables,
+    // the engine's order: the environment wins over the collection's values, which win over the globals
+    ...own, ...globals, ...collectionVariables,
     ...Object.fromEntries((env?.values ?? []).filter(v => v.enabled !== false).map(v => [v.key, v.value])),
-    ...globals,
   }));
   const urls = new Set<string>();
   const addAuth = (auth: unknown) => {
