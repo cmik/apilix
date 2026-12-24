@@ -16,6 +16,7 @@ import { IconSidebar } from './components/Icons';
 import { useSidebarCollapsed, SHOW_SIDEBAR_EVENT } from './utils/useSidebarCollapsed';
 import { useIsMobile } from './utils/useIsMobile';
 import SchedulesSync from './components/SchedulesSync';
+import DomainSeeder from './components/DomainSeeder';
 import RequestBuilder from './components/RequestBuilder';
 import ResponseViewer from './components/ResponseViewer';
 import { canCapture } from './utils/desktopFeatures';
@@ -1243,6 +1244,7 @@ export default function App() {
       <div className={`flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col-reverse relative' : ''}`}>
       {/* Activity bar – vertical main menu */}
       <SchedulesSync />
+      <DomainSeeder />
       <ActivityBar
         settingsTheme={settingsTheme}
         cookieManagerOpen={cookieManagerOpen}

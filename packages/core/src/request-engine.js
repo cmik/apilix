@@ -6,6 +6,7 @@ const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
 const { omit } = require('./script-secrets');
+const { checkDomain, DomainBlockedError } = require('./domain-allowlist');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
@@ -928,7 +929,7 @@ function resolveUrl(urlObj, vars) {
 
 // ─── Auth handling ───────────────────────────────────────────────────────────
 
-async function applyAuth(auth, headers, vars, currentUrl, authWarnings = []) {
+async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], checkUrl = () => {}) {
   if (!auth || auth.type === 'noauth') return currentUrl;
 
   switch (auth.type) {
@@ -963,7 +964,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = []) {
       break;
     }
     case 'oauth2': {
-      await handleOAuth2(auth, headers, vars);
+      await handleOAuth2(auth, headers, vars, checkUrl);
       break;
     }
     case 'digest': {
@@ -988,7 +989,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = []) {
  * Handle OAuth 2.0 authentication
  * Check if token is valid; if expired or missing, refresh it
  */
-async function handleOAuth2(auth, headers, vars) {
+async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
   if (!auth.oauth2) return;
 
   const oauth2 = auth.oauth2;
@@ -1011,9 +1012,11 @@ async function handleOAuth2(auth, headers, vars) {
         const configForRefresh = hasRefreshToken
           ? { ...oauth2, grantType: 'refresh_token' }
           : oauth2;
+        checkUrl(resolveVariables(String(configForRefresh.tokenUrl || ''), vars));
         const refreshResult = await refreshOAuth2Token(configForRefresh, vars);
         token = refreshResult.accessToken;
       } catch (error) {
+        if (error instanceof DomainBlockedError) throw error;
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a
         // visible request error rather than silently dropping the auth header.
         const cause = error.message.replace(/^OAuth 2\.0 token refresh failed:\s*/i, '');
@@ -1249,6 +1252,8 @@ async function executeRequestCore(item, context) {
     requestId = item.id || '',
     vmContext = null,
     secretKeys: rawSecretKeys,
+    allowedDomains = null,
+    blockedSink = null,
   } = context;
   const secretKeys = Array.isArray(rawSecretKeys) ? rawSecretKeys : [];
   let vars = buildVariables(environment, collectionVariables, globals, dataRow, collVars);
@@ -1294,6 +1299,8 @@ async function executeRequestCore(item, context) {
         schemaRegistry: context.schemaRegistry || [],
         schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
+        allowedDomains,
+        blockedSink,
         secretKeys,
         childDepth: context.childDepth || 0,
         maxChildDepth: executorConfig.maxChildDepth,
@@ -1411,7 +1418,7 @@ async function executeRequestCore(item, context) {
 
   const authWarnings = [];
   if (!isMongo && !isDatabase) {
-    url = await applyAuth(req.auth, headers, vars, url, authWarnings);
+    url = await applyAuth(req.auth, headers, vars, url, authWarnings, (target) => checkDomain(target, allowedDomains, blockedSink));
   }
 
   // Inject cookies from cookie jar
@@ -1474,6 +1481,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        allowedDomains,
+        blockedSink,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1593,6 +1602,8 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        allowedDomains,
+        blockedSink,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1707,6 +1718,8 @@ async function executeRequestCore(item, context) {
         const p = buildProxyOption(pUrl, curUrl, effectiveConfig);
         return p ? { proxy: p } : { proxy: false };
       })();
+      // every hop: a redirect must not lead where the collection may not go
+      if (!isGrpc && !mockBase) checkDomain(curUrl, allowedDomains, blockedSink);
       const hopStart = Date.now();
       axiosResponse = isGrpc ? await runGrpcAsResponse(req.grpc, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
@@ -1802,6 +1815,8 @@ async function executeRequestCore(item, context) {
           schemaRegistry: context.schemaRegistry || [],
           schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
+        allowedDomains,
+        blockedSink,
         secretKeys,
           childDepth: context.childDepth || 0,
           maxChildDepth: executorConfig.maxChildDepth,
@@ -2046,7 +2061,16 @@ function withWireText(result, text) {
  * `testResults` like those of a script, so every caller (Runner, CLI, single send, MCP) gets them.
  */
 async function executeRequest(item, context) {
-  const result = await executeRequestCore(item, context);
+  const blocked = new Set();
+  let result;
+  try {
+    result = await executeRequestCore(item, { ...context, blockedSink: blocked });
+  } catch (err) {
+    // the token request of OAuth is made before the request itself
+    if (!(err instanceof DomainBlockedError)) throw err;
+    result = { protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: 0, resolvedUrl: '', requestHeaders: {}, headers: {}, body: err.message, size: 0, testResults: [], scriptLogs: [], preChildRequests: [], testChildRequests: [], redirectChain: [], warnings: [], error: err.message };
+  }
+  if (result && blocked.size) result.blockedHosts = [...blocked];
   const assertions = readAssertions(item);
   if (assertions.length === 0 || !result || result.error || result.skipped) return result;
   // HTTP and gRPC carry a real status; a database result counts as 200 when it succeeded (its own is 2200).

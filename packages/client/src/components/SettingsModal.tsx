@@ -364,6 +364,13 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
         </div>
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-200">
+            <input type="checkbox" checked={s.checkDomains !== false} onChange={e => u({ checkDomains: e.target.checked })} />
+            Only call the allowed domains of each collection
+          </label>
+          <p className="text-xs text-slate-500 mt-1">A request or a script that targets another domain is blocked, and you are offered to allow it. The list is in the collection settings. It covers HTTP requests, not databases or gRPC{webOnly ? '; in the web version, redirects are followed by the browser and are not checked' : ''}.</p>
+        </div>
+        <div>
+          <label className="flex items-center gap-2 text-sm text-slate-200">
             <input type="checkbox" checked={s.protectScriptSecrets !== false} onChange={e => u({ protectScriptSecrets: e.target.checked })} />
             Hide secret variables from scripts
           </label>

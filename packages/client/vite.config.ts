@@ -57,7 +57,7 @@ export default defineConfig(({ command, mode }) => {
     },
   },
   optimizeDeps: {
-    include: ['@apilix/core/variable-resolver', '@apilix/core/schema-rules', '@apilix/core/rerun-select', '@apilix/core/run-diff', '@apilix/core/budgets', '@apilix/core/run-presets', '@apilix/core/run-tags', '@apilix/core/runner-reporters', '@apilix/core/run-report-html', '@apilix/core/run-flaky', '@apilix/core/openapi-coverage', '@apilix/core/openapi-diff', '@apilix/core/openapi-mock', '@apilix/core/assertions', '@apilix/core/xml-object', '@apilix/core/assertion-convert', '@apilix/core/monitor-alerts', '@apilix/core/docs'],
+    include: ['@apilix/core/variable-resolver', '@apilix/core/schema-rules', '@apilix/core/rerun-select', '@apilix/core/run-diff', '@apilix/core/budgets', '@apilix/core/run-presets', '@apilix/core/run-tags', '@apilix/core/runner-reporters', '@apilix/core/run-report-html', '@apilix/core/run-flaky', '@apilix/core/openapi-coverage', '@apilix/core/openapi-diff', '@apilix/core/openapi-mock', '@apilix/core/assertions', '@apilix/core/xml-object', '@apilix/core/assertion-convert', '@apilix/core/monitor-alerts', '@apilix/core/domain-allowlist', '@apilix/core/docs'],
     // These workspace packages change with branch switches; a stale prebundle gives "x is not a function" at runtime.
     force: true,
   },

@@ -1,4 +1,5 @@
 import { formatValueForCopy, formatFieldForCopy, getFieldName } from '../utils/jsonCopy';
+import BlockedDomainsNotice from './BlockedDomainsNotice';
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, createContext, useContext } from 'react';
 import { JSONPath } from 'jsonpath-plus';
 import { useApp, generateId } from '../store';
@@ -1353,6 +1354,7 @@ export default function ResponseViewer() {
 
   return (
     <div className="h-full min-h-0 border-t border-slate-700 bg-slate-900 flex flex-col">
+      <BlockedDomainsNotice hosts={response.blockedHosts ?? []} collectionId={activeTab?.collectionId} />
       {/* Response status bar */}
       <div className="flex items-center gap-4 px-3 py-2 border-b border-slate-700 shrink-0">
         {response.error ? (

@@ -1,9 +1,11 @@
 import { RequiresAgent, useWebOnly } from './NeedsAgent';
+import BlockedDomainsNotice from './BlockedDomainsNotice';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { environmentName } from '../utils/activeEnvironment';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { pendingScripts } from '../utils/scriptQuarantine';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
+import { allowedDomainsFor } from '../utils/domains';
 import { useApp, generateId } from '../store';
 import { saveSchemaRunMode } from '../utils/responseSchemas';
 import type { SchemaRunMode } from '../types';
@@ -1330,6 +1332,7 @@ export default function RunnerPanel() {
           collectionVariables: collVars,
           globals: state.globalVariables,
           secretKeys: scriptSecretKeys(state, selectedCollection._id, state.environments.find(e => e._id === state.activeEnvironmentId), selectedCollection.variable),
+          allowedDomains: allowedDomainsFor(state.settings, selectedCollection._id),
           cookies: state.cookieJar,
           databases: state.databases,
           delay,
@@ -2202,6 +2205,9 @@ export default function RunnerPanel() {
       )}
 
       {/* Results */}
+      {results !== null && (
+        <BlockedDomainsNotice hosts={[...new Set(results.flatMap(it => it.results.flatMap(r => r.blockedHosts ?? [])))]} collectionId={selectedCollection?._id} />
+      )}
       {results !== null && (
         <div className="flex flex-col gap-3 overflow-y-auto flex-1 min-h-0">
           {/* Viewing loaded run notice */}

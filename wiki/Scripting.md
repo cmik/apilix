@@ -1197,3 +1197,18 @@ To let scripts read them, for example to sign a request:
 - **CLI and MCP:** pass `--allow-script-secrets` to `apilix run`, `load`, `monitor` or `mcp`.
 
 This limits what a script reads through `apx` / `pm`. It does not isolate scripts, and it does not stop a secret from being sent: the request still carries it, and a response that echoes it can be read. Only enable scripts you have read.
+
+---
+
+## Allowed domains
+
+Each collection has a list of the domains it may call. A request or a script that targets another one is blocked, and the app offers to add it (response panel and Runner); send or run again afterwards.
+
+- **The list:** collection settings, **Domains** tab. One per line: `api.example.com` (any port), `localhost:3000`, `*.example.org` (subdomains, not `example.org` itself). It is stored in your app settings, not in the collection.
+- **First start:** the collections you already have are filled with the domains written in their request and token URLs and collection variables. Collections added later start empty.
+- **What is checked:** HTTP requests, redirects, the OAuth 2.0 token call made before a request, `apx.sendRequest` and `apx.executeRequest`. Schedules use the list of the app.
+- **Not checked:** database, MongoDB and gRPC requests, the mock server, a schema fetched from the editor. In the web version the browser follows redirects itself, so only the address called is checked.
+- **Turn it off:** untick **Settings > Requests > Only call the allowed domains of each collection**.
+- **CLI:** nothing is checked unless you pass `--allow-domain` (repeatable) to `run`, `load` or `monitor`. MCP keeps its own `--allow-host`.
+
+This is a guard rail, not an isolation of scripts.

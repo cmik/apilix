@@ -1,4 +1,5 @@
 import { resolveVariables } from '../utils/variableResolver';
+import { checkDomain } from '@apilix/core/domain-allowlist';
 import { readAssertions, evaluateAssertions } from '@apilix/core/assertions';
 import type { ExecutePayload, ExecuteResult } from '../api';
 import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
@@ -67,7 +68,10 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   let scriptLogs: ScriptOutcome['consoleLogs'] = [];
   let preChildRequests: unknown[] = [];
   // the scopes as they stand now (scripts change them): read when a result is built
-  const common = () => ({ updatedEnvironment: environment, updatedCollectionVariables: collectionVariables, updatedGlobals: globals, updatedCookies: payload.cookies, scriptLogs, preChildRequests, warnings }) as Partial<ExecuteResult>;
+  // domains refused to the request, its scripts or the requests they launch
+  const blocked = new Set<string>();
+  const note = (hosts: string[] | undefined) => { for (const h of hosts ?? []) blocked.add(h); };
+  const common = () => ({ ...(blocked.size ? { blockedHosts: [...blocked] } : {}), updatedEnvironment: environment, updatedCollectionVariables: collectionVariables, updatedGlobals: globals, updatedCookies: payload.cookies, scriptLogs, preChildRequests, warnings }) as Partial<ExecuteResult>;
 
   // Same routing as the server engine: a script's changes go to the scope they belong to
   const applyMutations = (o: ScriptOutcome) => {
@@ -90,6 +94,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     schemaRegistry: payload.schemas || [],
     childDepth,
     secretKeys: payload.secretKeys || [],
+    allowedDomains: payload.allowedDomains,
     maxChildDepth: webSettings.childRequestMaxDepth,
     context: { environment, collectionVariables, globals, dataRow: payload.dataRow || {}, collVars: payload.collVars || [], cookies: payload.cookies || {}, mockBase: null, mongoConnections: {}, databases: [], ...extra },
     requestId: item?.id || '',
@@ -101,6 +106,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       item: childItem as never, environment: ctx.environment, collectionVariables: ctx.collectionVariables, globals: ctx.globals,
       dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
       secretKeys: ctx.secretKeys,
+      allowedDomains: ctx.allowedDomains,
     }, { childDepth: ctx.childDepth, schemaCheck: internal.schemaCheck });
     // the schema linked to the child request is checked here: a function cannot go to the Worker. The mismatch is a
     // test of the child's result; it does not fail the calling request as it does on the server.
@@ -109,6 +115,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       try { t = internal.schemaCheck(childItem, result); } catch { t = null; }
       if (t) result.testResults = [...(result.testResults || []), t] as never;
     }
+    note(result.blockedHosts);
     return result;
   };
 
@@ -128,6 +135,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   if (preCode) {
     const o = await runScriptInWorker(preCode, null, vars, scriptDeps(preCode), child);
     applyMutations(o);
+    note(o.blockedHosts);
     scriptLogs = [...scriptLogs, ...o.consoleLogs];
     preChildRequests = o.childRequests;
     scriptHeaders = o.headers;
@@ -227,6 +235,16 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       headers: {}, body: message, size: 0, testResults: preTests, networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
     } as unknown as ExecuteResult;
   }
+  // the URL that is called; a redirect is followed by the browser and cannot be checked here
+  try {
+    checkDomain(url, payload.allowedDomains, blocked);
+  } catch (err) {
+    const message = (err as Error).message;
+    return {
+      protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: 0, resolvedUrl: url, requestHeaders: headers,
+      headers: {}, body: message, size: 0, testResults: preTests, networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
+    } as unknown as ExecuteResult;
+  }
   const ctl = new AbortController();
   // the Runner's Stop cancels the request in flight (a call without time limit would block it for ever)
   if (internal.signal?.aborted) ctl.abort(); else internal.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
@@ -279,6 +297,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       { code: res.status, status: res.statusText, responseTime, headers: resHeaders, body: shown, jsonData },
       vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child);
     applyMutations(o);
+    note(o.blockedHosts);
     scriptLogs = [...scriptLogs, ...o.consoleLogs];
     testResults = [...testResults, ...o.tests];
     testChildRequests = o.childRequests;

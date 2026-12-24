@@ -1,6 +1,7 @@
 import { parseInterval, checkWebhookUrl } from '@apilix/core/monitor-alerts';
 import type { AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
 import { scriptSecretKeys } from './scriptSecrets';
+import { allowedDomainsFor } from './domains';
 import { applyInheritedAuth } from './treeHelpers';
 import { presetsOf, resolvePreset, DEFAULT_PRESET_OPTIONS } from './runPresets';
 import { getAllRequestIds } from './treeHelpers';
@@ -138,6 +139,7 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
         collectionVariables: ctx.collectionVariables[collection._id] ?? {},
         globals: ctx.globals,
         secretKeys: scriptSecretKeys(ctx, collection._id, env, collection.variable),
+        allowedDomains: allowedDomainsFor(ctx.settings, collection._id),
         cookies: {},
         databases: ctx.databases,
         delay: options.delay,

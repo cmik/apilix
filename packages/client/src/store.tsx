@@ -1156,7 +1156,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case 'SET_SETTINGS':
-      return { ...state, settings: action.payload };
+      return { ...state, settings: action.payload, settingsLoaded: true };
 
     case 'UPDATE_SETTINGS':
       return { ...state, settings: { ...state.settings, ...action.payload } };

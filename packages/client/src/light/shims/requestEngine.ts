@@ -19,6 +19,7 @@ interface RunnerContext {
   childDepth?: number;
   iteration?: number;
   secretKeys?: string[];
+  allowedDomains?: string[] | null;
   schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null;
 }
 
@@ -38,6 +39,7 @@ export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerCo
     collectionItems: ctx.collectionItems,
     schemas: ctx.schemaRegistry,
     secretKeys: ctx.secretKeys,
+    allowedDomains: ctx.allowedDomains ?? undefined,
   }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, signal: runSignal });
 }
 
