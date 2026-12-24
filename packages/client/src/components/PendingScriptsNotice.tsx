@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import type { PendingScript } from '../utils/scriptQuarantine';
+import { summarizeScripts } from '../utils/scriptSummary';
+import { getAgent, getSavedAgentUrl } from '../light/agent';
+import { isLightMode } from '../light/mode';
 
 /** Says that imported scripts are switched off, and lets the user read all of them before enabling them. */
 export default function PendingScriptsNotice({ scripts, onEnable, compact }: { scripts: PendingScript[]; onEnable: () => void; compact?: boolean }) {
@@ -27,6 +30,10 @@ export default function PendingScriptsNotice({ scripts, onEnable, compact }: { s
             <div className="border-b border-slate-700 px-4 py-3">
               <h3 className="text-sm font-semibold">Imported scripts</h3>
               <p className="mt-1 text-xs text-slate-400">A script is a program that runs on this computer with your rights. Enable them only if you trust where this came from.</p>
+              {isLightMode() && (getAgent() || getSavedAgentUrl()) && (
+                <p role="alert" className="mt-2 rounded border border-red-800 bg-red-900/30 px-2 py-1 text-xs text-red-200">A local agent is set up: with it connected, these scripts run while the app can reach your machine, its files and databases.</p>
+              )}
+              <ScriptSummary scripts={scripts} />
             </div>
             <div className="flex-1 min-h-0 space-y-3 overflow-auto p-4">
               {scripts.map((s, i) => (
@@ -44,5 +51,22 @@ export default function PendingScriptsNotice({ scripts, onEnable, compact }: { s
         </div>
       )}
     </>
+  );
+}
+
+function ScriptSummary({ scripts }: { scripts: PendingScript[] }) {
+  const signals = summarizeScripts(scripts);
+  return (
+    <div className="mt-2 text-xs text-slate-300">
+      {signals.length > 0 && (
+        <>
+          <p>From reading the text, these scripts appear to:</p>
+          <ul className="ml-4 list-disc">
+            {signals.map((s) => <li key={s.id}>{s.label} ({s.scripts} of {scripts.length})</li>)}
+          </ul>
+        </>
+      )}
+      <p className="mt-1 text-slate-500">This summary can miss things. Read the code before enabling it.</p>
+    </div>
   );
 }
