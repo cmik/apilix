@@ -161,6 +161,10 @@ Click **Check for update** to query the [GitHub Releases API](https://api.github
 | Update available | Amber warning — "vX.Y.Z available" (links to the releases page) |
 | Error | Red text — "Could not reach GitHub" + Retry link |
 
+**Check for updates at startup** (on by default)
+
+When a newer version is published, a card at the bottom right offers to **Download** it or to **Skip this version** (no card until a newer one); the status bar shows it too. Turn the option off and Apilix does not contact GitHub at startup. The public web version updates itself: it has neither the option nor the **Check for update** button.
+
 **Links**
 
 - **GitHub** — opens `https://github.com/cmik/apilix` in a new tab.
@@ -191,6 +195,8 @@ After an update, a **What's new** tab opens once with the main changes since the
 | `terminalShellPath` | `string \| undefined` | system default | Terminal tab; absolute path to shell executable |
 | `terminalFontSize` | `number` | `13` | Terminal tab; output font size in pixels |
 | `terminalScrollbackLimit` | `number` | `2000` | Terminal tab; maximum scrollback lines retained in memory |
+| `checkUpdatesAtStart` | `boolean` | `true` | About tab; asks GitHub at startup for a newer version |
+| `skippedVersion` | `string \| undefined` | none | Set by **Skip this version** on the update card; the card comes back for a newer version |
 
 All settings are stored in the active workspace and persist across sessions.
 
