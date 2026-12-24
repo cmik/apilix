@@ -755,7 +755,7 @@ app.post('/api/settings', (req, res) => {
 
 app.post('/api/execute', async (req, res) => {
   try {
-    const { item, environment, collectionVariables, globals, dataRow, collVars, cookies, collectionItems, mockBase, requestSettings, mongoConnections, databases, schemas, schemaMode } = req.body;
+    const { item, environment, collectionVariables, globals, dataRow, collVars, cookies, collectionItems, mockBase, requestSettings, mongoConnections, databases, schemas, schemaMode, secretKeys } = req.body;
     if (schemaMode !== undefined && !['off', 'warn', 'strict'].includes(schemaMode)) {
       return res.status(400).json({ error: "schemaMode must be 'off', 'warn' or 'strict'" });
     }
@@ -774,6 +774,7 @@ app.post('/api/execute', async (req, res) => {
       collectionVariables: collectionVariables || {},
       globals: globals || {},
       dataRow: dataRow || {},
+      secretKeys: Array.isArray(secretKeys) ? secretKeys : [],
       collVars: collVars || [],
       cookies: cookies || {},
       collectionItems: collectionItems || [],

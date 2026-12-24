@@ -16,6 +16,7 @@ A lightweight, open-source alternative API testing tool — available as a **des
 - **Query params, Headers, Body** (raw JSON/text, form-data, url-encoded)
 - **Authentication** (Bearer, Basic, API Key)
 - **Pre-request & Test scripts** (`apx.*` Postman-compatible API, including `apx.sendRequest()`)
+- **Secrets kept from scripts** — variables marked secret cannot be read by scripts unless you allow it (per collection, globally, or with `--allow-script-secrets` in the CLI and MCP). See [Scripting](wiki/Scripting.md#secret-variables)
 - **Collection Runner** with CSV data-driven testing and multi-iteration support
 - **Headless CLI runner** (`@apilix/cli`) — run collections from CI/CD pipelines without the UI; supports JSON, JUnit, and table reporters, CSV data files, and `setNextRequest()` flow control; ships as a standalone binary (no Node.js required)
 - **Optional AI (off by default)** — bring your own key (Anthropic or any OpenAI-compatible endpoint, including local models); requests are masked before anything is sent and the key is encrypted with your OS keychain. Features so far: documentation descriptions, assertion suggestions (each verified against the response before you see it), requests generated from a sentence (reviewed and applied by you), test data sets for the runner (also without AI) and import from API documentation (curl commands and OpenAPI blocks are extracted locally first). See the [AI Features](wiki/AI-Features.md) page

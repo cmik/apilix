@@ -30,6 +30,8 @@ interface Props {
   onSave: (auth: CollectionAuth | undefined, event: CollectionEvent[], description: string, variables: CollectionVariable[]) => void;
   onClose: () => void;
   variableSuggestions?: VariableSuggestion[];
+  /** Given for a collection: enables the secret-variables option. */
+  collectionId?: string;
 }
 
 function getScript(events: CollectionEvent[] | undefined, listen: 'prerequest' | 'test'): string {
@@ -49,8 +51,14 @@ function patchEvents(
   return [...others, { listen, script: { type: 'text/javascript', exec: code.split('\n') } }];
 }
 
-export default function ItemSettingsModal({ kind, name, auth, event, description: initialDescription, variables: initialVariables, requestNames, requestItems, onSave, onClose, variableSuggestions }: Props) {
-  const { state: appState, getEnvironmentVars } = useApp();
+export default function ItemSettingsModal({ kind, name, auth, event, description: initialDescription, variables: initialVariables, requestNames, requestItems, onSave, onClose, variableSuggestions, collectionId }: Props) {
+  const { state: appState, getEnvironmentVars, dispatch } = useApp();
+  const secretsAllowed = !!collectionId && (appState.settings.scriptSecretsAllowed ?? []).includes(collectionId);
+  const protectionOff = appState.settings.protectScriptSecrets === false;
+  function allowSecrets(allow: boolean) {
+    const others = (appState.settings.scriptSecretsAllowed ?? []).filter(id => id !== collectionId);
+    dispatch({ type: 'UPDATE_SETTINGS', payload: { scriptSecretsAllowed: allow ? [...others, collectionId!] : others } });
+  }
   const toast = useToast();
   const initialAuthType: AuthType = SUPPORTED_AUTH.includes(auth?.type ?? 'noauth')
     ? (auth?.type ?? (kind === 'folder' ? 'inherit' : 'noauth'))
@@ -319,6 +327,18 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5 min-h-0">
+
+          {collectionId && (activeTab === 'prerequest' || activeTab === 'tests') && (
+            <div className="mb-3 rounded border border-slate-700 bg-slate-800/60 px-3 py-2">
+              <label className="flex items-center gap-2 text-xs text-slate-200">
+                <input type="checkbox" checked={protectionOff || secretsAllowed} disabled={protectionOff} onChange={e => allowSecrets(e.target.checked)} />
+                Scripts of this collection may read secret variables
+              </label>
+              <p className="mt-1 text-[11px] text-slate-500">{protectionOff
+                ? 'The protection is turned off for every collection (Settings > Requests).'
+                : 'Applies at once, to every script of the collection. Allow it only for scripts you have read, for example to sign requests.'}</p>
+            </div>
+          )}
 
           {/* ── Auth ── */}
           {activeTab === 'auth' && (

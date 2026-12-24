@@ -362,6 +362,13 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           />
           <p className="text-xs text-slate-500 mt-1">How far <code>apx.executeRequest()</code> may go (a request that launches one that launches one...). A request that calls itself stops there with a failed test instead of running forever.</p>
         </div>
+        <div>
+          <label className="flex items-center gap-2 text-sm text-slate-200">
+            <input type="checkbox" checked={s.protectScriptSecrets !== false} onChange={e => u({ protectScriptSecrets: e.target.checked })} />
+            Hide secret variables from scripts
+          </label>
+          <p className="text-xs text-slate-500 mt-1">Scripts cannot read variables marked secret, unless you allow their collection (collection settings). Turning this off lets every script read them, whatever the collections allow. It limits what scripts read; it does not isolate them.</p>
+        </div>
         {!webOnly && (<>
         <Row label="Follow redirects">
           <Toggle checked={s.followRedirects !== false} onChange={v => u({ followRedirects: v })} />

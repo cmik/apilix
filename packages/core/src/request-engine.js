@@ -5,6 +5,7 @@ const http = require('http');
 const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
+const { omit } = require('./script-secrets');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
@@ -1247,7 +1248,9 @@ async function executeRequestCore(item, context) {
     iteration = 1,
     requestId = item.id || '',
     vmContext = null,
+    secretKeys: rawSecretKeys,
   } = context;
+  const secretKeys = Array.isArray(rawSecretKeys) ? rawSecretKeys : [];
   let vars = buildVariables(environment, collectionVariables, globals, dataRow, collVars);
   // Keep original key sets for scope routing — used when splitting script mutations
   // back into their respective scopes. Must be captured before any script runs.
@@ -1291,6 +1294,7 @@ async function executeRequestCore(item, context) {
         schemaRegistry: context.schemaRegistry || [],
         schemaCheck: context.schemaCheck || null,
         executeRequestFn: executeRequest,
+        secretKeys,
         childDepth: context.childDepth || 0,
         maxChildDepth: executorConfig.maxChildDepth,
         context: {
@@ -1470,6 +1474,7 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
             context: {
@@ -1560,7 +1565,7 @@ async function executeRequestCore(item, context) {
 
     if (isMongo) {
       const resolvedMongoScript = req.mongodb?.operation === 'script'
-        ? resolveVariables(req.mongodb?.script || '', vars)
+        ? resolveVariables(req.mongodb?.script || '', omit(vars, (k) => secretKeys.includes(k)))
         : undefined;
       const mongoResponse = await executeMongoOperation(req.mongodb || {}, vars, context, {
         resolvedScript: resolvedMongoScript,
@@ -1583,6 +1588,7 @@ async function executeRequestCore(item, context) {
             schemaRegistry: context.schemaRegistry || [],
             schemaCheck: context.schemaCheck || null,
             executeRequestFn: executeRequest,
+        secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
             context: {
@@ -1791,6 +1797,7 @@ async function executeRequestCore(item, context) {
           schemaRegistry: context.schemaRegistry || [],
           schemaCheck: context.schemaCheck || null,
           executeRequestFn: executeRequest,
+        secretKeys,
           childDepth: context.childDepth || 0,
           maxChildDepth: executorConfig.maxChildDepth,
           context: {

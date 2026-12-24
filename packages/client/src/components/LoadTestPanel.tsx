@@ -7,6 +7,7 @@ import {
   DEFAULT_LOAD_FORM, LOAD_DEFAULT_LIMITS, appendSeries, buildLoad, chartGeometry, exceedsDefaults, formatBytes,
   itemsForTarget, listLoadTargets, stopReasonText,
 } from '../utils/loadTest';
+import { scriptSecretKeys } from '../utils/scriptSecrets';
 import type { ChartLine, HostKind, LoadForm, LoadProgress, LoadReport, LoadSeriesPoint } from '../utils/loadTest';
 
 const inputCls = 'bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-orange-500 w-full';
@@ -120,6 +121,7 @@ export default function LoadTestPanel({ onRunningChange }: { onRunningChange?: (
         environment: getEnvironmentVars(),
         collectionVariables: getCollectionVars(collection._id),
         globals: state.globalVariables,
+        secretKeys: scriptSecretKeys(state, collection._id, state.environments?.find(e => e._id === state.activeEnvironmentId)),
         cookies: {},
         delay: built.delay,
         profile: built.profile,

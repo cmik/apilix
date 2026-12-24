@@ -34,7 +34,9 @@ export default function SchedulesSync() {
     databases: state.databases,
     schemas: state.responseSchemas ?? [],
     schemaMode: state.schemaRunMode,
-  }), [state.collections, state.environments, state.globalVariables, state.collectionVariables, state.databases, state.responseSchemas, state.schemaRunMode]);
+      settings: state.settings,
+      globalVariableMeta: state.globalVariableMeta,
+  }), [state.collections, state.environments, state.globalVariables, state.collectionVariables, state.databases, state.responseSchemas, state.schemaRunMode, state.settings, state.globalVariableMeta]);
 
   // Send the list when it, or what it runs, changed.
   useEffect(() => {

@@ -228,6 +228,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
     dbMongoQueryFn,
     dbRedisCommandFn,
     dbDynamoOperationFn,
+    secretKeys,
   } = payload;
   const schemaMode = normalizeSchemaMode(payload.schemaMode);
   const budgets = normalizeBudgets(payload.budgets);
@@ -343,6 +344,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         dbDynamoOperationFn: dbDynamoOperationFn || null,
         schemaRegistry,
         schemaCheck,
+        secretKeys: secretKeys || [],
       });
 
       if (result.updatedEnvironment) currentEnv = result.updatedEnvironment;
@@ -390,6 +392,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             dbDynamoOperationFn: dbDynamoOperationFn || null,
             schemaRegistry,
             schemaCheck,
+            secretKeys: secretKeys || [],
           });
           if (result.updatedEnvironment) currentEnv = result.updatedEnvironment;
           if (result.updatedCollectionVariables) currentCollVars = result.updatedCollectionVariables;

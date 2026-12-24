@@ -109,7 +109,12 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       target.collectionVars = file;
     }
     if (Object.keys(ctx.globals).length > 0) {
-      if (!globalsFile) { globalsFile = 'globals.json'; add(globalsFile, json(ctx.globals)); }
+      if (!globalsFile) { globalsFile = 'globals.json'; // the secret flags travel with the values, so that the CLI hides these from scripts too
+        const secret = (key: string) => ctx.globalVariableMeta?.[key]?.secret === true;
+        add(globalsFile, json(Object.keys(ctx.globals).some(secret)
+          ? { values: Object.entries(ctx.globals).map(([key, value]) => ({ key, value, enabled: true, ...(secret(key) ? { secret: true } : {}) })) }
+          : ctx.globals));
+      }
       target.globals = globalsFile;
     }
     target.alerts = {

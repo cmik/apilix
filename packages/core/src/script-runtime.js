@@ -1,6 +1,7 @@
 'use strict';
 
 const vm = require('vm');
+const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
 // XML libraries are loaded on first use: most scripts never touch XML.
@@ -437,7 +438,7 @@ function createExpect(value, negated, onFail, schemaRegistry) {
 // ─── apx object factory ─────────────────────────────────────────────────────
 // apx is the primary API; pm is an alias for Postman compatibility
 
-function createApx(response, variables, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run) {
+function createApx(response, variables, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run, consoleLogs) {
   // deps = { collectionItems, executeRequestFn, context, requestId, iteration }
   const collectionItems = (deps && deps.collectionItems) || [];
   const executeRequestFn = (deps && deps.executeRequestFn) || null;
@@ -447,6 +448,25 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
   const schemaCheck = (deps && typeof deps.schemaCheck === 'function') ? deps.schemaCheck : null;
   const requestId = (deps && deps.requestId) || '';
   const iteration = (deps && deps.iteration) || 1;
+
+  // Secret variables: not readable here, except a value this script wrote itself.
+  const hidden = nameSet(deps && deps.secretKeys);
+  const ownWrites = new Set();
+  const warned = new Set();
+  const isHidden = (key) => hidden.has(key) && !ownWrites.has(key);
+  function refused(key) {
+    if (!isHidden(key)) return false;
+    if (consoleLogs && !warned.has(key)) {
+      warned.add(key);
+      consoleLogs.push({ level: 'warn', args: [`"${key}" is a secret variable: scripts cannot read it. You can allow it for this collection (Settings of the collection), or turn the protection off (Settings > Requests; CLI: --allow-script-secrets).`] });
+    }
+    return true;
+  }
+  const hiddenValues = hidden.size
+    ? secretValues(hidden, [variables, execContext.environment, execContext.collectionVariables, execContext.globals])
+    : [];
+  const shownHeaders = () => maskHeaders(execContext.requestHeaders || {}, hiddenValues);
+  const shownBody = () => (typeof execContext.requestBody === 'string' ? maskText(execContext.requestBody, hiddenValues) : null);
 
   function trackPendingPromise(promise) {
     pendingRequests.push(promise);
@@ -460,6 +480,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
     return {
       get(key) {
         const k = String(key).trim();
+        if (refused(k)) return undefined;
         if (isNamespaced) {
           if (deletedKeys.has(k)) return undefined;
           if (namespaceBucket && Object.prototype.hasOwnProperty.call(namespaceBucket, k)) return namespaceBucket[k];
@@ -473,17 +494,20 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
       set(key, value) {
         const k = String(key).trim();
         updatedVariables[k] = String(value);
+        ownWrites.add(k);
         deletedKeys.delete(k);
         if (namespaceBucket) namespaceBucket[k] = String(value);
       },
       unset(key) {
         const k = String(key).trim();
         delete updatedVariables[k];
+        ownWrites.delete(k);
         if (namespaceBucket) delete namespaceBucket[k];
         if (isNamespaced) deletedKeys.add(k);
       },
       has(key) {
         const k = String(key).trim();
+        if (refused(k)) return false;
         if (isNamespaced) {
           if (deletedKeys.has(k)) return false;
           if (namespaceBucket && Object.prototype.hasOwnProperty.call(namespaceBucket, k)) return true;
@@ -506,7 +530,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
           const result = { ...(namespaceSrc || {}) };
           Object.assign(result, namespaceBucket || {});
           deletedKeys.forEach(k => delete result[k]);
-          return result;
+          return omit(result, isHidden);
         }
         return {};
       },
@@ -566,8 +590,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
     })(),
     variables: makeVarStore(null), // generic store — falls back to flat routing in executeRequest
     iterationData: {
-      get(key) { return variables[key]; },
-      has(key) { return key in variables; },
+      get(key) { return refused(String(key)) ? undefined : variables[key]; },
+      has(key) { return !refused(String(key)) && key in variables; },
     },
 
     info: {
@@ -587,22 +611,23 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
         },
         /** Header value as sent (case-insensitive). Test scripts only. */
         get(name) {
-          const sent = execContext.requestHeaders || {};
+          const sent = shownHeaders();
           const k = Object.keys(sent).find(h => h.toLowerCase() === String(name).toLowerCase());
           return k === undefined ? undefined : sent[k];
         },
         has(name) { return this.get(name) !== undefined; },
         /** Copy of all headers as sent. */
-        toObject() { return { ...(execContext.requestHeaders || {}) }; },
+        toObject() { return shownHeaders(); },
       },
-      url: (execContext && execContext.url) || '',
+      url: maskText((execContext && execContext.url) || '', hiddenValues),
       method: (execContext && execContext.method) || '',
       /** Request body as sent (variables resolved). Test scripts only; '' otherwise or for binary/multipart bodies. */
-      body: typeof execContext.requestBody === 'string' ? execContext.requestBody : '',
+      body: shownBody() ?? '',
       /** Parse the request body as JSON; null when it is empty or not valid JSON. */
       json() {
-        if (typeof execContext.requestBody !== 'string') return null;
-        try { return JSON.parse(execContext.requestBody); } catch (_) { return null; }
+        const text = shownBody();
+        if (text === null) return null;
+        try { return JSON.parse(text); } catch (_) { return null; }
       },
     },
 
@@ -760,6 +785,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             dbDynamoOperationFn: (deps && deps.dbDynamoOperationFn) || null,
             schemaRegistry,
             schemaCheck,
+            secretKeys: [...hidden],
           });
 
           // A child request is checked against the schema linked to it, like a request of the run. The violation
@@ -819,7 +845,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             });
           }
 
-          if (typeof callback === 'function') callback(null, result);
+          if (typeof callback === 'function') callback(null, hidden.size ? sanitizeChildResult(result, isHidden, hiddenValues) : result);
         } catch (err) {
           if (typeof callback === 'function') callback(err, null);
         }
@@ -1074,7 +1100,7 @@ async function runScriptInner(code, response, variables, deps, vmContext, run) {
   const childRequests = [];
   const executionSignals = { skipRequest: false, nextRequest: undefined, nextRequestById: undefined };
 
-  const apx = createApx(response, variables || {}, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run);
+  const apx = createApx(response, variables || {}, updatedVariables, updatedGlobalMutations, updatedEnvMutations, updatedCollVarMutations, tests, pendingRequests, deps, childRequests, executionSignals, run, consoleLogs);
   // pm is a full alias to apx for Postman script compatibility
   const pm = apx;
 
