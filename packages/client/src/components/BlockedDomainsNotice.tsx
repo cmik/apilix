@@ -8,7 +8,8 @@ export default function BlockedDomainsNotice({ hosts, collectionId }: { hosts: s
   if (!collectionId || hosts.length === 0 || state.settings.checkDomains === false) return null;
   const current = state.settings.allowedDomains?.[collectionId] ?? [];
   const allow = (added: string[]) => dispatch({ type: 'UPDATE_SETTINGS', payload: { allowedDomains: { ...state.settings.allowedDomains, [collectionId]: mergeDomains(current, added) } } });
-  const pending = hosts.filter(h => !isDomainAllowed(`http://${h}`, current));
+  // a name without a port came from port 80 or 443: it is settled only when both are allowed
+  const pending = hosts.filter(h => !isDomainAllowed(`http://${h}`, current) || !isDomainAllowed(`https://${h}`, current));
   return (
     <div role="alert" className="shrink-0 border-b border-amber-800 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">
       {pending.length === 0 ? <span>Added to the allowed domains of the collection: send or run again.</span> : (

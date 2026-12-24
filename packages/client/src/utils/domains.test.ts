@@ -8,6 +8,8 @@ const col = {
   item: [
     { name: 'a', request: { method: 'GET', url: { raw: '{{base}}/a' } } },
     { name: 'f', item: [{ name: 'b', request: { method: 'GET', url: { raw: 'http://localhost:3000/b' } } }] },
+    { name: 'p', request: { method: 'GET', url: 'https://path.example.com/users/{{userId}}' } },
+    { name: 'h', request: { method: 'GET', url: { protocol: 'https', host: ['parts', 'example', 'com'], path: ['x'] } } },
     { name: 'u', request: { method: 'GET', url: { raw: '{{unknown}}/a' } } },
   ],
 } as unknown as AppCollection;
@@ -16,7 +18,7 @@ const env = (base: string) => ({ _id: base, name: base, values: [{ key: 'base', 
 describe('domains', () => {
   it('collects the domains written in a collection, for every environment', () => {
     expect(collectionDomains(col, [env('https://api.example.com'), env('https://staging.example.com')], {}).sort())
-      .toEqual(['api.example.com', 'cdn.example.org', 'localhost:3000', 'staging.example.com']);
+      .toEqual(['api.example.com', 'cdn.example.org', 'localhost:3000', 'parts.example.com', 'path.example.com', 'staging.example.com']);
   });
 
   it('gives no list when the check is off, an empty one for a new collection', () => {

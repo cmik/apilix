@@ -3,7 +3,8 @@ import { useApp } from '../store';
 import { collectionDomains, mergeDomains } from '../utils/domains';
 
 /**
- * The collections that exist when the domain check arrives keep working, with the domains written in them allowed. The
+ * The collections that exist when the domain check arrives start with the domains written in their URLs and variables
+ * (not those only a script calls: these are offered when they are refused). The
  * workspaces of that moment are noted once and each is done when it is first open; a workspace or a collection added
  * afterwards (an import above all) starts with an empty list.
  */

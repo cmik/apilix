@@ -28,6 +28,7 @@ test('patterns: host, port, wildcard', () => {
   assert.ok(!isDomainAllowed('https://api.example.com@evil.test/', ['api.example.com']));
   assert.strictEqual(normalizePattern('https://Example.com/path'), 'example.com');
   assert.strictEqual(normalizePattern('*'), null);
+  assert.strictEqual(normalizePattern('api.example.com/login?next=https://other.com'), 'api.example.com');
 });
 
 test('a request to a domain outside the list is not sent', async () => {
@@ -111,4 +112,11 @@ test('the mock server is exempt, not where it redirects', async () => {
     const away = await executeRequest(item('https://api.example.com/away'), { allowedDomains: [], mockBase: base });
     assert.deepStrictEqual(away.blockedHosts, [`localhost:${port}`]);
   });
+});
+
+test('a refused request is not retried', async () => {
+  const { prepareCollectionRun, executePreparedCollectionRun } = require('../src/collection-runner');
+  const started = Date.now();
+  await executePreparedCollectionRun(prepareCollectionRun({ collection: { info: { name: 'c' }, item: [item('https://api.example.com/x')] }, allowedDomains: [], maxRetries: 3, retryDelay: 2000 }, {}));
+  assert.ok(Date.now() - started < 1500);
 });

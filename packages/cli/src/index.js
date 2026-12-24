@@ -240,7 +240,7 @@ function secretVariableNames(...files) {
     const doc = file && file.environment && file.environment.values ? file.environment : file;
     const rows = doc && (Array.isArray(doc.values) ? doc.values : doc.variable);
     for (const row of (Array.isArray(rows) ? rows : [])) {
-      if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || row.type === 'secret')) names.add(row.key.trim());
+      if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || (row.type === 'secret' && row.secret !== false))) names.add(row.key.trim());
     }
   }
   return [...names];

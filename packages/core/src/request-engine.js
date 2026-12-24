@@ -1426,6 +1426,7 @@ async function executeRequestCore(item, context) {
       });
     } catch (err) {
       if (!tokenBlocked) throw err;
+      err.domainBlocked = true;
       authError = err; // reported below like a request that failed, with what the pre-request script did
     }
   }
@@ -1943,6 +1944,7 @@ async function executeRequestCore(item, context) {
   } catch (err) {
     const errorResponseTime = Date.now() - startTime;
     return {
+      ...(err.domainBlocked ? { domainBlocked: true } : {}),
       protocol: isGrpc ? 'grpc' : isMongo ? 'mongodb' : isDatabase ? getDatabaseProtocol(databaseCfg) : 'http',
       mongoStatus: isMongo ? 'error' : undefined,
       mongoOperation: isMongo ? (req.mongodb?.operation || 'find') : undefined,

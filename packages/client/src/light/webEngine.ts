@@ -241,7 +241,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   } catch (err) {
     const message = (err as Error).message;
     return {
-      protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: 0, resolvedUrl: url, requestHeaders: headers,
+      domainBlocked: true, protocol: 'http', status: 0, statusText: 'Request Failed', responseTime: 0, resolvedUrl: url, requestHeaders: headers,
       headers: {}, body: message, size: 0, testResults: preTests, networkTimings: { dns: 0, tcp: 0, tls: 0, server: 0, total: 0 }, redirectChain: [], error: message, ...common(),
     } as unknown as ExecuteResult;
   }

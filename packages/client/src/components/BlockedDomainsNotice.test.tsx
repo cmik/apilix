@@ -16,6 +16,12 @@ describe('BlockedDomainsNotice', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'UPDATE_SETTINGS', payload: { allowedDomains: { c: ['a.test', 'b.test'] } } });
   });
 
+  it('still offers a domain that is allowed on the other default port only', () => {
+    settings = { allowedDomains: { c: ['b.test:80'] } };
+    render(<BlockedDomainsNotice hosts={['b.test']} collectionId="c" />);
+    expect(screen.getByText('Allow')).toBeTruthy();
+  });
+
   it('says to send again once allowed, and nothing when the check is off', () => {
     settings = { allowedDomains: { c: ['b.test'] } };
     const { container, rerender } = render(<BlockedDomainsNotice hosts={['b.test']} collectionId="c" />);

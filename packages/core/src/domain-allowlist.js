@@ -34,8 +34,8 @@ function normalizePattern(input) {
   if (wildcard) text = text.slice(2);
   if (text.includes('*') || text.includes('{') || /\s/.test(text)) return null;
   // a port that was typed is kept, 80 and 443 included: without one, every port is allowed
-  const scheme = text.indexOf('://');
-  const authority = (scheme >= 0 ? text.slice(scheme + 3) : text).split(/[/?#]/, 1)[0];
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//.exec(text); // at the start only: a query can hold another URL
+  const authority = (scheme ? text.slice(scheme[0].length) : text).split(/[/?#]/, 1)[0];
   const parsed = hostOf(`http://${authority}`);
   if (!parsed) return null;
   const colon = authority.lastIndexOf(':');
@@ -69,6 +69,7 @@ class DomainBlockedError extends Error {
       : 'Blocked: the domain of this URL cannot be read (an undefined variable?), so it cannot be checked against the allowed domains');
     this.name = 'DomainBlockedError';
     this.blockedHost = name;
+    this.domainBlocked = true;
   }
 }
 

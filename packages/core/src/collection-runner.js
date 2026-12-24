@@ -365,7 +365,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             retryOn === 'errors'   ? hasError :
             retryOn === 'failures' ? hasFailed :
             /* both */               (hasError || hasFailed);
-          if (!shouldRetry) break;
+          if (!shouldRetry || result.domainBlocked) break; // the allowed domains cannot change during the run
           retryAttempts++;
           const backoffMs = retryBackoff === 'exponential'
             ? Math.min(30000, retryDelay * Math.pow(2, retryAttempts - 1))

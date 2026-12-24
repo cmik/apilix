@@ -52,7 +52,7 @@ async function loadVariables(ctx, id, collectionEntry) {
   const scope = collectionEntry.scope || { collectionVariables: {}, globalRows: [] };
   const undecryptable = [...rows, ...scope.globalRows].filter((r) => r && r.undecryptable).map((r) => ctx.redactor.text(String(r.key), 200));
   const secretKeys = ctx.opts.allowScriptSecrets ? [] : [...rows, ...scope.globalRows, ...(scope.collectionVariableRows || []), ...((collectionEntry.value && collectionEntry.value.variable) || [])]
-    .filter((r) => r && typeof r.key === 'string' && r.enabled !== false && (r.secret === true || r.type === 'secret'))
+    .filter((r) => r && typeof r.key === 'string' && r.enabled !== false && (r.secret === true || (r.type === 'secret' && r.secret !== false)))
     .map((r) => r.key.trim());
   return {
     secretKeys,

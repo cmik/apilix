@@ -2206,7 +2206,7 @@ export default function RunnerPanel() {
 
       {/* Results */}
       {results !== null && (
-        <BlockedDomainsNotice hosts={[...new Set(results.flatMap(it => it.results.flatMap(r => r.blockedHosts ?? [])))]} collectionId={selectedCollection?._id} />
+        <BlockedDomainsNotice hosts={[...new Set(results.flatMap(it => it.results.flatMap(r => r.blockedHosts ?? [])))]} collectionId={shownRun?.config.collectionId ?? selectedCollection?._id} />
       )}
       {results !== null && (
         <div className="flex flex-col gap-3 overflow-y-auto flex-1 min-h-0">

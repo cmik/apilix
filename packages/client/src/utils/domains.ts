@@ -45,7 +45,9 @@ export function collectionDomains(collection: AppCollection, environments: AppEn
     for (const item of items) {
       if (item.item) walk(item.item);
       const url = item.request?.url;
-      const raw = typeof url === 'string' ? url : url?.raw;
+      const parts = url as unknown as { protocol?: string; host?: string | string[] } | undefined;
+      const raw = typeof url === 'string' ? url : url?.raw
+        || (parts?.host ? `${(parts.protocol || 'https').replace('://', '')}://${Array.isArray(parts.host) ? parts.host.join('.') : parts.host}` : undefined);
       if (raw) urls.add(raw);
       addAuth(item.request?.auth);
       addAuth((item as { auth?: unknown }).auth);
@@ -59,7 +61,7 @@ export function collectionDomains(collection: AppCollection, environments: AppEn
   for (const url of urls) {
     for (const scope of scopes) {
       const resolved = String(resolveVariables(url, scope));
-      const target = resolved.includes('{{') ? null : hostOf(resolved);
+      const target = hostOf(resolved); // null when a variable is left in the host
       if (target) found.push(target.port ? `${target.host}:${target.port}` : target.host);
     }
   }

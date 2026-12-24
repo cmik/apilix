@@ -1871,6 +1871,6 @@ export function parseEnvironmentFile(json: unknown): AppEnvironment {
     values: env.values
       .filter(v => v.key != null && String(v.key).trim() !== '')
       // Postman flags a secret with its type; the app (encryption, masking, scripts) reads `secret`
-      .map(v => ({ ...v, key: String(v.key).trim(), ...(v.type === 'secret' ? { secret: true } : {}) })),
+      .map(v => ({ ...v, key: String(v.key).trim(), ...(v.type === 'secret' && v.secret !== false ? { secret: true } : {}) })),
   };
 }
