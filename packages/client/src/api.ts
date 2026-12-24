@@ -52,6 +52,8 @@ export interface ExecutePayload {
   schemaMode?: SchemaRunMode;
   /** Names of the variables the scripts must not be able to read (see utils/scriptSecrets). */
   secretKeys?: string[];
+  /** The only domains this run may call; absent means no check (see utils/domains). */
+  allowedDomains?: string[];
 }
 
 export interface ChildRequestLog {
@@ -89,6 +91,8 @@ export async function executeRequest(payload: ExecutePayload): Promise<ExecuteRe
 }
 
 export interface RunPayload {
+  /** The only domains this run may call; absent means no check (see utils/domains). */
+  allowedDomains?: string[];
   /** Names of the variables the scripts must not be able to read (see utils/scriptSecrets). */
   secretKeys?: string[];
   collection: BaseCollection;

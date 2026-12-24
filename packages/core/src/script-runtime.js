@@ -1,6 +1,7 @@
 'use strict';
 
 const vm = require('vm');
+const { checkDomain } = require('./domain-allowlist');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
@@ -446,6 +447,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
   const schemaRegistry = (deps && deps.schemaRegistry) || execContext.schemaRegistry || [];
   // (item, result) => synthetic `Schema: <status>` test | null, set when the run checks response schemas.
   const schemaCheck = (deps && typeof deps.schemaCheck === 'function') ? deps.schemaCheck : null;
+  const allowedDomains = deps && Array.isArray(deps.allowedDomains) ? deps.allowedDomains : null;
+  const blockedSink = (deps && deps.blockedSink) || new Set();
   const requestId = (deps && deps.requestId) || '';
   const iteration = (deps && deps.iteration) || 1;
 
@@ -709,7 +712,11 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             }
           }
 
-          const axiosRes = await httpClient.request({ method, url, headers: reqHeaders, data: body });
+          url = String(url); // once: what is checked is what is sent
+          checkDomain(url, allowedDomains, blockedSink);
+          const axiosRes = await httpClient.request({ method, url, headers: reqHeaders, data: body,
+            // Node follows redirects itself: each one is checked (a browser does not let a page do that)
+            ...(allowedDomains ? { beforeRedirect: (options) => checkDomain(options.href, allowedDomains, blockedSink) } : {}) });
           const bodyStr = typeof axiosRes.data === 'string' ? axiosRes.data : JSON.stringify(axiosRes.data);
 
           const pmRes = {
@@ -813,7 +820,10 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             schemaRegistry,
             schemaCheck,
             secretKeys: [...hidden],
+            allowedDomains,
           });
+
+          for (const host of (result && result.blockedHosts) || []) blockedSink.add(host);
 
           // A child request is checked against the schema linked to it, like a request of the run. The violation
           // also counts as a test of the calling request, otherwise a strict mismatch would fail nothing.
@@ -1122,6 +1132,9 @@ async function runScript(code, response, variables, deps, vmContext) {
 }
 
 async function runScriptInner(code, response, variables, deps, vmContext, run) {
+  // the refused domains are collected even when the caller gave no set of its own
+  if (deps && !deps.blockedSink) deps = { ...deps, blockedSink: new Set() };
+  const sinkOf = (d) => (d && d.blockedSink) || new Set();
   const tests = [];
   const updatedVariables = {};
   const updatedGlobalMutations = {};
@@ -1235,7 +1248,7 @@ async function runScriptInner(code, response, variables, deps, vmContext, run) {
     }
   }
 
-  return { tests, updatedVariables, updatedEnvMutations, updatedCollVarMutations, updatedGlobalMutations, consoleLogs, childRequests, skipRequest: executionSignals.skipRequest, nextRequest: executionSignals.nextRequest, nextRequestById: executionSignals.nextRequestById };
+  return { tests, updatedVariables, updatedEnvMutations, updatedCollVarMutations, updatedGlobalMutations, consoleLogs, childRequests, skipRequest: executionSignals.skipRequest, nextRequest: executionSignals.nextRequest, nextRequestById: executionSignals.nextRequestById, ...(sinkOf(deps).size ? { blockedHosts: [...sinkOf(deps)] } : {}) };
 }
 
 // createApx is exported for tooling only (scripts/gen-apx-reference.js introspects the real API surface).

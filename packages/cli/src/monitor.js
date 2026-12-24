@@ -63,6 +63,13 @@ function normalizeAlerts(raw, at, env) {
   };
 }
 
+/** A target's "allowDomains": absent (no check) or a list of text. */
+function domainList(value, at) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every(x => typeof x === 'string')) throw new Error(`${at}.allowDomains must be a list of text`);
+  return value;
+}
+
 /**
  * Validate a monitor configuration (JSON or YAML text) and resolve its paths against `baseDir`.
  * @returns {{ outDir: string, keepReports: number, alerts: object, targets: object[] }}
@@ -100,6 +107,7 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
       allowScriptSecrets: t.allowScriptSecrets === true,
+      allowDomains: domainList(t.allowDomains, at),
       schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
       everyMs: parseInterval(t.every === undefined ? '15m' : t.every, `${at}.every`),
@@ -172,6 +180,8 @@ async function monitorTarget(config, target, state, deps) {
   if (target.csv) argv.push('--csv', target.csv);
   if (target.preset) argv.push('--preset', target.preset);
   if (target.allowScriptSecrets) argv.push('--allow-script-secrets');
+  // an empty list allows nothing: the reserved name below is no domain anyone can call
+  if (target.allowDomains) for (const domain of (target.allowDomains.length ? target.allowDomains : ['nothing.invalid'])) argv.push('--allow-domain', domain);
   if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
 

@@ -513,10 +513,13 @@ export interface RequestResponse {
   networkTimings?: NetworkTimings | null;
   tlsCertChain?: TlsCertInfo[] | null;
   redirectChain?: RedirectHop[];
+  /** Domains a request or a script of this execution was refused by the allow list. */
+  blockedHosts?: string[];
   error: string | null;
 }
 
 export interface RunnerIterationResult {
+  blockedHosts?: string[];
   /** Id of the request that produced this result. Absent in runs recorded before it existed. */
   requestId?: string;
   name: string;
@@ -683,6 +686,12 @@ export interface AppSettings {
   protectScriptSecrets?: boolean;
   /** Ids of the collections whose scripts may read secret variables while the protection is on. Kept here, never in a collection. */
   scriptSecretsAllowed?: string[];
+  /** Collections may only call the domains of their list. Default true; `false` turns the check off for all. */
+  checkDomains?: boolean;
+  /** Allowed domains per collection id. Kept here, never in a collection. */
+  allowedDomains?: Record<string, string[]>;
+  /** Workspaces that existed when the check arrived and whose collections still have to be given their written domains. */
+  domainSeedPending?: string[];
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.
@@ -1382,6 +1391,8 @@ export interface AppState {
   workspaces: Workspace[];
   activeWorkspaceId: string;
   storageReady: boolean;
+  /** True once the saved settings are in place (the workspace is loaded before them). */
+  settingsLoaded?: boolean;
   syncStatus: Record<string, 'idle' | 'syncing' | 'error'>;
   /** Incremented whenever sync config is saved — used to re-check sync icons */
   syncConfigVersion: number;

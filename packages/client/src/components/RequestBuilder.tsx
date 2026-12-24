@@ -2,6 +2,7 @@ import RequestTabsBar from './RequestTabsBar';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
+import { allowedDomainsFor } from '../utils/domains';
 import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
@@ -1584,6 +1585,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         collectionVariables: collVars,
         globals: state.globalVariables,
         secretKeys: scriptSecretKeys(state, activeReq.collectionId, state.environments.find(e => e._id === state.activeEnvironmentId), state.collections.find(c => c._id === activeReq.collectionId)?.variable),
+        allowedDomains: allowedDomainsFor(state.settings, activeReq.collectionId),
         collVars: col?.variable ?? [],
         cookies: state.cookieJar,
         collectionItems: authResolvedItems,
@@ -1802,6 +1804,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         collectionVariables: collVars,
         globals: state.globalVariables,
         secretKeys: scriptSecretKeys(state, activeReq.collectionId, state.environments.find(e => e._id === state.activeEnvironmentId), state.collections.find(c => c._id === activeReq.collectionId)?.variable),
+        allowedDomains: allowedDomainsFor(state.settings, activeReq.collectionId),
         collVars: col?.variable ?? [],
         cookies: state.cookieJar,
         collectionItems: authResolvedItems,

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import { mergeDomains } from '../utils/domains';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { CollectionAuth, CollectionEvent, CollectionVariable, OAuth2Config } from '../types';
 import ScriptSnippetsLibrary from './ScriptSnippetsLibrary';
@@ -55,6 +56,13 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
   const { state: appState, getEnvironmentVars, dispatch } = useApp();
   const secretsAllowed = !!collectionId && (appState.settings.scriptSecretsAllowed ?? []).includes(collectionId);
   const protectionOff = appState.settings.protectScriptSecrets === false;
+  const [domainsText, setDomainsText] = useState(() => (collectionId ? (appState.settings.allowedDomains?.[collectionId] ?? []).join('\n') : ''));
+  /** Saved when the field is left: what is not a domain is dropped. */
+  function saveDomains() {
+    const list = mergeDomains([], domainsText.split(/[\n,]/));
+    setDomainsText(list.join('\n'));
+    dispatch({ type: 'UPDATE_SETTINGS', payload: { allowedDomains: { ...appState.settings.allowedDomains, [collectionId!]: list } } });
+  }
   function allowSecrets(allow: boolean) {
     const others = (appState.settings.scriptSecretsAllowed ?? []).filter(id => id !== collectionId);
     dispatch({ type: 'UPDATE_SETTINGS', payload: { scriptSecretsAllowed: allow ? [...others, collectionId!] : others } });
@@ -64,7 +72,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
     ? (auth?.type ?? (kind === 'folder' ? 'inherit' : 'noauth'))
     : (kind === 'folder' ? 'inherit' : 'noauth');
 
-  const [activeTab, setActiveTab] = useState<'auth' | 'variables' | 'prerequest' | 'tests' | 'docs'>('auth');
+  const [activeTab, setActiveTab] = useState<'auth' | 'variables' | 'domains' | 'prerequest' | 'tests' | 'docs'>('auth');
   const [authType, setAuthType] = useState<AuthType>(initialAuthType);
   const [authBearer, setAuthBearer] = useState((auth?.bearer ?? []).find(b => b.key === 'token')?.value ?? '');
   const [authBasicUser, setAuthBasicUser] = useState((auth?.basic ?? []).find(b => b.key === 'username')?.value ?? '');
@@ -272,6 +280,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
   const TABS = [
     { key: 'auth' as const, label: 'Authorization' },
     ...(kind === 'collection' ? [{ key: 'variables' as const, label: 'Variables' }] : []),
+    ...(collectionId ? [{ key: 'domains' as const, label: 'Domains' }] : []),
     { key: 'prerequest' as const, label: 'Pre-request Script' },
     { key: 'tests' as const, label: 'Tests' },
     { key: 'docs' as const, label: 'Documentation' },
@@ -327,6 +336,25 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5 min-h-0">
+
+          {collectionId && activeTab === 'domains' && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor="allowed-domains" className="text-xs text-slate-300">Domains this collection may call, one per line</label>
+              <textarea
+                id="allowed-domains"
+                value={domainsText}
+                onChange={e => setDomainsText(e.target.value)}
+                onBlur={saveDomains}
+                disabled={appState.settings.checkDomains === false}
+                rows={8}
+                placeholder={'api.example.com\n*.example.org\nlocalhost:3000'}
+                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-orange-500"
+              />
+              <p className="text-[11px] text-slate-500">{appState.settings.checkDomains === false
+                ? 'The check is turned off for every collection (Settings > Requests).'
+                : 'A host allows every port; "*.example.org" allows its subdomains. Saved as soon as you leave the field.'}</p>
+            </div>
+          )}
 
           {collectionId && (activeTab === 'prerequest' || activeTab === 'tests') && (
             <div className="mb-3 rounded border border-slate-700 bg-slate-800/60 px-3 py-2">

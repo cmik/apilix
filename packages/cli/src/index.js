@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const { normalizePattern } = require('@apilix/core/domain-allowlist');
 const Chalk = require('chalk');
 const { Command } = require('commander');
 
@@ -104,6 +105,7 @@ function usage() {
     '  --schema-mode <off|warn|strict>  Run-level ceiling for response-schema checks (default: warn). off disables all; warn downgrades strict links to warn; strict lets each link\'s own mode apply (a link set to off stays off)',
     '  --schema-timeout <ms>        Time limit for one schema validation, 100-10000 (default: 2000; env APILIX_SCHEMA_TIMEOUT_MS)',
     '  --max-child-depth <n>        Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)',
+    '  --allow-domain <pattern>     Only call these domains (repeatable; run, load, monitor). Default: any domain',
     '  --allow-script-secrets       Let scripts read the variables flagged secret (run, load, monitor; by default they cannot)',
     '  --retry <n>                  Max retries per request on failure (0–10, default 0)',
     '  --retry-delay <ms>           Base delay between retries in ms (default 1000)',
@@ -238,10 +240,20 @@ function secretVariableNames(...files) {
     const doc = file && file.environment && file.environment.values ? file.environment : file;
     const rows = doc && (Array.isArray(doc.values) ? doc.values : doc.variable);
     for (const row of (Array.isArray(rows) ? rows : [])) {
-      if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || row.type === 'secret')) names.add(row.key.trim());
+      if (row && typeof row.key === 'string' && row.enabled !== false && (row.secret === true || (row.type === 'secret' && row.secret !== false))) names.add(row.key.trim());
     }
   }
   return [...names];
+}
+
+/** --allow-domain values, checked: undefined (no check) when none was given. */
+function parseAllowedDomains(values) {
+  if (!values || values.length === 0) return undefined;
+  return values.map((value) => {
+    const pattern = normalizePattern(value);
+    if (!pattern) throw new Error(`--allow-domain: "${value}" is not a domain (host, host:port or *.domain)`);
+    return pattern;
+  });
 }
 
 function ensureReporter(value) {
@@ -646,6 +658,7 @@ function createProgram(io) {
     .option('--data <file>', 'JSON data file (array of objects) for per-row iterations')
     .option('--data-source <file>', 'Read the data rows from a database connection of --databases (JSON file describing the table, collection or query), read-only')
     .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
+    .option('--allow-domain <pattern>', 'Only call these domains (repeatable: host, host:port or *.domain); without it any domain may be called', (value, list) => [...(list || []), value])
     .option('--schema-mode <off|warn|strict>', 'Run-level ceiling for schema checks: off disables all, warn (default) downgrades strict links, strict applies each link\'s own mode', 'warn')
     .option('--schema-timeout <ms>', 'Time limit for one schema validation in ms (100-10000, default 2000; env APILIX_SCHEMA_TIMEOUT_MS)')
     .option('--max-child-depth <n>', 'Levels deep apx.executeRequest() may go: a request that calls itself stops there (0 = no limit, default 10)')
@@ -706,6 +719,7 @@ function createProgram(io) {
       parsed.conditionalExecution = opts.conditionalExecution !== false;
       parsed.executeChildRequests = opts.executeChildRequests === true;
       parsed.allowScriptSecrets = opts.allowScriptSecrets === true;
+      parsed.allowDomains = opts.allowDomain;
       parsed.sslVerification = opts.sslVerification === true;
       parsed.color = opts.color !== false;
       parsed.caCertPath          = opts.caCert             || null;
@@ -845,11 +859,12 @@ function createProgram(io) {
     .command('monitor <config>')
     .description('Run the collections of a configuration file on a schedule, keep their JSON reports, and send a webhook alert when a target starts failing and when it recovers')
     .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
+    .option('--allow-domain <pattern>', 'Only call these domains (repeatable: host, host:port or *.domain); without it any domain may be called', (value, list) => [...(list || []), value])
     .option('--once', 'Run every target once and exit (code 1 when one of them fails): for cron or a CI schedule')
     .option('--out-dir <dir>', 'Where reports and the state are kept (default: monitor-reports next to the configuration, or "outDir")')
     .action((config, opts) => {
       parsed.command = 'monitor';
-      parsed.monitor = { configPath: config, once: opts.once === true, outDir: opts.outDir, allowScriptSecrets: opts.allowScriptSecrets === true };
+      parsed.monitor = { configPath: config, once: opts.once === true, outDir: opts.outDir, allowScriptSecrets: opts.allowScriptSecrets === true, allowDomains: opts.allowDomain };
     });
 
   program
@@ -868,6 +883,7 @@ function createProgram(io) {
     .option('--steps <list>', 'Steps instead of --users/--duration: <users>:<duration>,... for example 10:20s,50:30s,0:10s')
     .option('--delay <ms>', 'Think time between the requests of an iteration (max 5000)')
     .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot; the request still uses them)')
+    .option('--allow-domain <pattern>', 'Only call these domains (repeatable: host, host:port or *.domain); without it any domain may be called', (value, list) => [...(list || []), value])
     .option('--no-scripts', 'Run without scripts, assertions and schema checks: measures the server, not the script sandbox')
     .option('--budget-p95-ms <ms>', 'Threshold: exit code 3 when the p95 latency is above this')
     .option('--budget-max-ms <ms>', 'Threshold: exit code 3 when the slowest response is above this')
@@ -1394,6 +1410,7 @@ async function runMonitorCommand(args, io) {
     log,
     runRun: async (argv) => {
       const err = [];
+      for (const domain of m.allowDomains || []) argv = [...argv, '--allow-domain', domain];
       const exitCode = await runCli(m.allowScriptSecrets && !argv.includes('--allow-script-secrets') ? [...argv, '--allow-script-secrets'] : argv, { cwd: io.cwd, env: io.env, stdout: { write: () => true }, stderr: { write: c => { err.push(String(c)); return true; } } });
       return { exitCode, stderr: err.join('') };
     },
@@ -1468,6 +1485,7 @@ async function runLoadCommand(args, io) {
     collectionVariables,
     globals,
     secretKeys: l.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
+    allowedDomains: parseAllowedDomains(l.allowDomain),
     cookies: {},
     delay: Math.max(0, parseInt(l.delay, 10) || 0),
     conditionalExecution: true,
@@ -1798,6 +1816,7 @@ async function runCli(argv, ioOverrides = {}) {
       collectionVariables,
       globals,
       secretKeys: args.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
+      allowedDomains: parseAllowedDomains(args.allowDomains),
       cookies: {},
       delay: Math.max(0, parseInt(args.delay, 10) || 0),
       iterations: Math.max(1, parseInt(args.iterations, 10) || 1),

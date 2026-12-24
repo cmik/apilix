@@ -135,11 +135,11 @@ export default function GlobalVariablesPanel() {
       reader.onload = e => {
         try {
           const parsed = JSON.parse(e.target?.result as string);
-          const values: Array<{ key: string; value: string; enabled?: boolean; secret?: boolean }> =
+          const values: Array<{ key: string; value: string; enabled?: boolean; secret?: boolean; type?: string }> =
             Array.isArray(parsed.values) ? parsed.values : [];
           const imported = values
             .filter(v => v.enabled !== false && v.key)
-            .map(v => ({ key: v.key, value: v.value ?? '', secret: v.secret === true }));
+            .map(v => ({ key: v.key, value: v.value ?? '', secret: v.secret === true || (v.type === 'secret' && v.secret !== false) }));
           setRows(imported);
         } catch {
           alert('Failed to parse the JSON file.');

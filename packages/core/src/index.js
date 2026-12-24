@@ -14,6 +14,7 @@ const oauth = require('./oauth');
 const tlsUtils = require('./tls-utils');
 const runnerReporters = require('./runner-reporters');
 const variableResolver = require('./variable-resolver');
+const domainAllowlist = require('./domain-allowlist');
 const docs = require('./docs');
 const schemaInference = require('./schema-inference');
 const schemaValidator = require('./schema-validator');
@@ -114,6 +115,11 @@ module.exports = {
 
   // variable resolver — single canonical export
   resolveVariables: variableResolver.resolveVariables,
+
+  // allowed domains
+  normalizePattern: domainAllowlist.normalizePattern,
+  isDomainAllowed: domainAllowlist.isDomainAllowed,
+  checkDomain: domainAllowlist.checkDomain,
 
   // response schemas
   inferSchema: schemaInference.inferSchema,

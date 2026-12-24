@@ -1156,6 +1156,11 @@ describe('workspace data import — duplicate workspace ID', () => {
 // ─── parseEnvironmentFile ─────────────────────────────────────────────────────
 
 describe('parseEnvironmentFile', () => {
+  it('keeps a Postman secret as a secret', () => {
+    const env = parseEnvironmentFile({ name: 'E', values: [{ key: 'token', value: 'x', type: 'secret', enabled: true }, { key: 'url', value: 'y', type: 'default', enabled: true }] });
+    expect(env.values.map(v => v.secret)).toEqual([true, undefined]);
+  });
+
   it('imports a well-formed environment without error', () => {
     const env = parseEnvironmentFile({
       name: 'Staging',

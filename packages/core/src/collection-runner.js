@@ -202,6 +202,7 @@ function toResultData(item, result, iteration) {
     testChildRequests: result.testChildRequests || [],
     skipped: result.skipped || false,
     warnings: result.warnings || [],
+    ...(result.blockedHosts ? { blockedHosts: result.blockedHosts } : {}),
     error: result.error,
     retryAttempts: result._retryAttempts || 0,
   };
@@ -229,6 +230,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
     dbRedisCommandFn,
     dbDynamoOperationFn,
     secretKeys,
+    allowedDomains,
   } = payload;
   const schemaMode = normalizeSchemaMode(payload.schemaMode);
   const budgets = normalizeBudgets(payload.budgets);
@@ -345,6 +347,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         schemaRegistry,
         schemaCheck,
         secretKeys: secretKeys || [],
+        allowedDomains: allowedDomains ?? null,
       });
 
       if (result.updatedEnvironment) currentEnv = result.updatedEnvironment;
@@ -362,7 +365,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             retryOn === 'errors'   ? hasError :
             retryOn === 'failures' ? hasFailed :
             /* both */               (hasError || hasFailed);
-          if (!shouldRetry) break;
+          if (!shouldRetry || result.domainBlocked) break; // the allowed domains cannot change during the run
           retryAttempts++;
           const backoffMs = retryBackoff === 'exponential'
             ? Math.min(30000, retryDelay * Math.pow(2, retryAttempts - 1))
@@ -393,6 +396,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             schemaRegistry,
             schemaCheck,
             secretKeys: secretKeys || [],
+            allowedDomains: allowedDomains ?? null,
           });
           if (result.updatedEnvironment) currentEnv = result.updatedEnvironment;
           if (result.updatedCollectionVariables) currentCollVars = result.updatedCollectionVariables;

@@ -21,6 +21,8 @@ export interface ScriptOutcome {
   nextRequestById?: unknown;
   /** Headers added by apx.request.headers.upsert() in a pre-request script. */
   headers: Record<string, string> | null;
+  /** Domains the script was refused by the collection's allow list. */
+  blockedHosts?: string[];
 }
 
 /** Runs a child request for the Worker (apx.executeRequest): the engine lives on the page. */

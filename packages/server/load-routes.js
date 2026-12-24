@@ -26,7 +26,7 @@ function pickPayload(raw) {
   // Only what a load test uses is passed on: no database connection, no function.
   const out = {};
   for (const key of ['collection', 'allCollectionItems', 'environment', 'collectionVariables', 'globals', 'cookies', 'delay', 'executeChildRequests', 'conditionalExecution',
-    'schemaMode', 'schemas', 'links', 'mockBase', 'profile', 'thresholds', 'abortErrorRatePct', 'noScripts', 'secretKeys']) {
+    'schemaMode', 'schemas', 'links', 'mockBase', 'profile', 'thresholds', 'abortErrorRatePct', 'noScripts', 'secretKeys', 'allowedDomains']) {
     if (raw[key] !== undefined) out[key] = raw[key];
   }
   return out;

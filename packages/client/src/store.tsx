@@ -1156,7 +1156,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case 'SET_SETTINGS':
-      return { ...state, settings: action.payload };
+      return { ...state, settings: action.payload, settingsLoaded: true };
 
     case 'UPDATE_SETTINGS':
       return { ...state, settings: { ...state.settings, ...action.payload } };
@@ -1870,6 +1870,7 @@ export function parseEnvironmentFile(json: unknown): AppEnvironment {
     _id: generateId(),
     values: env.values
       .filter(v => v.key != null && String(v.key).trim() !== '')
-      .map(v => ({ ...v, key: String(v.key).trim() })),
+      // Postman flags a secret with its type; the app (encryption, masking, scripts) reads `secret`
+      .map(v => ({ ...v, key: String(v.key).trim(), ...(v.type === 'secret' && v.secret !== false ? { secret: true } : {}) })),
   };
 }

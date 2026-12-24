@@ -79,7 +79,7 @@ function base64URLEncode(buffer) {
  * @param {Object} vars - Variables for resolving {{}} placeholders
  * @returns {Promise<{accessToken, refreshToken, expiresAt}>}
  */
-async function refreshOAuth2Token(oauth2Config, vars = {}) {
+async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
   if (!oauth2Config) {
     throw new Error('OAuth 2.0 config is required');
   }
@@ -154,7 +154,10 @@ async function refreshOAuth2Token(oauth2Config, vars = {}) {
         throw new Error(`Unsupported grant type: ${grantType}`);
     }
 
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config) });
+    if (checkUrl) checkUrl(tokenUrl);
+    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config),
+      // the body holds the client secret: a redirect is held to the same rule as the address
+      ...(checkUrl ? { beforeRedirect: (options) => checkUrl(options.href) } : {}) });
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);

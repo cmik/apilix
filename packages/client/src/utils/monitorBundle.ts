@@ -1,6 +1,7 @@
 import type { AppCollection, AppEnvironment } from '../types';
 import { buildPostmanExport } from './postmanExport';
 import { presetsOf } from './runPresets';
+import { allowedDomainsFor } from './domains';
 import { buildServerSchedules } from './schedules';
 import type { Schedule, ScheduleContext } from './schedules';
 import { buildTar, type TarFile } from './tarArchive';
@@ -119,6 +120,8 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     }
     // what the app allows for this collection goes with it
     if (ctx.settings?.protectScriptSecrets === false || ctx.settings?.scriptSecretsAllowed?.includes(collection._id)) target.allowScriptSecrets = true;
+    const domains = allowedDomainsFor(ctx.settings, collection._id);
+    if (domains) target.allowDomains = domains;
     target.alerts = {
       webhooks,
       alertAfter: s.alertAfter,
