@@ -372,7 +372,9 @@ function Tab({
 
 export default function TabBar({ dirtyIds }: TabBarProps) {
   const { state, dispatch } = useApp();
-  const { tabs, activeTabId } = state;
+  const { tabs, activeTabId, whatsNew } = state;
+  // the request tab on screen: none while "What's new" is
+  const shownTabId = whatsNew?.active ? null : activeTabId;
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [insertBefore, setInsertBefore] = useState<number | null>(null);
@@ -409,14 +411,15 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
   useEffect(() => {
     const raf = requestAnimationFrame(updateScrollState);
     return () => cancelAnimationFrame(raf);
-  }, [tabs, updateScrollState]);
+  }, [tabs, whatsNew, updateScrollState]);
 
-  // Scroll the active tab into view whenever the active tab changes
+  // Scroll the tab on screen into view whenever it changes ("What's new" is the first one)
   useEffect(() => {
-    if (!activeTabId || !scrollContainerRef.current) return;
-    const el = scrollContainerRef.current.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`);
+    if (whatsNew?.active) { scrollContainerRef.current?.scrollTo?.({ left: 0 }); return; }
+    if (!shownTabId || !scrollContainerRef.current) return;
+    const el = scrollContainerRef.current.querySelector<HTMLElement>(`[data-tab-id="${shownTabId}"]`);
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
+  }, [shownTabId, whatsNew?.active]);
 
   // Re-check on container resize (window resize, panel resizing, etc.)
   useEffect(() => {
@@ -566,7 +569,7 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
       );
     } else {
       // Orphaned or history tab — activate first, then let RequestBuilder handle the modal flow
-      if (tabId !== activeTabId) {
+      if (tabId !== shownTabId) {
         dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId });
         dispatch({ type: 'SET_VIEW', payload: 'request' });
       }
@@ -684,6 +687,29 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
           if (!e.currentTarget.contains(e.relatedTarget as Node)) setInsertBefore(null);
         }}
       >
+        {/* Not a request tab: it is left out of the saved tab session, the menus and the reordering. */}
+        {whatsNew && (
+          <div
+            onMouseDown={e => { if (e.button === 1) { e.preventDefault(); dispatch({ type: 'CLOSE_WHATS_NEW' }); } }}
+            className={`relative flex items-center gap-1.5 px-3 h-full select-none shrink-0 border-r border-slate-800 transition-colors ${
+              whatsNew.active
+                ? 'bg-slate-950 text-slate-100 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-orange-500'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+          >
+            <button className="h-full text-xs" onClick={() => dispatch({ type: 'ACTIVATE_WHATS_NEW' })}>What's new</button>
+            <button
+              onClick={() => dispatch({ type: 'CLOSE_WHATS_NEW' })}
+              className="w-4 h-4 shrink-0 rounded flex items-center justify-center text-slate-500 hover:text-slate-200 hover:bg-slate-700 transition-colors"
+              title="Close tab"
+              aria-label="Close What's new"
+            >
+              <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
         {tabs.map((tab, i) => (
           <div key={tab.id} data-tab-id={tab.id} className="relative flex items-stretch shrink-0">
             {draggingId && insertBefore === i && (
@@ -691,13 +717,13 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
             )}
             <Tab
               tab={tab}
-              isActive={tab.id === activeTabId}
+              isActive={tab.id === shownTabId}
               isDirty={!tab.isPreview && dirtyIds.has(tab.id)}
               isDragging={tab.id === draggingId}
               isRenaming={renamingTabId === tab.id}
               onActivate={() => {
                 if (tab.isPreview) dispatch({ type: 'PROMOTE_TAB', payload: tab.id });
-                if (tab.id !== activeTabId) {
+                if (tab.id !== shownTabId) {
                   dispatch({ type: 'SET_ACTIVE_TAB', payload: tab.id });
                   dispatch({ type: 'SET_VIEW', payload: 'request' });
                 }

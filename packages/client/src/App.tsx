@@ -25,6 +25,7 @@ const EnvironmentPanel = lazy(() => import('./components/EnvironmentPanel'));
 const ConsolePanel = lazy(() => import('./components/ConsolePanel'));
 import StatusBar from './components/StatusBar';
 import TabBar from './components/TabBar';
+import WhatsNewPanel from './components/WhatsNewPanel';
 const GlobalVariablesPanel = lazy(() => import('./components/GlobalVariablesPanel'));
 import ConfirmModal from './components/ConfirmModal';import UndecryptableSecretsNotice from './components/UndecryptableSecretsNotice';
 
@@ -654,6 +655,21 @@ export default function App() {
 
   // Phone: picking a request (or switching tab) shows it, so the drawer closes.
   useEffect(() => { if (isMobile && state.activeTabId) setDrawerOpen(false); }, [isMobile, state.activeTabId]);
+  const whatsNewActive = !!state.whatsNew?.active;
+  useEffect(() => { if (isMobile && whatsNewActive) setDrawerOpen(false); }, [isMobile, whatsNewActive]);
+  const openWhatsNew = useCallback(() => {
+    dispatch({ type: 'OPEN_WHATS_NEW', payload: { since: null } });
+  }, [dispatch]);
+  // The save dialogs belong to the request editor, hidden behind "What's new": the menus of the tabs bring it back.
+  useEffect(() => {
+    if (!whatsNewActive) return;
+    const leave = () => dispatch({ type: 'LEAVE_WHATS_NEW' });
+    const events = ['apilix:save', 'apilix:save-as', 'apilix:save-close', 'apilix:save-all'];
+    events.forEach(n => document.addEventListener(n, leave));
+    return () => events.forEach(n => document.removeEventListener(n, leave));
+  }, [whatsNewActive, dispatch]);
+  // Help menu of the desktop app
+  useEffect(() => (window as { electronAPI?: { onShowWhatsNew?: (cb: () => void) => () => void } }).electronAPI?.onShowWhatsNew?.(openWhatsNew), [openWhatsNew]);
   // Phone: a new tab starts on its request; sending moves to the response.
   useEffect(() => { setMobilePane(state.isLoading ? 'response' : 'request'); }, [state.activeTabId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state.isLoading) setMobilePane('response'); }, [state.isLoading]);
@@ -680,7 +696,7 @@ export default function App() {
         case 'enter':
           if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:send'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:send')); // no action on a request that is not on screen
           break;
         case 's':
           if (e.shiftKey) {
@@ -692,12 +708,12 @@ export default function App() {
           }
           if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:save'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:save'));
           break;
         case 'l':
           if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:focusUrl'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:focusUrl'));
           break;
         case 'n':
           if (inInput) return;
@@ -757,7 +773,9 @@ export default function App() {
         case 'w':
           if (inInput) return;
           e.preventDefault();
-          if (state.activeTabId) {
+          if (whatsNewActive && (state.view === 'request' || state.view === 'history')) {
+            dispatch({ type: 'CLOSE_WHATS_NEW' });
+          } else if (state.activeTabId) {
             dispatch({ type: 'CLOSE_TAB', payload: state.activeTabId });
           }
           break;
@@ -771,7 +789,7 @@ export default function App() {
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [state.view, state.activeTabId, state.collections, dispatch, syncConfigured, syncBusy, openSettings, toggleSidebar, sidebarSetCollapsed]);
+  }, [state.view, state.activeTabId, whatsNewActive, state.collections, dispatch, syncConfigured, syncBusy, openSettings, toggleSidebar, sidebarSetCollapsed]);
 
   useEffect(() => {
     function onGuardRequest(e: Event) {
@@ -1349,11 +1367,13 @@ export default function App() {
         {/* Tab bar — shown in request and history views */}
         {(state.view === 'request' || state.view === 'history') && <TabBar dirtyIds={dirtyIds} />}
 
+        {whatsNewActive && (state.view === 'request' || state.view === 'history') && <WhatsNewPanel />}
+
         {/* Content area */}
         {/* RequestBuilder is always mounted to preserve unsaved changes; hidden when not active */}
         <div
           ref={requestSplitRef}
-          className={`flex-1 overflow-hidden flex flex-col ${(state.view === 'request' || state.view === 'history') ? '' : 'hidden'}`}
+          className={`flex-1 overflow-hidden flex flex-col ${(state.view === 'request' || state.view === 'history') && !whatsNewActive ? '' : 'hidden'}`}
         >
           {!isMobile && (state.settings.requestLayout ?? 'stacked') === 'split' ? (
             <>
@@ -1474,6 +1494,7 @@ export default function App() {
 
       {/* Status bar — full width at bottom */}
       <StatusBar
+        onShowWhatsNew={openWhatsNew}
         consoleOpen={consoleOpen}
         onToggleConsole={() => setConsoleOpen(o => !o)}
         logCount={state.consoleLogs.length}

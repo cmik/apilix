@@ -15,6 +15,7 @@ interface StatusBarProps {
   /** Set in the desktop app only: opens the agent activity in the bottom panel. */
   onSwitchToAgent?: () => void;
   agentActive?: boolean;
+  onShowWhatsNew?: () => void;
 }
 
 function statusColor(status: number): string {
@@ -41,6 +42,7 @@ export default function StatusBar({
   onSwitchToTerminal,
   onSwitchToAgent,
   agentActive,
+  onShowWhatsNew,
 }: StatusBarProps) {
   const serverDot =
     serverStatus === 'online'
@@ -123,9 +125,13 @@ export default function StatusBar({
       )}
 
       {/* App version */}
-      <span className="font-mono text-slate-500 px-1.5" title="App version">
+      <button
+        onClick={onShowWhatsNew}
+        title="What's new in this version"
+        className="h-full font-mono text-slate-500 hover:text-slate-200 hover:bg-slate-800 rounded px-1.5 transition-colors"
+      >
         v{__APP_VERSION__}
-      </span>
+      </button>
 
       {/* Update available badge */}
       {updateAvailable && latestVersion && (

@@ -692,6 +692,8 @@ export interface AppSettings {
   allowedDomains?: Record<string, string[]>;
   /** Workspaces that existed when the check arrived and whose collections still have to be given their written domains. */
   domainSeedPending?: string[];
+  /** Newest app version started with these settings: tells an update from a normal start ("What's new" tab). */
+  lastSeenVersion?: string;
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.
@@ -1393,6 +1395,9 @@ export interface AppState {
   storageReady: boolean;
   /** True once the saved settings are in place (the workspace is loaded before them). */
   settingsLoaded?: boolean;
+  /** The "What's new" tab, when open. `since`: version updated from, null when opened by hand. `active`: shown instead of the active request.
+   *  `underPreview`: it only gave way to a hover preview, and comes back with its end. */
+  whatsNew?: { since: string | null; active: boolean; underPreview?: boolean } | null;
   syncStatus: Record<string, 'idle' | 'syncing' | 'error'>;
   /** Incremented whenever sync config is saved — used to re-check sync icons */
   syncConfigVersion: number;
@@ -1523,6 +1528,10 @@ export type AppAction =
   | { type: 'PROMOTE_TAB'; payload: string }
   | { type: 'CLOSE_PREVIEW_TAB' }
   | { type: 'OPEN_BLANK_TAB' }
+  | { type: 'OPEN_WHATS_NEW'; payload: { since: string | null } }
+  | { type: 'ACTIVATE_WHATS_NEW' }
+  | { type: 'LEAVE_WHATS_NEW' }
+  | { type: 'CLOSE_WHATS_NEW' }
   | { type: 'DUPLICATE_TAB'; payload: string }
   | { type: 'REORDER_TABS'; payload: string[] }
   | { type: 'REORDER_COLLECTIONS'; payload: string[] }

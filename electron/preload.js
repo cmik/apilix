@@ -58,6 +58,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('mcp:state', listener);
     return () => ipcRenderer.removeListener('mcp:state', listener);
   },
+  // Help > What's New
+  onShowWhatsNew: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('app:show-whats-new', listener);
+    return () => ipcRenderer.removeListener('app:show-whats-new', listener);
+  },
   // Close guard: main process notifies renderer before closing the window.
   onWillClose: (cb) => ipcRenderer.on('app:will-close', () => cb()),
   respondClose: (confirmed) => ipcRenderer.send('app:close-response', { confirmed }),

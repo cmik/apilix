@@ -1056,7 +1056,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     setAiFix({ tabId, error, nonce: fixNonce.current });
     dispatch({ type: 'SET_VIEW', payload: 'request' });
     if (state.activeTabId === tabId) setActiveRequestTab(scriptTab);
-    else dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId });
+    dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId }); // also when it is the active one: "What's new" may be in front
   });
 
   // Swap edit state when active tab changes
@@ -2097,7 +2097,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   }
   _aiOpenRef.current = () => {
     // Leave the shortcut alone when AI is off, the request is not REST, or another panel is showing.
-    if (!aiEnabled || !aiRestOk || state.view !== 'request' || aiBar) return false;
+    if (!aiEnabled || !aiRestOk || state.view !== 'request' || state.whatsNew?.active || aiBar) return false;
     openAiBar();
     return true;
   };

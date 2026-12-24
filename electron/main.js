@@ -116,6 +116,11 @@ function startServer(port) {
   }
 }
 
+function enableWhatsNew(enabled) {
+  const item = Menu.getApplicationMenu()?.getMenuItemById('whats-new');
+  if (item) item.enabled = enabled;
+}
+
 function createWindow() {
   const iconExt = process.platform === 'win32' ? 'ico' : process.platform === 'darwin' ? 'icns' : 'png';
   const iconPath = path.join(__dirname, '..', 'public', `icon.${iconExt}`);
@@ -135,6 +140,11 @@ function createWindow() {
     },
   });
 
+  // Help > What's New needs the app, not the splash screen or a closed window
+  mainWindow.webContents.on('did-finish-load', () => {
+    enableWhatsNew(!mainWindow.webContents.getURL().endsWith('/splash.html'));
+  });
+
   // Open external http/https links in the default browser.
   // Allow blank/internal window.open() calls (e.g. Console pop-out) to open normally.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -150,6 +160,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    enableWhatsNew(false);
     appLoaded = false;
   });
 
@@ -436,6 +447,12 @@ function buildAppMenu() {
         {
           label: 'Wiki',
           click: () => shell.openExternal('https://github.com/cmik/apilix/wiki'),
+        },
+        {
+          id: 'whats-new',
+          label: "What's New",
+          enabled: false, // until the app is loaded in the window
+          click: () => mainWindow?.webContents.send('app:show-whats-new'),
         },
         {
           label: 'Check for Update',
