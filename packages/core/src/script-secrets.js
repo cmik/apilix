@@ -38,12 +38,20 @@ function secretValues(hidden, scopes) {
 const maskText = (text, values) => (typeof text === 'string' ? values.reduce((out, v) => out.split(v).join(MASK), text) : text);
 
 /** Request headers as a script may see them. An Authorization header can carry a secret in another form (Basic). */
-function maskHeaders(headers, values) {
+function maskHeaders(headers, values, hideAuth = values.length > 0) {
   const out = {};
   for (const [name, value] of Object.entries(headers || {})) {
-    out[name] = values.length && AUTH_HEADERS.has(name.toLowerCase()) ? MASK : maskText(value, values);
+    out[name] = hideAuth && AUTH_HEADERS.has(name.toLowerCase()) ? MASK : maskText(value, values);
   }
   return out;
+}
+
+/** A copy with every text in it masked; numbers and the rest are left as they are. */
+function maskDeep(value, values, depth = 0) {
+  if (typeof value === 'string') return maskText(value, values);
+  if (!value || typeof value !== 'object' || depth >= MAX_CHILD_DEPTH) return value;
+  if (Array.isArray(value)) return value.map((v) => maskDeep(v, values, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, values, depth + 1)]));
 }
 
 const omit = (object, isHidden) => {
@@ -58,11 +66,13 @@ function sanitizeChildResult(result, isHidden, values, depth = 0) {
   for (const scope of ['updatedEnvironment', 'updatedCollectionVariables', 'updatedGlobals']) {
     if (out[scope]) out[scope] = omit(out[scope], isHidden);
   }
-  if (out.requestHeaders) out.requestHeaders = maskHeaders(out.requestHeaders, values);
+  if (out.requestHeaders) out.requestHeaders = maskHeaders(out.requestHeaders, values, true);
   out.requestBody = maskText(out.requestBody, values);
   out.resolvedUrl = maskText(out.resolvedUrl, values);
   // a redirect repeats the URL and headers that were sent; a transport error can quote them
-  if (Array.isArray(out.redirectChain)) out.redirectChain = JSON.parse(maskText(JSON.stringify(out.redirectChain), values));
+  if (out.redirectChain) out.redirectChain = maskDeep(out.redirectChain, values);
+  // an assertion resolves {{name}} and quotes the value in its message
+  if (out.testResults) out.testResults = maskDeep(out.testResults, values);
   if (out.error) {
     out.error = maskText(out.error, values);
     out.body = maskText(out.body, values);

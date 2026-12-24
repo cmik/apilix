@@ -469,7 +469,7 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
     ? secretValues(hidden, [variables, execContext.environment, execContext.collectionVariables, execContext.globals,
       Object.fromEntries((execContext.collVars || []).filter(v => v && v.key).map(v => [v.key, v.value]))])
     : [];
-  const shownHeaders = () => maskHeaders(execContext.requestHeaders || {}, hiddenValues);
+  const shownHeaders = () => maskHeaders(execContext.requestHeaders || {}, hiddenValues, hidden.size > 0);
   const shownBody = () => (typeof execContext.requestBody === 'string' ? maskText(execContext.requestBody, hiddenValues) : null);
 
   function trackPendingPromise(promise) {
@@ -534,6 +534,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
       },
       clear() {
         if (isNamespaced) {
+          for (const k of ownWrites.keys()) scriptWrites.delete(k);
+          ownWrites.clear();
           Object.keys(namespaceSrc || {}).forEach(k => deletedKeys.add(k));
           Object.keys(namespaceBucket || {}).forEach(k => {
             delete updatedVariables[k];
@@ -870,7 +872,12 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             });
           }
 
-          if (typeof callback === 'function') callback(null, hidden.size ? sanitizeChildResult(result, isHidden, hiddenValues) : result);
+          // the child run may have filled or changed a secret: mask what it holds now too
+          if (typeof callback === 'function') {
+            const childValues = hidden.size ? [...new Set([...hiddenValues, ...secretValues(hidden, [childEnv, childCollVars, childGlobals,
+              result && result.updatedEnvironment, result && result.updatedCollectionVariables, result && result.updatedGlobals])])].sort((a, b) => b.length - a.length) : [];
+            callback(null, hidden.size ? sanitizeChildResult(result, isHidden, childValues) : result);
+          }
         } catch (err) {
           if (typeof callback === 'function') callback(err, null);
         }

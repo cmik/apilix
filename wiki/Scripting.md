@@ -1188,7 +1188,7 @@ See [MongoDB Requests](MongoDB-Requests#scripting-for-mongodb-requests) for the 
 
 ## Secret variables
 
-Scripts cannot read a variable marked **secret** (environment or global). `apx.environment.get` returns `undefined` for it and the console says why; the request itself still uses the value. In `apx.request`, secret values and the `Authorization` header are masked.
+Scripts cannot read a variable marked **secret** (environment, global or collection variable). `apx.environment.get` returns `undefined` for it and the console says why; the request itself still uses the value. In `apx.request`, secret values and the `Authorization` header are masked (a value shorter than 4 characters is left as it is, it would match too much).
 
 To let scripts read them, for example to sign a request:
 

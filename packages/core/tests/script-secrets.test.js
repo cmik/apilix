@@ -87,3 +87,24 @@ test('a name with spaces around it, an encoded body and a data column', async ()
     assert.ok(printed.includes('from-the-file'));
   });
 });
+
+test('a launched request shows no secret in its test messages, and a filled secret is masked too', async () => {
+  await withServer(async (base) => {
+    const child = item(base, [script('test', ['apx.test("quotes", () => { throw new Error(apx.response.json().auth); });'])]);
+    child.id = 'child';
+    child.name = 'child';
+    const result = await executeRequest(item(base, [script('prerequest', [
+      'apx.environment.set("other", "x");',
+    ]), script('test', [
+      'apx.executeRequest("child", (e, res) => console.log(e, res.testResults[0].error, JSON.stringify(res.requestHeaders)));',
+    ])]), { environment, secretKeys: ['token'], collectionItems: [child] });
+    assert.ok(!logs(result).join('\n').includes('sk-very-secret'), logs(result).join('\n'));
+  });
+});
+
+test('clearing a scope forgets what the script wrote into a secret name', async () => {
+  await withServer(async (base) => {
+    const result = await executeRequest(item(base, [script('test', ['apx.environment.set("token", "mine"); apx.environment.clear(); console.log(String(apx.environment.get("token")), String(apx.variables.get("token")));'])]), { environment, secretKeys: ['token'] });
+    assert.ok(logs(result).includes('undefined undefined'), logs(result).join('\n'));
+  });
+});
