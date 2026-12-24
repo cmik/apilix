@@ -413,16 +413,13 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
     return () => cancelAnimationFrame(raf);
   }, [tabs, whatsNew, updateScrollState]);
 
-  // Scroll the active tab into view whenever the active tab changes
+  // Scroll the tab on screen into view whenever it changes ("What's new" is the first one)
   useEffect(() => {
-    if (!activeTabId || !scrollContainerRef.current) return;
-    const el = scrollContainerRef.current.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`);
+    if (whatsNew?.active) { scrollContainerRef.current?.scrollTo?.({ left: 0 }); return; }
+    if (!shownTabId || !scrollContainerRef.current) return;
+    const el = scrollContainerRef.current.querySelector<HTMLElement>(`[data-tab-id="${shownTabId}"]`);
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeTabId]);
-
-  useEffect(() => {
-    if (whatsNew?.active) scrollContainerRef.current?.scrollTo?.({ left: 0 });
-  }, [whatsNew?.active]);
+  }, [shownTabId, whatsNew?.active]);
 
   // Re-check on container resize (window resize, panel resizing, etc.)
   useEffect(() => {
@@ -572,7 +569,7 @@ export default function TabBar({ dirtyIds }: TabBarProps) {
       );
     } else {
       // Orphaned or history tab — activate first, then let RequestBuilder handle the modal flow
-      if (tabId !== activeTabId) {
+      if (tabId !== shownTabId) {
         dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId });
         dispatch({ type: 'SET_VIEW', payload: 'request' });
       }

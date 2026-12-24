@@ -660,6 +660,14 @@ export default function App() {
   const openWhatsNew = useCallback(() => {
     dispatch({ type: 'OPEN_WHATS_NEW', payload: { since: null } });
   }, [dispatch]);
+  // The save dialogs belong to the request editor, hidden behind "What's new": the menus of the tabs bring it back.
+  useEffect(() => {
+    if (!whatsNewActive) return;
+    const leave = () => dispatch({ type: 'LEAVE_WHATS_NEW' });
+    const events = ['apilix:save', 'apilix:save-as', 'apilix:save-close', 'apilix:save-all'];
+    events.forEach(n => document.addEventListener(n, leave));
+    return () => events.forEach(n => document.removeEventListener(n, leave));
+  }, [whatsNewActive, dispatch]);
   // Help menu of the desktop app
   useEffect(() => (window as { electronAPI?: { onShowWhatsNew?: (cb: () => void) => () => void } }).electronAPI?.onShowWhatsNew?.(openWhatsNew), [openWhatsNew]);
   // Phone: a new tab starts on its request; sending moves to the response.
@@ -686,9 +694,9 @@ export default function App() {
 
       switch (e.key.toLowerCase()) {
         case 'enter':
-          if (state.view !== 'request' || whatsNewActive) break; // no action on a request that is not on screen
+          if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:send'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:send')); // no action on a request that is not on screen
           break;
         case 's':
           if (e.shiftKey) {
@@ -698,14 +706,14 @@ export default function App() {
             void handleQuickSync();
             break;
           }
-          if (state.view !== 'request' || whatsNewActive) break;
+          if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:save'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:save'));
           break;
         case 'l':
-          if (state.view !== 'request' || whatsNewActive) break;
+          if (state.view !== 'request') break;
           e.preventDefault();
-          document.dispatchEvent(new CustomEvent('apilix:focusUrl'));
+          if (!whatsNewActive) document.dispatchEvent(new CustomEvent('apilix:focusUrl'));
           break;
         case 'n':
           if (inInput) return;

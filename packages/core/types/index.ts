@@ -1395,8 +1395,9 @@ export interface AppState {
   storageReady: boolean;
   /** True once the saved settings are in place (the workspace is loaded before them). */
   settingsLoaded?: boolean;
-  /** The "What's new" tab, when open. `since`: version updated from, null when opened by hand. `active`: shown instead of the active request. */
-  whatsNew?: { since: string | null; active: boolean } | null;
+  /** The "What's new" tab, when open. `since`: version updated from, null when opened by hand. `active`: shown instead of the active request.
+   *  `underPreview`: it only gave way to a hover preview, and comes back with its end. */
+  whatsNew?: { since: string | null; active: boolean; underPreview?: boolean } | null;
   syncStatus: Record<string, 'idle' | 'syncing' | 'error'>;
   /** Incremented whenever sync config is saved — used to re-check sync icons */
   syncConfigVersion: number;
@@ -1529,6 +1530,7 @@ export type AppAction =
   | { type: 'OPEN_BLANK_TAB' }
   | { type: 'OPEN_WHATS_NEW'; payload: { since: string | null } }
   | { type: 'ACTIVATE_WHATS_NEW' }
+  | { type: 'LEAVE_WHATS_NEW' }
   | { type: 'CLOSE_WHATS_NEW' }
   | { type: 'DUPLICATE_TAB'; payload: string }
   | { type: 'REORDER_TABS'; payload: string[] }

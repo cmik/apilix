@@ -1056,7 +1056,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     setAiFix({ tabId, error, nonce: fixNonce.current });
     dispatch({ type: 'SET_VIEW', payload: 'request' });
     if (state.activeTabId === tabId) setActiveRequestTab(scriptTab);
-    else dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId });
+    dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId }); // also when it is the active one: "What's new" may be in front
   });
 
   // Swap edit state when active tab changes

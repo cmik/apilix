@@ -21,10 +21,21 @@ describe("What's new tab", () => {
 
   it('gives way to a request, even the one already active, and comes back', () => {
     const away = appReducer(opened, { type: 'SET_ACTIVE_TAB', payload: 't1' });
-    expect(away.whatsNew).toEqual({ since: '1.0.0-beta.38', active: false });
+    expect(away.whatsNew).toEqual({ since: '1.0.0-beta.38', active: false, underPreview: false });
     expect(appReducer(opened, { type: 'OPEN_BLANK_TAB' }).whatsNew?.active).toBe(false);
     expect(appReducer(opened, { type: 'PREVIEW_TAB', payload: { collectionId: 'c1', item } }).whatsNew?.active).toBe(false);
     expect(appReducer(away, { type: 'ACTIVATE_WHATS_NEW' }).whatsNew?.active).toBe(true);
+  });
+
+  it('comes back after a hover preview, not after one that was kept', () => {
+    const other = { ...item, id: 'r2' };
+    const preview = appReducer(opened, { type: 'PREVIEW_TAB', payload: { collectionId: 'c1', item: other } });
+    expect(preview.whatsNew?.active).toBe(false);
+    expect(appReducer(preview, { type: 'CLOSE_PREVIEW_TAB' }).whatsNew?.active).toBe(true);
+    const kept = appReducer(preview, { type: 'PROMOTE_TAB', payload: preview.activeTabId! });
+    expect(appReducer(kept, { type: 'CLOSE_PREVIEW_TAB' }).whatsNew?.active).toBe(false);
+    const gone = appReducer(preview, { type: 'SET_ACTIVE_TAB', payload: 't1' });
+    expect(appReducer(gone, { type: 'CLOSE_PREVIEW_TAB' }).whatsNew?.active).toBe(false);
   });
 
   it('stays in front when the tabs of the last session are restored', () => {

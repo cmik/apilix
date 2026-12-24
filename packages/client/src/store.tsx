@@ -197,12 +197,22 @@ function removeRequestTab(state: AppState, tabId: string): AppState {
 
 /** Actions by which the user goes to a request: the "What's new" tab stays open but gives way to it. */
 const SHOWS_REQUEST = new Set<AppAction['type']>([
-  'OPEN_TAB', 'PREVIEW_TAB', 'SET_ACTIVE_TAB', 'OPEN_HISTORY_SNAPSHOT', 'OPEN_BLANK_TAB', 'DUPLICATE_TAB',
+  'OPEN_TAB', 'PREVIEW_TAB', 'SET_ACTIVE_TAB', 'OPEN_HISTORY_SNAPSHOT', 'OPEN_BLANK_TAB', 'DUPLICATE_TAB', 'LEAVE_WHATS_NEW',
 ]);
 
 export function appReducer(state: AppState, action: AppAction): AppState {
   const next = reduce(state, action);
-  return next.whatsNew?.active && SHOWS_REQUEST.has(action.type) ? { ...next, whatsNew: { ...next.whatsNew, active: false } } : next;
+  const news = next.whatsNew;
+  if (!news) return next;
+  if (SHOWS_REQUEST.has(action.type)) {
+    const underPreview = action.type === 'PREVIEW_TAB' && (news.active || !!news.underPreview);
+    return { ...next, whatsNew: { since: news.since, active: false, underPreview } };
+  }
+  if (action.type === 'CLOSE_PREVIEW_TAB' && news.underPreview) {
+    // a preview that was kept (promoted, edited) is a tab the user went to
+    return { ...next, whatsNew: { since: news.since, active: state.tabs.some(t => t.isPreview) } };
+  }
+  return next;
 }
 
 function reduce(state: AppState, action: AppAction): AppState {
@@ -212,7 +222,7 @@ function reduce(state: AppState, action: AppAction): AppState {
       return { ...state, whatsNew: { since: action.payload.since ?? state.whatsNew?.since ?? null, active: true }, view: 'request' };
 
     case 'ACTIVATE_WHATS_NEW':
-      return state.whatsNew ? { ...state, whatsNew: { ...state.whatsNew, active: true }, view: 'request' } : state;
+      return state.whatsNew ? { ...state, whatsNew: { since: state.whatsNew.since, active: true }, view: 'request' } : state;
 
     case 'CLOSE_WHATS_NEW':
       return { ...state, whatsNew: null };
