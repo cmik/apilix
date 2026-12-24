@@ -694,6 +694,10 @@ export interface AppSettings {
   domainSeedPending?: string[];
   /** Newest app version started with these settings: tells an update from a normal start ("What's new" tab). */
   lastSeenVersion?: string;
+  /** Ask GitHub at start whether a newer version is published. Default true; `false`: no call, no notice. */
+  checkUpdatesAtStart?: boolean;
+  /** Version the user chose to skip: no notice until a newer one. */
+  skippedVersion?: string;
   /**
    * Which runs the Runner looks at to find unstable requests. `simple`: the recent and saved runs.
    * `full`: also a compact history (up to 50 runs per collection). Default: `full` on the desktop app, `simple` on the web.

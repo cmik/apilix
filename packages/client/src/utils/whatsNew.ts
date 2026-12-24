@@ -39,6 +39,11 @@ export const RELEASES: WhatsNewRelease[] = [
         text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',
       },
+      {
+        title: 'Be told when a new version is out',
+        text: 'Apilix shows a card at startup when a newer version is published. You can skip a version, or turn the check off in Settings > About.',
+        wiki: 'Settings-and-Configuration#about',
+      },
     ],
   },
   {

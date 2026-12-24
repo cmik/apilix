@@ -8,7 +8,6 @@ interface StatusBarProps {
   logCount: number;
   lastEntry: ConsoleEntry | null;
   serverStatus: ServerStatus;
-  updateAvailable?: boolean;
   latestVersion?: string | null;
   terminalSessionActive?: boolean;
   onSwitchToTerminal?: () => void;
@@ -36,7 +35,6 @@ export default function StatusBar({
   logCount,
   lastEntry,
   serverStatus,
-  updateAvailable,
   latestVersion,
   terminalSessionActive,
   onSwitchToTerminal,
@@ -134,7 +132,7 @@ export default function StatusBar({
       </button>
 
       {/* Update available badge */}
-      {updateAvailable && latestVersion && (
+      {latestVersion && (
         <>
           <span className="w-px h-3.5 bg-slate-700 mx-1" />
           <a

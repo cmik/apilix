@@ -28,18 +28,12 @@ describe('StatusBar update badge', () => {
     expect(screen.queryByRole('link', { name: /available/i })).not.toBeInTheDocument();
   });
 
-  it('renders update link when updateAvailable=true and latestVersion is provided', () => {
-    render(<StatusBar {...baseProps} updateAvailable latestVersion="1.2.3" />);
+  it('renders update link when latestVersion is provided', () => {
+    render(<StatusBar {...baseProps} latestVersion="1.2.3" />);
 
     const link = screen.getByRole('link', { name: /v1\.2\.3 available/i });
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute('href', 'https://github.com/cmik/apilix/releases/latest');
-  });
-
-  it('does not render update link when updateAvailable=false even if latestVersion exists', () => {
-    render(<StatusBar {...baseProps} updateAvailable={false} latestVersion="1.2.3" />);
-
-    expect(screen.queryByRole('link', { name: /v1\.2\.3 available/i })).not.toBeInTheDocument();
   });
 });
 

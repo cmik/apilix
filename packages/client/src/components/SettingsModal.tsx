@@ -660,7 +660,7 @@ function CorsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => voi
 
 type UpdateStatus = 'idle' | 'checking' | 'up-to-date' | 'update-available' | 'error';
 
-function AboutTab() {
+function AboutTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) => void }) {
   const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '—';
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
@@ -734,6 +734,15 @@ function AboutTab() {
           </div>
         </div>
       </div>
+      {!isLightMode() && (
+        <Section title="Updates">
+          <label className="flex items-center gap-2 text-sm text-slate-200">
+            <input type="checkbox" checked={s.checkUpdatesAtStart !== false} onChange={e => u({ checkUpdatesAtStart: e.target.checked })} />
+            Check for updates at startup
+          </label>
+          <p className="text-xs text-slate-500 mt-1">Asks GitHub for the latest version and tells you when it is newer than yours. When this is off, GitHub is not contacted at startup.</p>
+        </Section>
+      )}
       <Section title="Links">
         <div className="flex items-center gap-3">
           <a
@@ -883,7 +892,7 @@ export default function SettingsModal({ onClose, initialTab }: Props) {
           {activeTab === 'ai'         && <AiSettingsTab />}
           {activeTab === 'agent'      && agentAccess.available && <AgentTab s={settings} u={update} />}
           {activeTab === 'localAgent' && isLightMode() && <LocalAgentTab />}
-          {activeTab === 'about'      && <AboutTab />}
+          {activeTab === 'about'      && <AboutTab     s={settings} u={update} />}
         </div>
       </div>
     </div>

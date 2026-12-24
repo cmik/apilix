@@ -26,6 +26,7 @@ const ConsolePanel = lazy(() => import('./components/ConsolePanel'));
 import StatusBar from './components/StatusBar';
 import TabBar from './components/TabBar';
 import WhatsNewPanel from './components/WhatsNewPanel';
+import UpdateNotice from './components/UpdateNotice';
 const GlobalVariablesPanel = lazy(() => import('./components/GlobalVariablesPanel'));
 import ConfirmModal from './components/ConfirmModal';import UndecryptableSecretsNotice from './components/UndecryptableSecretsNotice';
 
@@ -69,7 +70,7 @@ import {
   getQuickSyncMergeAction,
   getQuickSyncSuccessMessage,
 } from './utils/quickSyncFlow';
-import { isVersionGreater, fetchLatestGitHubVersion } from './utils/versionUtils';
+import { useUpdateCheck } from './utils/useUpdateCheck';
 import { useStartupSpecCheck } from './hooks/useStartupSpecCheck';
 
 
@@ -574,8 +575,8 @@ export default function App() {
   const [urlBarPortalEl, setUrlBarPortalEl] = useState<HTMLElement | null>(null);
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(new Set());
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
-  const [updateAvailable, setUpdateAvailable] = useState(false);
-  const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  // the saved settings are read after the first render: wait for them, the check may be off
+  const latestVersion = useUpdateCheck(!!state.settingsLoaded && state.settings.checkUpdatesAtStart !== false);
   const [cookieManagerOpen, setCookieManagerOpen] = useState(false);
   const [syncConfigured, setSyncConfigured] = useState(false);
   const [syncReadOnly, setSyncReadOnly] = useState(false);
@@ -854,22 +855,6 @@ export default function App() {
     const id = setInterval(check, 10000);
     return () => { cancelled = true; clearInterval(id); };
   }, [agentVersion]);
-
-  useEffect(() => {
-    const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : null;
-    if (!version) return;
-    const controller = new AbortController();
-    fetchLatestGitHubVersion(controller.signal)
-      .then(latest => {
-        if (controller.signal.aborted) return;
-        if (isVersionGreater(latest, version)) {
-          setLatestVersion(latest);
-          setUpdateAvailable(true);
-        }
-      })
-      .catch(() => {});
-    return () => { controller.abort(); };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1500,7 +1485,6 @@ export default function App() {
         logCount={state.consoleLogs.length}
         lastEntry={state.consoleLogs[0] ?? null}
         serverStatus={serverStatus}
-        updateAvailable={updateAvailable}
         latestVersion={latestVersion}
         terminalSessionActive={state.terminalSession.connected}
         onSwitchToTerminal={() => { setConsoleOpen(true); setConsolePanelMode('terminal'); }}
@@ -1509,6 +1493,8 @@ export default function App() {
           : undefined}
         agentActive={consoleOpen && consolePanelMode === 'agent'}
       />
+
+      <UpdateNotice latest={latestVersion} />
 
       {/* Env quick panel */}
       {envQuickOpen && state.activeEnvironmentId && (() => {

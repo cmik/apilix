@@ -161,6 +161,10 @@ Click **Check for update** to query the [GitHub Releases API](https://api.github
 | Update available | Amber warning — "vX.Y.Z available" (links to the releases page) |
 | Error | Red text — "Could not reach GitHub" + Retry link |
 
+**Check for updates at startup** (on by default)
+
+When a newer version is published, a card at the bottom right offers to **Download** it or to **Skip this version** (no card until a newer one); the status bar shows it too. Turn the option off and Apilix does not contact GitHub at startup. The public web version updates itself: it has neither the option nor the check.
+
 **Links**
 
 - **GitHub** — opens `https://github.com/cmik/apilix` in a new tab.
