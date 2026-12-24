@@ -2097,7 +2097,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   }
   _aiOpenRef.current = () => {
     // Leave the shortcut alone when AI is off, the request is not REST, or another panel is showing.
-    if (!aiEnabled || !aiRestOk || state.view !== 'request' || aiBar) return false;
+    if (!aiEnabled || !aiRestOk || state.view !== 'request' || state.whatsNew?.active || aiBar) return false;
     openAiBar();
     return true;
   };

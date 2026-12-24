@@ -120,6 +120,8 @@ All three suites are run in parallel in CI via the GitHub Actions test matrix.
 
 The pages of the [GitHub wiki](https://github.com/cmik/apilix/wiki) come from the `wiki/` folder. Edit them there, in a pull request: each release tag copies the folder to the wiki and overwrites any change made on the web.
 
+A notable feature also gets an entry in `packages/client/src/utils/whatsNew.ts`, shown in the **What's new** tab after an update. Every version needs one, with an empty list if there is nothing to show: a test checks it.
+
 ---
 
 ## Security

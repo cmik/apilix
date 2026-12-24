@@ -165,6 +165,10 @@ Click **Check for update** to query the [GitHub Releases API](https://api.github
 
 - **GitHub** — opens `https://github.com/cmik/apilix` in a new tab.
 
+**What's new**
+
+After an update, a **What's new** tab opens once with the main changes since the version you had, each with a link to its wiki page. To open it again, click the version number in the status bar or, in the desktop app, use **Help > What's New**.
+
 ---
 
 ## Settings Reference

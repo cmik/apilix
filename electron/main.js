@@ -438,6 +438,10 @@ function buildAppMenu() {
           click: () => shell.openExternal('https://github.com/cmik/apilix/wiki'),
         },
         {
+          label: "What's New",
+          click: () => mainWindow?.webContents.send('app:show-whats-new'),
+        },
+        {
           label: 'Check for Update',
           click: () => shell.openExternal('https://github.com/cmik/apilix/releases/latest'),
         },

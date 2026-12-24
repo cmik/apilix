@@ -1,0 +1,96 @@
+import { isVersionGreater } from './versionUtils';
+
+/**
+ * The "What's new" tab, shown once after an update. Every released version needs an entry here (`items: []` when there
+ * is nothing worth a tab): a test fails when the version of package.json has none. Newest first.
+ */
+export interface WhatsNewItem {
+  title: string;
+  text: string;
+  /** Page of the wiki/ folder, with an optional heading: `Scripting#secret-variables`. */
+  wiki: string;
+  /** Something that worked before now behaves differently. */
+  behaviorChange?: boolean;
+}
+
+export interface WhatsNewRelease {
+  version: string;
+  items: WhatsNewItem[];
+}
+
+export const RELEASES: WhatsNewRelease[] = [
+  {
+    version: '1.0.0-beta.39',
+    items: [
+      {
+        title: 'Secret variables are hidden from scripts',
+        text: 'Scripts can no longer read a variable marked secret; requests still use its value. If a script needs one, for example to sign a request, allow it in the settings of its collection.',
+        wiki: 'Scripting#secret-variables',
+        behaviorChange: true,
+      },
+      {
+        title: 'A list of allowed domains per collection',
+        text: 'A request or a script that calls a domain outside the list is blocked, and Apilix offers to add it. Your existing collections start with the domains already written in them; new and imported ones start empty.',
+        wiki: 'Scripting#allowed-domains',
+        behaviorChange: true,
+      },
+      {
+        title: 'Know what imported scripts do before enabling them',
+        text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
+        wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',
+      },
+    ],
+  },
+  {
+    version: '1.0.0-beta.38',
+    items: [
+      {
+        title: 'Apilix in the browser, without a server',
+        text: 'Requests, variables, assertions, scripts and the Runner work in a browser tab with nothing to install. An optional local agent adds databases, the mock server and schedules.',
+        wiki: 'Web-Version',
+      },
+      {
+        title: 'Runner data from a database',
+        text: 'Use the rows of a table, a collection or a query as the data set of a run, in the app and in the CLI.',
+        wiki: 'Collection-Runner#data-set-from-a-database',
+      },
+    ],
+  },
+];
+
+/** Tests run without the build-time constant. */
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+
+/** The last version without this tab: an app updated from it, or from an older one, has no version on record. */
+export const LAST_VERSION_WITHOUT_RECORD = '1.0.0-beta.38';
+
+export const wikiUrl = (page: string) => `https://github.com/cmik/apilix/wiki/${page}`;
+export const releaseNotesUrl = (version: string) => `https://github.com/cmik/apilix/releases/tag/v${version}`;
+
+/** The releases with something to show after `since`, up to `current`. */
+export function releasesSince(since: string, current: string, releases = RELEASES): WhatsNewRelease[] {
+  return releases.filter(r => r.items.length > 0 && isVersionGreater(r.version, since) && !isVersionGreater(r.version, current));
+}
+
+/** What the tab lists. Opened by hand (`since` null): the latest release with something to show. */
+export function releasesToShow(since: string | null, current: string, releases = RELEASES): WhatsNewRelease[] {
+  return since === null
+    ? releases.filter(r => r.items.length > 0 && !isVersionGreater(r.version, current)).slice(0, 1)
+    : releasesSince(since, current, releases);
+}
+
+/**
+ * Decided once at start, from the saved settings (null on a first install, which has nothing to compare with).
+ * `showSince` is the version to start from, or null when the tab stays closed.
+ */
+export function whatsNewAtStart(
+  saved: { lastSeenVersion?: string } | null,
+  current: string,
+  releases = RELEASES,
+): { lastSeenVersion: string; showSince: string | null } {
+  if (!saved) return { lastSeenVersion: current, showSince: null };
+  const since = saved.lastSeenVersion ?? LAST_VERSION_WITHOUT_RECORD;
+  // back to an older version: keep the newest one seen, so that updating again does not show the same news
+  const lastSeenVersion = saved.lastSeenVersion && isVersionGreater(saved.lastSeenVersion, current) ? saved.lastSeenVersion : current;
+  return { lastSeenVersion, showSince: releasesSince(since, current, releases).length ? since : null };
+}

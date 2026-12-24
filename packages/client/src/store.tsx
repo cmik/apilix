@@ -1,3 +1,4 @@
+import { APP_VERSION, whatsNewAtStart } from './utils/whatsNew';
 import { workspaceDataFromState } from './utils/workspaceDataFromState';
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import apilixLogo from './assets/apilix2.svg';
@@ -194,8 +195,28 @@ function removeRequestTab(state: AppState, tabId: string): AppState {
   };
 }
 
+/** Actions by which the user goes to a request: the "What's new" tab stays open but gives way to it. */
+const SHOWS_REQUEST = new Set<AppAction['type']>([
+  'OPEN_TAB', 'PREVIEW_TAB', 'SET_ACTIVE_TAB', 'OPEN_HISTORY_SNAPSHOT', 'OPEN_BLANK_TAB', 'DUPLICATE_TAB',
+]);
+
 export function appReducer(state: AppState, action: AppAction): AppState {
+  const next = reduce(state, action);
+  return next.whatsNew?.active && SHOWS_REQUEST.has(action.type) ? { ...next, whatsNew: { ...next.whatsNew, active: false } } : next;
+}
+
+function reduce(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case 'OPEN_WHATS_NEW':
+      // asked for again while the news of an update are open: keep that list
+      return { ...state, whatsNew: { since: action.payload.since ?? state.whatsNew?.since ?? null, active: true }, view: 'request' };
+
+    case 'ACTIVATE_WHATS_NEW':
+      return state.whatsNew ? { ...state, whatsNew: { ...state.whatsNew, active: true }, view: 'request' } : state;
+
+    case 'CLOSE_WHATS_NEW':
+      return { ...state, whatsNew: null };
+
     case 'ADD_COLLECTION':
       return { ...state, collections: [...state.collections, { ...action.payload, item: ensureIds(action.payload.item) }] };
 
@@ -1403,7 +1424,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!mergedSettings.theme && (legacyTheme === 'dark' || legacyTheme === 'light')) {
         mergedSettings.theme = legacyTheme;
       }
+      const news = whatsNewAtStart(savedSettings, APP_VERSION);
+      mergedSettings.lastSeenVersion = news.lastSeenVersion;
       dispatch({ type: 'SET_SETTINGS', payload: mergedSettings });
+      if (news.showSince) dispatch({ type: 'OPEN_WHATS_NEW', payload: { since: news.showSince } });
       if (mergedSettings.captureViewState) {
         dispatch({ type: 'SET_CAPTURE_VIEW_STATE', payload: mergedSettings.captureViewState });
       }
