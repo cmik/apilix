@@ -2,6 +2,7 @@
 
 const vm = require('vm');
 const { checkDomain } = require('./domain-allowlist');
+const { isSameSite, dropCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
@@ -714,9 +715,22 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
           url = String(url); // once: what is checked is what is sent
           checkDomain(url, allowedDomains, blockedSink);
+          let hopUrl = url;
+          const namedHeaders = { ...reqHeaders };
           const axiosRes = await httpClient.request({ method, url, headers: reqHeaders, data: body,
             // Node follows redirects itself: each one is checked (a browser does not let a page do that)
-            ...(allowedDomains ? { beforeRedirect: (options) => checkDomain(options.href, allowedDomains, blockedSink) } : {}) });
+            beforeRedirect: (options) => {
+              checkDomain(options.href, allowedDomains, blockedSink);
+              // Host and Proxy-Authorization are those of the new hop: axios has just set them
+              if (!isSameSite(hopUrl, options.href)) {
+                const keep = ['host', 'proxy-authorization'];
+                dropCredentials(options.headers, { keep });
+                // axios may have removed some before this: the names come from the script's own headers, once
+                const dropped = dropCredentials(namedHeaders, { keep });
+                if (dropped.length && consoleLogs) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
+              }
+              hopUrl = options.href;
+            } });
           const bodyStr = typeof axiosRes.data === 'string' ? axiosRes.data : JSON.stringify(axiosRes.data);
 
           const pmRes = {

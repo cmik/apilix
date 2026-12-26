@@ -275,7 +275,7 @@ The Apilix desktop app enforces Electron's recommended security settings:
 
 The renderer communicates with the main process only through the `contextBridge`-exposed `window.electronAPI` object, which provides a narrow, audited API surface. The main process enforces path traversal checks on all file system operations (see [File System Path Protection](#file-system-path-protection)).
 
-External `http://` and `https://` links opened within the app are redirected to the system browser via `shell.openExternal` instead of opening in a new Electron window — preventing arbitrary web content from gaining access to the Electron context.
+External `http://` and `https://` links opened within the app are redirected to the system browser via `shell.openExternal` instead of opening in a new Electron window — preventing arbitrary web content from gaining access to the Electron context. The app window never shows another page, and the native functions answer only to the app's own page.
 
 ---
 

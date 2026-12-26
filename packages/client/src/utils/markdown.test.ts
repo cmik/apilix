@@ -41,6 +41,12 @@ describe('renderMarkdown', () => {
     expect(html).toContain('rel="noopener noreferrer"');
   });
 
+  it('removes image maps, keeps the image', () => {
+    const html = renderMarkdown('<img src="https://example.com/p.png" usemap="#m"><map name="m"><area shape="rect" coords="0,0,9,9" href="https://example.com/a"></map>');
+    expect(html).not.toMatch(/<map|<area|usemap/i);
+    expect(html).toContain('src="https://example.com/p.png"');
+  });
+
   it('is empty for empty text and never returns the raw input as HTML', () => {
     expect(renderMarkdown('')).toBe('');
     expect(renderMarkdown('<b>x</b>')).not.toContain('<script');
