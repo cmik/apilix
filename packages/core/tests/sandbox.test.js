@@ -125,12 +125,14 @@ test('a rejected promise never ends the process, whatever it is made of', () => 
     (async () => {
       const out = [];
       for (const s of ["const p = Promise.reject(new Error('x')); Object.setPrototypeOf(p, null);", "Promise.reject({ get message() { throw new Error('boom'); } });",
+        "JSON.stringify = () => ({ toString() { throw 1; } }); Promise.reject({});", "})(); throw new Proxy({}, { getPrototypeOf() { throw 1; }, get() { throw 1; } }); (function () {", "JSON.stringify = () => ({ toString() { throw 1; } }); throw {};",
+        "const p = Promise.reject(1); Object.setPrototypeOf(p, new Proxy({}, { getPrototypeOf() { throw 1; } }));",
         "let n = 0; Promise.reject({ get message() { return n++ ? { toString() { throw 1; } } : 'once'; } });"]) out.push((await runScript(s, null, {}, {})).tests.length);
       console.log(out.join());
     })();`;
   const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 30000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), '1,1,1');
+  assert.equal(r.stdout.trim(), '1,1,1,1,1,1,1');
 });
 
 test('an odd value does not hide the other results', async () => {
@@ -154,14 +156,57 @@ test('json(): a text body is parsed once', async () => {
 });
 
 test('methods named import are ordinary code', async () => {
-  const r = await run("const api = { import(x) { return x; } }; class A { static import(x) { return x; } } apx.test('i', () => apx.expect(api.import(1) + api?.import(1) + A.import(1)).to.equal(3));");
+  const r = await run("const api = { import(x) { return x; } }; class A { static import(x) { return x; } } api.\n import(1); api. /* . */ import(1); apx.test('i', () => apx.expect(api.import(1) + api?.import(1) + A.import(1)).to.equal(3));");
   assert.equal(only(r).error, null);
-  for (const code of ["f(...import('x'));", "import/* */('x');", "const o = { a: import('x') };", "`${import('x')}`;", "eval(\"import('x')\");"]) assert.match(only(await run(code)).error, /not available in scripts/, code);
+  for (const code of ["f(...import('x'));", "import/* */('x');", "// end.\nimport('x');", "1.\nimport('x');", "const o = { a: import('x') };", "`${import('x')}`;", "eval(\"import('x')\");"]) assert.match(only(await run(code)).error, /not available in scripts/, code);
 });
 
 test('TextDecoder reads a text in several parts', async () => {
   const r = await run("const t = new TextDecoder(); apx.environment.set('v', t.decode(new Uint8Array([0xc3]), { stream: true }) + t.decode(new Uint8Array([0xa9])) + t.decode());");
   assert.equal(r.updatedEnvMutations.v, 'é');
+});
+
+test('the time limit also covers what comes after an await', { timeout: 60000 }, () => {
+  // in a process of its own: node:test turns on async_hooks, see drain() in realm.js
+  const { spawnSync } = require('node:child_process');
+  const code = `const { runScript } = require(${JSON.stringify(path.join(__dirname, '../src/script-runtime.js'))});
+    const deps = { dbQueryFn: async () => ({ rows: [] }) };
+    (async () => {
+      for (const s of ['await null; while (true) {}', "await apx.db.query('c', 'q'); while (true) {}", "apx.test('next', () => {});"]) console.log(JSON.stringify((await runScript(s, null, {}, deps)).tests.map(t => t.error)));
+    })();`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 50000 });
+  const late = '["Script execution timed out after 5000ms"]';
+  assert.deepEqual(r.stdout.trim().split('\n'), [late, late, '[null]'], r.stderr);
+});
+
+test('values from MongoDB keep their type in apx scripts', async () => {
+  const id = new BSON.ObjectId();
+  const sent = [];
+  const dbMongoQueryFn = async (_c, _op, doc) => { sent.push(doc); return { result: { _id: id, n: BSON.Decimal128.fromString('1.5') } }; };
+  const r = await run(`const a = await apx.db.mongoQuery('c', 'findOne', {}); await apx.db.mongoQuery('c', 'updateOne', { query: { _id: a.data._id } });
+    apx.environment.set('v', a.data._id.toHexString() + a.data.n + JSON.stringify(a.data._id));`, { dbMongoQueryFn });
+  assert.deepEqual(r.tests, []);
+  assert.equal(r.updatedEnvMutations.v, `${id}1.5"${id}"`);
+  assert.ok(sent[1].query._id instanceof BSON.ObjectId && sent[1].query._id.equals(id));
+});
+
+test('sendRequest: a JSON body with a "form" field is not a form', async () => {
+  const bodies = [];
+  const server = require('node:http').createServer((q, s) => { let b = ''; q.on('data', d => { b += d; }); q.on('end', () => { bodies.push(b); s.end('{}'); }); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const send = (body) => run(`await new Promise(r => apx.sendRequest({ url: '${url}', method: 'POST', body: ${JSON.stringify(body)} }, r));`);
+  try {
+    await send({ mode: 'raw', raw: { form: [['a', 'b']], z: 1 } });
+    await send({ mode: 'urlencoded', urlencoded: [{ key: 'a', value: 'b c' }] });
+  } finally { server.close(); }
+  assert.deepEqual(bodies, ['{"form":[["a","b"]],"z":1}', 'a=b+c']);
+});
+
+test('a variable may have the name of a property every object has', async () => {
+  let seen;
+  await run("apx.variables.set('constructor', 'x'); await new Promise(r => apx.executeRequest('c', r));", { collectionItems: [{ name: 'c', request: {} }], executeRequestFn: async (_i, ctx) => { seen = ctx.collectionVariables; return {}; } });
+  assert.deepEqual(Object.entries(seen), [['constructor', 'x']]);
 });
 
 test('codec: what crosses comes back the same', () => {
@@ -211,7 +256,7 @@ function fakeMongo(docs) {
     countDocuments: async () => { throw Object.assign(new Error('not allowed'), { code: 13 }); },
   });
   const api = { collection: collection('main'), getSiblingDB: (n) => ({ collection: collection(n) }) };
-  return { log, go: (script) => runMongoScript(script, { api, BSON, timeout: 1000 }) };
+  return { log, go: (script) => runMongoScript(script, { api, timeout: 1000 }) };
 }
 
 test('MongoDB scripts: filters, types, cursors and results', async () => {
@@ -246,7 +291,7 @@ test('MongoDB scripts: inserted documents get their _id, errors keep their messa
 test('MongoDB scripts: the error of the driver is kept, also for a write that is not awaited', async () => {
   const conflict = Object.assign(new Error('write conflict'), { code: 112, errorLabels: ['TransientTransactionError'] });
   const api = { collection: () => ({ insertOne: async () => { throw conflict; } }) };
-  const go = (script) => runMongoScript(script, { api, BSON, timeout: 1000 });
+  const go = (script) => runMongoScript(script, { api, timeout: 1000 });
   await assert.rejects(go("(async () => { await db.collection('a').insertOne({ a: 1 }); })()"), (e) => e === conflict);
   assert.equal(await go("(async () => { try { await db.collection('a').insertOne({}); } catch (e) { return e.code; } })()"), 112);
 
@@ -254,7 +299,20 @@ test('MongoDB scripts: the error of the driver is kept, also for a write that is
   const { spawnSync } = require('node:child_process');
   const r = spawnSync(process.execPath, ['-e', `const { runMongoScript } = require('./src/sandbox/mongo-script');
     const conflict = Object.assign(new Error('write conflict'), { code: 112 });
-    runMongoScript("(async () => { db.collection('a').insertOne({ a: 1 }); return 'ok'; })()", { api: { collection: () => ({ insertOne: async () => { throw conflict; } }) }, BSON: require('mongodb').BSON, timeout: 1000 })
+    runMongoScript("(async () => { db.collection('a').insertOne({ a: 1 }); return 'ok'; })()", { api: { collection: () => ({ insertOne: async () => { throw conflict; } }) }, timeout: 1000 })
       .then(() => console.log('ok'), (e) => console.log(e === conflict));`], { cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 30000 });
   assert.equal(r.stdout.trim(), 'true', r.stderr);
+});
+
+test('MongoDB scripts: overlapping reads, options of explain, cursor flags, clone', async () => {
+  const log = [];
+  const api = { collection: () => ({ find() {
+    let i = 0;
+    const c = { next: async () => [1, 2, 3][i++] ?? null, explain: async (v) => v, addCursorFlag(...a) { log.push(a); return c; }, toArray: async () => [1, 2, 3], close: async () => {} };
+    return c;
+  } }) };
+  const out = await runMongoScript(`(async () => { const c = db.collection('a').find().addCursorFlag('noCursorTimeout', true);
+    const pair = await Promise.all([c.next(), c.next()]); const again = await c.clone().next(); c.rewind(); return { pair, again, back: await c.next(), plan: await c.explain('queryPlanner') }; })()`, { api, timeout: 1000 });
+  assert.deepEqual(out, { pair: [1, 2], again: 1, back: 1, plan: 'queryPlanner' });
+  assert.deepEqual(log[0], ['noCursorTimeout', true]);
 });

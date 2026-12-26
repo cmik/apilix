@@ -18,13 +18,14 @@ const rootProto = Object.prototype;
 
 /** What an error says, as text, whatever was thrown. */
 function describe(e) {
+  let text;
   try {
     if (e !== null && typeof e === 'object') {
       const { message } = e; // read once: it can be anything
-      return typeof message === 'string' ? message : JSON.stringify(e) || String(e);
-    }
-    return String(e);
-  } catch (_) { return 'Unknown error'; }
+      text = typeof message === 'string' ? message : JSON.stringify(e) || String(e);
+    } else text = String(e);
+  } catch (_) { /* below */ }
+  return typeof text === 'string' ? text : 'Unknown error';
 }
 
 /** False for an object that was not made in this context. */
@@ -37,7 +38,11 @@ function isOwn(value) {
 
 module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare, hostRun, hostLibrary) {
   const waiting = new Map();
-  const state = { status: 'running', errors: [], value: undefined };
+  const state = { status: 'running', errors: [], value: undefined, result: undefined, broken: '' };
+  // Work asked by the app is done as a promise reaction, so that it falls under the time limit of the script.
+  const ready = Promise.resolve();
+  Object.defineProperty(ready, 'constructor', { value: undefined });
+  const soon = (fn) => { apply(thenOf, ready, [() => { try { fn(); } catch (e) { state.broken = describe(e); } }]); };
   const libraries = {};
   let finish = () => null;
   let settleValue = null;
@@ -78,12 +83,14 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
     fail(e) { state.errors[state.errors.length] = describe(e); },
   };
   const platform = createPlatform(io);
-  const extra = { out: null, in: null };
   const codec = createCodec({
     Buffer,
     leaf: {
-      out: (v) => platform.leaf.out(v) || (extra.out ? extra.out(v) : undefined),
-      in: (tag, data) => (extra.in && tag === 's' ? extra.in(tag, data) : platform.leaf.in(tag, data)),
+      // BSON types (ObjectId, Decimal128...) cross as a one-field BSON document
+      out: (v) => (typeof v._bsontype === 'string' ? ['s', Buffer.from(io.library('bson').serialize({ v })).toString('base64')] : platform.leaf.out(v)),
+      in: (tag, data) => (tag === 's'
+        ? io.library('bson').deserialize(Uint8Array.from(Buffer.from(data[1], 'base64')), { promoteValues: false, promoteLongs: false }).v
+        : platform.leaf.in(tag, data)),
     },
   });
 
@@ -130,7 +137,7 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
   return {
     /** Builds the API of this kind of script. Returns the globals (used where there is no context of its own: the web version). */
     open(kind, packed) {
-      const made = kinds[kind](codec.unpack(packed), io, extra);
+      const made = kinds[kind](codec.unpack(packed), io);
       finish = made.finish;
       settleValue = made.settle || null;
       return { ...platform.globals, ...made.globals };
@@ -149,24 +156,27 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
     },
     promisePrototype: () => Promise.prototype,
     /** Follows what the script returned until it settles. */
-    track(value) {
+    track: (value) => soon(() => {
       const result = settleValue ? settleValue(value) : value;
       const promise = result instanceof Promise ? result : new Promise((resolve) => { resolve(result); });
       apply(thenOf, promise, [
         (v) => { if (state.status === 'running') { state.status = 'done'; state.value = v; } },
         (e) => { if (state.status === 'running') { state.status = 'error'; io.fail(e); } },
       ]);
-    },
+    }),
+    fail: (e) => soon(() => { state.status = 'error'; io.fail(e); }),
+    reject: (reason) => soon(() => { state.errors[state.errors.length] = `Unhandled promise rejection: ${describe(reason)}`; }),
     status: () => state.status,
     errorCount: () => state.errors.length,
     errorAt: (i) => state.errors[i],
-    settle(id, reply) {
+    settle: (id, reply) => soon(() => {
       const entry = waiting.get(id);
       if (!entry) return;
       waiting.delete(id);
       try { entry.resolve(open(reply)); } catch (e) { entry.reject(e); }
-    },
-    finish: () => codec.pack(finish(state.value)),
-    describe,
+    }),
+    finish: () => soon(() => { state.result = codec.pack(finish(state.value)); }),
+    result: () => state.result,
+    broken: () => state.broken,
   };
 };

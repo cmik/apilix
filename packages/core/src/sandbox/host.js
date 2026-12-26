@@ -12,7 +12,7 @@
  */
 const { webcrypto, randomBytes, randomUUID } = require('crypto');
 const { createCodec } = require('./codec');
-const { createRealm } = require('./realm');
+const { createRealm, isProxy, bson } = require('./realm');
 
 const SUBTLE = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']);
 const MAX_RANDOM_BYTES = 65536;
@@ -27,21 +27,30 @@ const contexts = new WeakMap(); // Promise.prototype of a script's context -> it
 const running = new Set();
 let rejectionHandlerInstalled = false;
 
-function sandboxOf(promise) {
-  for (let p = Object.getPrototypeOf(promise); p; p = Object.getPrototypeOf(p)) {
+/** 'app', the sandbox the promise comes from, or null when that cannot be told. Runs no code of the script. */
+function ownerOf(promise) {
+  for (let p = Object.getPrototypeOf(promise); p && !isProxy(p); p = Object.getPrototypeOf(p)) {
+    if (p === Promise.prototype) return 'app';
     const found = contexts.get(p);
     if (found) return found;
   }
   return running.size === 1 ? [...running][0] : null;
 }
 
+/** Is it an error of the app? Runs no code of the script. */
+function isOurs(error) {
+  if (error === null || typeof error !== 'object') return false;
+  for (let p = error; p && !isProxy(p); p = Object.getPrototypeOf(p)) if (p === Error.prototype) return true;
+  return false;
+}
+
 function installRejectionHandler() {
   if (rejectionHandlerInstalled) return;
   rejectionHandlerInstalled = true;
   process.on('unhandledRejection', (reason, promise) => {
-    if (promise instanceof Promise) throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${errorText(reason)}`);
-    const sandbox = sandboxOf(promise);
-    if (sandbox) sandbox.reject(reason);
+    const owner = ownerOf(promise);
+    if (owner === 'app') throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${errorText(reason)}`);
+    if (owner) owner.reject(reason);
     else console.warn('[script] Unhandled promise rejection');
   });
 }
@@ -89,19 +98,25 @@ function platformHandlers() {
   };
 }
 
-/** Keys stay with the app: the script holds a number. */
-function keyLeaf(next) {
+// Keys stay with the app: the script holds a number.
+/** Types that are neither JSON nor bytes: keys, and the BSON types of a MongoDB document (ObjectId...). */
+function specialTypes() {
   const keys = new Map();
   const isKey = (v) => typeof webcrypto?.CryptoKey === 'function' ? v instanceof webcrypto.CryptoKey : typeof CryptoKey === 'function' && v instanceof CryptoKey;
   return {
     out(v) {
-      if (!isKey(v)) return next ? next.out(v) : undefined;
+      if (typeof v._bsontype === 'string') return ['s', Buffer.from(bson().serialize({ v })).toString('base64')];
+      if (!isKey(v)) return undefined;
       keys.set(keys.size + 1, v);
       const algorithm = { ...v.algorithm };
       if (algorithm.publicExponent) algorithm.publicExponent = [...algorithm.publicExponent];
       return ['k', keys.size, { type: v.type, extractable: v.extractable, algorithm, usages: [...v.usages] }];
     },
-    in: (tag, data) => (tag === 'k' ? keys.get(data[1]) : next ? next.in(tag, data) : undefined),
+    in(tag, data) {
+      if (tag === 'k') return keys.get(data[1]);
+      if (tag === 's') return bson().deserialize(Buffer.from(String(data[1]), 'base64'), { promoteValues: false, promoteLongs: false }).v;
+      return undefined;
+    },
   };
 }
 
@@ -112,18 +127,18 @@ function keyLeaf(next) {
  * @param {object} [options.now]               Handlers that answer at once: { name(...args) => value }
  * @param {object} [options.later]             Handlers that take time: { name(...args) => promise }
  * @param {object} [options.texts]             Large texts read on demand: { name() => string }
- * @param {object} [options.leaf]              Extra value types (see codec.js)
  */
-function createSandbox({ kind, input, now = {}, later = {}, texts = {}, leaf = null }) {
+function createSandbox({ kind, input, now = {}, later = {}, texts = {} }) {
   installRejectionHandler();
   const platform = platformHandlers();
   const answers = Object.assign(Object.create(null), platform.now, now);
   const tasks = Object.assign(Object.create(null), platform.later, later);
   const readers = Object.assign(Object.create(null), texts);
-  const codec = createCodec({ Buffer, leaf: keyLeaf(leaf) });
+  const codec = createCodec({ Buffer, leaf: specialTypes() });
   const realm = createRealm();
   const inFlight = new Set();
-  const rejections = [];
+  let limit = 5000;
+  let stopped = null; // why the script was cut short
   let nextId = 1;
   let ended = false;
   let prepared = null;
@@ -150,7 +165,7 @@ function createSandbox({ kind, input, now = {}, later = {}, texts = {}, leaf = n
         if (ended || typeof name !== 'string' || !tasks[name]) throw new Error('Not available');
         text = reply(await tasks[name](...unpackArgs(packed)));
       } catch (e) { text = codec.pack(errorReply(e)); }
-      if (!ended) { try { guest.settle(id, text); } catch (_) { /* what the script does with it is its own */ } }
+      if (!ended && stopped === null) { guest.settle(id, text); goOn(); }
     })();
     inFlight.add(task);
     task.finally(() => inFlight.delete(task));
@@ -170,36 +185,63 @@ function createSandbox({ kind, input, now = {}, later = {}, texts = {}, leaf = n
   const globals = guest.open(kind, codec.pack(input));
   realm.install(guest, globals);
 
-  const errorsOfScript = () => Array.from({ length: guest.errorCount() }, (_, i) => String(guest.errorAt(i)));
+  // From the moment the script has run, a call to the guest only leaves it something to do: goOn() lets it do it,
+  // within the time limit, with everything that follows from it.
+  function goOn() {
+    try { realm.drain(limit); } catch (e) { stopped = errorText(e); }
+  }
+  const errorsOfScript = () => Array.from({ length: guest.errorCount() }, (_, i) => guest.errorAt(i));
 
   const self = {
     codec,
     reject(reason) {
-      const message = `Unhandled promise rejection: ${String(guest.describe(reason))}`;
-      if (ended) console.warn(`[script] ${message} (after the script had ended)`);
-      else if (!rejections.includes(message)) rejections.push(message);
+      if (ended) { console.warn('[script] Unhandled promise rejection (after the script had ended)'); return; }
+      guest.reject(reason);
+      goOn();
     },
     /** Runs code and returns at once: for a script that has nothing to wait for. */
     runNow(code, timeout) { realm.run(realm.compile(code), timeout); },
     /** Runs code, then waits for it and for everything it started. Resolves with what went wrong (a list of messages). */
     async runToEnd(code, timeout) {
+      limit = timeout;
+      let script;
+      try { script = realm.compile(code); } catch (e) { return [errorText(e)]; }
       try {
-        guest.track(realm.run(realm.compile(code), timeout));
+        guest.track(realm.run(script, timeout));
       } catch (e) {
-        return [String(guest.describe(e))];
+        // the time limit, or what a script without a function around it throws
+        if (isOurs(e)) return [errorText(e)];
+        guest.fail(e);
       }
+      goOn();
       for (;;) {
         await nextTurn(); // everything the script could do by itself is done
-        const status = guest.status();
+        const status = stopped === null ? guest.status() : 'error';
         if (status !== 'error' && inFlight.size) { await Promise.race(inFlight); continue; }
         // no timers here: with nothing under way, nothing can ever wake it up
         const stuck = status === 'running' ? ['The script waits for something that never happens'] : [];
-        return [...new Set([...errorsOfScript(), ...stuck, ...rejections])];
+        return [...new Set([...errorsOfScript(), ...stuck, ...(stopped === null ? [] : [stopped])])];
       }
     },
     /** What the script leaves: read once, after it has ended. */
     finish() {
-      try { return codec.unpack(guest.finish()); } finally { self.end(); }
+      guest.finish();
+      goOn();
+      return self.result();
+    },
+    /** The same where drain() does nothing (the web version). */
+    async finishLater() {
+      guest.finish();
+      goOn();
+      await nextTurn();
+      return self.result();
+    },
+    result() {
+      try {
+        const text = guest.result();
+        if (typeof text !== 'string') throw new Error(stopped || guest.broken() || 'no result');
+        return codec.unpack(text);
+      } finally { self.end(); }
     },
     end() { ended = true; running.delete(self); },
   };

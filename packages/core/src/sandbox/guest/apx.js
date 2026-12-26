@@ -585,13 +585,14 @@ function createApx(input, io) {
           });
           // Body: handle Postman-style { mode, raw } or plain string/object
           let body;
+          let form;
           if (typeof opts.body === 'string') body = opts.body || undefined;
           else if (opts.body && opts.body.mode === 'raw') body = opts.body.raw || '';
           else if (opts.body && opts.body.mode === 'urlencoded') {
-            body = { form: (opts.body.urlencoded || []).filter(p => !p.disabled).map(p => [String(p.key), String(p.value)]) };
+            form = (opts.body.urlencoded || []).filter(p => !p.disabled).map(p => [String(p.key), String(p.value)]);
             if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/x-www-form-urlencoded';
           }
-          request = { url: String(url), method: (opts.method || 'GET').toUpperCase(), headers, body };
+          request = { url: String(url), method: (opts.method || 'GET').toUpperCase(), headers, body, form };
         }
         const res = await io.request('send', request);
         return {

@@ -1,36 +1,30 @@
 'use strict';
 /** The API of a MongoDB script: `db`, `ObjectId`, `BSON`, `result`. The connection stays with the app. */
-const { Buffer } = require('./platform');
-
 const CHAIN = ['sort', 'limit', 'skip', 'project', 'batchSize', 'maxTimeMS', 'hint', 'comment', 'collation', 'min', 'max', 'allowDiskUse', 'returnKey', 'showRecordId',
+  'filter', 'addCursorFlag', 'withReadPreference', 'withReadConcern', 'maxAwaitTimeMS', 'addStage',
   'match', 'group', 'unwind', 'lookup', 'addFields', 'out', 'redact', 'geoNear'];
 
-function createMongo(input, io, extra) {
+function createMongo(input, io) {
   const BSON = io.library('bson');
-  // BSON types (ObjectId, Decimal128...) cross as a one-field BSON document
-  extra.out = (v) => (typeof v._bsontype === 'string' ? ['s', Buffer.from(BSON.serialize({ v })).toString('base64')] : undefined);
-  extra.in = (tag, data) => BSON.deserialize(Uint8Array.from(Buffer.from(data[1], 'base64')), { promoteValues: false, promoteLongs: false }).v;
+  let lastCursor = 0;
 
-  function cursor(target, method, args) {
-    const steps = [];
-    let handle = null; // set once the first document is read one by one
+  function cursor(target, method, args, steps = []) {
+    let id = ++lastCursor; // the app opens it when the first document is asked
     let map = (doc) => doc;
-    const ask = (action) => io.request('mongoCursor', { ...target, method, args, steps, action, handle });
-    const read = async (action) => {
-      const reply = await ask(action);
-      handle = reply.handle;
-      return reply.value;
-    };
+    const ask = (action, ...rest) => io.request('mongoCursor', { ...target, method, args, steps, action, rest, id });
+    const one = async (action) => { const doc = await ask(action); return doc === null ? null : map(doc); };
     const api = {
-      toArray: async () => (await ask('toArray')).value.map((d) => map(d)),
-      next: async () => { const doc = await read('next'); return doc === null ? null : map(doc); },
-      tryNext: async () => { const doc = await read('tryNext'); return doc === null ? null : map(doc); },
-      hasNext: () => read('hasNext'),
-      count: async () => (await ask('count')).value,
-      explain: async () => (await ask('explain')).value,
-      close: async () => { if (handle !== null) await read('close'); },
+      toArray: async () => (await ask('toArray')).map((d) => map(d)),
+      next: () => one('next'),
+      tryNext: () => one('tryNext'),
+      hasNext: () => ask('hasNext'),
+      count: (...a) => ask('count', ...a),
+      explain: (...a) => ask('explain', ...a),
+      close: async () => { await ask('close'); },
       async forEach(fn) { for (const doc of await api.toArray()) if (fn(doc) === false) break; },
       map(fn) { const before = map; map = (doc) => fn(before(doc)); return api; },
+      clone: () => cursor(target, method, args, [...steps]),
+      rewind() { id = ++lastCursor; },
       async *[Symbol.asyncIterator]() { while (await api.hasNext()) yield await api.next(); },
     };
     for (const name of CHAIN) api[name] = (...a) => { steps.push([name, a]); return api; };

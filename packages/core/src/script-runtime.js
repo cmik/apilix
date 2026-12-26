@@ -93,13 +93,13 @@ async function runScript(code, response, variables, deps) {
   };
 
   async function send(request) {
-    const { method, body } = request;
+    const { method, body, form } = request;
     const url = String(request.url); // once: what is checked is what is sent
     const reqHeaders = { ...request.headers };
     checkDomain(url, allowedDomains, blockedSink);
     let hopUrl = url;
     const namedHeaders = { ...reqHeaders };
-    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, data: body && Array.isArray(body.form) ? new URLSearchParams(body.form).toString() : body,
+    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
       // Node follows redirects itself: each one is checked (a browser does not let a page do that)
       beforeRedirect: (options) => {
         checkDomain(options.href, allowedDomains, blockedSink);
@@ -138,7 +138,7 @@ async function runScript(code, response, variables, deps) {
     const env = unseal(changed.environment);
     const collVars = unseal(changed.collectionVariables);
     const globals = unseal(changed.globals);
-    const unscoped = omit(unseal(changed.variables), (k) => k in env || k in collVars || k in globals);
+    const unscoped = omit(unseal(changed.variables), (k) => [env, collVars, globals].some(scope => Object.hasOwn(scope, k)));
 
     const childEnv = { ...execContext.environment, ...env };
     const childCollVars = { ...execContext.collectionVariables, ...collVars, ...unscoped };
@@ -265,7 +265,7 @@ async function runScript(code, response, variables, deps) {
   const errors = await sandbox.runToEnd(`(async function(){\n'use strict';\n${code}\n})();`, SCRIPT_TIMEOUT_MS);
 
   let left = {};
-  try { left = sandbox.finish() || {}; } catch (e) { errors.push(`The results of the script could not be read: ${String(e.message)}`); }
+  try { left = await sandbox.finishLater() || {}; } catch (e) { errors.push(`The results of the script could not be read: ${String(e.message)}`); }
   const tests = (Array.isArray(left.tests) ? left.tests : []).map((t) => {
     if (Number.isInteger(t && t.kept) && kept[t.kept]) return kept[t.kept];
     const { name, passed, error, skipped } = t || {};

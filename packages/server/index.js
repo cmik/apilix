@@ -1423,33 +1423,36 @@ function findMatchingRule(rules, ctx) {
 function runMockScript(script, ctx) {
   if (!script || !script.trim()) return null;
   const db = createMockDbApi();
-  const sandbox = createSandbox({
-    kind: 'mock',
-    input: {
-      req: {
-        method: ctx.method,
-        path: ctx._pathname,
-        url: ctx.url,
-        headers: ctx.header,
-        query: ctx.query,
-        params: ctx.param,
-        body: ctx.body,
-        requestCount: ctx._requestCount,
-      },
-    },
-    now: {
-      mockDb: (name, args) => {
-        if (!hasOwn(db, name)) throw new Error('Unknown operation');
-        return db[name](...args);
-      },
-    },
-  });
+  let sandbox = null;
   try {
-    sandbox.runNow(script, 2000);
+    sandbox = createSandbox({
+      kind: 'mock',
+      input: {
+        req: {
+          method: ctx.method,
+          path: ctx._pathname,
+          url: ctx.url,
+          headers: ctx.header,
+          query: ctx.query,
+          params: ctx.param,
+          body: ctx.body,
+          requestCount: ctx._requestCount,
+        },
+      },
+      now: {
+        mockDb: (name, args) => {
+          if (!hasOwn(db, name)) throw new Error('Unknown operation');
+          return db[name](...args);
+        },
+      },
+    });
+    try { sandbox.runNow(script, 2000); } catch (_) { /* what it answered before the error still counts */ }
+    return sandbox.finish();
   } catch (_) {
-    // script errors are silenced — fall through to rules/default
+    return null; // script errors are silenced — fall through to rules/default
+  } finally {
+    if (sandbox) sandbox.end();
   }
-  try { return sandbox.finish(); } catch (_) { return null; } finally { sandbox.end(); }
 }
 
 // ─── Chaos Mode (Feature 9) ───────────────────────────────────────────────────

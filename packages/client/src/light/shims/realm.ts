@@ -23,6 +23,9 @@ export function createRealm() {
     install(_guest: unknown, globals: object) { scope = createContext(globals); },
     compile: (code: string) => new Script(code),
     run: (script: Script) => script.runInContext(scope),
+    drain() {}, // the browser runs them by itself; a script that never ends is stopped with its Worker
   };
 }
-export default { createRealm };
+export const isProxy = () => false;
+export const bson = () => { throw new Error('MongoDB is not available in the web version'); };
+export default { createRealm, isProxy, bson };

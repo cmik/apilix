@@ -346,7 +346,6 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
           // The overall time limit is timeoutPromise.
           return require('./sandbox/mongo-script').runMongoScript(String(mongoInput.script || ''), {
             api: buildMongoDbApi(db, session, client),
-            BSON: mongodb().BSON,
             timeout: Math.min(30000, maxTimeMS),
           });
         }

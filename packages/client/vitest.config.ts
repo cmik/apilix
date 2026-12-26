@@ -28,7 +28,6 @@ export default defineConfig({
       { find: '@apilix/core/collection-runner', replacement: resolve(__dirname, '../core/src/collection-runner.js') },
       { find: '@apilix/core/flatten-items', replacement: resolve(__dirname, '../core/src/flatten-items.js') },
       { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },
-      { find: /^\.\/script-runtime(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/scriptRuntime.ts') },
       { find: '@apilix/core', replacement: resolve(__dirname, '../core/src/index.js') },
     ],
   },
