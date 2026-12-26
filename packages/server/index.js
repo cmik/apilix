@@ -4,7 +4,6 @@ const express = require('express');
 const cors = require('cors');
 const { LOOPBACK, bindAddresses, hostCheck, hostGuard, accessToken, listenAll, privateNetworkAccess } = require('./local-access');
 const multer = require('multer');
-const vm = require('vm');
 const axios = require('axios');
 const path = require('path');
 const fs = require('fs');
@@ -26,6 +25,7 @@ const { createConformanceRouter } = require('./conformance-routes');
 const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
+const { createSandbox } = require('@apilix/core/sandbox');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -1422,38 +1422,34 @@ function findMatchingRule(rules, ctx) {
  */
 function runMockScript(script, ctx) {
   if (!script || !script.trim()) return null;
-  let result = null;
   const db = createMockDbApi();
-  const sandbox = {
-    req: {
-      method: ctx.method,
-      path: ctx._pathname,
-      url: ctx.url,
-      headers: ctx.header,
-      query: ctx.query,
-      params: ctx.param,
-      body: ctx.body,
-      requestCount: ctx._requestCount,
+  const sandbox = createSandbox({
+    kind: 'mock',
+    input: {
+      req: {
+        method: ctx.method,
+        path: ctx._pathname,
+        url: ctx.url,
+        headers: ctx.header,
+        query: ctx.query,
+        params: ctx.param,
+        body: ctx.body,
+        requestCount: ctx._requestCount,
+      },
     },
-    db,
-    respond(status, body, headers) {
-      result = {
-        status: parseInt(status, 10) || 200,
-        body: body != null ? (typeof body === 'object' ? JSON.stringify(body) : String(body)) : '',
-        headers: Array.isArray(headers) ? headers : [],
-      };
+    now: {
+      mockDb: (name, args) => {
+        if (!hasOwn(db, name)) throw new Error('Unknown operation');
+        return db[name](...args);
+      },
     },
-    console: { log: () => {}, warn: () => {}, error: () => {}, info: () => {} },
-    JSON,
-    Math,
-    Date,
-  };
+  });
   try {
-    vm.runInNewContext(script, sandbox, { timeout: 2000 });
+    sandbox.runNow(script, 2000);
   } catch (_) {
     // script errors are silenced — fall through to rules/default
   }
-  return result;
+  try { return sandbox.finish(); } catch (_) { return null; } finally { sandbox.end(); }
 }
 
 // ─── Chaos Mode (Feature 9) ───────────────────────────────────────────────────

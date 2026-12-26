@@ -63,7 +63,6 @@ module.exports = {
 
   // script runtime
   runScript: scriptRuntime.runScript,
-  createScriptContext: scriptRuntime.createScriptContext,
 
   // collection runner
   InputError: collectionRunner.InputError,

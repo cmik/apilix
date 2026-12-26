@@ -4,7 +4,6 @@ const axios = require('axios');
 const http = require('http');
 const https = require('https');
 const FormData = require('form-data');
-const vm = require('vm');
 const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
 const { isSameSite, dropCredentials } = require('./redirect-credentials');
@@ -343,39 +342,13 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
     try {
       const payload = await runInSession(async () => {
         if (operation === 'script') {
-          const sandbox = {
-            db: buildMongoDbApi(db, session, client),
-            BSON: { ObjectId: mongodb().ObjectId },
-            ObjectId: mongodb().ObjectId,
-            result: null,
-            console: { log() {}, warn() {}, error() {}, info() {} },
-            // ECMAScript built-ins — not present in a blank vm.runInNewContext context by default
-            Date,
-            Math,
-            JSON,
-            Array,
-            Object,
-            Number,
-            String,
-            Boolean,
-            RegExp,
-            Error,
-            Buffer,
-            parseInt,
-            parseFloat,
-            isNaN,
-            isFinite,
-          };
-          const script = new vm.Script(String(mongoInput.script || ''), { filename: 'apilix-mongo-script.js' });
-          // Limit synchronous CPU time to 30 s regardless of maxTimeMS to avoid
-          // blocking the event loop. Async/wall-clock timeout is handled by timeoutPromise.
-          const vmSyncTimeout = Math.min(30000, maxTimeMS);
-          let ret = script.runInNewContext(sandbox, { timeout: vmSyncTimeout });
-          // The script may return a Promise (e.g. async function or .then chain).
-          // vm.runInNewContext itself is synchronous but the returned Promise can
-          // be awaited in this outer async context.
-          if (ret && typeof ret.then === 'function') ret = await ret;
-          return ret === undefined ? sandbox.result : ret;
+          // Synchronous CPU time is limited to 30 s whatever maxTimeMS is, so as not to block the event loop.
+          // The overall time limit is timeoutPromise.
+          return require('./sandbox/mongo-script').runMongoScript(String(mongoInput.script || ''), {
+            api: buildMongoDbApi(db, session, client),
+            BSON: mongodb().BSON,
+            timeout: Math.min(30000, maxTimeMS),
+          });
         }
 
         const collection = db.collection(collectionName);
@@ -1303,7 +1276,6 @@ async function executeRequestCore(item, context) {
     mockBase = null,
     iteration = 1,
     requestId = item.id || '',
-    vmContext = null,
     secretKeys: rawSecretKeys,
     allowedDomains = null,
     blockedSink = null,
@@ -1375,7 +1347,7 @@ async function executeRequestCore(item, context) {
         dbRedisCommandFn: context.dbRedisCommandFn || null,
         dbDynamoOperationFn: context.dbDynamoOperationFn || null,
       };
-      const result = await runScript(code, null, vars, scriptDeps, vmContext);
+      const result = await runScript(code, null, vars, scriptDeps);
       scriptHeaders = scriptDeps.context.headers || null;
       const preUpdatedVars = result.updatedVariables;
       const preEnvMutations = result.updatedEnvMutations || {};
@@ -1580,7 +1552,7 @@ async function executeRequestCore(item, context) {
             headers: {},
             body: databaseResponse.body,
             jsonData: databaseResponse.jsonData,
-          }, vars, scriptDeps, vmContext);
+          }, vars, scriptDeps);
           testResults = result.tests;
           updatedVars = result.updatedVariables;
           testEnvMutations = result.updatedEnvMutations || {};
@@ -1701,7 +1673,7 @@ async function executeRequestCore(item, context) {
             headers: {},
             body: mongoResponse.body,
             jsonData: mongoResponse.jsonData,
-          }, vars, scriptDeps, vmContext);
+          }, vars, scriptDeps);
           testResults = result.tests;
           updatedVars = result.updatedVariables;
           testEnvMutations = result.updatedEnvMutations || {};
@@ -1940,7 +1912,7 @@ async function executeRequestCore(item, context) {
           dbRedisCommandFn: context.dbRedisCommandFn || null,
           dbDynamoOperationFn: context.dbDynamoOperationFn || null,
         };
-        const result = await runScript(code, responseData, vars, scriptDeps, vmContext);
+        const result = await runScript(code, responseData, vars, scriptDeps);
         testResults = result.tests;
         updatedVars = result.updatedVariables;
         testEnvMutations = result.updatedEnvMutations || {};

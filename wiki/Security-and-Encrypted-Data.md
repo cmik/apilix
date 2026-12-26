@@ -281,7 +281,7 @@ External `http://` and `https://` links opened within the app are redirected to 
 
 ## Script Sandbox Isolation
 
-Pre-request and test scripts run inside a Node.js `vm` context (a separate V8 context). The sandbox:
+Pre-request and test scripts, MongoDB scripts and mock route scripts each run in a V8 context of their own, created for that script and thrown away after it. The API they see (`apx`, `db`, `Buffer`, `crypto`...) is built inside that context, and only text is exchanged with the app: a script holds no object of the app. The sandbox:
 
 - Does not expose Node.js built-in modules (`fs`, `child_process`, `net`, etc.) to script code.
 - Provides a controlled `crypto` object (the Web Crypto API) for hashing and signing operations.
@@ -289,6 +289,8 @@ Pre-request and test scripts run inside a Node.js `vm` context (a separate V8 co
 - Surfaces test failures and assertion errors back to the response viewer without crashing the server process.
 
 Scripts can read and write environment variables, globals, and collection variables via the `apx.*` API, but they cannot access the file system, spawn processes, or interact with other OS resources.
+
+A sandbox lowers the risk of a script you did not write; it does not make it harmless. Within its API a script can still send requests to the allowed domains and use your database connections, so review imported scripts before you enable them. In the [web version](Web-Version), scripts run in a Worker of the browser instead.
 
 ---
 

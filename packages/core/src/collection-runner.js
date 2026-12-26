@@ -10,7 +10,6 @@ try {
   parseCsv = require('csv-parse/dist/cjs/sync.cjs').parse;
 }
 const { executeRequest, flattenItemsWithScripts } = require('./request-engine');
-const { createScriptContext } = require('./script-runtime');
 const {
   SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker,
 } = require('./schema-link');
@@ -291,7 +290,6 @@ async function executePreparedCollectionRun(prepared, options = {}) {
     let currentCollVars = { ...(collectionVariables || {}) };
     let currentGlobals = { ...(globals || {}) };
     let currentCookies = { ...(cookies || {}) };
-    const vmContext = createScriptContext();
     const iterationRecord = collectIterations
       ? { iteration: iterNo, dataRow, results: [] }
       : null;
@@ -337,7 +335,6 @@ async function executePreparedCollectionRun(prepared, options = {}) {
         mockBase: mockBase || null,
         iteration: iterNo,
         requestId: item.id || '',
-        vmContext,
         mongoConnections: mongoConnections || {},
         databases: databases || [],
         dbQueryFn: dbQueryFn || null,
@@ -386,7 +383,6 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             mockBase: mockBase || null,
             iteration: iterNo,
             requestId: item.id || '',
-            vmContext,
             mongoConnections: mongoConnections || {},
             databases: databases || [],
             dbQueryFn: dbQueryFn || null,

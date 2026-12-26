@@ -54,6 +54,12 @@ Apilix scripts are plain JavaScript (ES2022+) with:
 - **Monaco editor** with syntax highlighting, IntelliSense, and auto-complete for all `apx.*` APIs.
 - **No external dependencies** — the Web Crypto API, `btoa`/`atob`, and standard globals are available.
 
+Each script starts from a clean context: nothing is shared between two scripts except the variables. A few things of Node.js and browsers are not there:
+
+- `require`, `import()`, `process`, `fetch` and WebAssembly. Use [`apx.sendRequest()`](#apxsendrequest) for HTTP calls.
+- Timers: `setTimeout` and `setInterval` do nothing. A script that waits for something that can never happen ends with an error.
+- `eval(text)` and `new Function(...)` run code in the same sandbox, but `eval` does not see the local variables of the script around it. Pass values with `new Function('name', ...)`, or use the value `eval` returns.
+
 There are two script slots per request:
 
 | Script | Timing | `apx.response` available? |
@@ -1098,7 +1104,7 @@ if (node) {
 
 Pre-request and test scripts work exactly the same way for MongoDB requests as for HTTP requests. The `apx.response` object in test scripts contains the MongoDB operation result as the response body.
 
-MongoDB `operation: "script"` requests run inside a Node.js `vm` sandbox. Top-level `await` is not available in that script body. For async MongoDB calls, return an async IIFE (or a Promise chain). The resolved return value becomes the response body; if nothing is returned, Apilix falls back to the `result` variable.
+MongoDB `operation: "script"` requests run in the same kind of [sandbox](Security-and-Encrypted-Data#script-sandbox-isolation). Top-level `await` is not available in that script body. For async MongoDB calls, return an async IIFE (or a Promise chain). The resolved return value becomes the response body; if nothing is returned, Apilix falls back to the `result` variable.
 
 > **Cross-database access:** Inside a Mongo `operation: "script"` body, `db.getSiblingDB('otherDb')` returns a wrapped DB API for a different database on the same connection. It is **not** available in pre-request/test scripts (use a second `apx.db.mongoQuery` call with a different `database` field there).
 

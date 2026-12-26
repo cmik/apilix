@@ -25,8 +25,8 @@ test('members a generated script may not use are left out (network, flow control
 });
 
 test('the surface sees every method of the real runtime object (not a hand-kept list)', () => {
-  const { createApx } = require('@apilix/core/script-runtime');
-  const apx = createApx({ code: 200, status: 'OK', responseTime: 1, headers: {}, body: '{}', jsonData: {} }, {}, {}, {}, {}, {}, [], [], {}, [], {});
+  const { describeApx } = require('@apilix/core/script-runtime');
+  const apx = describeApx();
   const { tree } = getApxSurface();
   for (const ns of ['environment', 'globals', 'variables', 'collectionVariables']) {
     for (const k of Object.keys(apx[ns]).filter(x => typeof apx[ns][x] === 'function')) assert.ok(tree.children[ns].children[k], `apx.${ns}.${k}`);

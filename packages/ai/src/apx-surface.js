@@ -87,8 +87,8 @@ function describeExpect(obj) {
 /** @returns {{ tree: object, expect: { props: string[], methods: Array<{name:string, params:object[]}>, deep: string[]|null } }} */
 function getApxSurface() {
   if (cached) return cached;
-  const { createApx } = require('@apilix/core/script-runtime');
-  const apx = createApx({ code: 200, status: 'OK', responseTime: 1, headers: {}, body: '{}', jsonData: {} }, {}, {}, {}, {}, {}, [], [], {}, [], {});
+  const { describeApx } = require('@apilix/core/script-runtime');
+  const apx = describeApx();
   const tree = describe(apx, 0);
   // `apx.expect` is a factory: its chain is described separately.
   const exp = describeExpect(apx.expect(1));

@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 // The scripts run in a child process: node:test treats any unhandled rejection of its own process as a failure
 // of the running test, which is exactly what these scripts provoke.
 const DRIVER = `
-const { runScript, createScriptContext } = require(process.argv[1]);
+const { runScript } = require(process.argv[1]);
 const deps = { dbQueryFn: async (id, sql) => { if (/FAIL/.test(sql)) throw new Error('db down'); if (/SLOW/.test(sql)) await new Promise(r => setTimeout(r, 60)); return { rows: [], columns: [], rowCount: 1 }; } };
 const cases = JSON.parse(process.argv[2]);
 (async () => {
@@ -51,7 +51,7 @@ test('a rejection that is handled stays a normal result', () => {
 });
 
 function runDriver(body) {
-  const driver = `const { runScript, createScriptContext } = require(process.argv[1]);
+  const driver = `const { runScript } = require(process.argv[1]);
 const deps = { dbQueryFn: async (id, sql) => { if (/SLOW/.test(sql)) await new Promise(r => setTimeout(r, 60)); return { rows: [], columns: [], rowCount: 1 }; } };
 const res = { status: 200, headers: {}, body: '' };
 const names = r => r.tests.map(t => [t.name, t.passed, t.error || null]);
@@ -70,14 +70,13 @@ test('with several scripts at once, the failure reaches the script that caused i
   assert.deepEqual(JSON.parse(r.stdout), [[['__ScriptError__', false, 'Unhandled promise rejection: text from A']], [['B is fine', true, null]]]);
 });
 
-test('collection runs reuse a context: the same report', () => {
+test('the script that comes next is not affected', () => {
   const r = runDriver(`
-    const ctx = createScriptContext();
-    const a = await runScript("Promise.reject(new Error('in the reused context'));", res, {}, deps, ctx);
-    const b = await runScript("apx.test('next', () => {});", res, {}, deps, ctx);
+    const a = await runScript("Promise.reject(new Error('in the first script'));", res, {}, deps);
+    const b = await runScript("apx.test('next', () => {});", res, {}, deps);
     console.log(JSON.stringify([names(a), names(b)]));`);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout), [[['__ScriptError__', false, 'Unhandled promise rejection: in the reused context']], [['next', true, null]]]);
+  assert.deepEqual(JSON.parse(r.stdout), [[['__ScriptError__', false, 'Unhandled promise rejection: in the first script']], [['next', true, null]]]);
 });
 
 test('a rejection after a slow database call is still reported on its script', () => {

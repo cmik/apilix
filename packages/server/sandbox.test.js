@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { runScript, createScriptContext } = require('@apilix/core');
+const { runScript } = require('@apilix/core');
 
 const baseResponse = {
   code: 200,
@@ -291,25 +291,15 @@ test('apx.response.xml() + xpath.value() can store to environment', async () => 
   assert.equal(result.updatedEnvMutations['token'], 'abc123');
 });
 
-// ─── createScriptContext / vmContext reuse ─────────────────────────────────────────
+// ─── One script after the other ─────────────────────────────────────────
 
-const vm = require('node:vm');
-
-test('createScriptContext() returns a contextified VM object', () => {
-  const ctx = createScriptContext();
-  assert.ok(vm.isContext(ctx), 'expected vm.isContext to be true');
-});
-
-test('reused context: apx env mutations do not leak to next runScript call', async () => {
-  const ctx = createScriptContext();
-
+test('next script: apx env mutations do not leak to next runScript call', async () => {
   // First run sets an environment variable
   await runScript(
     `apx.environment.set('leakVar', 'leaked');`,
     baseResponse,
     {},
     { context: { environment: {} } },
-    ctx,
   );
 
   // Second run should not see the mutation in its own result
@@ -320,21 +310,17 @@ test('reused context: apx env mutations do not leak to next runScript call', asy
     baseResponse,
     {},
     { context: { environment: {} } },
-    ctx,
   );
 
   assert.equal(result.tests[0].passed, true, result.tests[0].error);
 });
 
-test('reused context: var declaration inside IIFE does not leak to next call', async () => {
-  const ctx = createScriptContext();
-
+test('next script: var declaration inside IIFE does not leak to next call', async () => {
   await runScript(
     `var myLeakedVar = 'leaked';`,
     baseResponse,
     {},
     { context: {} },
-    ctx,
   );
 
   const result = await runScript(
@@ -344,21 +330,17 @@ test('reused context: var declaration inside IIFE does not leak to next call', a
     baseResponse,
     {},
     { context: {} },
-    ctx,
   );
 
   assert.equal(result.tests[0].passed, true, result.tests[0].error);
 });
 
-test('reused context: bare global assignment is cleaned up between calls', async () => {
-  const ctx = createScriptContext();
-
+test('next script: bare global assignment is cleaned up between calls', async () => {
   await runScript(
     `userGlobal = 'polluted';`,
     baseResponse,
     {},
     { context: {} },
-    ctx,
   );
 
   const result = await runScript(
@@ -368,18 +350,16 @@ test('reused context: bare global assignment is cleaned up between calls', async
     baseResponse,
     {},
     { context: {} },
-    ctx,
   );
 
   assert.equal(result.tests[0].passed, true, result.tests[0].error);
 });
 
-test('reused context: compiled script is cached (same results on second call)', async () => {
-  const ctx = createScriptContext();
+test('next script: compiled script is cached (same results on second call)', async () => {
   const code = `apx.environment.set('hit', '1');`;
 
-  const r1 = await runScript(code, baseResponse, {}, { context: { environment: {} } }, ctx);
-  const r2 = await runScript(code, baseResponse, {}, { context: { environment: {} } }, ctx);
+  const r1 = await runScript(code, baseResponse, {}, { context: { environment: {} } });
+  const r2 = await runScript(code, baseResponse, {}, { context: { environment: {} } });
 
   // Both calls must produce the same mutation, proving the cached script runs correctly
   assert.equal(r1.updatedEnvMutations['hit'], '1');

@@ -472,7 +472,7 @@ The response body is the resolved value returned by the script. If the script do
 
 ### Writing async Mongo scripts
 
-MongoDB scripts run in a Node.js `vm` sandbox. Top-level `await` is not available, so wrap async work in an async IIFE or return a Promise chain.
+MongoDB scripts run in a [sandbox](Security-and-Encrypted-Data#script-sandbox-isolation): the driver stays outside, and `db` offers the methods listed here. Top-level `await` is not available, so wrap async work in an async IIFE or return a Promise chain.
 
 **Return a value from an async wrapper:**
 
