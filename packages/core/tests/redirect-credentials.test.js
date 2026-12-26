@@ -5,20 +5,21 @@ const http = require('node:http');
 const { executeRequest } = require('../src/request-engine');
 const { isSameSite, dropCredentials } = require('../src/redirect-credentials');
 
-/** One server reached as 127.0.0.1 and as localhost: two hosts for the client. `/to?u=` redirects. */
+/** One server reached as 127.0.0.1 and as localhost: two hosts for the client. The routes set in `routes` redirect. */
 async function withServer(fn) {
   const hits = [];
+  const routes = new Map();
   const server = http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    hits.push({ host: req.headers.host, path: u.pathname, headers: req.headers });
-    if (u.pathname === '/to') { res.writeHead(302, { Location: u.searchParams.get('u') }); return res.end(); }
+    hits.push({ host: req.headers.host, path: req.url, headers: req.headers });
+    if (routes.has(req.url)) { res.writeHead(302, { Location: routes.get(req.url) }); return res.end(); }
     res.end('{}');
   });
   await new Promise((r) => server.listen(0, r));
   const { port } = server.address();
-  try { await fn({ a: `http://127.0.0.1:${port}`, b: `http://localhost:${port}`, hits }); } finally { server.close(); }
+  /** The address on `from` that redirects to `target`. */
+  const to = (from, target) => { const path = `/to${routes.size}`; routes.set(path, target); return from + path; };
+  try { await fn({ to, a: `http://127.0.0.1:${port}`, b: `http://localhost:${port}`, hits }); } finally { server.close(); }
 }
-const to = (from, target) => `${from}/to?u=${encodeURIComponent(target)}`;
 const item = (url, extra = {}, event = []) => ({ id: 'i', name: 'i', request: { method: 'GET', url: { raw: url }, ...extra }, event });
 
 test('same site: origin, https upgrade of the same host, nothing else', () => {
@@ -39,7 +40,7 @@ test('dropCredentials: by name, by known name, by value; other headers stay', ()
 });
 
 test('a redirect to another host does not carry the credentials', async () => {
-  await withServer(async ({ a, b, hits }) => {
+  await withServer(async ({ to, a, b, hits }) => {
     const request = {
       auth: { type: 'apikey', apikey: [{ key: 'key', value: 'X-Acme' }, { key: 'value', value: 'k1' }] },
       header: [{ key: 'Authorization', value: 'Bearer t' }, { key: 'X-Tenant', value: '{{mine}}' }, { key: 'X-Trace', value: 'abc' }],
@@ -83,7 +84,7 @@ test('the jar: a cookie is kept for the site that set it, and comes back on the 
 });
 
 test('the jar: no Secure cookie over http and no expired one after a redirect', async () => {
-  await withServer(async ({ a, b, hits }) => {
+  await withServer(async ({ to, a, b, hits }) => {
     const cookies = { localhost: [{ name: 'deep', value: '1', path: '/admin' }, { name: 's', value: '1', secure: true }, { name: 'old', value: '1', expires: 'Thu, 01 Jan 2015 00:00:00 GMT' }, { name: 'ok', value: '1', expires: null }] };
     await executeRequest(item(to(a, `${b}/end`)), { cookies });
     assert.strictEqual(hits[1].headers.cookie, 'ok=1');
@@ -128,7 +129,7 @@ test('OAuth: the token request does not follow a redirect to another site', asyn
 });
 
 test('they do not come back when the other host redirects again, and a redirect on the same host keeps them', async () => {
-  await withServer(async ({ a, b, hits }) => {
+  await withServer(async ({ to, a, b, hits }) => {
     const request = { header: [{ key: 'Authorization', value: 'Bearer t' }] };
     await executeRequest(item(to(a, to(b, `${b}/end`)), request), {});
     assert.deepStrictEqual(hits.map((h) => h.headers.authorization), ['Bearer t', undefined, undefined]);
@@ -140,7 +141,7 @@ test('they do not come back when the other host redirects again, and a redirect 
 });
 
 test('apx.sendRequest: the same for the headers named like a credential', async () => {
-  await withServer(async ({ a, b, hits }) => {
+  await withServer(async ({ to, a, b, hits }) => {
     const send = (url) => item(`${a}/main`, {}, [{ listen: 'prerequest', script: { exec: [
       `apx.sendRequest({ url: ${JSON.stringify(url)}, method: 'GET', header: [{ key: 'X-Api-Key', value: 'k' }, { key: 'Authorization', value: 't' }, { key: 'X-Trace', value: 'abc' }] }, () => {});`,
     ] } }]);
