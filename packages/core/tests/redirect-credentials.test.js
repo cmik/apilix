@@ -59,6 +59,37 @@ test('a redirect to another host does not carry the credentials', async () => {
   });
 });
 
+test('names that only look like a credential, and headers to keep, stay', () => {
+  const headers = { 'Idempotency-Key': 'a', 'X-Country-Code': 'FR', 'X-Acme-Key': 'k', host: 'b.test', 'Proxy-Authorization': 'p' };
+  assert.deepStrictEqual(dropCredentials(headers, { keep: ['host', 'proxy-authorization'] }), ['X-Acme-Key']);
+  assert.deepStrictEqual(Object.keys(headers), ['Idempotency-Key', 'X-Country-Code', 'host', 'Proxy-Authorization']);
+});
+
+test('the jar: a cookie is kept for the site that set it, and comes back on the next run', async () => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push([req.url, req.headers.cookie]);
+    if (req.url === '/a') { res.writeHead(302, { Location: `http://localhost:${server.address().port}/b` }); return res.end(); }
+    res.writeHead(200, { 'Set-Cookie': 'sid=1' }); res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const run = (cookies) => executeRequest(item(`http://127.0.0.1:${server.address().port}/a`), { cookies });
+    const { updatedCookies } = await run({});
+    assert.deepStrictEqual(Object.keys(updatedCookies), ['localhost']);
+    await run(updatedCookies);
+    assert.deepStrictEqual(seen.slice(2), [['/a', undefined], ['/b', 'sid=1']]);
+  } finally { server.close(); }
+});
+
+test('the jar: no Secure cookie over http and no expired one after a redirect', async () => {
+  await withServer(async ({ a, b, hits }) => {
+    const cookies = { localhost: [{ name: 's', value: '1', secure: true }, { name: 'old', value: '1', expires: 'Thu, 01 Jan 2015 00:00:00 GMT' }, { name: 'ok', value: '1', expires: null }] };
+    await executeRequest(item(to(a, `${b}/end`)), { cookies });
+    assert.strictEqual(hits[1].headers.cookie, 'ok=1');
+  });
+});
+
 test('they do not come back when the other host redirects again, and a redirect on the same host keeps them', async () => {
   await withServer(async ({ a, b, hits }) => {
     const request = { header: [{ key: 'Authorization', value: 'Bearer t' }] };

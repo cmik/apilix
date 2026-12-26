@@ -5,6 +5,9 @@
  */
 const { isSensitiveHeader } = require('./docs/doc-redact');
 
+// Names that only look like a credential ("key", "code"); without them a repeated POST could be handled twice.
+const HARMLESS = /(^|-)(idempotency|cache|surrogate|partition|routing|sort|country|currency|language|region|status)-(key|code)$/i;
+
 /** True when `to` is the same site as `from`: same origin, or the plain http to https upgrade of the same host. */
 function isSameSite(from, to) {
   let a; let b;
@@ -16,16 +19,18 @@ function isSameSite(from, to) {
 
 /**
  * Removes from `headers` (in place) what must not follow to another site, and returns the names of the credentials
- * removed. `names`: headers known to hold a credential whatever they are called; `secretValues`: values not to send.
+ * removed. `names`: headers known to hold a credential whatever they are called; `secretValues`: values not to send;
+ * `keep`: headers (lower case) left as they are.
  */
-function dropCredentials(headers, { names = [], secretValues = [] } = {}) {
+function dropCredentials(headers, { names = [], secretValues = [], keep = [] } = {}) {
   const known = new Set(names.map((n) => String(n).toLowerCase()));
   const dropped = [];
   for (const name of Object.keys(headers)) {
     const lower = name.toLowerCase();
+    if (keep.includes(lower)) continue;
     if (lower === 'host') { delete headers[name]; continue; } // it names the previous site
     const value = String(headers[name] ?? '');
-    if (known.has(lower) || isSensitiveHeader(name) || secretValues.some((s) => value.includes(s))) {
+    if (known.has(lower) || (isSensitiveHeader(name) && !HARMLESS.test(name)) || secretValues.some((s) => value.includes(s))) {
       delete headers[name];
       dropped.push(name);
     }

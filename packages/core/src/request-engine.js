@@ -1109,7 +1109,8 @@ function extractHostname(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-function getCookiesForRequest(cookieJar, url) {
+/** `strict`: for an address the user did not write (a redirect): no Secure cookie over http, no expired one. */
+function getCookiesForRequest(cookieJar, url, { strict = false } = {}) {
   if (!cookieJar) return '';
   const hostname = extractHostname(url);
   if (!hostname) return '';
@@ -1118,6 +1119,7 @@ function getCookiesForRequest(cookieJar, url) {
     const d = domain.replace(/^\./, '');
     if (hostname === d || hostname.endsWith('.' + d)) {
       (cookies || []).forEach(c => {
+        if (strict && ((c.secure && !/^https:/i.test(url)) || Date.parse(c.expires || '') < Date.now())) return;
         if (c.enabled !== false) pairs.push(`${c.name}=${c.value}`);
       });
     }
@@ -1777,7 +1779,7 @@ async function executeRequestCore(item, context) {
           }
           // the cookie jar may have cookies for the new site; never from https down to http
           const downgrade = /^https:/i.test(curUrl) && !/^https:/i.test(nextUrl);
-          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl);
+          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl, { strict: true });
           if (siteCookies) curHeaders['Cookie'] = siteCookies;
         }
         curUrl = nextUrl;
@@ -1914,7 +1916,7 @@ async function executeRequestCore(item, context) {
     const updatedCookies = Object.assign({}, cookies);
     const setCookieRaw = axiosResponse.headers['set-cookie'];
     if (setCookieRaw) {
-      const hostname = extractHostname(url);
+      const hostname = extractHostname(curUrl); // the site that answered, after redirects
       const newCookies = parseSetCookieHeaders(
         Array.isArray(setCookieRaw) ? setCookieRaw : [setCookieRaw],
         hostname,

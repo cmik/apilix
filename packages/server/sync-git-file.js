@@ -19,7 +19,10 @@ function resolveRepoDir(repoBase, workspaceId) {
 }
 
 function writeWorkspaceFile(repoDir, data) {
-  const tmp = path.join(repoDir, `.apilix-${crypto.randomBytes(8).toString('hex')}.tmp`);
+  // inside .git when there is one: a leftover of a crash is then never committed
+  const gitDir = path.join(repoDir, '.git');
+  const tmpDir = fs.lstatSync(gitDir, { throwIfNoEntry: false })?.isDirectory() ? gitDir : repoDir;
+  const tmp = path.join(tmpDir, `.apilix-${crypto.randomBytes(8).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(tmp, path.join(repoDir, FILE_NAME)); // replaces a link instead of following it

@@ -720,7 +720,8 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             // Node follows redirects itself: each one is checked (a browser does not let a page do that)
             beforeRedirect: (options) => {
               checkDomain(options.href, allowedDomains, blockedSink);
-              if (!isSameSite(hopUrl, options.href)) dropCredentials(options.headers);
+              // Host and Proxy-Authorization are those of the new hop: axios has just set them
+              if (!isSameSite(hopUrl, options.href)) dropCredentials(options.headers, { keep: ['host', 'proxy-authorization'] });
               hopUrl = options.href;
             } });
           const bodyStr = typeof axiosRes.data === 'string' ? axiosRes.data : JSON.stringify(axiosRes.data);

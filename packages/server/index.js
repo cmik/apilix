@@ -2176,7 +2176,8 @@ async function ensureRepo(repoDir, config) {
     fs.mkdirSync(repoDir, { recursive: true });
   }
   const git = loadSimpleGit()(repoDir);
-  const isRepo = await git.checkIsRepo().catch(() => false);
+  // its own repository, not one that happens to contain the data folder
+  const isRepo = await git.raw(['rev-parse', '--git-dir']).then((dir) => dir.trim() === '.git', () => false);
   if (!isRepo) {
     await git.init();
   }
@@ -2276,7 +2277,7 @@ app.post('/api/sync/git/push', async (req, res) => {
       }
     }
     writeWorkspaceFile(repoDir, data);
-    await git.add('.');
+    await git.add('workspace.json');
     const status = await git.status();
     if (status.files.length === 0) {
       return res.json({ ok: true, message: 'Nothing to commit' });
