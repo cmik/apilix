@@ -6,7 +6,7 @@
 const { isSensitiveHeader } = require('./docs/doc-redact');
 
 // Names that only look like a credential ("key", "code"); without them a repeated POST could be handled twice.
-const HARMLESS = /(^|-)(idempotency|cache|surrogate|partition|routing|sort|country|currency|language|region|status)-(key|code)$/i;
+const HARMLESS = /(^|-)(idempotency|correlation|request|dedup|cache|surrogate|partition|routing|sort|country|currency|language|region|zip|postal|error|status)-?(key|code)$/i;
 
 /** True when `to` is the same site as `from`: same origin, or the plain http to https upgrade of the same host. */
 function isSameSite(from, to) {

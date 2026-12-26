@@ -61,9 +61,9 @@ test('a redirect to another host does not carry the credentials', async () => {
 });
 
 test('names that only look like a credential, and headers to keep, stay', () => {
-  const headers = { 'Idempotency-Key': 'a', 'X-Country-Code': 'FR', 'X-Acme-Key': 'k', host: 'b.test', 'Proxy-Authorization': 'p' };
+  const headers = { 'Idempotency-Key': 'a', IdempotencyKey: 'a', 'X-Country-Code': 'FR', 'X-Acme-Key': 'k', host: 'b.test', 'Proxy-Authorization': 'p' };
   assert.deepStrictEqual(dropCredentials(headers, { keep: ['host', 'proxy-authorization'] }), ['X-Acme-Key']);
-  assert.deepStrictEqual(Object.keys(headers), ['Idempotency-Key', 'X-Country-Code', 'host', 'Proxy-Authorization']);
+  assert.deepStrictEqual(Object.keys(headers), ['Idempotency-Key', 'IdempotencyKey', 'X-Country-Code', 'host', 'Proxy-Authorization']);
 });
 
 test('the jar: a cookie is kept for the site that set it, and comes back on the next run', async () => {
@@ -109,6 +109,50 @@ test('the jar: after a redirect a subdomain gets only what was set for the whole
   } finally { server.close(); }
 });
 
+/** `routes`: path -> [status, headers]; anything else answers 200 with the Set-Cookie of `last`. */
+async function withRoutes(routes, fn) {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push([req.headers.host.split(':')[0] + req.url, req.headers.cookie]);
+    const [status, headers] = routes(server.address().port)[req.url] || [200, {}];
+    res.writeHead(status, headers); res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  try { await fn(`http://127.0.0.1:${server.address().port}`, seen); } finally { server.close(); }
+}
+
+test('a cookie set by the redirect itself is sent to the next address and kept', async () => {
+  await withRoutes(() => ({ '/login': [302, { Location: '/home', 'Set-Cookie': ['sid=new', 'old=; Max-Age=0', 'adm=1; Path=/admin'] }] }), async (base, seen) => {
+    const cookies = { '127.0.0.1': [{ name: 'sid', value: 'before' }, { name: 'old', value: '1' }, { name: 'lang', value: 'fr' }] };
+    const { updatedCookies } = await executeRequest({ id: 'i', name: 'i', request: { method: 'POST', url: { raw: `${base}/login` } } }, { cookies });
+    assert.deepStrictEqual(seen, [['127.0.0.1/login', 'sid=before; old=1; lang=fr'], ['127.0.0.1/home', 'lang=fr; sid=new']]);
+    assert.strictEqual(updatedCookies['127.0.0.1'].find((c) => c.name === 'sid').value, 'new');
+    assert.ok(Date.parse(updatedCookies['127.0.0.1'].find((c) => c.name === 'old').expires) < Date.now());
+    await executeRequest(item(`${base}/later`), { cookies: updatedCookies });
+    assert.strictEqual(seen[2][1], 'sid=new; lang=fr; adm=1');
+    assert.strictEqual(cookies['127.0.0.1'][0].value, 'before', 'the jar given is not changed');
+  });
+});
+
+test('on the other site the cookies are chosen again for each address', async () => {
+  await withRoutes((port) => ({ '/a': [302, { Location: `http://localhost:${port}/b` }], '/b': [302, { Location: '/app/x', 'Set-Cookie': 'fresh=1' }] }), async (base, seen) => {
+    const cookies = { localhost: [{ name: 'app', value: '1', path: '/app' }, { name: 'onlyb', value: '1', path: '/b' }] };
+    await executeRequest(item(`${base}/a`), { cookies });
+    assert.deepStrictEqual(seen, [['127.0.0.1/a', undefined], ['localhost/b', 'onlyb=1'], ['localhost/app/x', 'app=1; fresh=1']]);
+  });
+});
+
+test('a redirect that is not followed: no warning, and its cookies belong to the site that answered', async () => {
+  await withRoutes((port) => ({ '/a': [302, { Location: `http://localhost:${port}/b`, 'Set-Cookie': 'sid=A' }] }), async (base, seen) => {
+    const result = await executeRequest(item(`${base}/a`, { header: [{ key: 'Authorization', value: 't' }] }), { requestSettings: { followRedirects: false } });
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(result.status, 302);
+    assert.deepStrictEqual(result.warnings, []);
+    assert.strictEqual(result.redirectChain[0].droppedHeaders, undefined);
+    assert.deepStrictEqual(Object.keys(result.updatedCookies), ['127.0.0.1']);
+  });
+});
+
 test('OAuth: the token request does not follow a redirect to another site', async () => {
   const { refreshOAuth2Token, exchangeAuthorizationCodeForToken } = require('../src/oauth');
   const hits = [];
@@ -145,7 +189,8 @@ test('apx.sendRequest: the same for the headers named like a credential', async 
     const send = (url) => item(`${a}/main`, {}, [{ listen: 'prerequest', script: { exec: [
       `apx.sendRequest({ url: ${JSON.stringify(url)}, method: 'GET', header: [{ key: 'X-Api-Key', value: 'k' }, { key: 'Authorization', value: 't' }, { key: 'X-Trace', value: 'abc' }] }, () => {});`,
     ] } }]);
-    await executeRequest(send(to(a, `${b}/end`)), {});
+    const { scriptLogs } = await executeRequest(send(to(a, `${b}/end`)), {});
+    assert.match(JSON.stringify(scriptLogs), /redirected to another site: X-Api-Key, Authorization not sent/);
     const end = hits.find((h) => h.path === '/end');
     assert.strictEqual(end.headers['x-api-key'], undefined);
     assert.strictEqual(end.headers.authorization, undefined);

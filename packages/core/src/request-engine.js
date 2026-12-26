@@ -1109,11 +1109,13 @@ function extractHostname(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
+const isExpired = (cookie) => Date.parse(cookie.expires || '') < Date.now();
+
 /** What a browser would check before sending a cookie of the jar: Secure, expiry, path, and the exact host unless it was set for the whole domain. */
 function cookieFits(cookie, domain, url) {
   const { protocol, hostname, pathname } = new URL(url);
   if (cookie.secure && protocol !== 'https:') return false;
-  if (Date.parse(cookie.expires || '') < Date.now()) return false;
+  if (isExpired(cookie)) return false;
   if (hostname !== domain && cookie.hostOnly !== false) return false; // unknown (older jars): the exact host
   const path = cookie.path || '/';
   return pathname === path || pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
@@ -1129,7 +1131,7 @@ function getCookiesForRequest(cookieJar, url, { strict = false } = {}) {
     const d = domain.replace(/^\./, '');
     if (hostname === d || hostname.endsWith('.' + d)) {
       (cookies || []).forEach(c => {
-        if (strict && !cookieFits(c, d, url)) return;
+        if (isExpired(c) || (strict && !cookieFits(c, d, url))) return; // a deleted cookie is kept expired
         if (c.enabled !== false) pairs.push(`${c.name}=${c.value}`);
       });
     }
@@ -1150,6 +1152,7 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
     let hostOnly = true;
     let path = '/';
     let expires = null;
+    let maxAge = null;
     let httpOnly = false;
     let secure = false;
     let sameSite = 'Lax';
@@ -1162,13 +1165,40 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
       }
       else if (lower.startsWith('path=')) path = attr.slice(5);
       else if (lower.startsWith('expires=')) expires = attr.slice(8);
+      else if (/^max-age=-?\d{1,12}$/.test(lower)) maxAge = Number(lower.slice(8));
       else if (lower === 'httponly') httpOnly = true;
       else if (lower === 'secure') secure = true;
       else if (lower.startsWith('samesite=')) sameSite = attr.slice(9);
     });
+    if (maxAge !== null) expires = new Date(maxAge > 0 ? Math.min(Date.now() + maxAge * 1000, 8e15) : 0).toUTCString(); // wins over Expires
     parsed.push({ name, value, domain, hostOnly, path, expires, httpOnly, secure, sameSite, enabled: true });
   });
   return parsed;
+}
+
+/** The jar with these cookies added (a new object). A deleted cookie stays, expired, so that it replaces the one the app has. */
+function mergeCookies(jar, added) {
+  const next = { ...jar };
+  for (const cookie of added) {
+    const list = Array.isArray(next[cookie.domain]) ? [...next[cookie.domain]] : [];
+    const at = list.findIndex((c) => c.name === cookie.name);
+    if (at >= 0) list[at] = cookie; else list.push(cookie);
+    next[cookie.domain] = list;
+  }
+  return next;
+}
+
+/** A Cookie header updated with what the site has just set or deleted. */
+function updateCookieHeader(header, added, url) {
+  const pairs = String(header || '').split(';').map((p) => p.trim()).filter(Boolean);
+  for (const cookie of added) {
+    const fits = cookieFits(cookie, cookie.domain, url);
+    if (!fits && !isExpired(cookie)) continue;
+    const at = pairs.findIndex((p) => p.split('=', 1)[0].trim() === cookie.name);
+    if (at >= 0) pairs.splice(at, 1);
+    if (fits) pairs.push(`${cookie.name}=${cookie.value}`);
+  }
+  return pairs.join('; ');
 }
 
 // ─── TLS cert & network timing ──────────────────────────────────────────────
@@ -1731,6 +1761,9 @@ async function executeRequestCore(item, context) {
     let curData = data;
     let curHeaders = { ...headers };
     let axiosResponse;
+    let jar = cookies || {}; // with what each response sets, under the host that answered
+    let leftSite = false; // from then on the cookies are those of the jar for each address
+    let downgraded = false; // went from https to http: no cookie in clear text
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
@@ -1763,6 +1796,10 @@ async function executeRequestCore(item, context) {
       });
       const hopTime = Date.now() - hopStart;
 
+      const setCookie = axiosResponse.headers['set-cookie'];
+      const hopCookies = setCookie ? parseSetCookieHeaders([].concat(setCookie), extractHostname(curUrl)) : [];
+      if (hopCookies.length) jar = mergeCookies(jar, hopCookies);
+
       const status = axiosResponse.status;
       if (status >= 300 && status < 400 && axiosResponse.headers.location) {
         const hopHeaders = {};
@@ -1777,6 +1814,7 @@ async function executeRequestCore(item, context) {
         // Resolve possibly-relative Location
         let nextUrl = axiosResponse.headers.location;
         try { nextUrl = new URL(nextUrl, curUrl).href; } catch (_) {}
+        if (hop === MAX_REDIRECTS) { curUrl = nextUrl; break; } // not followed
         // 303 always switches to GET; 301/302 switch to GET for non-HEAD/GET
         if ([301, 302, 303].includes(status) && curMethod !== 'GET' && curMethod !== 'HEAD') {
           curMethod = 'GET';
@@ -1784,22 +1822,25 @@ async function executeRequestCore(item, context) {
           delete curHeaders['Content-Type'];
           delete curHeaders['content-type'];
         }
-        if (!isSameSite(curUrl, nextUrl)) {
+        const crossing = !isSameSite(curUrl, nextUrl);
+        let dropped = [];
+        if (crossing) {
+          leftSite = true;
           const secrets = Object.fromEntries(secretKeys.map((k) => [k, resolveVariables(String(vars[k] ?? ''), vars)]));
-          const secretValues = secretValueForms(secretKeys, [secrets]);
-          const dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues });
-          // the cookie jar may have cookies for the new site; never from https down to http
-          const downgrade = /^https:/i.test(curUrl) && !/^https:/i.test(nextUrl);
-          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl, { strict: true });
-          if (siteCookies) {
-            curHeaders['Cookie'] = siteCookies;
-            const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
-            if (at >= 0) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
-          }
-          if (dropped.length) {
-            redirectChain[redirectChain.length - 1].droppedHeaders = dropped;
-            allWarnings.push(`Redirected to another site (${originOf(nextUrl) || 'unknown'}): ${dropped.join(', ')} not sent to it.`);
-          }
+          dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues: secretValueForms(secretKeys, [secrets]) });
+        }
+        const nextIsHttps = /^https:/i.test(nextUrl);
+        if (/^https:/i.test(curUrl) && !nextIsHttps) downgraded = true;
+        const cookieName = Object.keys(curHeaders).find((name) => name.toLowerCase() === 'cookie') || 'Cookie';
+        let cookieHeader;
+        if (!leftSite) cookieHeader = updateCookieHeader(curHeaders[cookieName], hopCookies, nextUrl);
+        else cookieHeader = downgraded && !nextIsHttps ? '' : getCookiesForRequest(jar, nextUrl, { strict: true });
+        if (cookieHeader) curHeaders[cookieName] = cookieHeader; else delete curHeaders[cookieName];
+        if (dropped.length) {
+          const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
+          if (at >= 0 && cookieHeader) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
+          redirectChain[redirectChain.length - 1].droppedHeaders = dropped;
+          allWarnings.push(`Redirected to another site (${originOf(nextUrl) || 'unknown'}): ${dropped.join(', ')} not sent to it.`);
         }
         curUrl = nextUrl;
       } else {
@@ -1931,25 +1972,6 @@ async function executeRequestCore(item, context) {
       responseHeaders[k] = String(v);
     });
 
-    // Parse Set-Cookie headers and merge into cookie jar
-    const updatedCookies = Object.assign({}, cookies);
-    const setCookieRaw = axiosResponse.headers['set-cookie'];
-    if (setCookieRaw) {
-      const hostname = extractHostname(curUrl); // the site that answered, after redirects
-      const newCookies = parseSetCookieHeaders(
-        Array.isArray(setCookieRaw) ? setCookieRaw : [setCookieRaw],
-        hostname,
-      );
-      newCookies.forEach(cookie => {
-        const domain = cookie.domain;
-        const existing = updatedCookies[domain] ? [...updatedCookies[domain]] : [];
-        const idx = existing.findIndex(c => c.name === cookie.name);
-        if (idx >= 0) existing[idx] = cookie;
-        else existing.push(cookie);
-        updatedCookies[domain] = existing;
-      });
-    }
-
     return withWireText({
       ...(isGrpc ? { protocol: 'grpc', grpcCode: axiosResponse.grpc.code, grpcStatus: axiosResponse.grpc.status, grpcMessage: axiosResponse.grpc.message, grpcStream: axiosResponse.grpc.stream, grpcMessageCount: axiosResponse.grpc.count } : {}),
       status: axiosResponse.status,
@@ -1969,7 +1991,7 @@ async function executeRequestCore(item, context) {
       updatedEnvironment: updatedEnv,
       updatedCollectionVariables: updatedCollVars,
       updatedGlobals: globals,
-      updatedCookies,
+      updatedCookies: jar,
       networkTimings,
       tlsCertChain: _tc.certHolder.chain,
       redirectChain,
