@@ -157,6 +157,16 @@ test('deleting the cookie of another path leaves the live one', async () => {
   });
 });
 
+test('deleting a cookie: without a path it is the one of this place; a deletion for a parent path leaves the new one', async () => {
+  await withRoutes(() => ({ '/app/logout': [200, { 'Set-Cookie': 'sid=; Max-Age=0' }], '/login': [302, { Location: '/app/home', 'Set-Cookie': ['sid=new; Path=/app', 'sid=; Path=/; Max-Age=0'] }] }), async (base, seen) => {
+    const out = await executeRequest(item(`${base}/app/logout`), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'live', path: '/app' }] } });
+    assert.strictEqual(out.updatedCookies['127.0.0.1'][0].value, '');
+    assert.strictEqual(out.updatedCookies['127.0.0.1'][0].path, '/');
+    await executeRequest(item(`${base}/login`, { header: [{ key: 'cookie', value: 'a=1' }] }), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'old' }] } });
+    assert.strictEqual(seen[2][1], 'sid=new');
+  });
+});
+
 test('back on the first site, its cookies are sent as in the first request; a failure keeps what was set', async () => {
   await withRoutes((port) => ({ '/a': [302, { Location: `http://localhost:${port}/b` }], '/b': [302, { Location: `http://127.0.0.1:${port}/c` }], '/bad': [302, { Location: 'http://127.0.0.1:1/', 'Set-Cookie': 'sid=1' }] }), async (base, seen) => {
     await executeRequest(item(`${base}/a`), { cookies: { '127.0.0.1': [{ name: 'sid', value: '1', path: '/x' }] } });
@@ -164,6 +174,7 @@ test('back on the first site, its cookies are sent as in the first request; a fa
     const failed = await executeRequest(item(`${base}/bad`), {});
     assert.ok(failed.error);
     assert.strictEqual(failed.redirectChain.length, 1);
+    assert.strictEqual(failed.resolvedUrl, 'http://127.0.0.1:1/');
     assert.strictEqual(failed.updatedCookies['127.0.0.1'][0].value, '1');
   });
 });

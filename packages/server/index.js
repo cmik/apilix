@@ -2257,17 +2257,23 @@ app.post('/api/sync/git/push', async (req, res) => {
     }
     // Sync local history with remote before committing so the push is always a
     // fast-forward. This fixes non-fast-forward rejections on a fresh local repo
-    // whose history doesn't include the remote's existing commits.
-    // Skip this fetch when expectedVersion was already verified above.
-    if (!expectedVersion) {
+    // whose history doesn't include the remote's existing commits, and drops the
+    // commit of an earlier push that failed (it is made again below).
+    const matchRemote = async () => {
+      try {
+        await git.checkout(branch);
+      } catch {
+        await git.checkoutBranch(branch, 'FETCH_HEAD');
+      }
+      await git.reset(['--hard', 'FETCH_HEAD']);
+    };
+    let remoteHasBranch = true;
+    if (expectedVersion) {
+      await matchRemote(); // fetched and verified above
+    } else {
       try {
         await git.fetch(remote, branch);
-        try {
-          await git.checkout(branch);
-        } catch {
-          await git.checkoutBranch(branch, 'FETCH_HEAD');
-        }
-        await git.reset(['--hard', 'FETCH_HEAD']);
+        await matchRemote();
       } catch (fetchErr) {
         const msg = String(fetchErr?.message || fetchErr);
         const branchMissing =
@@ -2275,16 +2281,18 @@ app.post('/api/sync/git/push', async (req, res) => {
           msg.includes('not found in upstream') ||
           msg.includes('Remote branch');
         if (!branchMissing) throw fetchErr;
+        remoteHasBranch = false;
         // Remote branch doesn't exist yet — first push will create it, which is fine.
       }
     }
     writeWorkspaceFile(repoDir, data);
     await git.add('workspace.json');
     const status = await git.status();
-    if (status.files.every((f) => f.index === ' ' || f.index === '?')) { // nothing staged
+    const staged = status.files.some((f) => f.index !== ' ' && f.index !== '?');
+    if (!staged && remoteHasBranch) {
       return res.json({ ok: true, message: 'Nothing to commit' });
     }
-    await git.commit(`chore: sync workspace ${workspaceId} at ${new Date().toISOString()}`);
+    if (staged) await git.commit(`chore: sync workspace ${workspaceId} at ${new Date().toISOString()}`);
     await git.push(remote, branch, ['--set-upstream']);
     res.json({ ok: true });
   } catch (err) {

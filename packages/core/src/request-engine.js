@@ -1151,7 +1151,7 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
     const value = nameValue.slice(eqIdx + 1).trim();
     let domain = hostname;
     let hostOnly = true;
-    let path = '/';
+    let path = null; // not given
     let expires = null;
     let maxAge = null;
     let httpOnly = false;
@@ -1180,11 +1180,12 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
 /** The jar with these cookies added (a new object). A deleted cookie stays, expired, so that it replaces the one the app has. */
 function mergeCookies(jar, added) {
   const next = { ...jar };
-  for (const cookie of added) {
+  for (const { path, ...rest } of added) {
+    const cookie = { ...rest, path: path || '/' };
     const list = Array.isArray(next[cookie.domain]) ? [...next[cookie.domain]] : [];
     const at = list.findIndex((c) => c.name === cookie.name);
     // the jar has one cookie per name: deleting the one of another path must not delete it
-    if (isExpired(cookie) && at >= 0 && (list[at].path || '/') !== cookie.path) continue;
+    if (isExpired(cookie) && at >= 0 && path && (list[at].path || '/') !== path) continue;
     if (at >= 0) list[at] = cookie; else list.push(cookie);
     next[cookie.domain] = list;
   }
@@ -1192,10 +1193,12 @@ function mergeCookies(jar, added) {
 }
 
 /** A Cookie header updated with what the site has just set or deleted. */
-function updateCookieHeader(header, added, url) {
+function updateCookieHeader(header, added, url, jar) {
   const pairs = String(header || '').split(';').map((p) => p.trim()).filter(Boolean);
   for (const cookie of added) {
     if (!cookieFits({ ...cookie, expires: null }, cookie.domain, url)) continue; // set or deleted elsewhere
+    const kept = (jar[cookie.domain] || []).find((c) => c.name === cookie.name);
+    if (isExpired(cookie) && kept && !isExpired(kept)) continue; // the deletion was for another path
     const at = pairs.findIndex((p) => p.split('=', 1)[0].trim() === cookie.name);
     if (at >= 0) pairs.splice(at, 1);
     if (!isExpired(cookie)) pairs.push(`${cookie.name}=${cookie.value}`);
@@ -1522,6 +1525,7 @@ async function executeRequestCore(item, context) {
   let nextRequestSignal = undefined; // set by pm.execution.setNextRequest()
   let nextRequestByIdSignal = undefined; // set by pm.execution.setNextRequestById()
   const redirectChain = [];
+  let curUrl = url;
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
   try {
@@ -1760,12 +1764,11 @@ async function executeRequestCore(item, context) {
     const MAX_REDIRECTS = effectiveConfig.followRedirects ? 10 : 0;
     const rejectUnauthorized = effectiveConfig.sslVerification === true;
     let curMethod = method;
-    let curUrl = url;
     let curData = data;
     let curHeaders = { ...headers };
     let axiosResponse;
     let leftSite = false; // from then on the cookies are those of the jar for each address
-    let downgraded = false; // went from https to http: no cookie in clear text
+    const downgraded = new Set(); // hosts that went from https to http: no cookie in clear text
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
@@ -1832,13 +1835,16 @@ async function executeRequestCore(item, context) {
           dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues: secretValueForms(secretKeys, [secrets]) });
         }
         const nextIsHttps = /^https:/i.test(nextUrl);
-        if (/^https:/i.test(curUrl) && !nextIsHttps) downgraded = true;
-        const cookieName = Object.keys(curHeaders).find((name) => name.toLowerCase() === 'cookie') || 'Cookie';
+        const nextHost = extractHostname(nextUrl);
+        if (/^https:/i.test(curUrl) && !nextIsHttps && extractHostname(curUrl) === nextHost) downgraded.add(nextHost);
+        const cookieNames = Object.keys(curHeaders).filter((name) => name.toLowerCase() === 'cookie');
+        const sentCookies = curHeaders[cookieNames[cookieNames.length - 1]]; // of several spellings, the last one is sent
+        for (const name of cookieNames) delete curHeaders[name];
         let cookieHeader;
-        if (!leftSite) cookieHeader = updateCookieHeader(curHeaders[cookieName], hopCookies, nextUrl);
-        else if (downgraded && !nextIsHttps) cookieHeader = '';
+        if (!leftSite) cookieHeader = updateCookieHeader(sentCookies, hopCookies, nextUrl, jar);
+        else if (downgraded.has(nextHost) && !nextIsHttps) cookieHeader = '';
         else cookieHeader = getCookiesForRequest(jar, nextUrl, { strict: !isSameSite(url, nextUrl) }); // back on the first site: as in the first request
-        if (cookieHeader) curHeaders[cookieName] = cookieHeader; else delete curHeaders[cookieName];
+        if (cookieHeader) curHeaders['Cookie'] = cookieHeader;
         if (dropped.length) {
           const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
           if (at >= 0 && cookieHeader) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
@@ -2015,7 +2021,7 @@ async function executeRequestCore(item, context) {
       status: 0,
       statusText: isMongo ? 'MONGO_ERROR' : isDatabase ? getDatabaseErrorStatusText(databaseCfg) : 'Request Failed',
       responseTime: errorResponseTime,
-      resolvedUrl: url,
+      resolvedUrl: curUrl,
       requestHeaders: headers,
       requestBody: isDatabase ? resolveDatabaseRequestBodyForLog(databaseCfg, vars) : requestBodyStr,
       headers: {},

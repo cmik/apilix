@@ -44,6 +44,23 @@ test('git sync has its own repository even when the data folder is inside anothe
   fs.writeFileSync(path.join(folder, '.DS_Store'), 'x');
   assert.equal((await call('push', { data: { v: 1 } })).message, 'Nothing to commit');
   assert.deepEqual((await call('pull', {})).data, { v: 1 });
+  // a push that fails after its commit is not lost: the next try sends it, with or without the branch on the remote
+  const hook = path.join(remote, 'hooks', 'pre-receive');
+  const refuse = () => { fs.mkdirSync(path.dirname(hook), { recursive: true }); fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); };
+  const onRemote = (branch) => JSON.parse(git(remote, 'show', `${branch}:workspace.json`));
+  const { version } = await call('pull', {});
+  refuse();
+  assert.ok((await call('push', { data: { v: 2 }, expectedVersion: version })).error);
+  fs.rmSync(hook);
+  assert.deepEqual(await call('push', { data: { v: 2 }, expectedVersion: version }), { ok: true });
+  assert.deepEqual(onRemote('main'), { v: 2 });
+  const other = { config: { remote, branch: 'other', authorName: 't', authorEmail: 't@t.test' }, workspaceId: 'w2' };
+  refuse();
+  assert.ok((await call('push', { data: { v: 3 }, ...other })).error);
+  fs.rmSync(hook);
+  assert.deepEqual(await call('push', { data: { v: 3 }, ...other }), { ok: true });
+  assert.deepEqual(onRemote('other'), { v: 3 });
+
   assert.equal(git(remote, 'ls-tree', '--name-only', 'main'), 'workspace.json');
   assert.equal(git(outer, 'rev-parse', 'HEAD'), head);
   assert.equal(git(outer, 'remote'), '');

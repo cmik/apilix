@@ -133,6 +133,7 @@ function RedirectChainView({ chain, finalUrl, finalStatus }: { chain: RedirectHo
     s >= 500 ? 'bg-red-700 text-red-100' :
     s >= 400 ? 'bg-yellow-700 text-yellow-100' :
     s >= 300 ? 'bg-blue-700 text-blue-100' :
+    s === 0 ? 'bg-red-700 text-red-100' :
     'bg-green-700 text-green-100';
   return (
     <div className="p-3 flex flex-col gap-0">
@@ -151,7 +152,9 @@ function RedirectChainView({ chain, finalUrl, finalStatus }: { chain: RedirectHo
                 <p className="text-xs text-slate-500 mt-0.5">{hop.responseTime} ms</p>
               )}
               {'isFinal' in hop && hop.isFinal && (
-                <span className="inline-block mt-1 text-xs text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">Final response</span>
+                hop.status === 0
+                  ? <span className="inline-block mt-1 text-xs text-red-400 bg-red-900/30 px-1.5 py-0.5 rounded">Not reached</span>
+                  : <span className="inline-block mt-1 text-xs text-green-400 bg-green-900/30 px-1.5 py-0.5 rounded">Final response</span>
               )}
               {'headers' in hop && hop.headers && 'location' in hop.headers && (
                 <p className="text-xs text-slate-500 mt-0.5">Location: <span className="text-slate-400 font-mono">{hop.headers.location}</span></p>
