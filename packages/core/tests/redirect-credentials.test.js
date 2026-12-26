@@ -157,14 +157,39 @@ test('deleting the cookie of another path leaves the live one', async () => {
   });
 });
 
-test('deleting a cookie: without a path it is the one of this place; a deletion for a parent path leaves the new one', async () => {
-  await withRoutes(() => ({ '/app/logout': [200, { 'Set-Cookie': 'sid=; Max-Age=0' }], '/login': [302, { Location: '/app/home', 'Set-Cookie': ['sid=new; Path=/app', 'sid=; Path=/; Max-Age=0'] }] }), async (base, seen) => {
+test('deleting a cookie: with or without a path; a name set and deleted in one response stays', async () => {
+  await withRoutes(() => ({ '/app/logout': [200, { 'Set-Cookie': 'sid=; Max-Age=0' }], '/bye': [200, { 'Set-Cookie': ['sid=; Max-Age=0; Path=/app', 'never=; Max-Age=0'] }], '/zero': [200, { 'Set-Cookie': 'sid=z; Expires=0' }], '/login': [302, { Location: '/app/home', 'Set-Cookie': ['sid=new; Path=/app', 'sid=; Path=/; Max-Age=0'] }] }), async (base, seen) => {
     const out = await executeRequest(item(`${base}/app/logout`), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'live', path: '/app' }] } });
     assert.strictEqual(out.updatedCookies['127.0.0.1'][0].value, '');
-    assert.strictEqual(out.updatedCookies['127.0.0.1'][0].path, '/');
     await executeRequest(item(`${base}/login`, { header: [{ key: 'cookie', value: 'a=1' }] }), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'old' }] } });
     assert.strictEqual(seen[2][1], 'sid=new');
+    const bye = await executeRequest(item(`${base}/bye`), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'live', path: '/' }] } });
+    assert.deepStrictEqual(bye.updatedCookies['127.0.0.1'].map((c) => [c.name, c.value]), [['sid', '']], 'and nothing added for a cookie that was not there');
+    const zero = await executeRequest(item(`${base}/zero`), {});
+    await executeRequest(item(`${base}/app/home`), { cookies: zero.updatedCookies });
+    assert.strictEqual(seen[seen.length - 1][1], 'sid=z', 'Expires=0 is not a date');
   });
+});
+
+test('https to http on the same host: only the cookies set since are sent', async () => {
+  const https = require('node:https');
+  const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs'); const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'apilix-tls-'));
+  const seen = []; let plain; let secure;
+  try {
+    try { execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'k'), '-out', path.join(dir, 'c'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' }); } catch (_) { return; } // no openssl here
+    plain = http.createServer((req, res) => {
+      seen.push([req.url, req.headers.cookie]);
+      if (req.url === '/login') res.writeHead(302, { Location: '/home', 'Set-Cookie': 'sid=1' });
+      res.end('{}');
+    });
+    await new Promise((r) => plain.listen(0, r));
+    secure = https.createServer({ key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }, (req, res) => { seen.push([req.url, req.headers.cookie]); res.writeHead(302, { Location: `http://localhost:${plain.address().port}/login` }); res.end(); });
+    await new Promise((r) => secure.listen(0, r));
+    await executeRequest(item(`https://localhost:${secure.address().port}/s`), { cookies: { localhost: [{ name: 'private', value: '1' }] } });
+    assert.deepStrictEqual(seen, [['/s', 'private=1'], ['/login', undefined], ['/home', 'sid=1']]);
+  } finally { plain?.close(); secure?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('back on the first site, its cookies are sent as in the first request; a failure keeps what was set', async () => {

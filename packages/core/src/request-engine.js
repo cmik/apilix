@@ -1109,7 +1109,8 @@ function extractHostname(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-const isExpired = (cookie) => Date.parse(cookie.expires || '') < Date.now();
+// "0" or "-1" is not a date for a browser, but is one for Date.parse
+const isExpired = (cookie) => /[a-z]{3}|\d{4}-\d/i.test(cookie.expires || '') && Date.parse(cookie.expires) < Date.now();
 
 /** What a browser would check before sending a cookie of the jar: Secure, expiry, path, and the exact host unless it was set for the whole domain. */
 function cookieFits(cookie, domain, url) {
@@ -1151,7 +1152,7 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
     const value = nameValue.slice(eqIdx + 1).trim();
     let domain = hostname;
     let hostOnly = true;
-    let path = null; // not given
+    let path = '/';
     let expires = null;
     let maxAge = null;
     let httpOnly = false;
@@ -1177,33 +1178,32 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
   return parsed;
 }
 
-/** The jar with these cookies added (a new object). A deleted cookie stays, expired, so that it replaces the one the app has. */
+/**
+ * The jar with these cookies added (a new object). It has one cookie per name and domain: when a response both sets and
+ * deletes a name (another path), the one it sets wins. A deleted cookie stays, expired, to replace the one the app has.
+ */
 function mergeCookies(jar, added) {
   const next = { ...jar };
-  for (const { path, ...rest } of added) {
-    const cookie = { ...rest, path: path || '/' };
+  for (const cookie of added) {
     const list = Array.isArray(next[cookie.domain]) ? [...next[cookie.domain]] : [];
     const at = list.findIndex((c) => c.name === cookie.name);
-    // the jar has one cookie per name: deleting the one of another path must not delete it
-    if (isExpired(cookie) && at >= 0 && path && (list[at].path || '/') !== path) continue;
+    if (isExpired(cookie) && (at < 0 || added.some((c) => c.name === cookie.name && c.domain === cookie.domain && !isExpired(c)))) continue;
     if (at >= 0) list[at] = cookie; else list.push(cookie);
     next[cookie.domain] = list;
   }
   return next;
 }
 
-/** A Cookie header updated with what the site has just set or deleted. */
+const cookiePairs = (header) => String(header || '').split(';').map((p) => p.trim()).filter(Boolean);
+const pairName = (pair) => pair.split('=', 1)[0].trim();
+
+/** A Cookie header whose cookies just set or deleted by the site are taken again from the jar. */
 function updateCookieHeader(header, added, url, jar) {
-  const pairs = String(header || '').split(';').map((p) => p.trim()).filter(Boolean);
-  for (const cookie of added) {
-    if (!cookieFits({ ...cookie, expires: null }, cookie.domain, url)) continue; // set or deleted elsewhere
-    const kept = (jar[cookie.domain] || []).find((c) => c.name === cookie.name);
-    if (isExpired(cookie) && kept && !isExpired(kept)) continue; // the deletion was for another path
-    const at = pairs.findIndex((p) => p.split('=', 1)[0].trim() === cookie.name);
-    if (at >= 0) pairs.splice(at, 1);
-    if (!isExpired(cookie)) pairs.push(`${cookie.name}=${cookie.value}`);
-  }
-  return pairs.join('; ');
+  const changed = new Set(added.filter((c) => cookieFits({ ...c, expires: null }, c.domain, url)).map((c) => c.name));
+  return [
+    ...cookiePairs(header).filter((p) => !changed.has(pairName(p))),
+    ...cookiePairs(getCookiesForRequest(jar, url)).filter((p) => changed.has(pairName(p))),
+  ].join('; ');
 }
 
 // ─── TLS cert & network timing ──────────────────────────────────────────────
@@ -1768,7 +1768,7 @@ async function executeRequestCore(item, context) {
     let curHeaders = { ...headers };
     let axiosResponse;
     let leftSite = false; // from then on the cookies are those of the jar for each address
-    const downgraded = new Set(); // hosts that went from https to http: no cookie in clear text
+    const downgraded = new Map(); // hosts that went from https to http -> names of the cookies set since, the only ones sent
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
@@ -1804,6 +1804,7 @@ async function executeRequestCore(item, context) {
       const setCookie = axiosResponse.headers['set-cookie'];
       const hopCookies = setCookie ? parseSetCookieHeaders([].concat(setCookie), extractHostname(curUrl)) : [];
       if (hopCookies.length) jar = mergeCookies(jar, hopCookies);
+      if (!_isHopHttps) hopCookies.forEach((c) => downgraded.get(extractHostname(curUrl))?.add(c.name));
 
       const status = axiosResponse.status;
       if (status >= 300 && status < 400 && axiosResponse.headers.location) {
@@ -1836,14 +1837,15 @@ async function executeRequestCore(item, context) {
         }
         const nextIsHttps = /^https:/i.test(nextUrl);
         const nextHost = extractHostname(nextUrl);
-        if (/^https:/i.test(curUrl) && !nextIsHttps && extractHostname(curUrl) === nextHost) downgraded.add(nextHost);
+        if (/^https:/i.test(curUrl) && !nextIsHttps && extractHostname(curUrl) === nextHost) downgraded.set(nextHost, new Set());
         const cookieNames = Object.keys(curHeaders).filter((name) => name.toLowerCase() === 'cookie');
         const sentCookies = curHeaders[cookieNames[cookieNames.length - 1]]; // of several spellings, the last one is sent
         for (const name of cookieNames) delete curHeaders[name];
         let cookieHeader;
         if (!leftSite) cookieHeader = updateCookieHeader(sentCookies, hopCookies, nextUrl, jar);
-        else if (downgraded.has(nextHost) && !nextIsHttps) cookieHeader = '';
         else cookieHeader = getCookiesForRequest(jar, nextUrl, { strict: !isSameSite(url, nextUrl) }); // back on the first site: as in the first request
+        const setSince = nextIsHttps ? null : downgraded.get(nextHost);
+        if (setSince) cookieHeader = cookiePairs(cookieHeader).filter((p) => setSince.has(pairName(p))).join('; ');
         if (cookieHeader) curHeaders['Cookie'] = cookieHeader;
         if (dropped.length) {
           const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
