@@ -1109,7 +1109,17 @@ function extractHostname(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-/** `strict`: for an address the user did not write (a redirect): no Secure cookie over http, no expired one. */
+/** What a browser would check before sending a cookie of the jar: Secure, expiry, path, and the exact host unless it was set for the whole domain. */
+function cookieFits(cookie, domain, url) {
+  const { protocol, hostname, pathname } = new URL(url);
+  if (cookie.secure && protocol !== 'https:') return false;
+  if (Date.parse(cookie.expires || '') < Date.now()) return false;
+  if (hostname !== domain && cookie.hostOnly !== false) return false; // unknown (older jars): the exact host
+  const path = cookie.path || '/';
+  return pathname === path || pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
+}
+
+/** `strict`: for an address the user did not write (a redirect). */
 function getCookiesForRequest(cookieJar, url, { strict = false } = {}) {
   if (!cookieJar) return '';
   const hostname = extractHostname(url);
@@ -1119,7 +1129,7 @@ function getCookiesForRequest(cookieJar, url, { strict = false } = {}) {
     const d = domain.replace(/^\./, '');
     if (hostname === d || hostname.endsWith('.' + d)) {
       (cookies || []).forEach(c => {
-        if (strict && ((c.secure && !/^https:/i.test(url)) || Date.parse(c.expires || '') < Date.now())) return;
+        if (strict && !cookieFits(c, d, url)) return;
         if (c.enabled !== false) pairs.push(`${c.name}=${c.value}`);
       });
     }
@@ -1137,6 +1147,7 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
     const name = nameValue.slice(0, eqIdx).trim();
     const value = nameValue.slice(eqIdx + 1).trim();
     let domain = hostname;
+    let hostOnly = true;
     let path = '/';
     let expires = null;
     let httpOnly = false;
@@ -1144,14 +1155,18 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
     let sameSite = 'Lax';
     attrs.forEach(attr => {
       const lower = attr.toLowerCase();
-      if (lower.startsWith('domain=')) domain = attr.slice(7).replace(/^\./, '');
+      if (lower.startsWith('domain=')) {
+        // a site sets cookies for itself and the domains above it, not for others
+        const wanted = lower.slice(7).trim().replace(/^\./, '');
+        if (wanted && (wanted === hostname || (wanted.includes('.') && String(hostname).endsWith(`.${wanted}`)))) { domain = wanted; hostOnly = false; }
+      }
       else if (lower.startsWith('path=')) path = attr.slice(5);
       else if (lower.startsWith('expires=')) expires = attr.slice(8);
       else if (lower === 'httponly') httpOnly = true;
       else if (lower === 'secure') secure = true;
       else if (lower.startsWith('samesite=')) sameSite = attr.slice(9);
     });
-    parsed.push({ name, value, domain, path, expires, httpOnly, secure, sameSite, enabled: true });
+    parsed.push({ name, value, domain, hostOnly, path, expires, httpOnly, secure, sameSite, enabled: true });
   });
   return parsed;
 }
@@ -1773,14 +1788,18 @@ async function executeRequestCore(item, context) {
           const secrets = Object.fromEntries(secretKeys.map((k) => [k, resolveVariables(String(vars[k] ?? ''), vars)]));
           const secretValues = secretValueForms(secretKeys, [secrets]);
           const dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues });
+          // the cookie jar may have cookies for the new site; never from https down to http
+          const downgrade = /^https:/i.test(curUrl) && !/^https:/i.test(nextUrl);
+          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl, { strict: true });
+          if (siteCookies) {
+            curHeaders['Cookie'] = siteCookies;
+            const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
+            if (at >= 0) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
+          }
           if (dropped.length) {
             redirectChain[redirectChain.length - 1].droppedHeaders = dropped;
             allWarnings.push(`Redirected to another site (${originOf(nextUrl) || 'unknown'}): ${dropped.join(', ')} not sent to it.`);
           }
-          // the cookie jar may have cookies for the new site; never from https down to http
-          const downgrade = /^https:/i.test(curUrl) && !/^https:/i.test(nextUrl);
-          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl, { strict: true });
-          if (siteCookies) curHeaders['Cookie'] = siteCookies;
         }
         curUrl = nextUrl;
       } else {

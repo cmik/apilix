@@ -2180,6 +2180,8 @@ async function ensureRepo(repoDir, config) {
   const isRepo = await git.raw(['rev-parse', '--git-dir']).then((dir) => dir.trim() === '.git', () => false);
   if (!isRepo) {
     await git.init();
+    // a copy left by a sync that had no repository of its own would block the checkout
+    fs.rmSync(path.join(repoDir, 'workspace.json'), { force: true });
   }
 
   // Self-heal interrupted git operations from previous failed sync attempts.
@@ -2279,7 +2281,7 @@ app.post('/api/sync/git/push', async (req, res) => {
     writeWorkspaceFile(repoDir, data);
     await git.add('workspace.json');
     const status = await git.status();
-    if (status.files.length === 0) {
+    if (status.files.every((f) => f.index === ' ' || f.index === '?')) { // nothing staged
       return res.json({ ok: true, message: 'Nothing to commit' });
     }
     await git.commit(`chore: sync workspace ${workspaceId} at ${new Date().toISOString()}`);

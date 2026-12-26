@@ -721,7 +721,10 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
             beforeRedirect: (options) => {
               checkDomain(options.href, allowedDomains, blockedSink);
               // Host and Proxy-Authorization are those of the new hop: axios has just set them
-              if (!isSameSite(hopUrl, options.href)) dropCredentials(options.headers, { keep: ['host', 'proxy-authorization'] });
+              if (!isSameSite(hopUrl, options.href)) {
+                const dropped = dropCredentials(options.headers, { keep: ['host', 'proxy-authorization'] });
+                if (dropped.length && consoleLogs) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
+              }
               hopUrl = options.href;
             } });
           const bodyStr = typeof axiosRes.data === 'string' ? axiosRes.data : JSON.stringify(axiosRes.data);

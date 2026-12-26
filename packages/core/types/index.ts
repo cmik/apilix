@@ -329,6 +329,8 @@ export interface Cookie {
   name: string;
   value: string;
   domain: string;
+  /** False when the site set it for its whole domain (`Domain=`); absent in older jars. */
+  hostOnly?: boolean;
   path: string;
   expires: string | null;
   httpOnly: boolean;

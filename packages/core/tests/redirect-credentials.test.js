@@ -53,7 +53,7 @@ test('a redirect to another host does not carry the credentials', async () => {
     for (const name of ['authorization', 'x-acme', 'x-tenant']) assert.strictEqual(last.headers[name], undefined, name);
     assert.strictEqual(last.headers.cookie, 'other=two');
     assert.strictEqual(last.headers['x-trace'], 'abc');
-    assert.deepStrictEqual([...result.redirectChain[0].droppedHeaders].sort(), ['Authorization', 'Cookie', 'X-Acme', 'X-Tenant']);
+    assert.deepStrictEqual([...result.redirectChain[0].droppedHeaders].sort(), ['Authorization', 'Cookie (replaced by the cookies of that site)', 'X-Acme', 'X-Tenant']);
     assert.match(result.warnings.join('\n'), /Redirected to another site \(http:\/\/localhost:\d+\)/);
     assert.ok(!result.warnings.join('\n').includes('secretvalue'));
   });
@@ -84,10 +84,47 @@ test('the jar: a cookie is kept for the site that set it, and comes back on the 
 
 test('the jar: no Secure cookie over http and no expired one after a redirect', async () => {
   await withServer(async ({ a, b, hits }) => {
-    const cookies = { localhost: [{ name: 's', value: '1', secure: true }, { name: 'old', value: '1', expires: 'Thu, 01 Jan 2015 00:00:00 GMT' }, { name: 'ok', value: '1', expires: null }] };
+    const cookies = { localhost: [{ name: 'deep', value: '1', path: '/admin' }, { name: 's', value: '1', secure: true }, { name: 'old', value: '1', expires: 'Thu, 01 Jan 2015 00:00:00 GMT' }, { name: 'ok', value: '1', expires: null }] };
     await executeRequest(item(to(a, `${b}/end`)), { cookies });
     assert.strictEqual(hits[1].headers.cookie, 'ok=1');
   });
+});
+
+test('the jar: after a redirect a subdomain gets only what was set for the whole domain', async () => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.headers.cookie);
+    if (req.url === '/a') { res.writeHead(302, { Location: `http://sub.localhost:${server.address().port}/b` }); return res.end(); }
+    res.writeHead(200, { 'Set-Cookie': ['x=1; Domain=other.test', 'y=1; Domain=sub.localhost'] }); res.end('{}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const cookies = { localhost: [{ name: 'sid', value: '1' }, { name: 'own', value: '1', hostOnly: true }, { name: 'all', value: '1', hostOnly: false }] };
+    const result = await executeRequest(item(`http://localhost:${server.address().port}/a`), { cookies });
+    if (/ENOTFOUND/.test(result.error || '')) return; // this system does not resolve *.localhost
+    assert.deepStrictEqual(seen, ['sid=1; own=1; all=1', 'all=1']);
+    assert.deepStrictEqual(result.updatedCookies['sub.localhost'].map((c) => [c.name, c.hostOnly]), [['x', true], ['y', false]]);
+    assert.ok(!result.updatedCookies['other.test'], 'a site cannot set cookies for another');
+  } finally { server.close(); }
+});
+
+test('OAuth: the token request does not follow a redirect to another site', async () => {
+  const { refreshOAuth2Token, exchangeAuthorizationCodeForToken } = require('../src/oauth');
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    if (req.url === '/away') { res.writeHead(307, { Location: `http://localhost:${server.address().port}/token` }); return res.end(); }
+    if (req.url === '/same') { res.writeHead(307, { Location: '/token' }); return res.end(); }
+    res.setHeader('content-type', 'application/json'); res.end('{"access_token":"tok"}');
+  });
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const config = (path) => ({ grantType: 'client_credentials', clientId: 'c', clientSecret: 's', tokenUrl: `http://127.0.0.1:${server.address().port}${path}` });
+    await assert.rejects(refreshOAuth2Token(config('/away')), /redirects to another site/);
+    await assert.rejects(exchangeAuthorizationCodeForToken(config('/away'), 'code'), /redirects to another site/);
+    assert.deepStrictEqual(hits, ['/away', '/away']);
+    assert.strictEqual((await refreshOAuth2Token(config('/same'))).accessToken, 'tok');
+  } finally { server.close(); }
 });
 
 test('they do not come back when the other host redirects again, and a redirect on the same host keeps them', async () => {
