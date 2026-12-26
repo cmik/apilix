@@ -22,7 +22,9 @@ const LIBRARIES = new Set(['xml', 'bson']);
 // A promise that rejects with nobody listening would end the whole Node process (the server, the CLI, the desktop
 // app's server). One that comes from a script is reported on that script: its context tells which one. Any other
 // keeps Node's behaviour: the listener replaces Node's default "throw", hence the explicit rethrow.
+// A promise of another context is never the app's, whatever the script did to it: it must not end the process.
 const contexts = new WeakMap(); // Promise.prototype of a script's context -> its sandbox
+const running = new Set();
 let rejectionHandlerInstalled = false;
 
 function sandboxOf(promise) {
@@ -30,21 +32,17 @@ function sandboxOf(promise) {
     const found = contexts.get(p);
     if (found) return found;
   }
-  return null;
-}
-
-function describeRejection(reason) {
-  if (reason && typeof reason === 'object' && typeof reason.message === 'string') return reason.message;
-  try { return typeof reason === 'string' ? reason : JSON.stringify(reason) || String(reason); } catch { return String(reason); }
+  return running.size === 1 ? [...running][0] : null;
 }
 
 function installRejectionHandler() {
   if (rejectionHandlerInstalled) return;
   rejectionHandlerInstalled = true;
   process.on('unhandledRejection', (reason, promise) => {
-    const sandbox = promise instanceof Promise ? null : sandboxOf(promise);
+    if (promise instanceof Promise) throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${errorText(reason)}`);
+    const sandbox = sandboxOf(promise);
     if (sandbox) sandbox.reject(reason);
-    else throw reason instanceof Error ? reason : new Error(`Unhandled promise rejection: ${describeRejection(reason)}`);
+    else console.warn('[script] Unhandled promise rejection');
   });
 }
 
@@ -71,12 +69,16 @@ function errorReply(err) {
 
 /** Random numbers, digests and text decoding, for scripts that use `crypto` and `TextDecoder`. */
 function platformHandlers() {
+  const decoders = [];
   return {
     now: {
       randomUUID: () => randomUUID(),
       randomBytes: (size) => randomBytes(Math.min(Math.max(0, Number(size) || 0), MAX_RANDOM_BYTES)),
-      decoderName: (label, options) => new TextDecoder(String(label), options || {}).encoding,
-      decodeText: (label, options, bytes) => new TextDecoder(String(label), options || {}).decode(bytes),
+      newDecoder: (label, options) => {
+        const decoder = new TextDecoder(String(label), options || {});
+        return { id: decoders.push(decoder) - 1, encoding: decoder.encoding };
+      },
+      decodeText: (id, bytes, stream) => decoders[id].decode(bytes, { stream: stream === true }),
     },
     later: {
       subtle: (name, args) => {
@@ -168,41 +170,41 @@ function createSandbox({ kind, input, now = {}, later = {}, texts = {}, leaf = n
   const globals = guest.open(kind, codec.pack(input));
   realm.install(guest, globals);
 
+  const errorsOfScript = () => Array.from({ length: guest.errorCount() }, (_, i) => String(guest.errorAt(i)));
+
   const self = {
     codec,
     reject(reason) {
-      const message = `Unhandled promise rejection: ${String(describeRejection(reason))}`;
+      const message = `Unhandled promise rejection: ${String(guest.describe(reason))}`;
       if (ended) console.warn(`[script] ${message} (after the script had ended)`);
       else if (!rejections.includes(message)) rejections.push(message);
     },
     /** Runs code and returns at once: for a script that has nothing to wait for. */
     runNow(code, timeout) { realm.run(realm.compile(code), timeout); },
-    /** Runs code, then waits for it and for everything it started. Resolves with the error that ended it, or null. */
+    /** Runs code, then waits for it and for everything it started. Resolves with what went wrong (a list of messages). */
     async runToEnd(code, timeout) {
       try {
         guest.track(realm.run(realm.compile(code), timeout));
       } catch (e) {
-        return String(guest.describe(e));
+        return [String(guest.describe(e))];
       }
       for (;;) {
         await nextTurn(); // everything the script could do by itself is done
         const status = guest.status();
-        if (status === 'error') return String(guest.error());
-        if (inFlight.size) await Promise.race(inFlight);
+        if (status !== 'error' && inFlight.size) { await Promise.race(inFlight); continue; }
         // no timers here: with nothing under way, nothing can ever wake it up
-        else return status === 'done' ? null : 'The script waits for something that never happens';
+        const stuck = status === 'running' ? ['The script waits for something that never happens'] : [];
+        return [...new Set([...errorsOfScript(), ...stuck, ...rejections])];
       }
     },
     /** What the script leaves: read once, after it has ended. */
     finish() {
-      const result = codec.unpack(guest.finish());
-      ended = true;
-      return result;
+      try { return codec.unpack(guest.finish()); } finally { self.end(); }
     },
-    end() { ended = true; },
-    rejections: () => rejections,
+    end() { ended = true; running.delete(self); },
   };
   contexts.set(guest.promisePrototype(), self);
+  running.add(self);
   return self;
 }
 

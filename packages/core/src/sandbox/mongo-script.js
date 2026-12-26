@@ -17,6 +17,10 @@ const ACTIONS = new Set(['toArray', 'next', 'tryNext', 'hasNext', 'count', 'expl
  */
 async function runMongoScript(script, { api, BSON, timeout }) {
   const cursors = new Map();
+  const refused = []; // the driver's own errors: a transaction is tried again according to what they carry
+  const watched = (task) => async (request) => {
+    try { return await task(request); } catch (err) { refused.push(err); throw err; }
+  };
   const collectionOf = ({ database, collection }) => (database === null ? api : api.getSiblingDB(database)).collection(String(collection));
 
   function openCursor(request) {
@@ -37,11 +41,11 @@ async function runMongoScript(script, { api, BSON, timeout }) {
       in: (tag, data) => (tag === 's' ? BSON.deserialize(Buffer.from(String(data[1]), 'base64'), { promoteValues: false, promoteLongs: false }).v : undefined),
     },
     later: {
-      mongoRun: async (request) => {
+      mongoRun: watched(async (request) => {
         if (!METHODS.has(request.method)) throw new Error('Unknown operation');
         return collectionOf(request)[request.method](...request.args);
-      },
-      mongoCursor: async (request) => {
+      }),
+      mongoCursor: watched(async (request) => {
         const { action } = request;
         if (!ACTIONS.has(action)) throw new Error('Unknown operation');
         let { handle } = request;
@@ -52,13 +56,13 @@ async function runMongoScript(script, { api, BSON, timeout }) {
           cursors.set(handle, cursor);
         }
         return { handle, value: await cursor[action]() };
-      },
+      }),
     },
   });
 
   try {
-    const failure = await sandbox.runToEnd(script, timeout);
-    if (failure !== null) throw new Error(failure);
+    const [failure] = await sandbox.runToEnd(script, timeout);
+    if (failure !== undefined) throw refused.find((err) => err && err.message && failure.endsWith(err.message)) || new Error(failure);
     return sandbox.finish();
   } finally {
     sandbox.end();

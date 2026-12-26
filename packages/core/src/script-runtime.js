@@ -76,15 +76,18 @@ async function runScript(code, response, variables, deps) {
       Object.fromEntries((execContext.collVars || []).filter(v => v && v.key).map(v => [v.key, v.value]))])
     : [];
 
-  // What the script must hand back without being able to read or change it: it gets a number instead.
+  // What the script hands back without being able to read or change it: it gets a number instead. A secret only comes
+  // back under its own name.
   const kept = [];
   const keep = (value) => kept.push(value) - 1;
-  const sealSecrets = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, isHidden(k.trim()) ? [keep(v)] : v]));
+  const sealed = [];
+  const sealSecrets = (scope) => Object.fromEntries(Object.entries(scope).map(([k, v]) => [k, isHidden(k.trim()) ? [sealed.push({ name: k, value: v }) - 1] : v]));
   const unseal = (scope) => {
     const out = {};
     for (const [k, v] of Object.entries(scope || {})) {
       if (k === '__proto__') continue;
-      out[k] = Array.isArray(v) && Number.isInteger(v[0]) ? kept[v[0]] : v;
+      if (!isHidden(k.trim()) || !Array.isArray(v)) out[k] = v;
+      else if (sealed[v[0]] && sealed[v[0]].name === k) out[k] = sealed[v[0]].value;
     }
     return out;
   };
@@ -226,11 +229,7 @@ async function runScript(code, response, variables, deps) {
     },
     texts: {
       body: () => response.body,
-      json: () => {
-        let data = response.jsonData;
-        if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) { data = null; } }
-        return sandbox.codec.pack(data);
-      },
+      json: () => sandbox.codec.pack(response.jsonData),
     },
     now: {
       warn: (message) => { consoleLogs.push({ level: 'warn', args: [String(message)] }); },
@@ -263,17 +262,16 @@ async function runScript(code, response, variables, deps) {
     },
   });
 
-  const failure = await sandbox.runToEnd(`(async function(){\n'use strict';\n${code}\n})();`, SCRIPT_TIMEOUT_MS);
+  const errors = await sandbox.runToEnd(`(async function(){\n'use strict';\n${code}\n})();`, SCRIPT_TIMEOUT_MS);
 
   let left = {};
-  try { left = sandbox.finish() || {}; } catch (_) { sandbox.end(); }
+  try { left = sandbox.finish() || {}; } catch (e) { errors.push(`The results of the script could not be read: ${String(e.message)}`); }
   const tests = (Array.isArray(left.tests) ? left.tests : []).map((t) => {
     if (Number.isInteger(t && t.kept) && kept[t.kept]) return kept[t.kept];
     const { name, passed, error, skipped } = t || {};
     return { name: String(name), passed: passed === true ? true : passed === false ? false : null, error: error == null ? null : String(error), skipped: skipped === true };
   });
-  const errors = [...(failure === null ? [] : [failure]), ...sandbox.rejections()];
-  for (const error of new Set(errors)) tests.push({ name: '__ScriptError__', passed: false, error });
+  for (const error of errors) tests.push({ name: '__ScriptError__', passed: false, error });
 
   // headers added with apx.request.headers.upsert()
   if (deps.context && left.headers && Object.keys(left.headers).length) deps.context.headers = { ...deps.context.headers, ...left.headers };

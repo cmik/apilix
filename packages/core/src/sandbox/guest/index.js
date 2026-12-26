@@ -19,8 +19,10 @@ const rootProto = Object.prototype;
 /** What an error says, as text, whatever was thrown. */
 function describe(e) {
   try {
-    if (e !== null && typeof e === 'object' && typeof e.message === 'string') return e.message;
-    if (e !== null && typeof e === 'object') return JSON.stringify(e) || String(e);
+    if (e !== null && typeof e === 'object') {
+      const { message } = e; // read once: it can be anything
+      return typeof message === 'string' ? message : JSON.stringify(e) || String(e);
+    }
     return String(e);
   } catch (_) { return 'Unknown error'; }
 }
@@ -35,7 +37,7 @@ function isOwn(value) {
 
 module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare, hostRun, hostLibrary) {
   const waiting = new Map();
-  const state = { status: 'running', error: null, value: undefined };
+  const state = { status: 'running', errors: [], value: undefined };
   const libraries = {};
   let finish = () => null;
   let settleValue = null;
@@ -72,8 +74,8 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
       }
       return libraries[name];
     },
-    /** End the script with an error. */
-    fail(e) { if (state.status !== 'error') { state.status = 'error'; state.error = describe(e); } },
+    /** Report an error of the script; what is still under way goes on. */
+    fail(e) { state.errors[state.errors.length] = describe(e); },
   };
   const platform = createPlatform(io);
   const extra = { out: null, in: null };
@@ -152,11 +154,12 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
       const promise = result instanceof Promise ? result : new Promise((resolve) => { resolve(result); });
       apply(thenOf, promise, [
         (v) => { if (state.status === 'running') { state.status = 'done'; state.value = v; } },
-        (e) => { io.fail(e); },
+        (e) => { if (state.status === 'running') { state.status = 'error'; io.fail(e); } },
       ]);
     },
     status: () => state.status,
-    error: () => state.error,
+    errorCount: () => state.errors.length,
+    errorAt: (i) => state.errors[i],
     settle(id, reply) {
       const entry = waiting.get(id);
       if (!entry) return;

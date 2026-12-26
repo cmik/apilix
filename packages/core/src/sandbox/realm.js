@@ -21,15 +21,16 @@ function library(name) {
   return script;
 }
 
-// `import` where it could load a module. The same place is then read by V8 with a word that is only valid inside a
-// text, a comment or a regular expression: if the code no longer compiles, it was an instruction.
-const MODULE_LOADING = /(?<![\w$])import(?=\s*(?:\(|\/[/*]|<!--|-->|\.\s*(?:source|defer|\/[/*]|<!--|-->)))/g;
-const NOT_A_WORD = '1mport';
+// `import` where it could load a module (`x.import(...)` cannot). V8 then reads the code with `async import` in the same
+// places: that is valid for a method of that name, and inside a text, a comment or a regular expression. If the code
+// no longer compiles, it was an instruction.
+const MODULE_LOADING = /(?<![\w$])(?<!(?<!\.)\.)import(?=\s*(?:\(|\/[/*]|<!--|-->|\.\s*(?:source|defer|\/[/*]|<!--|-->)))/g;
+const AS_A_METHOD = 'async import';
 
 /** Compiles the code of a script, or throws an error with what is wrong. */
 function compile(code) {
   const script = new vm.Script(code, { filename: 'apilix-script.js' });
-  const marked = code.replace(MODULE_LOADING, NOT_A_WORD);
+  const marked = code.replace(MODULE_LOADING, AS_A_METHOD);
   if (marked !== code) {
     try { new vm.Script(marked); } catch (_) { throw new SyntaxError('import() is not available in scripts'); } // eslint-disable-line no-new
   }

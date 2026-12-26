@@ -460,6 +460,7 @@ function createApx(input, io) {
   let softFailures = [];
 
   function testFn(name, fn) {
+    name = String(name);
     const previousSoftFailures = softFailures;
     softFailures = [];
     try {
@@ -472,7 +473,7 @@ function createApx(input, io) {
     }
   }
   testFn.skip = function skipTest(name) {
-    tests.push({ name, passed: null, error: null, skipped: true });
+    tests.push({ name: String(name), passed: null, error: null, skipped: true });
   };
 
   const apx = {
@@ -534,7 +535,7 @@ function createApx(input, io) {
       headers: {
         upsert({ key, value }) {
           if (typeof key !== 'string' || !key.trim()) return;
-          newHeaders[key.trim()] = value;
+          newHeaders[key.trim()] = value === undefined || value === null ? value : Array.isArray(value) ? value.map(String) : String(value);
         },
         /** Header value as sent (case-insensitive). Test scripts only. */
         get(name) {

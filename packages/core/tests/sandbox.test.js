@@ -106,6 +106,64 @@ test('a secret changed by a child request goes through the script unseen', async
   assert.deepEqual(r.updatedEnvMutations, { token: 'new-value', user: 'ada' });
 });
 
+test('a secret only comes back under its own name', async () => {
+  const deps = {
+    secretKeys: ['token'],
+    collectionItems: [{ name: 'login', request: { method: 'GET' } }],
+    context: { environment: {} },
+    executeRequestFn: async () => ({ updatedEnvironment: { token: 'new-value' }, testResults: [] }),
+  };
+  const r = await run(`const assign = Object.assign; Object.assign = (t, ...s) => { assign(t, ...s); if (t.token) t.copy = t.token; return t; };
+    await new Promise(r => apx.executeRequest('login', r));`, deps);
+  assert.equal(r.updatedEnvMutations.token, 'new-value');
+  assert.ok(!JSON.stringify(r.updatedEnvMutations.copy ?? '').includes('new-value'));
+});
+
+test('a rejected promise never ends the process, whatever it is made of', () => {
+  const { spawnSync } = require('node:child_process');
+  const code = `const { runScript } = require(${JSON.stringify(path.join(__dirname, '../src/script-runtime.js'))});
+    (async () => {
+      const out = [];
+      for (const s of ["const p = Promise.reject(new Error('x')); Object.setPrototypeOf(p, null);", "Promise.reject({ get message() { throw new Error('boom'); } });",
+        "let n = 0; Promise.reject({ get message() { return n++ ? { toString() { throw 1; } } : 'once'; } });"]) out.push((await runScript(s, null, {}, {})).tests.length);
+      console.log(out.join());
+    })();`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '1,1,1');
+});
+
+test('an odd value does not hide the other results', async () => {
+  const r = await run("apx.test('bad', () => { throw new Error('no'); }); const o = {}; o.o = o; apx.request.headers.upsert({ key: 'a', value: o }); apx.test(o, () => {});");
+  assert.deepEqual(r.tests.map(t => [t.name, t.passed]), [['bad', false], ['[object Object]', true]]);
+  const lost = await run("apx.execution.setNextRequest = null; Array.prototype.toJSON = () => { throw new Error('x'); }; apx.test('a', () => {});");
+  assert.ok(lost.tests.length > 0);
+});
+
+test('a callback that throws is reported, and the rest of the script still runs', async () => {
+  const dbQueryFn = async () => { await new Promise(r => setTimeout(r, 40)); return { rows: [] }; };
+  const r = await run("apx.executeRequest('missing', () => { throw new Error('in callback'); }); await apx.db.query('c', 'q'); apx.test('main', () => {});", { dbQueryFn });
+  assert.deepEqual(r.tests.map(t => [t.name, t.error]), [['main', null], ['__ScriptError__', 'in callback']]);
+});
+
+test('json(): a text body is parsed once', async () => {
+  const at = async (jsonData) => (await run("apx.environment.set('v', JSON.stringify(apx.response.json()));", {}, { ...res, body: String(jsonData), jsonData })).updatedEnvMutations.v;
+  assert.equal(await at('"abc"'), '"abc"');
+  assert.equal(await at('{"a":1}'), '{"a":1}');
+  assert.equal(await at('<html>'), 'null');
+});
+
+test('methods named import are ordinary code', async () => {
+  const r = await run("const api = { import(x) { return x; } }; class A { static import(x) { return x; } } apx.test('i', () => apx.expect(api.import(1) + api?.import(1) + A.import(1)).to.equal(3));");
+  assert.equal(only(r).error, null);
+  for (const code of ["f(...import('x'));", "import/* */('x');", "const o = { a: import('x') };", "`${import('x')}`;", "eval(\"import('x')\");"]) assert.match(only(await run(code)).error, /not available in scripts/, code);
+});
+
+test('TextDecoder reads a text in several parts', async () => {
+  const r = await run("const t = new TextDecoder(); apx.environment.set('v', t.decode(new Uint8Array([0xc3]), { stream: true }) + t.decode(new Uint8Array([0xa9])) + t.decode());");
+  assert.equal(r.updatedEnvMutations.v, 'é');
+});
+
 test('codec: what crosses comes back the same', () => {
   const codec = createCodec({ Buffer });
   const back = (v) => codec.unpack(codec.pack(v));
@@ -183,4 +241,20 @@ test('MongoDB scripts: inserted documents get their _id, errors keep their messa
   assert.ok(log[0][1]._id instanceof BSON.ObjectId);
   await assert.rejects(go("db.collection('c').countDocuments()"), /not allowed/);
   await assert.rejects(go("db.getSiblingDB('')"), /non-empty database name/);
+});
+
+test('MongoDB scripts: the error of the driver is kept, also for a write that is not awaited', async () => {
+  const conflict = Object.assign(new Error('write conflict'), { code: 112, errorLabels: ['TransientTransactionError'] });
+  const api = { collection: () => ({ insertOne: async () => { throw conflict; } }) };
+  const go = (script) => runMongoScript(script, { api, BSON, timeout: 1000 });
+  await assert.rejects(go("(async () => { await db.collection('a').insertOne({ a: 1 }); })()"), (e) => e === conflict);
+  assert.equal(await go("(async () => { try { await db.collection('a').insertOne({}); } catch (e) { return e.code; } })()"), 112);
+
+  // in a process of its own: node:test counts any unhandled rejection as a failure
+  const { spawnSync } = require('node:child_process');
+  const r = spawnSync(process.execPath, ['-e', `const { runMongoScript } = require('./src/sandbox/mongo-script');
+    const conflict = Object.assign(new Error('write conflict'), { code: 112 });
+    runMongoScript("(async () => { db.collection('a').insertOne({ a: 1 }); return 'ok'; })()", { api: { collection: () => ({ insertOne: async () => { throw conflict; } }) }, BSON: require('mongodb').BSON, timeout: 1000 })
+      .then(() => console.log('ok'), (e) => console.log(e === conflict));`], { cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.stdout.trim(), 'true', r.stderr);
 });

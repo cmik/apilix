@@ -59,17 +59,18 @@ function createPlatform(io) {
     }
   }
   class TextDecoder {
-    #label; #options;
+    #id; #encoding; #options;
     constructor(label = 'utf-8', options = {}) {
       this.#options = { fatal: !!(options && options.fatal), ignoreBOM: !!(options && options.ignoreBOM) };
-      this.#label = io.call('decoderName', String(label), this.#options);
+      const made = io.call('newDecoder', String(label), this.#options);
+      this.#id = made.id;
+      this.#encoding = made.encoding;
     }
-    get encoding() { return this.#label; }
+    get encoding() { return this.#encoding; }
     get fatal() { return this.#options.fatal; }
     get ignoreBOM() { return this.#options.ignoreBOM; }
-    decode(input) {
-      if (input === undefined) return '';
-      return io.call('decodeText', this.#label, this.#options, ArrayBuffer.isView(input) ? input : new Uint8Array(input));
+    decode(input = new Uint8Array(0), options = {}) {
+      return io.call('decodeText', this.#id, ArrayBuffer.isView(input) ? input : new Uint8Array(input), !!(options && options.stream));
     }
   }
 
