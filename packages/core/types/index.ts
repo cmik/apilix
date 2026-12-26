@@ -462,6 +462,8 @@ export interface CollectionApilixExtension {
 }
 
 export interface RedirectHop {
+  /** Names of the credential headers not sent to the next hop, which is another site. */
+  droppedHeaders?: string[];
   url: string;
   status: number;
   statusText: string;

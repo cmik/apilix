@@ -5,8 +5,9 @@ const http = require('http');
 const https = require('https');
 const FormData = require('form-data');
 const vm = require('vm');
-const { omit } = require('./script-secrets');
+const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
+const { isSameSite, dropCredentials } = require('./redirect-credentials');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
 const { runScript } = require('./script-runtime');
@@ -1418,10 +1419,11 @@ async function executeRequestCore(item, context) {
 
   const authWarnings = [];
   let authError = null;
+  const authHeaders = {}; // kept apart: a redirect to another site must not carry them
   if (!isMongo && !isDatabase) {
     let tokenBlocked = false;
     try {
-      url = await applyAuth(req.auth, headers, vars, url, authWarnings, (target) => {
+      url = await applyAuth(req.auth, authHeaders, vars, url, authWarnings, (target) => {
         try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; }
       });
     } catch (err) {
@@ -1429,6 +1431,7 @@ async function executeRequestCore(item, context) {
       err.domainBlocked = true;
       authError = err; // reported below like a request that failed, with what the pre-request script did
     }
+    Object.assign(headers, authHeaders);
   }
 
   // Inject cookies from cookie jar
@@ -1763,6 +1766,19 @@ async function executeRequestCore(item, context) {
           curData = undefined;
           delete curHeaders['Content-Type'];
           delete curHeaders['content-type'];
+        }
+        if (!isSameSite(curUrl, nextUrl)) {
+          const secrets = Object.fromEntries(secretKeys.map((k) => [k, resolveVariables(String(vars[k] ?? ''), vars)]));
+          const secretValues = secretValueForms(secretKeys, [secrets]);
+          const dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues });
+          if (dropped.length) {
+            redirectChain[redirectChain.length - 1].droppedHeaders = dropped;
+            allWarnings.push(`Redirected to another site (${originOf(nextUrl) || 'unknown'}): ${dropped.join(', ')} not sent to it.`);
+          }
+          // the cookie jar may have cookies for the new site; never from https down to http
+          const downgrade = /^https:/i.test(curUrl) && !/^https:/i.test(nextUrl);
+          const siteCookies = downgrade ? '' : getCookiesForRequest(cookies, nextUrl);
+          if (siteCookies) curHeaders['Cookie'] = siteCookies;
         }
         curUrl = nextUrl;
       } else {

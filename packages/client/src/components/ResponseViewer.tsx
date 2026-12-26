@@ -156,6 +156,9 @@ function RedirectChainView({ chain, finalUrl, finalStatus }: { chain: RedirectHo
               {'headers' in hop && hop.headers && 'location' in hop.headers && (
                 <p className="text-xs text-slate-500 mt-0.5">Location: <span className="text-slate-400 font-mono">{hop.headers.location}</span></p>
               )}
+              {'droppedHeaders' in hop && hop.droppedHeaders && hop.droppedHeaders.length > 0 && (
+                <p className="text-xs text-amber-400 mt-0.5">Next hop is another site, not sent to it: <span className="font-mono">{hop.droppedHeaders.join(', ')}</span></p>
+              )}
             </div>
           </div>
         </div>

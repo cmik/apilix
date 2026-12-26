@@ -3,11 +3,13 @@
 const { startChannel } = require('./mcp-channel');
 const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = require('electron');
 const { writeFileAtomicSync } = require('./atomic-write');
+const { createNavigationGuard } = require('./navigation-guard');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 
 let pty = null;
 let ptyLoadError = null;
@@ -21,6 +23,23 @@ const isDev = !app.isPackaged;
 // DevTools are always available in dev. In packaged builds they are disabled  
 // by default, with an optional runtime override via DISABLE_DEVTOOLS=0.  
 const devToolsEnabled = isDev || process.env.DISABLE_DEVTOOLS === '0';
+
+const APP_URL = isDev
+  ? 'http://localhost:5173'
+  : pathToFileURL(path.join(__dirname, '..', 'packages', 'client', 'dist', 'index.html')).href;
+const navigationGuard = createNavigationGuard({ appUrl: APP_URL, openExternal: (url) => shell.openExternal(url) });
+app.on('web-contents-created', (_event, contents) => navigationGuard.protect(contents));
+
+/** ipcMain.handle / ipcMain.on for messages of the app's own page only. */
+function handleFromApp(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!navigationGuard.isTrustedSender(event)) throw new Error('This page may not use the native functions of Apilix.');
+    return handler(event, ...args);
+  });
+}
+function listenFromApp(channel, listener) {
+  ipcMain.on(channel, (event, ...args) => { if (navigationGuard.isTrustedSender(event)) listener(event, ...args); });
+}
 
 let mainWindow = null;
 let serverProcess = null;
@@ -145,16 +164,6 @@ function createWindow() {
     enableWhatsNew(!mainWindow.webContents.getURL().endsWith('/splash.html'));
   });
 
-  // Open external http/https links in the default browser.
-  // Allow blank/internal window.open() calls (e.g. Console pop-out) to open normally.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      shell.openExternal(url);
-      return { action: 'deny' };
-    }
-    return { action: 'allow' };
-  });
-
   // Show splash immediately — eliminates blank window during server startup.
   mainWindow.loadFile(path.join(__dirname, 'splash.html'));
 
@@ -185,7 +194,7 @@ function createWindow() {
 }
 
 // IPC: let the renderer pick an export folder
-ipcMain.handle('choose-export-folder', async () => {
+handleFromApp('choose-export-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose export folder',
     properties: ['openDirectory', 'createDirectory'],
@@ -194,12 +203,12 @@ ipcMain.handle('choose-export-folder', async () => {
 });
 
 // IPC: write a file straight to disk (used after folder is chosen)
-ipcMain.handle('save-file-to-disk', async (_event, { filePath, content }) => {
+handleFromApp('save-file-to-disk', async (_event, { filePath, content }) => {
   fs.writeFileSync(filePath, content, 'utf8');
 });
 
 // IPC: open a Save As dialog and write response body to the chosen path
-ipcMain.handle('save-response-file', async (_event, { defaultPath, content }) => {
+handleFromApp('save-response-file', async (_event, { defaultPath, content }) => {
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save Response',
     defaultPath,
@@ -224,10 +233,10 @@ function assertInsideUserData(filePath) {
 }
 
 // Returns the userData directory path
-ipcMain.handle('get-data-dir', () => getUserDataDir());
+handleFromApp('get-data-dir', () => getUserDataDir());
 
 // Read and parse a JSON file from disk (must be inside userData)
-ipcMain.handle('read-json-file', async (_event, { filePath }) => {
+handleFromApp('read-json-file', async (_event, { filePath }) => {
   assertInsideUserData(filePath);
   try {
     const content = fs.readFileSync(filePath, 'utf8');
@@ -239,13 +248,13 @@ ipcMain.handle('read-json-file', async (_event, { filePath }) => {
 });
 
 // Write JSON data to a file (must be inside userData); creates parent directories
-ipcMain.handle('write-json-file', async (_event, { filePath, data }) => {
+handleFromApp('write-json-file', async (_event, { filePath, data }) => {
   assertInsideUserData(filePath);
   writeFileAtomicSync(filePath, JSON.stringify(data, null, 2));
 });
 
 // Delete a file (must be inside userData); no-ops if not found
-ipcMain.handle('delete-file', async (_event, { filePath }) => {
+handleFromApp('delete-file', async (_event, { filePath }) => {
   assertInsideUserData(filePath);
   try {
     fs.unlinkSync(filePath);
@@ -255,7 +264,7 @@ ipcMain.handle('delete-file', async (_event, { filePath }) => {
 });
 
 // Recursively delete a directory (must be inside userData)
-ipcMain.handle('delete-directory', async (_event, { dirPath }) => {
+handleFromApp('delete-directory', async (_event, { dirPath }) => {
   assertInsideUserData(dirPath);
   try {
     fs.rmSync(dirPath, { recursive: true, force: true });
@@ -265,7 +274,7 @@ ipcMain.handle('delete-directory', async (_event, { dirPath }) => {
 });
 
 // List files in a directory (must be inside userData)
-ipcMain.handle('list-dir', async (_event, { dirPath }) => {
+handleFromApp('list-dir', async (_event, { dirPath }) => {
   assertInsideUserData(dirPath);
   try {
     return fs.readdirSync(dirPath);
@@ -276,7 +285,7 @@ ipcMain.handle('list-dir', async (_event, { dirPath }) => {
 });
 
 // Open a file picker dialog for import
-ipcMain.handle('open-file-dialog', async (_event, { filters } = {}) => {
+handleFromApp('open-file-dialog', async (_event, { filters } = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open file',
     properties: ['openFile'],
@@ -286,19 +295,19 @@ ipcMain.handle('open-file-dialog', async (_event, { filters } = {}) => {
 });
 
 // Reveal a path in Finder / Explorer
-ipcMain.handle('shell-open-path', async (_event, { dirPath }) => {
+handleFromApp('shell-open-path', async (_event, { dirPath }) => {
   assertInsideUserData(dirPath);
   shell.showItemInFolder(dirPath);
 });
 
 // Encrypt a string using OS keychain (safeStorage)
-ipcMain.handle('encrypt-string', (_event, { value }) => {
+handleFromApp('encrypt-string', (_event, { value }) => {
   if (!safeStorage.isEncryptionAvailable()) return null;
   return safeStorage.encryptString(value).toString('base64');
 });
 
 // Decrypt a base64-encoded string previously encrypted with encrypt-string
-ipcMain.handle('decrypt-string', (_event, { encrypted }) => {
+handleFromApp('decrypt-string', (_event, { encrypted }) => {
   if (!safeStorage.isEncryptionAvailable()) return null;
   try {
     return safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
@@ -309,7 +318,7 @@ ipcMain.handle('decrypt-string', (_event, { encrypted }) => {
 
 // Generate short-lived S3 presigned URLs in the main process so credentials
 // never need to be exposed to the renderer.
-ipcMain.handle('get-presigned-url', async (_event, payload) => {
+handleFromApp('get-presigned-url', async (_event, payload) => {
   const {
     operation,
     bucket,
@@ -356,14 +365,14 @@ ipcMain.handle('get-presigned-url', async (_event, payload) => {
 
 // Read a text file from an arbitrary path selected via open-file-dialog
 // (not restricted to userData — the path came from a user-triggered OS dialog)
-ipcMain.handle('read-text-file', async (_event, { filePath }) => {
+handleFromApp('read-text-file', async (_event, { filePath }) => {
   const stats = fs.statSync(filePath);
   if (stats.size > 1024 * 1024) throw new Error('File too large (max 1 MB)');
   return fs.readFileSync(filePath, 'utf8');
 });
 
 // IPC: open DevTools from any build (useful for diagnosing production issues)
-ipcMain.handle('open-devtools', () => {
+handleFromApp('open-devtools', () => {
   if (mainWindow) mainWindow.webContents.openDevTools();
 });
 
@@ -382,10 +391,6 @@ function checkServerReady(port) {
 
 // Poll health endpoint then navigate the window to the real app URL.
 async function waitAndLoadApp(port) {
-  const startURL = isDev
-    ? 'http://localhost:5173'
-    : `file://${path.join(__dirname, '..', 'packages', 'client', 'dist', 'index.html')}`;
-
   // Run health polling and a minimum splash display time concurrently.
   // The minimum ensures the splash is always visible long enough to be seen,
   // even when the server is already warm (e.g. macOS reopen-from-tray).
@@ -402,7 +407,7 @@ async function waitAndLoadApp(port) {
 
   if (mainWindow) {
     appLoaded = true;
-    mainWindow.loadURL(startURL);
+    mainWindow.loadURL(APP_URL);
   }
 }
 
@@ -512,9 +517,9 @@ async function setMcpAccess(enabled, persist = true) {
   return !!enabled;
 }
 
-ipcMain.handle('mcp-get-access', () => ({ enabled: !!mcpChannel }));
-ipcMain.handle('mcp-set-access', (_e, { enabled }) => setMcpAccess(!!enabled));
-ipcMain.on('mcp:response', (_e, { reqId, result, error }) => {
+handleFromApp('mcp-get-access', () => ({ enabled: !!mcpChannel }));
+handleFromApp('mcp-set-access', (_e, { enabled }) => setMcpAccess(!!enabled));
+listenFromApp('mcp:response', (_e, { reqId, result, error }) => {
   const p = mcpPending.get(reqId);
   if (!p) return;
   mcpPending.delete(reqId); clearTimeout(p.timer);
@@ -544,7 +549,7 @@ app.whenReady().then(async () => {
 });
 
 // IPC: spawn Chrome with remote debugging enabled for CDP capture
-ipcMain.handle('cdp-launch-chrome', async (_event, { chromePath, port }) => {
+handleFromApp('cdp-launch-chrome', async (_event, { chromePath, port }) => {
   if (cdpChromeProcess) return { ok: true, alreadyRunning: true };
   const { spawn } = require('child_process');
   cdpChromeProcess = spawn(chromePath, [
@@ -559,7 +564,7 @@ ipcMain.handle('cdp-launch-chrome', async (_event, { chromePath, port }) => {
 });
 
 // IPC: kill the Chrome process launched for CDP capture
-ipcMain.handle('cdp-kill-chrome', async () => {
+handleFromApp('cdp-kill-chrome', async () => {
   if (cdpChromeProcess) {
     try { cdpChromeProcess.kill(); } catch (_) {}
     cdpChromeProcess = null;
@@ -590,7 +595,7 @@ function resolveTerminalCwd(requestedCwd) {
   return homedir;
 }
 
-ipcMain.handle('terminal-start', async (_event, rawOpts = {}) => {
+handleFromApp('terminal-start', async (_event, rawOpts = {}) => {
   if (!pty || typeof pty.spawn !== 'function') {
     const details = ptyLoadError ? ` (${ptyLoadError.message})` : '';
     throw new Error(`Integrated terminal is unavailable because node-pty could not be loaded${details}.`);
@@ -635,7 +640,7 @@ ipcMain.handle('terminal-start', async (_event, rawOpts = {}) => {
   return { sessionId, pid: proc.pid, cwd: workingDir, shell };
 });
 
-ipcMain.handle('terminal-input', async (_event, payload = {}) => {
+handleFromApp('terminal-input', async (_event, payload = {}) => {
   if (!payload || typeof payload !== 'object') return { ok: false };
   const { sessionId, data } = payload;
   if (!sessionId || typeof sessionId !== 'string') return { ok: false };
@@ -647,7 +652,7 @@ ipcMain.handle('terminal-input', async (_event, payload = {}) => {
   return { ok: true };
 });
 
-ipcMain.handle('terminal-resize', async (_event, payload = {}) => {
+handleFromApp('terminal-resize', async (_event, payload = {}) => {
   if (!payload || typeof payload !== 'object') return { ok: false };
   const { sessionId, cols, rows } = payload;
   if (!sessionId || typeof sessionId !== 'string') return { ok: false };
@@ -659,7 +664,7 @@ ipcMain.handle('terminal-resize', async (_event, payload = {}) => {
   return { ok: true };
 });
 
-ipcMain.handle('terminal-stop', async (_event, payload = {}) => {
+handleFromApp('terminal-stop', async (_event, payload = {}) => {
   if (!payload || typeof payload !== 'object') return { ok: false };
   const { sessionId } = payload;
   if (!sessionId || typeof sessionId !== 'string') return { ok: false };
@@ -679,7 +684,7 @@ function killAllTerminalSessions() {
 }
 
 // Renderer confirmed it is safe to close.
-ipcMain.on('app:close-response', (_, { confirmed }) => {
+listenFromApp('app:close-response', (_, { confirmed }) => {
   if (closeGuardTimeout) {
     clearTimeout(closeGuardTimeout);
     closeGuardTimeout = null;

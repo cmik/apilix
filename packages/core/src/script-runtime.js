@@ -2,6 +2,7 @@
 
 const vm = require('vm');
 const { checkDomain } = require('./domain-allowlist');
+const { isSameSite, dropCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
@@ -714,9 +715,14 @@ function createApx(response, variables, updatedVariables, updatedGlobalMutations
 
           url = String(url); // once: what is checked is what is sent
           checkDomain(url, allowedDomains, blockedSink);
+          let hopUrl = url;
           const axiosRes = await httpClient.request({ method, url, headers: reqHeaders, data: body,
             // Node follows redirects itself: each one is checked (a browser does not let a page do that)
-            ...(allowedDomains ? { beforeRedirect: (options) => checkDomain(options.href, allowedDomains, blockedSink) } : {}) });
+            beforeRedirect: (options) => {
+              checkDomain(options.href, allowedDomains, blockedSink);
+              if (!isSameSite(hopUrl, options.href)) dropCredentials(options.headers);
+              hopUrl = options.href;
+            } });
           const bodyStr = typeof axiosRes.data === 'string' ? axiosRes.data : JSON.stringify(axiosRes.data);
 
           const pmRes = {
