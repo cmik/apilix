@@ -21,11 +21,13 @@ function createMongo(input, io) {
       count: (...a) => ask('count', ...a),
       explain: (...a) => ask('explain', ...a),
       close: async () => { await ask('close'); },
-      async forEach(fn) { for (const doc of await api.toArray()) if (fn(doc) === false) break; },
+      async forEach(fn) {
+        for (let doc = await ask('next'); doc !== null; doc = await ask('next')) if (fn(map(doc)) === false) { await api.close(); break; }
+      },
       map(fn) { const before = map; map = (doc) => fn(before(doc)); return api; },
       clone: () => cursor(target, method, args, [...steps]),
       rewind() { id = ++lastCursor; },
-      async *[Symbol.asyncIterator]() { while (await api.hasNext()) yield await api.next(); },
+      async *[Symbol.asyncIterator]() { try { while (await api.hasNext()) yield await api.next(); } finally { await api.close(); } },
     };
     for (const name of CHAIN) api[name] = (...a) => { steps.push([name, a]); return api; };
     return api;

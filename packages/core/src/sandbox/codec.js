@@ -28,7 +28,7 @@ function isPlain(v) {
   }
   const proto = protoOf(v);
   if (proto !== null && protoOf(proto) !== null) return false;
-  if (v.toJSON !== undefined || v._bsontype !== undefined || tagOf(v) !== '[object Object]') return false;
+  if (v.toJSON !== undefined || tagOf(v) !== '[object Object]') return false;
   for (const k of keysOf(v)) if (k === '__proto__' || !isPlain(v[k])) return false;
   return true;
 }
@@ -57,6 +57,8 @@ function createCodec({ Buffer, leaf }) {
     if (tag === '[object ArrayBuffer]') return ['B', Buffer.from(v).toString('base64')];
     if (tag === '[object Date]') return ['d', Number(v)];
     if (tag === '[object RegExp]') return ['r', String(v.source), String(v.flags)];
+    if (tag === '[object Map]') { const out = ['m']; for (const [k, x] of v) out.push(encode(k), encode(x)); return out; }
+    if (tag === '[object Set]') return ['S', ...[...v].map(encode)];
     if (tag === '[object Error]') return ['e', String(v.name), String(v.message)];
     if (typeof v.toJSON === 'function') return encode(v.toJSON());
     const out = ['o'];
@@ -76,6 +78,8 @@ function createCodec({ Buffer, leaf }) {
         for (let i = 1; i < v.length; i += 2) if (v[i] !== '__proto__') out[v[i]] = decode(v[i + 1]);
         return out;
       }
+      case 'm': { const out = new Map(); for (let i = 1; i < v.length; i += 2) out.set(decode(v[i]), decode(v[i + 1])); return out; }
+      case 'S': return new Set(v.slice(1).map(decode));
       case 'b': return Buffer.from(String(v[1]), 'base64');
       case 'B': { const b = Uint8Array.from(Buffer.from(String(v[1]), 'base64')); return b.buffer; }
       case 'd': return new Date(v[1] === null ? NaN : v[1]);
@@ -90,6 +94,7 @@ function createCodec({ Buffer, leaf }) {
       try {
         return isPlain(value) ? `J${stringify(value)}` : `C${stringify(encode(value))}`;
       } catch (e) {
+        if (e instanceof RangeError && /string length/i.test(e.message)) throw new Error('The value is too large');
         if (e instanceof RangeError) throw new Error('The value is too deeply nested, or refers to itself');
         throw e;
       }
@@ -103,4 +108,8 @@ function createCodec({ Buffer, leaf }) {
   };
 }
 
-module.exports = { createCodec };
+const BSON_VERSION = Symbol.for('@@mdb.bson.version');
+/** A value of the MongoDB driver (ObjectId, Decimal128...), not data that only has a `_bsontype` field. */
+const isBson = (v) => typeof v._bsontype === 'string' && v[BSON_VERSION] !== undefined;
+
+module.exports = { createCodec, isBson };

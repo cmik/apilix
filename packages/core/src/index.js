@@ -63,6 +63,7 @@ module.exports = {
 
   // script runtime
   runScript: scriptRuntime.runScript,
+  createSandbox: require('./sandbox/host').createSandbox,
 
   // collection runner
   InputError: collectionRunner.InputError,

@@ -11,7 +11,7 @@
  * within its API.
  */
 const { webcrypto, randomBytes, randomUUID } = require('crypto');
-const { createCodec } = require('./codec');
+const { createCodec, isBson } = require('./codec');
 const { createRealm, isProxy, bson } = require('./realm');
 
 const SUBTLE = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']);
@@ -105,7 +105,7 @@ function specialTypes() {
   const isKey = (v) => typeof webcrypto?.CryptoKey === 'function' ? v instanceof webcrypto.CryptoKey : typeof CryptoKey === 'function' && v instanceof CryptoKey;
   return {
     out(v) {
-      if (typeof v._bsontype === 'string') return ['s', Buffer.from(bson().serialize({ v })).toString('base64')];
+      if (isBson(v)) return ['s', Buffer.from(bson().serialize({ v })).toString('base64')];
       if (!isKey(v)) return undefined;
       keys.set(keys.size + 1, v);
       const algorithm = { ...v.algorithm };

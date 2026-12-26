@@ -5,7 +5,7 @@
  * called directly, with text or numbers: they must never be stored where a script could find them, passed on, or
  * used through call/apply.
  */
-const { createCodec } = require('../codec');
+const { createCodec, isBson } = require('../codec');
 const { Buffer, createPlatform } = require('./platform');
 const { createApx } = require('./apx');
 const { createMongo } = require('./mongo');
@@ -70,6 +70,7 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
       try { text = hostText(name); } catch (_) { throw new Error(`${name}: not available`); }
       return text;
     },
+    canCross(value) { try { codec.pack(value); return true; } catch (_) { return false; } },
     unpack: (text) => codec.unpack(text),
     library(name) {
       if (!libraries[name]) {
@@ -87,7 +88,7 @@ module.exports = function createGuest(hostCall, hostStart, hostText, hostPrepare
     Buffer,
     leaf: {
       // BSON types (ObjectId, Decimal128...) cross as a one-field BSON document
-      out: (v) => (typeof v._bsontype === 'string' ? ['s', Buffer.from(io.library('bson').serialize({ v })).toString('base64')] : platform.leaf.out(v)),
+      out: (v) => (isBson(v) ? ['s', Buffer.from(io.library('bson').serialize({ v })).toString('base64')] : platform.leaf.out(v)),
       in: (tag, data) => (tag === 's'
         ? io.library('bson').deserialize(Uint8Array.from(Buffer.from(data[1], 'base64')), { promoteValues: false, promoteLongs: false }).v
         : platform.leaf.in(tag, data)),

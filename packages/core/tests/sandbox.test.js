@@ -190,6 +190,13 @@ test('values from MongoDB keep their type in apx scripts', async () => {
   assert.ok(sent[1].query._id instanceof BSON.ObjectId && sent[1].query._id.equals(id));
 });
 
+test('data with a _bsontype field is ordinary data', async () => {
+  const jsonData = { items: [{ _bsontype: 'ObjectID', id: 'abc' }], at: undefined };
+  const r = await run("apx.environment.set('v', apx.response.json().items[0].id + Buffer.alloc(3).write('_-8', 'base64url'));", {}, { ...res, jsonData });
+  assert.deepEqual(r.tests, []);
+  assert.equal(r.updatedEnvMutations.v, 'abc2');
+});
+
 test('sendRequest: a JSON body with a "form" field is not a form', async () => {
   const bodies = [];
   const server = require('node:http').createServer((q, s) => { let b = ''; q.on('data', d => { b += d; }); q.on('end', () => { bodies.push(b); s.end('{}'); }); });
@@ -212,7 +219,7 @@ test('a variable may have the name of a property every object has', async () => 
 test('codec: what crosses comes back the same', () => {
   const codec = createCodec({ Buffer });
   const back = (v) => codec.unpack(codec.pack(v));
-  for (const v of [null, 1, 'é ', true, [1, [2]], { a: { b: [null] } }, undefined, NaN, -0, Infinity, 5n, [undefined], { d: new Date(3), r: /a+/gi }]) assert.deepEqual(back(v), v);
+  for (const v of [null, 1, 'é ', true, [1, [2]], { a: { b: [null] } }, new Map([['z', 1], ['a', { b: new Date(1) }]]), new Set([1, 'x']), undefined, NaN, -0, Infinity, 5n, [undefined], { d: new Date(3), r: /a+/gi }]) assert.deepEqual(back(v), v);
   assert.equal(Object.is(back(-0), -0), true);
   assert.equal(back(new Uint8Array([1, 2]))[1], 2);
   assert.equal(back({ f() {}, x: 1 }).f, undefined);
@@ -229,8 +236,11 @@ test('codec: what crosses comes back the same', () => {
 test('mock scripts: request, database and answer', () => {
   const calls = [];
   const sandbox = createSandbox({ kind: 'mock', input: { req: { method: 'GET', query: { n: '2' } } }, now: { mockDb: (name, args) => { calls.push([name, args]); return [1, 2]; } } });
-  sandbox.runNow("const l = db.list('k'); respond(201, { n: req.query.n, l }, [{ key: 'X-A', value: 1 }]);", 1000);
-  assert.deepEqual(sandbox.finish(), { status: 201, body: '{"n":"2","l":[1,2]}', headers: [{ key: 'X-A', value: '1' }] });
+  sandbox.runNow("const l = db.list('k'); respond(201, { n: req.query.n, l }, [{ key: 'X-A', value: 1 }, { key: 'Set-Cookie', value: ['a=1', 'b=2'] }]); req.query.more = 3;", 1000);
+  assert.deepEqual(sandbox.finish(), {
+    answer: { status: 201, body: '{"n":"2","l":[1,2]}', headers: [{ key: 'X-A', value: '1' }, { key: 'Set-Cookie', value: ['a=1', 'b=2'] }] },
+    request: { headers: undefined, params: undefined, query: { n: '2', more: 3 }, body: undefined },
+  });
   assert.deepEqual(calls, [['list', ['k']]]);
 });
 
@@ -293,6 +303,7 @@ test('MongoDB scripts: the error of the driver is kept, also for a write that is
   const api = { collection: () => ({ insertOne: async () => { throw conflict; } }) };
   const go = (script) => runMongoScript(script, { api, timeout: 1000 });
   await assert.rejects(go("(async () => { await db.collection('a').insertOne({ a: 1 }); })()"), (e) => e === conflict);
+  await assert.rejects(go("(async () => { try { await db.collection('a').insertOne({}); } catch (e) { throw new Error('Seeding failed: ' + e.message); } })()"), (e) => e !== conflict && e.message === 'Seeding failed: write conflict');
   assert.equal(await go("(async () => { try { await db.collection('a').insertOne({}); } catch (e) { return e.code; } })()"), 112);
 
   // in a process of its own: node:test counts any unhandled rejection as a failure
@@ -315,4 +326,13 @@ test('MongoDB scripts: overlapping reads, options of explain, cursor flags, clon
     const pair = await Promise.all([c.next(), c.next()]); const again = await c.clone().next(); c.rewind(); return { pair, again, back: await c.next(), plan: await c.explain('queryPlanner') }; })()`, { api, timeout: 1000 });
   assert.deepEqual(out, { pair: [1, 2], again: 1, back: 1, plan: 'queryPlanner' });
   assert.deepEqual(log[0], ['noCursorTimeout', true]);
+});
+
+test('MongoDB scripts: forEach reads one document at a time and can stop', async () => {
+  const log = [];
+  const api = { collection: () => ({ find() { let i = 0; return { sort(m) { log.push(m); return this; }, next: async () => { log.push('next'); return ++i; }, close: async () => { log.push('close'); } }; } }) };
+  const out = await runMongoScript("(async () => { const got = []; await db.collection('a').find().sort(new Map([['z', 1], ['a', -1]])).forEach(n => { got.push(n); return n < 3; }); return got; })()", { api, timeout: 1000 });
+  assert.deepEqual(out, [1, 2, 3]);
+  assert.deepEqual([...log[0]], [['z', 1], ['a', -1]]);
+  assert.deepEqual(log.slice(1, 5), ['next', 'next', 'next', 'close']);
 });

@@ -58,7 +58,7 @@ async function runMongoScript(script, { api, timeout }) {
 
   try {
     const [failure] = await sandbox.runToEnd(script, timeout);
-    if (failure !== undefined) throw refused.find((err) => err && err.message && failure.endsWith(err.message)) || new Error(failure);
+    if (failure !== undefined) throw refused.find((err) => err && [err.message, `Unhandled promise rejection: ${err.message}`].includes(failure)) || new Error(failure);
     return await sandbox.finishLater();
   } finally {
     sandbox.end();

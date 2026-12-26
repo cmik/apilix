@@ -21,6 +21,10 @@ BaseBuffer.prototype.toString = function toString(encoding, start, end) {
   if (!isUrl(encoding)) return baseToString.apply(this, arguments);
   return baseToString.call(this, 'base64', start, end).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 };
+for (const name of ['write', 'fill', 'indexOf', 'lastIndexOf', 'includes']) {
+  const base = BaseBuffer.prototype[name];
+  BaseBuffer.prototype[name] = { [name](value, ...rest) { return Reflect.apply(base, this, [value, ...rest.map((a) => (isUrl(a) ? 'base64' : a))]); } }[name];
+}
 const Buffer = BaseBuffer;
 
 const SUBTLE = ['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey'];

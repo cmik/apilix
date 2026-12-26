@@ -1447,7 +1447,11 @@ function runMockScript(script, ctx) {
       },
     });
     try { sandbox.runNow(script, 2000); } catch (_) { /* what it answered before the error still counts */ }
-    return sandbox.finish();
+    const { answer, request } = sandbox.finish();
+    for (const [part, key] of [['headers', 'header'], ['query', 'query'], ['params', 'param'], ['body', 'body']]) {
+      if (Object.hasOwn(request, part)) ctx[key] = request[part];
+    }
+    return answer;
   } catch (_) {
     return null; // script errors are silenced — fall through to rules/default
   } finally {
