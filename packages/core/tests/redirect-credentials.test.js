@@ -33,9 +33,9 @@ test('same site: origin, https upgrade of the same host, nothing else', () => {
 });
 
 test('dropCredentials: by name, by known name, by value; other headers stay', () => {
-  const headers = { AUTHORIZATION: 'x', cookie: 'a=b', 'X-Acme': 'v1', 'X-Tenant': 'id-s3cret', Accept: '*/*', Host: 'a.test' };
+  const headers = { AUTHORIZATION: 'x', cookie: 'a=b', 'X-Acme': 'v1', 'X-Tenant': 'id-s3cret', Accept: 's3cret', Host: 'a.test' };
   const dropped = dropCredentials(headers, { names: ['x-acme'], secretValues: ['s3cret'] });
-  assert.deepStrictEqual(headers, { Accept: '*/*' });
+  assert.deepStrictEqual(headers, { Accept: 's3cret' });
   assert.deepStrictEqual(dropped, ['AUTHORIZATION', 'cookie', 'X-Acme', 'X-Tenant']);
 });
 
@@ -83,11 +83,26 @@ test('the jar: a cookie is kept for the site that set it, and comes back on the 
   } finally { server.close(); }
 });
 
-test('the jar: no Secure cookie over http and no expired one after a redirect', async () => {
+test('the jar: after a redirect, Secure cookies need https, except on this computer', async () => {
+  const seen = [];
+  const proxy = http.createServer((req, res) => { // answers for every host
+    seen.push([req.url, req.headers.cookie]);
+    if (req.url === 'http://a.test/') res.writeHead(302, { Location: 'http://b.test/' });
+    res.end('{}');
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  try {
+    const cookies = { 'b.test': [{ name: 's', value: '1', secure: true }, { name: 'ok', value: '1' }] };
+    await executeRequest(item('http://a.test/'), { cookies, requestSettings: { proxyEnabled: true, httpProxy: `http://127.0.0.1:${proxy.address().port}` } });
+    assert.deepStrictEqual(seen, [['http://a.test/', undefined], ['http://b.test/', 'ok=1']]);
+  } finally { proxy.close(); }
+});
+
+test('the jar: path and expiry after a redirect', async () => {
   await withServer(async ({ to, a, b, hits }) => {
     const cookies = { localhost: [{ name: 'deep', value: '1', path: '/admin' }, { name: 's', value: '1', secure: true }, { name: 'old', value: '1', expires: 'Thu, 01 Jan 2015 00:00:00 GMT' }, { name: 'ok', value: '1', expires: null }] };
     await executeRequest(item(to(a, `${b}/end`)), { cookies });
-    assert.strictEqual(hits[1].headers.cookie, 'ok=1');
+    assert.strictEqual(hits[1].headers.cookie, 's=1; ok=1');
   });
 });
 
@@ -100,10 +115,10 @@ test('the jar: after a redirect a subdomain gets only what was set for the whole
   });
   await new Promise((r) => server.listen(0, r));
   try {
-    const cookies = { localhost: [{ name: 'sid', value: '1' }, { name: 'own', value: '1', hostOnly: true }, { name: 'all', value: '1', hostOnly: false }] };
+    const cookies = { localhost: [{ name: 'sid', value: '1' }, { name: 'own', value: '1', hostOnly: true }, { name: 'all', value: '1', hostOnly: false }], '.localhost': [{ name: 'dot', value: '1' }] };
     const result = await executeRequest(item(`http://localhost:${server.address().port}/a`), { cookies });
     if (/ENOTFOUND/.test(result.error || '')) return; // this system does not resolve *.localhost
-    assert.deepStrictEqual(seen, ['sid=1; own=1; all=1', 'all=1']);
+    assert.deepStrictEqual(seen, ['sid=1; own=1; all=1; dot=1', 'all=1; dot=1']);
     assert.deepStrictEqual(result.updatedCookies['sub.localhost'].map((c) => [c.name, c.hostOnly]), [['x', true], ['y', false]]);
     assert.ok(!result.updatedCookies['other.test'], 'a site cannot set cookies for another');
   } finally { server.close(); }
@@ -131,6 +146,25 @@ test('a cookie set by the redirect itself is sent to the next address and kept',
     await executeRequest(item(`${base}/later`), { cookies: updatedCookies });
     assert.strictEqual(seen[2][1], 'sid=new; lang=fr; adm=1');
     assert.strictEqual(cookies['127.0.0.1'][0].value, 'before', 'the jar given is not changed');
+  });
+});
+
+test('deleting the cookie of another path leaves the live one', async () => {
+  await withRoutes(() => ({ '/login': [302, { Location: '/home', 'Set-Cookie': ['sid=new; Path=/', 'sid=; Path=/old; Max-Age=0'] }] }), async (base, seen) => {
+    const { updatedCookies } = await executeRequest(item(`${base}/login`), {});
+    assert.strictEqual(seen[1][1], 'sid=new');
+    assert.deepStrictEqual(updatedCookies['127.0.0.1'].map((c) => c.value), ['new']);
+  });
+});
+
+test('back on the first site, its cookies are sent as in the first request; a failure keeps what was set', async () => {
+  await withRoutes((port) => ({ '/a': [302, { Location: `http://localhost:${port}/b` }], '/b': [302, { Location: `http://127.0.0.1:${port}/c` }], '/bad': [302, { Location: 'http://127.0.0.1:1/', 'Set-Cookie': 'sid=1' }] }), async (base, seen) => {
+    await executeRequest(item(`${base}/a`), { cookies: { '127.0.0.1': [{ name: 'sid', value: '1', path: '/x' }] } });
+    assert.deepStrictEqual(seen.map((s) => s[1]), ['sid=1', undefined, 'sid=1']);
+    const failed = await executeRequest(item(`${base}/bad`), {});
+    assert.ok(failed.error);
+    assert.strictEqual(failed.redirectChain.length, 1);
+    assert.strictEqual(failed.updatedCookies['127.0.0.1'][0].value, '1');
   });
 });
 

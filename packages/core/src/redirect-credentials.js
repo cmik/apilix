@@ -8,6 +8,9 @@ const { isSensitiveHeader } = require('./docs/doc-redact');
 // Names that only look like a credential ("key", "code"); without them a repeated POST could be handled twice.
 const HARMLESS = /(^|-)(idempotency|correlation|request|dedup|cache|surrogate|partition|routing|sort|country|currency|language|region|zip|postal|error|status)-?(key|code)$/i;
 
+// Describe the body: a secret with a common value ("json") is not a reason to drop them.
+const CONTENT = new Set(['content-type', 'content-length', 'content-encoding', 'accept', 'accept-encoding', 'accept-language']);
+
 /** True when `to` is the same site as `from`: same origin, or the plain http to https upgrade of the same host. */
 function isSameSite(from, to) {
   let a; let b;
@@ -30,7 +33,7 @@ function dropCredentials(headers, { names = [], secretValues = [], keep = [] } =
     if (keep.includes(lower)) continue;
     if (lower === 'host') { delete headers[name]; continue; } // it names the previous site
     const value = String(headers[name] ?? '');
-    if (known.has(lower) || (isSensitiveHeader(name) && !HARMLESS.test(name)) || secretValues.some((s) => value.includes(s))) {
+    if (known.has(lower) || (isSensitiveHeader(name) && !HARMLESS.test(name)) || (!CONTENT.has(lower) && secretValues.some((s) => value.includes(s)))) {
       delete headers[name];
       dropped.push(name);
     }
