@@ -4,6 +4,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const { makeHttpsAgent } = require('./tls-utils');
 const { resolveVariables } = require('./variable-resolver');
+const { isSameSite } = require('./redirect-credentials');
 
 const allowInsecureTls = process.env.OAUTH_ALLOW_INSECURE_TLS === 'true';
 
@@ -18,6 +19,16 @@ const httpClient = axios.create({
   timeout: 30000,
   validateStatus: () => true, // never throw based on status code
 });
+
+/** The token request holds the client secret: it does not follow a redirect to another site. */
+function stayOnSite(tokenUrl, checkUrl) {
+  return {
+    beforeRedirect: (options) => {
+      if (checkUrl) checkUrl(options.href);
+      if (!isSameSite(tokenUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
+    },
+  };
+}
 
 /**
  * Build an axios config object that respects the oauth2Config sslVerification setting.
@@ -155,9 +166,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
     }
 
     if (checkUrl) checkUrl(tokenUrl);
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config),
-      // the body holds the client secret: a redirect is held to the same rule as the address
-      ...(checkUrl ? { beforeRedirect: (options) => checkUrl(options.href) } : {}) });
+    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl, checkUrl) });
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);
@@ -231,7 +240,7 @@ async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode
   };
 
   try {
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config) });
+    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl) });
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);

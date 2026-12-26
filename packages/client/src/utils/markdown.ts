@@ -7,8 +7,8 @@ import DOMPurify from 'dompurify';
  * inline styles (a fake form or a full-screen overlay is as harmful as a script), and links open outside the app.
  */
 
-const FORBID_TAGS = ['form', 'input', 'button', 'textarea', 'select', 'option', 'style', 'link', 'meta', 'base'];
-const FORBID_ATTR = ['style', 'action', 'formaction', 'srcset'];
+const FORBID_TAGS = ['form', 'input', 'button', 'textarea', 'select', 'option', 'style', 'link', 'meta', 'base', 'map', 'area'];
+const FORBID_ATTR = ['style', 'action', 'formaction', 'srcset', 'usemap'];
 
 let hooked = false;
 function ensureHook() {

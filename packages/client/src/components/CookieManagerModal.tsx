@@ -50,7 +50,12 @@ export default function CookieManagerModal({ onClose }: { onClose: () => void })
   }, [onClose]);
 
   function updateRow(tempId: string, field: keyof Cookie, val: unknown) {
-    setEditRows(rows => rows.map(r => r._tempId === tempId ? { ...r, [field]: val } : r));
+    setEditRows(rows => rows.map(r => {
+      if (r._tempId !== tempId) return r;
+      // an expired cookie is not sent: giving it a value makes it a live one again
+      const revive = field === 'value' && !!val && Date.parse(r.expires ?? '') < Date.now();
+      return { ...r, [field]: val, ...(revive ? { expires: null } : {}) };
+    }));
   }
 
   function deleteRow(tempId: string) {

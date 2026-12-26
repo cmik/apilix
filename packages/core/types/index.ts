@@ -329,6 +329,8 @@ export interface Cookie {
   name: string;
   value: string;
   domain: string;
+  /** False when the site set it for its whole domain (`Domain=`); absent in older jars. */
+  hostOnly?: boolean;
   path: string;
   expires: string | null;
   httpOnly: boolean;
@@ -462,6 +464,8 @@ export interface CollectionApilixExtension {
 }
 
 export interface RedirectHop {
+  /** Names of the credential headers not sent to the next hop, which is another site. */
+  droppedHeaders?: string[];
   url: string;
   status: number;
   statusText: string;

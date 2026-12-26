@@ -2157,6 +2157,7 @@ app.delete('/api/mock-db', (_req, res) => {
 // All three routes share the same validation and git-repo bootstrap logic.
 
 const { loadSimpleGit } = require('./simple-git-loader');
+const { resolveRepoDir, writeWorkspaceFile, readWorkspaceFile } = require('./sync-git-file');
 
 function assertGitAvailable(res) {
   if (!loadSimpleGit()) {
@@ -2175,9 +2176,12 @@ async function ensureRepo(repoDir, config) {
     fs.mkdirSync(repoDir, { recursive: true });
   }
   const git = loadSimpleGit()(repoDir);
-  const isRepo = await git.checkIsRepo().catch(() => false);
+  // its own repository, not one that happens to contain the data folder
+  const isRepo = await git.raw(['rev-parse', '--git-dir']).then((dir) => dir.trim() === '.git', () => false);
   if (!isRepo) {
     await git.init();
+    // a copy left by a sync that had no repository of its own would block the checkout
+    fs.rmSync(path.join(repoDir, 'workspace.json'), { force: true });
   }
 
   // Self-heal interrupted git operations from previous failed sync attempts.
@@ -2224,8 +2228,8 @@ app.post('/api/sync/git/push', async (req, res) => {
   }
   // Guard path traversal
   const repoBase = path.join(dataDir, 'git-sync', 'workspaces');
-  const repoDir = path.resolve(repoBase, workspaceId);
-  if (!repoDir.startsWith(path.resolve(repoBase))) {
+  const repoDir = resolveRepoDir(repoBase, workspaceId);
+  if (!repoDir) {
     return res.status(400).json({ error: 'Invalid workspaceId' });
   }
   try {
@@ -2253,17 +2257,23 @@ app.post('/api/sync/git/push', async (req, res) => {
     }
     // Sync local history with remote before committing so the push is always a
     // fast-forward. This fixes non-fast-forward rejections on a fresh local repo
-    // whose history doesn't include the remote's existing commits.
-    // Skip this fetch when expectedVersion was already verified above.
-    if (!expectedVersion) {
+    // whose history doesn't include the remote's existing commits, and drops the
+    // commit of an earlier push that failed (it is made again below).
+    const matchRemote = async () => {
+      try {
+        await git.checkout(branch);
+      } catch {
+        await git.checkoutBranch(branch, 'FETCH_HEAD');
+      }
+      await git.reset(['--hard', 'FETCH_HEAD']);
+    };
+    let remoteHasBranch = true;
+    if (expectedVersion) {
+      await matchRemote(); // fetched and verified above
+    } else {
       try {
         await git.fetch(remote, branch);
-        try {
-          await git.checkout(branch);
-        } catch {
-          await git.checkoutBranch(branch, 'FETCH_HEAD');
-        }
-        await git.reset(['--hard', 'FETCH_HEAD']);
+        await matchRemote();
       } catch (fetchErr) {
         const msg = String(fetchErr?.message || fetchErr);
         const branchMissing =
@@ -2271,17 +2281,18 @@ app.post('/api/sync/git/push', async (req, res) => {
           msg.includes('not found in upstream') ||
           msg.includes('Remote branch');
         if (!branchMissing) throw fetchErr;
+        remoteHasBranch = false;
         // Remote branch doesn't exist yet — first push will create it, which is fine.
       }
     }
-    const filePath = path.join(repoDir, 'workspace.json');
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
-    await git.add('.');
+    writeWorkspaceFile(repoDir, data);
+    await git.add('workspace.json');
     const status = await git.status();
-    if (status.files.length === 0) {
+    const staged = status.files.some((f) => f.index !== ' ' && f.index !== '?');
+    if (!staged && remoteHasBranch) {
       return res.json({ ok: true, message: 'Nothing to commit' });
     }
-    await git.commit(`chore: sync workspace ${workspaceId} at ${new Date().toISOString()}`);
+    if (staged) await git.commit(`chore: sync workspace ${workspaceId} at ${new Date().toISOString()}`);
     await git.push(remote, branch, ['--set-upstream']);
     res.json({ ok: true });
   } catch (err) {
@@ -2299,8 +2310,8 @@ app.post('/api/sync/git/pull', async (req, res) => {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }
   const repoBase = path.join(dataDir, 'git-sync', 'workspaces');
-  const repoDir = path.resolve(repoBase, workspaceId);
-  if (!repoDir.startsWith(path.resolve(repoBase))) {
+  const repoDir = resolveRepoDir(repoBase, workspaceId);
+  if (!repoDir) {
     return res.status(400).json({ error: 'Invalid workspaceId' });
   }
   try {
@@ -2338,11 +2349,10 @@ app.post('/api/sync/git/pull', async (req, res) => {
       await git.checkoutBranch(branch, 'FETCH_HEAD');
     }
     await git.reset(['--hard', 'FETCH_HEAD']);
-    const filePath = path.join(repoDir, 'workspace.json');
-    if (!fs.existsSync(filePath)) {
+    const data = readWorkspaceFile(repoDir);
+    if (data === undefined) {
       return res.status(404).json({ error: 'No workspace.json in remote' });
     }
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const log = await git.log(['HEAD', '-1']).catch(() => null);
     const version = await git.revparse(['HEAD']).catch(() => null);
     res.json({
@@ -2365,8 +2375,8 @@ app.post('/api/sync/git/timestamp', async (req, res) => {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }
   const repoBase = path.join(dataDir, 'git-sync', 'workspaces');
-  const repoDir = path.resolve(repoBase, workspaceId);
-  if (!repoDir.startsWith(path.resolve(repoBase))) {
+  const repoDir = resolveRepoDir(repoBase, workspaceId);
+  if (!repoDir) {
     return res.status(400).json({ error: 'Invalid workspaceId' });
   }
   try {

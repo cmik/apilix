@@ -136,7 +136,7 @@ test('a redirect hop to a host outside --allow-host is blocked by the socket gua
     assert.equal(api.hits['/landed'] || 0, 0, 'the redirect target was never contacted');
     assert.ok(r.isError || (r.data && r.data.result && /Blocked|allow-host/i.test(String(r.data.result.error))), r.text);
   });
-  // both hosts allowed: the engine follows the cross-origin redirect (headers go along: see the wiki, "Not guaranteed")
+  // both hosts allowed: the engine follows the cross-origin redirect (without the credentials: see the wiki, "Not guaranteed")
   await withSetup(t, ['--allow-host', '127.0.0.1', '--allow-host', 'localhost'], async ({ s, col, env, api }) => {
     const r = await s.call('run_request', { collection: col, request: 'Redirect', environment: env });
     assert.equal(r.isError, false, r.text);

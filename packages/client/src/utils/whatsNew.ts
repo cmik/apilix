@@ -35,6 +35,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'Redirects to another site no longer carry your credentials',
+        text: 'When a server redirects a request to another host or port, the authorization, API keys and cookies of the request are left out, and the response says so. To call that site with them, send the request to its address.',
+        wiki: 'Collections-and-Requests#redirect-chain-tab',
+        behaviorChange: true,
+      },
+      {
         title: 'Know what imported scripts do before enabling them',
         text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',
