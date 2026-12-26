@@ -157,21 +157,23 @@ test('deleting the cookie of another path leaves the live one', async () => {
   });
 });
 
-test('deleting a cookie: with or without a path; a name set and deleted in one response stays', async () => {
-  await withRoutes(() => ({ '/app/logout': [200, { 'Set-Cookie': 'sid=; Max-Age=0' }], '/bye': [200, { 'Set-Cookie': ['sid=; Max-Age=0; Path=/app', 'never=; Max-Age=0'] }], '/zero': [200, { 'Set-Cookie': 'sid=z; Expires=0' }], '/login': [302, { Location: '/app/home', 'Set-Cookie': ['sid=new; Path=/app', 'sid=; Path=/; Max-Age=0'] }] }), async (base, seen) => {
+test('deleting a cookie: with or without a path; of a name set and deleted in one response, the last one for the same path counts', async () => {
+  await withRoutes(() => ({ '/app/logout': [200, { 'Set-Cookie': 'sid=; Max-Age=0' }], '/bye': [200, { 'Set-Cookie': ['sid=; Max-Age=0; Path=/app', 'never=; Max-Age=0'] }], '/rolled': [200, { 'Set-Cookie': ['sid=rolled; Path=/', 'sid=; Path=/; Max-Age=0'] }], '/zero': [200, { 'Set-Cookie': 'sid=z; Expires=0' }], '/login': [302, { Location: '/app/home', 'Set-Cookie': ['sid=new; Path=/app', 'sid=; Path=/; Max-Age=0'] }] }), async (base, seen) => {
     const out = await executeRequest(item(`${base}/app/logout`), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'live', path: '/app' }] } });
     assert.strictEqual(out.updatedCookies['127.0.0.1'][0].value, '');
     await executeRequest(item(`${base}/login`, { header: [{ key: 'cookie', value: 'a=1' }] }), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'old' }] } });
     assert.strictEqual(seen[2][1], 'sid=new');
     const bye = await executeRequest(item(`${base}/bye`), { cookies: { '127.0.0.1': [{ name: 'sid', value: 'live', path: '/' }] } });
     assert.deepStrictEqual(bye.updatedCookies['127.0.0.1'].map((c) => [c.name, c.value]), [['sid', '']], 'and nothing added for a cookie that was not there');
+    const rolled = await executeRequest(item(`${base}/rolled`), {});
+    assert.deepStrictEqual(rolled.updatedCookies['127.0.0.1'].filter((c) => !c.expires), []);
     const zero = await executeRequest(item(`${base}/zero`), {});
     await executeRequest(item(`${base}/app/home`), { cookies: zero.updatedCookies });
     assert.strictEqual(seen[seen.length - 1][1], 'sid=z', 'Expires=0 is not a date');
   });
 });
 
-test('https to http on the same host: only the cookies set since are sent', async () => {
+test('https to http on the same host: the cookies follow as in a browser, the credentials do not', async () => {
   const https = require('node:https');
   const { execFileSync } = require('node:child_process');
   const fs = require('node:fs'); const path = require('node:path');
@@ -185,10 +187,11 @@ test('https to http on the same host: only the cookies set since are sent', asyn
       res.end('{}');
     });
     await new Promise((r) => plain.listen(0, r));
-    secure = https.createServer({ key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }, (req, res) => { seen.push([req.url, req.headers.cookie]); res.writeHead(302, { Location: `http://localhost:${plain.address().port}/login` }); res.end(); });
+    secure = https.createServer({ key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }, (req, res) => { seen.push([req.url, req.headers.cookie]); res.writeHead(302, { Location: `http://localhost:${plain.address().port}/login`, 'Set-Cookie': 'fresh=1' }); res.end(); });
     await new Promise((r) => secure.listen(0, r));
-    await executeRequest(item(`https://localhost:${secure.address().port}/s`), { cookies: { localhost: [{ name: 'private', value: '1' }] } });
-    assert.deepStrictEqual(seen, [['/s', 'private=1'], ['/login', undefined], ['/home', 'sid=1']]);
+    const result = await executeRequest(item(`https://localhost:${secure.address().port}/s`, { header: [{ key: 'Authorization', value: 't' }] }), { cookies: { localhost: [{ name: 'private', value: '1' }] } });
+    assert.deepStrictEqual(seen, [['/s', 'private=1'], ['/login', 'private=1; fresh=1'], ['/home', 'private=1; fresh=1; sid=1']]);
+    assert.ok(result.redirectChain[0].droppedHeaders.includes('Authorization'));
   } finally { plain?.close(); secure?.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

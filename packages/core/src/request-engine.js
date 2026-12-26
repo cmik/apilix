@@ -1179,15 +1179,15 @@ function parseSetCookieHeaders(setCookieArray, hostname) {
 }
 
 /**
- * The jar with these cookies added (a new object). It has one cookie per name and domain: when a response both sets and
- * deletes a name (another path), the one it sets wins. A deleted cookie stays, expired, to replace the one the app has.
+ * The jar with these cookies added (a new object). It has one cookie per name and domain: when a response sets a
+ * name and deletes it for another path, the one it sets wins. A deleted cookie stays, expired, to replace the one the app has.
  */
 function mergeCookies(jar, added) {
   const next = { ...jar };
   for (const cookie of added) {
     const list = Array.isArray(next[cookie.domain]) ? [...next[cookie.domain]] : [];
     const at = list.findIndex((c) => c.name === cookie.name);
-    if (isExpired(cookie) && (at < 0 || added.some((c) => c.name === cookie.name && c.domain === cookie.domain && !isExpired(c)))) continue;
+    if (isExpired(cookie) && (at < 0 || added.some((c) => c.name === cookie.name && c.domain === cookie.domain && c.path !== cookie.path && !isExpired(c)))) continue;
     if (at >= 0) list[at] = cookie; else list.push(cookie);
     next[cookie.domain] = list;
   }
@@ -1768,7 +1768,6 @@ async function executeRequestCore(item, context) {
     let curHeaders = { ...headers };
     let axiosResponse;
     let leftSite = false; // from then on the cookies are those of the jar for each address
-    const downgraded = new Map(); // hosts that went from https to http -> names of the cookies set since, the only ones sent
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
@@ -1804,7 +1803,6 @@ async function executeRequestCore(item, context) {
       const setCookie = axiosResponse.headers['set-cookie'];
       const hopCookies = setCookie ? parseSetCookieHeaders([].concat(setCookie), extractHostname(curUrl)) : [];
       if (hopCookies.length) jar = mergeCookies(jar, hopCookies);
-      if (!_isHopHttps) hopCookies.forEach((c) => downgraded.get(extractHostname(curUrl))?.add(c.name));
 
       const status = axiosResponse.status;
       if (status >= 300 && status < 400 && axiosResponse.headers.location) {
@@ -1828,28 +1826,25 @@ async function executeRequestCore(item, context) {
           delete curHeaders['Content-Type'];
           delete curHeaders['content-type'];
         }
-        const crossing = !isSameSite(curUrl, nextUrl);
+        const cookieNames = Object.keys(curHeaders).filter((name) => name.toLowerCase() === 'cookie');
+        const sentCookies = curHeaders[cookieNames[cookieNames.length - 1]]; // of several spellings, the last one is sent
         let dropped = [];
-        if (crossing) {
+        if (!isSameSite(curUrl, nextUrl)) {
           leftSite = true;
           const secrets = Object.fromEntries(secretKeys.map((k) => [k, resolveVariables(String(vars[k] ?? ''), vars)]));
           dropped = dropCredentials(curHeaders, { names: Object.keys(authHeaders), secretValues: secretValueForms(secretKeys, [secrets]) });
         }
-        const nextIsHttps = /^https:/i.test(nextUrl);
-        const nextHost = extractHostname(nextUrl);
-        if (/^https:/i.test(curUrl) && !nextIsHttps && extractHostname(curUrl) === nextHost) downgraded.set(nextHost, new Set());
-        const cookieNames = Object.keys(curHeaders).filter((name) => name.toLowerCase() === 'cookie');
-        const sentCookies = curHeaders[cookieNames[cookieNames.length - 1]]; // of several spellings, the last one is sent
         for (const name of cookieNames) delete curHeaders[name];
         let cookieHeader;
         if (!leftSite) cookieHeader = updateCookieHeader(sentCookies, hopCookies, nextUrl, jar);
         else cookieHeader = getCookiesForRequest(jar, nextUrl, { strict: !isSameSite(url, nextUrl) }); // back on the first site: as in the first request
-        const setSince = nextIsHttps ? null : downgraded.get(nextHost);
-        if (setSince) cookieHeader = cookiePairs(cookieHeader).filter((p) => setSince.has(pairName(p))).join('; ');
         if (cookieHeader) curHeaders['Cookie'] = cookieHeader;
         if (dropped.length) {
           const at = dropped.findIndex((name) => name.toLowerCase() === 'cookie');
-          if (at >= 0 && cookieHeader) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
+          if (at >= 0 && cookieHeader === sentCookies) dropped.splice(at, 1); // the jar gives that site the same ones
+          else if (at >= 0 && cookieHeader) dropped[at] = `${dropped[at]} (replaced by the cookies of that site)`;
+        }
+        if (dropped.length) {
           redirectChain[redirectChain.length - 1].droppedHeaders = dropped;
           allWarnings.push(`Redirected to another site (${originOf(nextUrl) || 'unknown'}): ${dropped.join(', ')} not sent to it.`);
         }
