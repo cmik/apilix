@@ -122,7 +122,7 @@ All connection settings for a MongoDB request live in the **Connection** tab, ke
 
 **Auth Override** — an optional collapsible section that injects credentials into the URI at send time without modifying the stored URI. Useful for testing different credential sets against the same endpoint without editing the connection. See [Authentication Override](#authentication-override).
 
-**Supported servers** — MongoDB 4.4 or later. The old URI options `useNewUrlParser` and `useUnifiedTopology` are accepted and ignored; `timeoutMS` limits the wait for each reply, like `socketTimeoutMS`. The `MONGODB-CR` mechanism, removed from MongoDB in version 4.0, is no longer supported.
+**Supported servers** — MongoDB 4.4 or later. The old URI options `useNewUrlParser` and `useUnifiedTopology` are accepted and ignored; `timeoutMS` limits the wait for each reply, like `socketTimeoutMS`. The `MONGODB-CR` mechanism, removed from MongoDB in version 4.0, and `MONGODB-AWS` are not supported.
 
 ### Pre-request Tab
 

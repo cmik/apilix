@@ -171,3 +171,14 @@ test('executeAggregation: invalid pipeline JSON returns a success:false error wi
   assert.match(result.error, /^Invalid pipeline JSON:/);
   assert.equal(aggregateCalled, false);
 });
+
+test('two first calls at the same time share one client', async (t) => {
+  let connections = 0;
+  mockMongoClient(t);
+  t.mock.method(MongoClient.prototype, 'connect', async function () { connections++; await new Promise((r) => setTimeout(r, 10)); return this; });
+  const uri = 'mongodb://127.0.0.1:27017/shared-client';
+  const [a, b] = await Promise.all([mongoEngine.getClient(uri), mongoEngine.getClient(uri)]);
+  assert.equal(a, b);
+  assert.equal(connections, 1);
+  await mongoEngine.closeConnection(uri);
+});

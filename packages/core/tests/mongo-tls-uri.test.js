@@ -138,8 +138,9 @@ test('a client accepts the options of old connection strings that no longer have
     await client.close();
   }
   await createClient('mongodb://h/?useUnifiedTopology=true').close();
-  // an unknown option is still reported
-  assert.throws(() => createClient('mongodb://h/?notAnOption=1'), /not ?supported|unsupported/i);
+  // an unknown option is still reported, at its place in the URI, without its name (it can hold a piece of a password)
+  assert.throws(() => createClient('mongodb://h/?s3cret=1'), /at position: 1$/);
+  assert.throws(() => createClient('mongodb://h/?useNewUrlParser=true&retryWrites=true&s3cret=1'), (e) => /at position: 3$/.test(e.message) && !e.message.includes('s3cret'));
 });
 
 test('timeoutMS of the URI limits the wait for a reply', async () => {
@@ -151,6 +152,8 @@ test('timeoutMS of the URI limits the wait for a reply', async () => {
   };
   assert.equal(await limit('?retryWrites=false&timeoutMS=5000'), 5000);
   assert.equal(await limit('?timeoutMS=5000', { socketTimeoutMS: 700 }), 700);
+  assert.equal(await limit('?timeoutMS=5000', { socketTimeoutMS: 1800000 }), 5000);
+  assert.equal(await limit('?socketTimeoutMS=900', { socketTimeoutMS: 1800000 }), 900);
   assert.equal(await limit('?timeoutMS=5000&socketTimeoutMS=900'), 900);
   const none = await limit('');
   assert.equal(await limit('?timeoutMS=0'), none);

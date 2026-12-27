@@ -10,7 +10,8 @@ const tlsUtils = require('./tls-utils');
 
 class MongoEngine {
   constructor() {
-    this.clients = new Map(); // connectionId -> MongoClient
+    this.clients = new Map(); // connection URI -> MongoClient
+    this.connecting = new Map(); // connection URI -> promise of its client
   }
 
   /**
@@ -40,10 +41,18 @@ class MongoEngine {
    * @returns {Promise<MongoClient>}
    */
   async getClient(connectionUri) {
-    if (this.clients.has(connectionUri)) {
-      return this.clients.get(connectionUri);
+    if (this.clients.has(connectionUri)) return this.clients.get(connectionUri);
+    // two calls at the same time share one connection: a second client could never be closed
+    if (!this.connecting.has(connectionUri)) {
+      const pending = this.connect(connectionUri).finally(() => {
+        if (this.connecting.get(connectionUri) === pending) this.connecting.delete(connectionUri);
+      });
+      this.connecting.set(connectionUri, pending);
     }
+    return this.connecting.get(connectionUri);
+  }
 
+  async connect(connectionUri) {
     const client = createClient(connectionUri, {
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,
@@ -55,6 +64,7 @@ class MongoEngine {
       this.clients.set(connectionUri, client);
       return client;
     } catch (error) {
+      await client.close().catch(() => {});
       throw new Error(`Failed to connect to MongoDB: ${error.message}`);
     }
   }
@@ -76,7 +86,7 @@ class MongoEngine {
       const result = await Promise.all(
         collections.map(async (col) => {
           try {
-            const stats = await db.collection(col.name).stats();
+            const [{ storageStats: stats }] = await db.collection(col.name).aggregate([{ $collStats: { storageStats: {} } }]).toArray();
             return {
               name: col.name,
               count: stats.count || 0,
@@ -310,6 +320,7 @@ function mongoCaOptions(uri) {
 
 // No effect since the driver 4, and refused by the driver 7. Many saved connection strings still have them.
 const LEGACY_URI_OPTIONS = new Set(['usenewurlparser', 'useunifiedtopology']);
+const isLegacyOption = (pair) => LEGACY_URI_OPTIONS.has(pair.split('=')[0].toLowerCase());
 
 /** The URI without the options the driver no longer knows; the rest is kept byte for byte. */
 function dropLegacyUriOptions(uri) {
@@ -317,24 +328,39 @@ function dropLegacyUriOptions(uri) {
   const q = uri.indexOf('?');
   if (q < 0) return uri;
   const pairs = uri.slice(q + 1).split('&');
-  const kept = pairs.filter(pair => !LEGACY_URI_OPTIONS.has(pair.split('=')[0].toLowerCase()));
+  const kept = pairs.filter(pair => !isLegacyOption(pair));
   if (kept.length === pairs.length) return uri;
   return kept.length ? `${uri.slice(0, q)}?${kept.join('&')}` : uri.slice(0, q);
 }
 
 /**
- * `timeoutMS` of the URI no longer has an effect in the driver: its value limits the wait for a reply instead.
- * A socketTimeoutMS in the URI, or one given by the caller, wins.
+ * The longest wait for a reply: the shortest of what the caller asks and of the URI (socketTimeoutMS, or timeoutMS,
+ * which no longer has an effect in the driver).
  */
-function replyTimeout(uri) {
-  if (typeof uri !== 'string' || /[?&]socketTimeoutMS=/i.test(uri)) return {};
-  const found = /[?&]timeoutMS=(\d{1,9})(?=&|#|$)/i.exec(uri);
-  return found && Number(found[1]) > 0 ? { socketTimeoutMS: Number(found[1]) } : {};
+function replyTimeout(uri, asked) {
+  const read = (name) => Number((new RegExp(`[?&]${name}=(\\d{1,9})(?=&|#|$)`, 'i').exec(String(uri)) || [])[1]) || 0;
+  const limits = [asked, read('socketTimeoutMS') || read('timeoutMS')].filter((ms) => ms > 0);
+  return limits.length ? { socketTimeoutMS: Math.min(...limits) } : {};
+}
+
+/**
+ * The driver gives the position of the options it refuses, not their name: it can be a piece of a password that was not
+ * encoded. Count the positions in the URI as the user wrote it, with the options dropped above.
+ */
+function refusedInOriginal(err, uri) {
+  const at = /^(.*unsupported options, at position: )([\d, ]+)$/.exec((err && err.message) || '');
+  if (!at) return err;
+  const kept = [];
+  uri.slice(uri.indexOf('?') + 1).split('&').forEach((pair, i) => { if (!isLegacyOption(pair)) kept.push(i + 1); });
+  return new Error(at[1] + at[2].split(',').map((n) => kept[Number(n) - 1] || Number(n)).join(', '));
 }
 
 /** Every MongoClient of the app is created here: same trusted certificates, same accepted URIs, same time limit. */
 function createClient(uri, options = {}) {
-  return new (mongodb().MongoClient)(dropLegacyUriOptions(uri), { ...mongoCaOptions(uri), ...replyTimeout(uri), ...options });
+  const accepted = dropLegacyUriOptions(uri);
+  try {
+    return new (mongodb().MongoClient)(accepted, { ...mongoCaOptions(uri), ...options, ...replyTimeout(uri, options.socketTimeoutMS) });
+  } catch (err) { throw accepted === uri ? err : refusedInOriginal(err, uri); }
 }
 
 // Export singleton instance

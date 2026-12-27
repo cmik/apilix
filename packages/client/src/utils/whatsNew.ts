@@ -77,7 +77,7 @@ export const RELEASES: WhatsNewRelease[] = [
       },
       {
         title: 'MongoDB 4.4 is now the oldest supported version',
-        text: 'The MongoDB driver was updated for its security fixes and no longer connects to a 4.2 server. In a MongoDB script, ObjectId no longer accepts a number: use ObjectId.createFromTime().',
+        text: 'The MongoDB driver was updated for its security fixes and no longer connects to a 4.2 server. AWS authentication (MONGODB-AWS) is not supported. In a MongoDB script, ObjectId no longer accepts a number: use ObjectId.createFromTime().',
         wiki: 'MongoDB-Requests#connection-tab',
         behaviorChange: true,
       },
