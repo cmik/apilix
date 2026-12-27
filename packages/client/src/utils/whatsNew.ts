@@ -83,7 +83,7 @@ export const RELEASES: WhatsNewRelease[] = [
       },
       {
         title: 'The desktop app needs macOS 13 or later',
-        text: 'Electron, which the desktop app is built on, was updated to version 45 for its security fixes. It no longer runs on macOS 12.',
+        text: 'Electron, which the desktop app is built on, was updated to version 45 for its security fixes. It no longer runs on macOS 12. To run Apilix from its source, Node.js 22.14 or later is needed.',
         wiki: 'Getting-Started#prerequisites',
         behaviorChange: true,
       },

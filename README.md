@@ -77,7 +77,7 @@ Data (collections, environments) is stored locally in the app profile:
 
 ### Prerequisites
 
-- **Node.js** v22.12+
+- **Node.js** v22.14+
 - **npm** v9+
 
 ### Repository layout

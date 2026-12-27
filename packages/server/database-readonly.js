@@ -101,7 +101,7 @@ async function mysql(config, sql, { maxRows, timeoutMs }) {
 }
 
 async function sqlite(config, sql, { maxRows }) {
-  const Database = require('better-sqlite3');
+  const Database = require('./sqlite-driver').loadSqlite();
   if (!config.filePath) throw new Error('This SQLite connection has no file');
   const db = new Database(config.filePath, { readonly: true, fileMustExist: true });
   try {

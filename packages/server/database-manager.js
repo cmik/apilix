@@ -114,7 +114,7 @@ async function createPool(poolId, config) {
     pools.set(poolId, { client, type: 'mongodb', config });
 
   } else if (config.type === 'sqlite') {
-    const Database = requireDriver('better-sqlite3', 'Run: npm install better-sqlite3 in packages/server');
+    const Database = require('./sqlite-driver').loadSqlite();
     const db = new Database(config.filePath, { readonly: config.readonly === true });
     db.pragma('foreign_keys = ON');
     pools.set(poolId, { client: db, type: 'sqlite', config });
