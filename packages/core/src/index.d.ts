@@ -1,7 +1,7 @@
 export { resolveVariables } from './variable-resolver';
 export { normalizePattern, isDomainAllowed, checkDomain } from './domain-allowlist';
 export { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, buildBody, buildProxyOption, applyAuth, resolveHeaderPairs, resolveParamPairs } from './request-engine';
-export { runScript, createScriptContext } from './script-runtime';
+export { runScript } from './script-runtime';
 export { InputError, prepareCollectionRun, executePreparedCollectionRun, isResultFailed, collectFailedPairs } from './collection-runner';
 export { diffRuns } from './run-diff';
 export { analyzeFlakiness, compactRun } from './run-flaky';

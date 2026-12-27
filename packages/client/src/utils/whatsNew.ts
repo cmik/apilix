@@ -41,6 +41,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'Scripts run in a stricter sandbox',
+        text: 'Each request, MongoDB or mock script now runs in a clean context of its own. The apx API is the same; eval no longer sees the local variables of the script that calls it.',
+        wiki: 'Security-and-Encrypted-Data#script-sandbox-isolation',
+        behaviorChange: true,
+      },
+      {
         title: 'Know what imported scripts do before enabling them',
         text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',

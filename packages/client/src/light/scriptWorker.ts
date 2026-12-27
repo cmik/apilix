@@ -58,7 +58,7 @@ self.onmessage = async (event: MessageEvent<ScriptRunMessage | ExecReplyMessage>
   };
   unhandled.length = 0;
   try {
-    const result = await runScript(msg.code, msg.response, msg.variables, deps, undefined);
+    const result = await runScript(msg.code, msg.response, msg.variables, deps);
     // the browser reports a rejection nobody handles a little after the script ends
     await new Promise(resolve => setTimeout(resolve, 20));
     for (const error of unhandled) {

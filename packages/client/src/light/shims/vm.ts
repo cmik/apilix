@@ -12,7 +12,10 @@ const CONTEXT = Symbol('apilix.vm.context');
 const BUILTINS = new Set([
   'undefined', 'NaN', 'Infinity', 'Promise', 'Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'Symbol', 'Proxy', 'Reflect', 'BigInt',
   'Intl', 'Function', 'eval', 'DataView', 'BigInt64Array', 'BigUint64Array', 'AggregateError', 'EvalError', 'RangeError',
-  'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'Atomics',
+  'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'Error',
+  'Object', 'Array', 'String', 'Number', 'Boolean', 'Date', 'RegExp', 'Math', 'JSON', 'ArrayBuffer',
+  'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array',
+  'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'encodeURIComponent', 'decodeURIComponent', 'encodeURI', 'decodeURI', 'escape', 'unescape',
 ]);
 
 export function createContext<T extends object>(sandbox: T): T {

@@ -4,7 +4,6 @@ const express = require('express');
 const cors = require('cors');
 const { LOOPBACK, bindAddresses, hostCheck, hostGuard, accessToken, listenAll, privateNetworkAccess } = require('./local-access');
 const multer = require('multer');
-const vm = require('vm');
 const axios = require('axios');
 const path = require('path');
 const fs = require('fs');
@@ -26,6 +25,7 @@ const { createConformanceRouter } = require('./conformance-routes');
 const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
+const { createSandbox } = require('@apilix/core/sandbox');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -1422,38 +1422,41 @@ function findMatchingRule(rules, ctx) {
  */
 function runMockScript(script, ctx) {
   if (!script || !script.trim()) return null;
-  let result = null;
   const db = createMockDbApi();
-  const sandbox = {
-    req: {
-      method: ctx.method,
-      path: ctx._pathname,
-      url: ctx.url,
-      headers: ctx.header,
-      query: ctx.query,
-      params: ctx.param,
-      body: ctx.body,
-      requestCount: ctx._requestCount,
-    },
-    db,
-    respond(status, body, headers) {
-      result = {
-        status: parseInt(status, 10) || 200,
-        body: body != null ? (typeof body === 'object' ? JSON.stringify(body) : String(body)) : '',
-        headers: Array.isArray(headers) ? headers : [],
-      };
-    },
-    console: { log: () => {}, warn: () => {}, error: () => {}, info: () => {} },
-    JSON,
-    Math,
-    Date,
-  };
+  let sandbox = null;
   try {
-    vm.runInNewContext(script, sandbox, { timeout: 2000 });
+    sandbox = createSandbox({
+      kind: 'mock',
+      input: {
+        req: {
+          method: ctx.method,
+          path: ctx._pathname,
+          url: ctx.url,
+          headers: ctx.header,
+          query: ctx.query,
+          params: ctx.param,
+          body: ctx.body,
+          requestCount: ctx._requestCount,
+        },
+      },
+      now: {
+        mockDb: (name, args) => {
+          if (!hasOwn(db, name)) throw new Error('Unknown operation');
+          return db[name](...args);
+        },
+      },
+    });
+    try { sandbox.runNow(script, 2000); } catch (_) { /* what it answered before the error still counts */ }
+    const { answer, request } = sandbox.finish();
+    for (const [part, key] of [['headers', 'header'], ['query', 'query'], ['params', 'param'], ['body', 'body']]) {
+      if (Object.hasOwn(request, part)) ctx[key] = request[part];
+    }
+    return answer;
   } catch (_) {
-    // script errors are silenced — fall through to rules/default
+    return null; // script errors are silenced — fall through to rules/default
+  } finally {
+    if (sandbox) sandbox.end();
   }
-  return result;
 }
 
 // ─── Chaos Mode (Feature 9) ───────────────────────────────────────────────────

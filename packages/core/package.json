@@ -161,6 +161,10 @@
       "require": "./src/mongo-engine.js",
       "default": "./src/mongo-engine.js"
     },
+    "./sandbox": {
+      "require": "./src/sandbox/host.js",
+      "default": "./src/sandbox/host.js"
+    },
     "./types": "./types/index.ts"
   },
   "files": [
@@ -198,6 +202,7 @@
     "fast-uri": "^3.1.2"
   },
   "devDependencies": {
-    "@grpc/reflection": "^1.0.4"
+    "@grpc/reflection": "^1.0.4",
+    "buffer": "^6.0.3"
   }
 }

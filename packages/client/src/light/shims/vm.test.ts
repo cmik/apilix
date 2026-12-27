@@ -23,6 +23,15 @@ describe('vm shim for the script Worker', () => {
     expect(out).toEqual({ x: 7, m: 2, s: 'symbol', big: 'bigint', g: 'object' });
   });
 
+  it('every ordinary name of the language is there without being given', async () => {
+    const out: Record<string, unknown> = {};
+    await run(`out.missing = [['Error', typeof Error], ['Object', typeof Object], ['Array', typeof Array], ['String', typeof String], ['Number', typeof Number],
+      ['Boolean', typeof Boolean], ['Date', typeof Date], ['RegExp', typeof RegExp], ['Math', typeof Math], ['JSON', typeof JSON], ['Uint8Array', typeof Uint8Array],
+      ['ArrayBuffer', typeof ArrayBuffer], ['parseInt', typeof parseInt], ['parseFloat', typeof parseFloat], ['isNaN', typeof isNaN],
+      ['encodeURIComponent', typeof encodeURIComponent], ['escape', typeof escape]].filter(([, t]) => t === 'undefined').map(([n]) => n);`, { out });
+    expect(out.missing).toEqual([]);
+  });
+
   it('globalThis is the context, not the Worker', async () => {
     const out: Record<string, unknown> = {};
     await run('out.f = typeof globalThis.fetch; out.v = globalThis.apx.v;', { out, apx: { v: 1 } });
