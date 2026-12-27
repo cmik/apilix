@@ -1491,7 +1491,7 @@ function SyncTab() {
         setSyncMetadata(nextMetadata);
         await writeSyncState(nextMetadata);
       }
-      setStatus('ok'); setMsg('Your local version was kept');
+      setStatus('ok'); setMsg(readOnly ? 'Your version was kept — the remote changes made until now were left out for good' : 'Your local version was kept');
     } catch (err: unknown) {
       setStatus('error'); setMsg((err as Error).message);
     }
@@ -1621,7 +1621,8 @@ function SyncTab() {
     try {
       const cfg = getSyncConfig();
       const localData = getCurrentWorkspaceData();
-      const result = await syncPullWithMeta(cfg, localData);
+      // the remote on screen may be another one than the last synced: its base and date say nothing here
+      const result = await syncPullWithMeta({ ...cfg, metadata: undefined }, localData);
       const data = result.data;
       if (data) {
         if (!await mayReplace(cfg, localData)) return;

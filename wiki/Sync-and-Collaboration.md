@@ -223,7 +223,7 @@ A **Filter: Unresolved only** toggle hides already-resolved conflicts to focus o
 
 | Button | Effect |
 |---|---|
-| **Keep All Local** | Leave out all the remote changes, keep the local workspace as it is and close |
+| **Keep All Local** | Leave out all the remote changes, keep the local workspace as it is and close. In a read-only workspace those changes, conflicting or not, are not offered again: use **Discard my changes and use the remote version** to get them |
 | **Keep All Remote** | Resolve every conflict with the remote value and close |
 | **Apply Merged** | Apply the current mix of resolutions. Only enabled when all conflicts are resolved. |
 

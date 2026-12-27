@@ -152,7 +152,7 @@ function mergeResponseSchemas(
     const lChanged = key(l) !== key(b);
     const rChanged = key(r) !== key(b);
     let pick: ResponseSchema | undefined;
-    if (!lChanged && !rChanged) pick = l;
+    if (!lChanged && !rChanged) pick = deepEqual(l, b) ? r : l;
     else if (lChanged && !rChanged) { pick = l; onAuto(); }
     else if (!lChanged && rChanged) { pick = r; onAuto(); }
     else if (key(l) === key(r)) pick = l;
@@ -1003,6 +1003,7 @@ function mergeCollectionVars(
       conflicts,
       onAuto,
     );
+    if (!Object.hasOwn(remote, id) && Object.keys(result[id]).length === 0) delete result[id];
   }
   return result;
 }

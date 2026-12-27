@@ -238,6 +238,29 @@ describe('scripts received by sync', () => {
     expect(mergeResult.merged.environments.map((e) => e._id).sort()).toEqual(['mine', 'theirs']);
   });
 
+  it('a sync base restored from History has everything, synced or not', () => {
+    const mine = makeData();
+    expect(syncBaseOf({ ...cfg, syncEnvironments: false, syncGlobalVariables: false }, mine)).toMatchObject(mine);
+  });
+
+  it('a damaged base does not block a pull', async () => {
+    vi.mocked(loadSnapshot).mockRejectedValue(new SyntaxError('Unexpected end of JSON input'));
+    serve(remote);
+    expect((await pullWithMeta(cfg, makeData(), 'keep-remote')).data!.collections).toHaveLength(1);
+    expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(true);
+    expect(await hasLocalEdits(cfg, remote)).toBe(true);
+  });
+
+  it('fields of a newer version, and traces of a merge, are not edits', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: { ...remote, fromTheFuture: 1 } } as never);
+    expect(await hasLocalEdits(cfg, remote)).toBe(false);
+    expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(false);
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: { ...remote, collectionVariables: { gone: { a: '1' } } } } as never);
+    serve(remote);
+    const { mergeResult } = await pullForMerge(cfg, { ...remote, collectionVariables: { gone: { a: '1' } }, globalVariables: { TOKEN: 'mine' } });
+    expect(mergeResult.merged.collectionVariables).toEqual({});
+  });
+
   it('a request renamed here is still the same one for a remote without ids', async () => {
     const item = (name: string, id?: string) => ({ ...(id ? { id } : {}), name, request: { method: 'GET', header: [], url: { raw: name.toLowerCase() } } });
     const data = (...item_: ReturnType<typeof item>[]) => makeData({ collections: [{ _id: 'c', info: { name: 'C', schema: '' }, item: item_ }] as never });

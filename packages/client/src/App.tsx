@@ -1579,7 +1579,7 @@ export default function App() {
                   const meta = await persistSyncBase(quickSyncConfig, unsentBase(pkg.remoteData, getCurrentWorkspaceData()), remoteState.timestamp, remoteState.version, 'sync base after keep-local');
                   setQuickSyncConfig({ ...quickSyncConfig, metadata: meta });
                 }
-                setQuickSyncFeedback('Kept local changes', 'warning');
+                setQuickSyncFeedback(quickSyncConfig?.readOnly ? 'Kept your version — the remote changes made until now were left out for good' : 'Kept local changes', 'warning');
               } catch (err: unknown) {
                 setQuickSyncFeedback((err as Error).message, 'error');
               } finally {
@@ -1596,8 +1596,8 @@ export default function App() {
                 const localData = getCurrentWorkspaceData();
                 const result = await syncPullWithMeta(quickSyncConfig, localData, 'keep-remote');
                 if (result.data) {
-                  assertUnchangedSince(state.activeWorkspaceId, localData);
                   await SnapshotEngine.createSnapshot(state.activeWorkspaceId, localData, 'before replacing with the remote version');
+                  assertUnchangedSince(state.activeWorkspaceId, localData);
                   dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
                   await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
                   const meta = await persistSyncBase(quickSyncConfig, result.data, result.remoteState.timestamp, result.remoteState.version, 'sync base after keep-remote');

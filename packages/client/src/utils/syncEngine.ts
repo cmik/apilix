@@ -233,8 +233,10 @@ export async function pullWithMeta(
 
   const result = await fetchRemoteResult(adapter, syncConfig);
   if (!result.data) return result;
-  const known = await resolveMergeBaseData(syncConfig, localData) ?? localData;
-  const received = loadedShape(filledFrom(result.data as WorkspaceData, known), known, localData);
+  const base = await resolveMergeBaseData(syncConfig, localData);
+  const received = base
+    ? loadedShape(filledFrom(result.data as WorkspaceData, base), base, localData)
+    : loadedShape(result.data as WorkspaceData, localData);
   return { ...result, data: applyScopedLocalOverrides(receiveSynced(received, localData), localData, syncConfig) };
 }
 
@@ -327,7 +329,7 @@ export async function hasLocalUnpushedChanges(
   }
   const baseData = await resolveMergeBaseData(syncConfig, localData);
   if (!baseData) return true;
-  return !deepEqual(applyScopedLocalOverrides(baseData, localData, syncConfig), localData);
+  return !deepEqual(known(applyScopedLocalOverrides(baseData, localData, syncConfig)), known(localData));
 }
 
 /**
@@ -341,25 +343,43 @@ export async function hasLocalEdits(syncConfig: SyncConfig, currentData: Workspa
 }
 
 function editedSince(baseData: WorkspaceData, localData: WorkspaceData, syncConfig: SyncConfig): boolean {
-  const edited = (data: WorkspaceData) => ({ ...data, cookieJar: {}, activeEnvironmentId: null, databases: (data.databases ?? []).map(untested) });
+  const edited = (data: WorkspaceData) => ({ ...known(data), cookieJar: {}, activeEnvironmentId: null, databases: (data.databases ?? []).map(untested) });
   return !deepEqual(edited(loadedShape(applyScopedLocalOverrides(baseData, localData, syncConfig))), edited(localData));
 }
 
-/** An autosave taken as a base also holds the open database, a choice of this device that is not synced. */
-function baseFrom({ activeDatabaseId: _open, ...data }: WorkspaceData, localData: WorkspaceData): WorkspaceData {
-  void _open;
-  return loadedShape(toWire(data), localData);
-}
+/** The fields of a workspace: a newer version may send others, which the app does not load. */
+const known = (data: WorkspaceData) => ({
+  collections: data.collections, environments: data.environments, activeEnvironmentId: data.activeEnvironmentId, databases: data.databases,
+  collectionVariables: data.collectionVariables, globalVariables: data.globalVariables, globalVariableMeta: data.globalVariableMeta,
+  cookieJar: data.cookieJar, mockCollections: data.mockCollections, mockRoutes: data.mockRoutes, mockPort: data.mockPort, responseSchemas: data.responseSchemas,
+});
 
 /**
- * What to save as the sync base. Environments and globals that are not synced were never agreed on: kept in the base,
- * they would pass for deleted by the remote on the day their sync is turned on.
+ * A sync base is also a snapshot that can be restored from History: it holds everything, and says what was not synced.
+ * Environments and globals that are not synced were never agreed on: taken as a base, they would pass for deleted by
+ * the remote on the day their sync is turned on.
  */
-export const syncBaseOf = (syncConfig: SyncConfig, data: WorkspaceData): WorkspaceData => ({
-  ...data,
-  ...(isEnvSyncEnabled(syncConfig) ? {} : { environments: [], activeEnvironmentId: null }),
-  ...(isGlobalSyncEnabled(syncConfig) ? {} : { globalVariables: {}, globalVariableMeta: {} }),
-});
+type SyncBase = WorkspaceData & { apilixNotSynced?: { environments: boolean; globals: boolean } };
+
+export const syncBaseOf = (syncConfig: SyncConfig, data: WorkspaceData): WorkspaceData => {
+  const base: SyncBase = { ...data, apilixNotSynced: { environments: !isEnvSyncEnabled(syncConfig), globals: !isGlobalSyncEnabled(syncConfig) } };
+  return base;
+};
+
+function baseFrom(saved: SyncBase, localData: WorkspaceData): WorkspaceData {
+  // an autosave taken as a base also holds the open database, a choice of this device that is not synced
+  const { activeDatabaseId: _open, apilixNotSynced: not, ...data } = saved; void _open;
+  return loadedShape(toWire({
+    ...data,
+    ...(not?.environments ? { environments: [], activeEnvironmentId: null } : {}),
+    ...(not?.globals ? { globalVariables: {}, globalVariableMeta: {} } : {}),
+  }), localData);
+}
+
+/** A base that cannot be read (damaged file) is a missing one: it must not block the sync, nor the ways out of it. */
+async function readBase(workspaceId: string, snapshotId: string) {
+  try { return await loadSnapshot(workspaceId, snapshotId); } catch { return null; }
+}
 
 /** `mockPort` is not worth a conflict: the remote one is taken. */
 const emptyBase = (localData: WorkspaceData): WorkspaceData => ({
@@ -370,7 +390,7 @@ async function resolveMergeBaseData(syncConfig: SyncConfig, localData: Workspace
   // Load the merge base snapshot (the last version both sides agreed on)
   const baseSnapshotId = syncConfig.metadata?.lastMergeBaseSnapshotId;
   if (baseSnapshotId) {
-    const snap = await loadSnapshot(syncConfig.workspaceId, baseSnapshotId);
+    const snap = await readBase(syncConfig.workspaceId, baseSnapshotId);
     if (snap) return baseFrom(snap.data, localData);
   }
 
@@ -382,7 +402,7 @@ async function resolveMergeBaseData(syncConfig: SyncConfig, localData: Workspace
     const syncedAt = Date.parse(syncConfig.metadata.lastSyncedAt); // an HTTP date or an ISO one
     const target = history.find(h => Date.parse(h.timestamp) <= syncedAt);
     if (target) {
-      const snap = await loadSnapshot(syncConfig.workspaceId, target.snapshotId);
+      const snap = await readBase(syncConfig.workspaceId, target.snapshotId);
       if (snap) return baseFrom(snap.data, localData);
     }
   }
