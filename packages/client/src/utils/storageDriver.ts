@@ -10,6 +10,7 @@
  */
 
 import { deleteSyncBase, readSyncBase, saveSyncBase } from './syncBaseStore';
+import { databaseSlots, looksEncrypted, syncConfigSlots, workspaceSlots } from '@apilix/core/stored-secrets';
 import { aiDestination, normalizeBaseUrl } from './aiDefaults';
 import type { WorkspaceData, Workspace, SyncMetadata, SyncActivityEntry, AppSettings, HistoryRequest, SavedRunnerRun, RunHistoryEntry, SyncSharePolicy, AiSettings, AiKeyStatus } from '../types';
 
@@ -253,7 +254,7 @@ export interface StoredSyncConfig {
 export type SyncConfigStore = Record<string, StoredSyncConfig>;
 export type SyncActivityStore = Record<string, SyncActivityEntry[]>;
 
-/** Read the full sync config store (all workspaces). */
+/** Read the full sync config store (all workspaces), as stored: the credentials in it are encrypted. */
 export async function readSyncConfigStore(): Promise<SyncConfigStore> {
   const api = eAPI();
   if (api) {
@@ -280,7 +281,7 @@ export async function readSyncConfig(workspaceId: string): Promise<StoredSyncCon
   if (!store || !store[workspaceId]) return null;
   const raw = store[workspaceId] as unknown as Record<string, unknown>;
   const provider = typeof raw.provider === 'string' ? raw.provider : '';
-  const config = (raw.config && typeof raw.config === 'object') ? raw.config as Record<string, string> : {};
+  const config = await mapSyncConfig((raw.config && typeof raw.config === 'object') ? raw.config as Record<string, string> : {}, 'decrypt');
   const metadata = (raw.metadata && typeof raw.metadata === 'object') ? raw.metadata as SyncMetadata : undefined;
   const lastSynced = typeof raw.lastSynced === 'string' ? raw.lastSynced : undefined;
   const syncEnvironments = raw.syncEnvironments === false ? false : raw.syncEnvironments === true ? true : undefined;
@@ -334,7 +335,7 @@ export async function writeSyncConfig(
 
   const entry: StoredSyncConfig = {
     provider,
-    config,
+    config: await mapSyncConfig(config, 'encrypt'),
     metadata,
     lastSynced: metadata?.lastSyncedAt,
     ...(opts?.syncEnvironments === false ? { syncEnvironments: false } : { syncEnvironments: true }),
@@ -398,27 +399,15 @@ export async function appendSyncActivity(workspaceId: string, entry: SyncActivit
  * base64 of a "v10"/"v11" prefix plus ciphertext). A secret that still has this
  * shape after loading could not be decrypted on this computer.
  */
-export function looksLikeEncryptedBlob(value: unknown): boolean {
-  return typeof value === 'string' && /^dj(Ew|Ex)[A-Za-z0-9+/]{20,}={0,2}$/.test(value);
-}
+export const looksLikeEncryptedBlob = (value: unknown): boolean => looksEncrypted(value);
 
 /**
- * Number of secret values (environment variables and secret globals) that are
- * still encrypted blobs, i.e. could not be decrypted here — typically because the
+ * Number of secret values (environment variables, secret globals and database
+ * credentials) that are still encrypted blobs, i.e. could not be decrypted here — typically because the
  * data directory was copied from another computer or user account.
  */
 export function countUndecryptableSecrets(data: WorkspaceData): number {
-  let count = 0;
-  for (const env of data.environments ?? []) {
-    for (const v of env.values ?? []) {
-      if (v.secret && looksLikeEncryptedBlob(v.value)) count++;
-    }
-  }
-  const meta = data.globalVariableMeta ?? {};
-  for (const [key, value] of Object.entries(data.globalVariables ?? {})) {
-    if (meta[key]?.secret && looksLikeEncryptedBlob(value)) count++;
-  }
-  return count;
+  return workspaceSlots(data).filter(s => looksEncrypted(s.value)).length;
 }
 
 export async function encryptValue(value: string): Promise<string> {
@@ -428,7 +417,8 @@ export async function encryptValue(value: string): Promise<string> {
     // keep it untouched instead of encrypting it a second time, which would make
     // the original value unrecoverable even with the right key.
     if (looksLikeEncryptedBlob(value) && (await api.decryptString(value)) === null) return value;
-    const encrypted = await api.encryptString(value);
+    // a keychain that refuses must not make the save itself fail
+    const encrypted = await api.encryptString(value).catch(() => null);
     if (encrypted) return encrypted;
   }
   // Browser fallback: store as-is (no encryption available)
@@ -449,8 +439,35 @@ export async function decryptValue(encrypted: string): Promise<string> {
   return encrypted;
 }
 
+/** Credentials of the databases, encrypted in a copy. */
+async function encryptDatabases(databases: WorkspaceData['databases']): Promise<WorkspaceData['databases']> {
+  if (!eAPI() || !databases?.length) return databases;
+  const copy = structuredClone(databases);
+  await Promise.all(databaseSlots(copy).map(async s => s.set(await encryptValue(s.value))));
+  return copy;
+}
+
+/** The reverse. A value saved before they were encrypted is left as it is. */
+async function decryptDatabases(databases: WorkspaceData['databases']): Promise<WorkspaceData['databases']> {
+  if (!eAPI() || !databases?.length) return databases;
+  const copy = structuredClone(databases);
+  await Promise.all(databaseSlots(copy).filter(s => looksEncrypted(s.value)).map(async s => s.set(await decryptValue(s.value))));
+  return copy;
+}
+
+/** Credentials of a sync provider, encrypted or decrypted in a copy. */
+async function mapSyncConfig(config: Record<string, string>, direction: 'encrypt' | 'decrypt'): Promise<Record<string, string>> {
+  if (!eAPI()) return config;
+  const copy = { ...config };
+  await Promise.all(syncConfigSlots(copy).map(async s => {
+    if (direction === 'encrypt') s.set(await encryptValue(s.value));
+    else if (looksEncrypted(s.value)) s.set(await decryptValue(s.value));
+  }));
+  return copy;
+}
+
 /**
- * Encrypt secret environment variable values before writing to disk.
+ * Encrypt the secret variables and the database credentials before writing to disk.
  * Returns a deep copy — does not mutate the input.
  *
  * IMPORTANT: Must only be called with Redux-state (plaintext) data. Never pass
@@ -477,11 +494,11 @@ export async function encryptWorkspaceSecrets(data: WorkspaceData): Promise<Work
       }
     }),
   );
-  return { ...data, environments, globalVariables };
+  return { ...data, environments, globalVariables, databases: await encryptDatabases(data.databases) };
 }
 
 /**
- * Decrypt secret environment variable values after reading from disk.
+ * Decrypt the secret variables and the database credentials after reading from disk.
  * Returns a deep copy — does not mutate the input.
  */
 export async function decryptWorkspaceSecrets(data: WorkspaceData): Promise<WorkspaceData> {
@@ -504,7 +521,33 @@ export async function decryptWorkspaceSecrets(data: WorkspaceData): Promise<Work
       }
     }),
   );
-  return { ...data, environments, globalVariables };
+  return { ...data, environments, globalVariables, databases: await decryptDatabases(data.databases) };
+}
+
+/**
+ * The copies in localStorage are rewritten when their workspace is saved. Those of an older version may still hold
+ * credentials in plain text: encrypt them now (desktop app only; the files are done by electron/stored-secrets.js).
+ */
+export async function protectLocalCopies(): Promise<void> {
+  if (!eAPI()) return;
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && (key === LS_SYNC_CONFIG || (key.startsWith(LS_WORKSPACE('')) && key !== LS_MANIFEST))) keys.push(key);
+  }
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      const doc = raw ? JSON.parse(raw) : null;
+      if (!doc) continue;
+      const slots = (key === LS_SYNC_CONFIG ? Object.values(doc).flatMap(e => syncConfigSlots((e as StoredSyncConfig | null)?.config)) : workspaceSlots(doc))
+        .filter(s => !looksEncrypted(s.value));
+      if (slots.length === 0) continue;
+      await Promise.all(slots.map(async s => s.set(await encryptValue(s.value))));
+      // saved again meanwhile: that newer copy is already encrypted
+      if (localStorage.getItem(key) === raw) lsWrite(key, doc);
+    } catch { /* a damaged copy stays as it is */ }
+  }
 }
 
 // ─── Snapshot helpers ─────────────────────────────────────────────────────────

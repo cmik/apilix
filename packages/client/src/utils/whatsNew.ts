@@ -20,6 +20,17 @@ export interface WhatsNewRelease {
 
 export const RELEASES: WhatsNewRelease[] = [
   {
+    version: '1.0.0-beta.40',
+    items: [
+      {
+        title: 'Database and sync credentials are encrypted on disk',
+        text: 'The desktop app now encrypts the passwords of your databases and the tokens of your sync with the key of your computer, like secret variables. Files already saved are converted at the first start. An older version of Apilix cannot read them.',
+        wiki: 'Security-and-Encrypted-Data#database-and-sync-credentials',
+        behaviorChange: true,
+      },
+    ],
+  },
+  {
     version: '1.0.0-beta.39',
     items: [
       {

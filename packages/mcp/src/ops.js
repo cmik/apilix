@@ -15,6 +15,7 @@
 const crypto = require('node:crypto');
 const { findNode, listNodes, isFolder } = require('./model');
 const coreRedact = require('@apilix/core/redact');
+const { looksEncrypted } = require('@apilix/core/stored-secrets');
 
 const MAX_ITEMS = 5000;
 const MAX_DEPTH = 20;
@@ -572,7 +573,9 @@ const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
 function publicDatabase(c) {
   const out = { id: c._id, name: c.name, type: c.type, ssl: c.ssl === true };
   for (const k of ['host', 'port', 'database', 'sslMode', 'connectionTimeout', 'queryTimeout', 'maxConnections']) if (c[k] !== undefined) out[k] = c[k];
-  if (typeof c.connectionUri === 'string') out.connectionUri = c.connectionUri.replace(/^([a-z+]+:\/\/).*@/i, '$1<credentials>@');
+  // encrypted by the app, with a key this process does not have
+  if (looksEncrypted(c.connectionUri)) out.connectionUri = '(set, hidden)';
+  else if (typeof c.connectionUri === 'string') out.connectionUri = c.connectionUri.replace(/^([a-z+]+:\/\/).*@/i, '$1<credentials>@');
   if (c.password) out.password = VAR_REF.test(String(c.password)) ? String(c.password) : '(set, hidden)';
   return out;
 }

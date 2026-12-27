@@ -1,3 +1,4 @@
+import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { hasFileDialog } from '../utils/desktopFeatures';
 import VarInput from './VarInput';
@@ -377,6 +378,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
 
         {/* Body */}
         <div className="px-4 py-4 flex flex-col gap-3 flex-1">
+          <UndecryptableSecretsNotice secretValues={[password, uri, redisUri, mongoAuthPassword, secretAccessKey, sessionToken]} />
           {/* Connection type */}
           <div>
             <label className={labelClass}>Type</label>

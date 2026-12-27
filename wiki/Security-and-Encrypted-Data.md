@@ -21,7 +21,7 @@ Apilix is designed to keep your credentials, tokens, and secrets safe at rest an
     - [Key properties](#key-properties)
     - [What happens when decryption fails](#what-happens-when-decryption-fails)
   - [Browser Mode Limitations](#browser-mode-limitations)
-  - [Sync Credential Encryption](#sync-credential-encryption)
+  - [Database and Sync Credentials](#database-and-sync-credentials)
   - [Remote Data Encryption](#remote-data-encryption)
     - [How it works](#how-it-works)
     - [Shared workspaces](#shared-workspaces)
@@ -159,18 +159,35 @@ If `safeStorage` cannot decrypt a value (e.g., after an app reinstall or machine
 When Apilix runs in a browser (no Electron wrapper), `window.electronAPI` is absent and the `safeStorage` API is not available. In this mode:
 
 - Secret variable values are stored in `localStorage` **without encryption**.
-- Sync credentials are stored in `localStorage` in plaintext.
+- Sync credentials and database passwords are stored in `localStorage` in plaintext.
 - No OS keychain integration is available.
 
 **Browser mode is intended for development and evaluation only.** Use the desktop (Electron) build for any work involving real credentials or sensitive data.
 
 ---
 
-## Sync Credential Encryption
+## Database and Sync Credentials
 
-Sync provider credentials (S3 access keys, Git tokens, HTTP auth headers, team API tokens) are written to `sync-config.json` in the userData directory. In Electron mode these credentials are encrypted with `safeStorage` before being persisted, matching the same mechanism used for secret environment and secret global variables.
+Since beta.40, the desktop app encrypts these values with `safeStorage` before writing them, like secret variables:
 
-In browser mode, sync credentials are stored in `localStorage` as plaintext.
+| Saved in | Encrypted |
+|---|---|
+| Database connections (`workspaces/<id>.json`) | passwords, secret access keys, session tokens, and a connection URI that carries a password |
+| Sync settings (`sync-config.json`) | access keys, tokens, the remote passphrase, and an address that carries a password or a token |
+| Snapshots, deleted workspaces kept in `workspaces-trash`, and the copies in `localStorage` | the same values |
+| Backups protected by a passphrase | database credentials too, with the passphrase |
+
+A value that is only a `{{variable}}` is not a credential and stays readable, like host names, user names and database names.
+
+**Files saved by an older version** are converted once, a few seconds after the first start. An older version of Apilix does not read the converted values: after going back to it, enter the passwords again. The browser engine may keep a previous copy of `localStorage` in its own files for a while: to be sure that a password saved before beta.40 is of no use, change it.
+
+**When the values cannot be read** (data folder copied from another computer, access to the keychain refused), Apilix shows a warning in the Databases and Sync tabs, keeps the values as they are and does not send them to the sync server. Enter them again, or restore a backup made on the other computer.
+
+**When the system offers no encryption** (some Linux desktops without a keyring), the values are saved as they are.
+
+Not covered: what a sync sends to the remote (see [Remote Data Encryption](#remote-data-encryption)), including the local copy of a Git remote in `git-sync`; tokens typed in the authorization of a request (use a secret variable); the proxy address and client certificates in the settings.
+
+In browser mode, sync and database credentials are stored in `localStorage` as plaintext.
 
 ---
 
@@ -373,7 +390,7 @@ Named MongoDB connections are stored via the same server-side API in both Electr
 | Recommendation | Why |
 |---|---|
 | Use the **desktop (Electron) build** for real credentials | Browser mode stores secrets in plaintext localStorage |
-| Mark all tokens and passwords as **secret** | Encrypts them on disk via the OS keychain |
+| Mark all tokens and passwords held in variables as **secret** | Encrypts them on disk via the OS keychain |
 | Enable **Encrypt remote data** when syncing to shared storage | Protects your workspace if the remote store is compromised |
 | Store a **passphrase backup** in a password manager | Remote encrypted data is unrecoverable without the passphrase |
 | Enable **SSL verification** when testing production APIs | Protects against MITM attacks on real traffic |

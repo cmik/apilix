@@ -15,7 +15,7 @@ import type {
   MergeResult,
 } from '../types';
 import { loadSnapshot, listHistory } from './snapshotEngine';
-import { countUndecryptableSecrets } from './storageDriver';
+import { countUndecryptableSecrets, looksLikeEncryptedBlob } from './storageDriver';
 import { mergeWorkspaces, untested } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
 import { filledFrom, loadedShape } from './loadedShape';
@@ -155,7 +155,7 @@ export interface SyncAdapter {
 export async function push(syncConfig: SyncConfig, localData: WorkspaceData): Promise<void> {
   const data = toWire(localData);
   assertNoUndecryptableSecrets(data);
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
     ? (await fetchRemoteResult(adapter, syncConfig)).data ?? null
     : null;
@@ -172,7 +172,7 @@ export async function applyMerged(
   expectedVersion: string,
 ): Promise<void> {
   assertNoUndecryptableSecrets(mergedData);
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
     ? (await fetchRemoteResult(adapter, syncConfig)).data ?? null
     : null;
@@ -211,7 +211,7 @@ export async function pullWithMeta(
   localData: WorkspaceData,
   resolution?: ConflictResolution,
 ): Promise<SyncPullResult> {
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
 
   if (!resolution) {
     // Check for conflict before pulling
@@ -245,7 +245,7 @@ export async function pullWithMeta(
  * Returns null if no remote exists.
  */
 export async function checkConflict(syncConfig: SyncConfig): Promise<SyncConflict | null> {
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   const remoteState = await getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config);
   const localTs = syncConfig.metadata?.lastSyncedAt ?? syncConfig.lastSynced ?? null;
   if (remoteState.timestamp && localTs) {
@@ -259,14 +259,14 @@ export async function checkConflict(syncConfig: SyncConfig): Promise<SyncConflic
 }
 
 export async function getRemoteSyncState(syncConfig: SyncConfig): Promise<SyncRemoteState> {
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   return getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config);
 }
 
 export async function testConnection(
   syncConfig: SyncConfig,
 ): Promise<{ ok: boolean; message: string }> {
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   if (!adapter.testConnection) {
     return { ok: false, message: 'This provider does not support connection testing.' };
   }
@@ -288,7 +288,7 @@ export async function pullForMerge(
   currentData: WorkspaceData,
 ): Promise<ConflictPackage> {
   const localData = loadedShape(toWire(currentData));
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
@@ -422,7 +422,7 @@ export async function rebaseAfterStale(
   previousRemoteData: WorkspaceData,
 ): Promise<ConflictPackage> {
   const localData = loadedShape(toWire(currentData));
-  const adapter = getAdapter(syncConfig.provider as string);
+  const adapter = adapterFor(syncConfig);
   const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
@@ -472,6 +472,14 @@ export class ConflictError extends Error {
 export { StaleVersionError };
 
 // ─── Adapter registry ─────────────────────────────────────────────────────────
+
+/** The adapter of the workspace, once its credentials are known to be readable: an encrypted one is never sent. */
+function adapterFor({ provider, config }: SyncConfig): SyncAdapter {
+  if (Object.values(config ?? {}).some(looksLikeEncryptedBlob)) {
+    throw new Error('The sync credentials saved here cannot be decrypted on this computer (encrypted on another computer or account). Enter them again in the Sync tab.');
+  }
+  return getAdapter(provider as string);
+}
 
 function getAdapter(provider: string): SyncAdapter {
   switch (provider) {

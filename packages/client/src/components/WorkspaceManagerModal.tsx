@@ -1,3 +1,4 @@
+import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { SECURE_CONTEXT_MESSAGE } from '../utils/webCrypto';
 import { createPortal } from 'react-dom';
@@ -1726,6 +1727,7 @@ function SyncTab() {
       {/* Provider-specific fields — hidden for shared workspaces */}
       {!isShared && (
         <div className="space-y-2.5">
+          <UndecryptableSecretsNotice secretValues={[...Object.values(fields), remotePassphrase]} />
           {PROVIDER_FIELDS[provider].map(f => (
             <div key={f.key}>
               <label className="block text-[11px] text-slate-500 mb-1">{f.label}</label>

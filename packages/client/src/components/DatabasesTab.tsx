@@ -1,3 +1,5 @@
+import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
+import { databaseSlots } from '@apilix/core/stored-secrets';
 import { useMemo, useState } from 'react';
 import { useApp } from '../store';
 import type { DatabaseConnection } from '../types';
@@ -195,6 +197,7 @@ export default function DatabasesTab() {
         </button>
       </div>
 
+      <UndecryptableSecretsNotice secretValues={databaseSlots(state.databases).map(s => s.value)} />
       {state.databases.length === 0 ? (
         <div className="rounded border border-slate-700 bg-slate-900/50 px-3 py-6 text-center text-sm text-slate-400">
           No database connections yet.

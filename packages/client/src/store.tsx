@@ -1456,6 +1456,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // AI is optional: a storage failure must never block app start.
       }
       setAiLoaded(true);
+      void StorageDriver.protectLocalCopies();
     }
     init();
   // eslint-disable-next-line react-hooks/exhaustive-deps

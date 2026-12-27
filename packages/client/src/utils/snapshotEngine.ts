@@ -17,13 +17,6 @@ import { generateId } from '../store';
 
 const MAX_SNAPSHOTS = 50;
 
-function hasSecrets(data: WorkspaceData): boolean {
-  return (
-    data.environments.some(env => env.values.some(v => v.secret)) ||
-    Object.values(data.globalVariableMeta ?? {}).some(meta => meta?.secret === true)
-  );
-}
-
 // ─── Per-workspace serialisation ─────────────────────────────────────────────
 // createSnapshot reads, modifies and rewrites history.json. The store's autosave
 // and the sync flows can call it at the same time for one workspace, and an
@@ -100,9 +93,7 @@ async function writeSnapshot(
   const timestamp = new Date().toISOString();
   const autoSummary = summary ?? `${data.collections.length} collection(s), auto-save`;
 
-  const encryptedData = hasSecrets(data)
-    ? await StorageDriver.encryptWorkspaceSecrets(data)
-    : data;
+  const encryptedData = await StorageDriver.encryptWorkspaceSecrets(data);
   const snapshot: WorkspaceSnapshot = { snapshotId, timestamp, summary: autoSummary, data: encryptedData };
   await StorageDriver.writeSnapshot(workspaceId, snapshotId, snapshot, isSyncBase);
 
