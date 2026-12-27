@@ -8,7 +8,7 @@ function treeNeedsIds(items: CollectionItem[]): boolean {
     || (item.item != null && treeNeedsIds(item.item)));
 }
 
-/** Gives an id to every item without one. `idFor` receives the item and its place: the names above it, and its own. */
+/** Gives an id to every item without one. `idFor` receives its place, made from the names above it and its own. */
 export function ensureIds(items: CollectionItem[], idFor: (place: string) => string, parent = ''): CollectionItem[] {
   if (!treeNeedsIds(items)) return items;
   const places = placesIn(items, parent);
@@ -31,7 +31,7 @@ function placesIn(items: CollectionItem[], parent: string): string[] {
   return items.map(({ name }) => {
     const n = seen.get(name) ?? 0;
     seen.set(name, n + 1);
-    return JSON.stringify([parent, name, n]);
+    return shortHash(`${parent}/${n}/${name}`); // a hash at each level: the place of a deep item stays short
   });
 }
 
@@ -75,7 +75,7 @@ export function loadedShape(data: WorkspaceData, ...alike: WorkspaceData[]): Wor
     }
     const idFor = (place: string) => {
       const known = idAt.get(place);
-      let id = known !== undefined && !used.has(known) ? known : `sync-${shortHash(place)}`;
+      let id = known !== undefined && !used.has(known) ? known : `sync-${place}`;
       while (used.has(id)) id += '_';
       used.add(id);
       return id;

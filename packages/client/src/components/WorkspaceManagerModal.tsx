@@ -33,6 +33,7 @@ import {
   pullForMerge,
   hasLocalEdits,
   hasLocalUnpushedChanges,
+  syncBaseOf,
   rebaseAfterStale,
   ConflictError,
   StaleVersionError,
@@ -1311,12 +1312,16 @@ function SyncTab() {
     dispatch({ type: 'BUMP_SYNC_CONFIG_VERSION' });
   }
 
+  const saveSyncBase = (data: WorkspaceData, summary: string) =>
+    SnapshotEngine.createSyncBase(workspaceId, syncBaseOf(getSyncConfig(), data), summary);
+
   function getSyncConfig(): SyncConfig {
     return {
       workspaceId,
       provider,
       config: fields,
       metadata: syncMetadata,
+      readOnly: readOnly || undefined,
       syncEnvironments,
       syncGlobalVariables,
       encryptRemote,
@@ -1409,7 +1414,7 @@ function SyncTab() {
 
       await syncPush(cfg, data);
       const remoteState = await getRemoteSyncState(cfg);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after push');
+      const mergeBaseSnapshotId = await saveSyncBase(data, 'sync base after push');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1451,7 +1456,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
+      const mergeBaseSnapshotId = await saveSyncBase(readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1481,7 +1486,7 @@ function SyncTab() {
           ...(syncMetadata ?? {}),
           lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
           lastSyncedVersion: remoteState.version ?? syncMetadata?.lastSyncedVersion,
-          lastMergeBaseSnapshotId: await SnapshotEngine.createSyncBase(workspaceId, unsentBase(pkg.remoteData, getCurrentWorkspaceData()), 'sync base after keep-local'),
+          lastMergeBaseSnapshotId: await saveSyncBase(unsentBase(pkg.remoteData, getCurrentWorkspaceData()), 'sync base after keep-local'),
         };
         setSyncMetadata(nextMetadata);
         await writeSyncState(nextMetadata);
@@ -1514,7 +1519,7 @@ function SyncTab() {
         await mergeRemote(cfg, localData);
         return;
       }
-      if (readOnly && resolution === 'keep-remote') await SnapshotEngine.createSnapshot(workspaceId, localData, 'before replacing with the remote version');
+      if (resolution === 'keep-remote') await SnapshotEngine.createSnapshot(workspaceId, localData, 'before replacing with the remote version');
       const result = await syncPullWithMeta(cfg, localData, resolution);
       const data = result.data;
       if (data) {
@@ -1522,7 +1527,7 @@ function SyncTab() {
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
-        const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after pull');
+        const mergeBaseSnapshotId = await saveSyncBase(data, 'sync base after pull');
         const nextMetadata: SyncMetadata = {
           ...(syncMetadata ?? {}),
           lastSyncedAt: result.remoteState.timestamp ?? new Date().toISOString(),
@@ -1576,7 +1581,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       assertUnchangedSince(workspaceId, localData);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
+      const mergeBaseSnapshotId = await saveSyncBase(readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),

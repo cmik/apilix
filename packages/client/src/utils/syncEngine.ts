@@ -12,6 +12,7 @@ import type {
   SyncRemoteState,
   SyncPullResult,
   ConflictPackage,
+  MergeResult,
 } from '../types';
 import { loadSnapshot, listHistory } from './snapshotEngine';
 import { countUndecryptableSecrets } from './storageDriver';
@@ -232,7 +233,9 @@ export async function pullWithMeta(
 
   const result = await fetchRemoteResult(adapter, syncConfig);
   if (!result.data) return result;
-  return { ...result, data: applyScopedLocalOverrides(receiveSynced(loadedShape(result.data as WorkspaceData, localData), localData), localData, syncConfig) };
+  const known = await resolveMergeBaseData(syncConfig, localData) ?? localData;
+  const received = loadedShape(filledFrom(result.data as WorkspaceData, known), known, localData);
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(received, localData), localData, syncConfig) };
 }
 
 /**
@@ -293,7 +296,11 @@ export async function pullForMerge(
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
 
-  const mergeResult = mergeWorkspaces(baseData, scopedLocalData, scopedRemoteData);
+  // Nothing to keep in a workspace that never sends its version: exactly the remote, not a merge that may write it otherwise.
+  const asRemote = syncConfig.readOnly && !remoteWasEmpty && !editedSince(baseData, localData, syncConfig);
+  const mergeResult: MergeResult = asRemote
+    ? { merged: { ...scopedRemoteData, cookieJar: localData.cookieJar, activeEnvironmentId: localData.activeEnvironmentId }, conflicts: [], autoMergedCount: 0 }
+    : mergeWorkspaces(applyScopedLocalOverrides(baseData, localData, syncConfig), scopedLocalData, scopedRemoteData);
 
   return {
     baseData,
@@ -330,9 +337,29 @@ export async function hasLocalUnpushedChanges(
 export async function hasLocalEdits(syncConfig: SyncConfig, currentData: WorkspaceData): Promise<boolean> {
   const localData = loadedShape(toWire(currentData));
   const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
+  return editedSince(baseData, localData, syncConfig);
+}
+
+function editedSince(baseData: WorkspaceData, localData: WorkspaceData, syncConfig: SyncConfig): boolean {
   const edited = (data: WorkspaceData) => ({ ...data, cookieJar: {}, activeEnvironmentId: null, databases: (data.databases ?? []).map(untested) });
   return !deepEqual(edited(loadedShape(applyScopedLocalOverrides(baseData, localData, syncConfig))), edited(localData));
 }
+
+/** An autosave taken as a base also holds the open database, a choice of this device that is not synced. */
+function baseFrom({ activeDatabaseId: _open, ...data }: WorkspaceData, localData: WorkspaceData): WorkspaceData {
+  void _open;
+  return loadedShape(toWire(data), localData);
+}
+
+/**
+ * What to save as the sync base. Environments and globals that are not synced were never agreed on: kept in the base,
+ * they would pass for deleted by the remote on the day their sync is turned on.
+ */
+export const syncBaseOf = (syncConfig: SyncConfig, data: WorkspaceData): WorkspaceData => ({
+  ...data,
+  ...(isEnvSyncEnabled(syncConfig) ? {} : { environments: [], activeEnvironmentId: null }),
+  ...(isGlobalSyncEnabled(syncConfig) ? {} : { globalVariables: {}, globalVariableMeta: {} }),
+});
 
 /** `mockPort` is not worth a conflict: the remote one is taken. */
 const emptyBase = (localData: WorkspaceData): WorkspaceData => ({
@@ -344,7 +371,7 @@ async function resolveMergeBaseData(syncConfig: SyncConfig, localData: Workspace
   const baseSnapshotId = syncConfig.metadata?.lastMergeBaseSnapshotId;
   if (baseSnapshotId) {
     const snap = await loadSnapshot(syncConfig.workspaceId, baseSnapshotId);
-    if (snap) return loadedShape(toWire(snap.data), localData);
+    if (snap) return baseFrom(snap.data, localData);
   }
 
   // Only without an id: a snapshot of another moment may hold local changes that were never sent.
@@ -356,7 +383,7 @@ async function resolveMergeBaseData(syncConfig: SyncConfig, localData: Workspace
     const target = history.find(h => Date.parse(h.timestamp) <= syncedAt);
     if (target) {
       const snap = await loadSnapshot(syncConfig.workspaceId, target.snapshotId);
-      if (snap) return loadedShape(toWire(snap.data), localData);
+      if (snap) return baseFrom(snap.data, localData);
     }
   }
 
@@ -382,7 +409,7 @@ export async function rebaseAfterStale(
   const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, previousRemoteData), previousRemoteData, localData) : localData;
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
-  const mergeResult = mergeWorkspaces(previousRemoteData, scopedLocalData, scopedRemoteData);
+  const mergeResult = mergeWorkspaces(applyScopedLocalOverrides(previousRemoteData, localData, syncConfig), scopedLocalData, scopedRemoteData);
 
   return {
     baseData: previousRemoteData,

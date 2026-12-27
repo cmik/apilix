@@ -55,6 +55,7 @@ import {
   rebaseAfterStale,
   getRemoteSyncState,
   hasLocalUnpushedChanges,
+  syncBaseOf,
   ConflictError,
   StaleVersionError,
 } from './utils/syncEngine';
@@ -902,7 +903,7 @@ export default function App() {
   }
 
   async function persistSyncBase(cfg: SyncConfig, data: WorkspaceData, timestamp: string | null, version: string | null, summary: string): Promise<SyncMetadata> {
-    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, data, summary);
+    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, syncBaseOf(cfg, data), summary);
     const nextMetadata: SyncMetadata = {
       ...(cfg.metadata ?? {}),
       lastSyncedAt: timestamp ?? new Date().toISOString(),
@@ -1596,6 +1597,7 @@ export default function App() {
                 const result = await syncPullWithMeta(quickSyncConfig, localData, 'keep-remote');
                 if (result.data) {
                   assertUnchangedSince(state.activeWorkspaceId, localData);
+                  await SnapshotEngine.createSnapshot(state.activeWorkspaceId, localData, 'before replacing with the remote version');
                   dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
                   await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
                   const meta = await persistSyncBase(quickSyncConfig, result.data, result.remoteState.timestamp, result.remoteState.version, 'sync base after keep-remote');
