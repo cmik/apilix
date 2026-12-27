@@ -1399,7 +1399,7 @@ function SyncTab() {
 
       await syncPush(cfg, data);
       const remoteState = await getRemoteSyncState(cfg);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, data, 'sync base after push');
+      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after push');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1438,7 +1438,7 @@ function SyncTab() {
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
-        const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, data, 'sync base after pull');
+        const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after pull');
         const nextMetadata: SyncMetadata = {
           ...(syncMetadata ?? {}),
           lastSyncedAt: result.remoteState.timestamp ?? new Date().toISOString(),
@@ -1475,7 +1475,7 @@ function SyncTab() {
             }
             const remoteState = await getRemoteSyncState(cfg);
             if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
-            const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after auto-merge');
+            const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, mergedData, 'sync base after auto-merge');
             const nextMetadata: SyncMetadata = {
               ...(syncMetadata ?? {}),
               lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1523,7 +1523,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       assertUnchangedSince(workspaceId, localData);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after merge apply');
+      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),

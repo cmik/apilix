@@ -759,7 +759,7 @@ Pull ↓
      - Else → push merged result to remote
 ```
 
-The **base** is the last snapshot written after a successful push or pull (stored in a ring buffer of up to 50 snapshots per workspace). If no base is available, the pipeline falls back to binary "Use Remote / Keep Local".
+The **base** is the last snapshot written after a successful push or pull (stored in a ring buffer of up to 50 snapshots per workspace). The web version keeps only the last one, in the browser (IndexedDB). If no base is available (first sync, cleared browser data), nothing says who changed what: what only one side has is kept, and every difference is a conflict to review.
 
 ### Differ — Request Identity and Change Classification
 
@@ -785,7 +785,7 @@ Requests are matched in two passes:
 
 #### Requests (`mergeRequestItem`)
 
-For each request modified on both sides, fields are merged independently:
+Collections, folders and requests are compared field by field with the base. A field changed on one side only takes that change; the table shows what happens when both sides changed it:
 
 | Field | Auto-merge rule | Conflict type when both sides differ |
 |---|---|---|
@@ -793,9 +793,12 @@ For each request modified on both sides, fields are merged independently:
 | **Body (`raw`)** | Try JSON key-level merge; fall back to line-based LCS | `json-conflict` (JSON) or `json-parse-fallback` / `field-overlap` (text) |
 | **Pre-request script** | Only one side changed → take that change; both changed → line-based merge | `field-overlap` |
 | **Test script** | Same as pre-request script | `field-overlap` |
-| **Headers** | Merged by header key name — non-overlapping key edits always auto-resolve | (no conflict currently produced for headers) |
+| **Headers** | Merged by header name | `field-overlap` when both sides changed the same header, or when a name is repeated |
+| **MongoDB, gRPC and database settings, request settings** | Each setting separately | `field-overlap` |
+| **URL, method, authentication, other body types, description, variables, examples, tags and assertions** | Taken from the side that changed it | `field-overlap` |
+| **Scripts, authentication, variables and description of a folder or collection** | Same rules as for a request | `field-overlap` |
 
-The merged result starts as a **shallow copy of local** (`merged = { ...local }`). Remote changes are applied only when the local side did not also change that field. This means local is always the default winner for any field not explicitly handled — no data is ever silently discarded from the local side.
+While a conflict is unresolved the merged result holds the local value. What the editor adds when it saves an untouched request (empty lists and texts) does not count as a change.
 
 **Structural item decisions (`mergeItems`):**
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { WorkspaceData, AppCollection, AppEnvironment, CollectionItem } from '../../types';
-import { mergeWorkspaces } from './workspaceMerge';
+import { applyNodeResolution, mergeWorkspaces } from './workspaceMerge';
 
 // ─── Factories ────────────────────────────────────────────────────────────────
 
@@ -128,7 +128,7 @@ describe('mergeWorkspaces — conflicts', () => {
     const local = makeWorkspace({ collections: [makeCollection('c1', 'Name By Local')] });
     const remote = makeWorkspace({ collections: [makeCollection('c1', 'Name By Remote')] });
     const result = mergeWorkspaces(base, local, remote);
-    expect(result.conflicts.some(c => c.id === 'c1')).toBe(true);
+    expect(result.conflicts).toMatchObject([{ id: 'c1#field:info.name', kind: 'rename-vs-rename', local: 'Name By Local', remote: 'Name By Remote' }]);
   });
 
   it('reports a delete-vs-edit conflict when a request is modified locally but deleted remotely', () => {
@@ -385,5 +385,105 @@ describe('mergeWorkspaces: database connections', () => {
     const result = mergeWorkspaces(base, local, makeWorkspace({}));
     expect(result.merged.databases).toEqual([db]);
     expect(result.merged.activeDatabaseId).toBe('d1');
+  });
+});
+
+describe('mergeWorkspaces: fields of a collection, a folder and a request', () => {
+  const script = (listen: 'prerequest' | 'test', code: string) => ({ listen, script: { type: 'text/javascript', exec: code.split('\n') } });
+  const start = () => makeWorkspace({
+    collections: [{
+      ...makeCollection('c1', 'API', [
+        { id: 'f', name: 'Folder', event: [script('test', 'folder()')], item: [
+          { id: 'r', name: 'Get', description: 'd', request: { method: 'GET', url: { raw: 'https://a.test/x' }, header: [{ key: 'A', value: '1' }, { key: 'B', value: '1' }], auth: { type: 'bearer', bearer: [{ key: 'token', value: 't' }] } } },
+          { id: 'm', name: 'Mongo', request: { method: 'MONGO', url: '', mongodb: { operation: 'script', script: 's1', maxTimeMS: 1 } as never } },
+        ] },
+      ]),
+      event: [script('prerequest', 'col()')],
+    }],
+  });
+  const nodes = (ws: WorkspaceData) => { const c = ws.collections[0]; const f = c.item[0]; return { c, f, r: f.item![0], m: f.item![1] }; };
+  const run = (local: (n: ReturnType<typeof nodes>) => void, remote: (n: ReturnType<typeof nodes>) => void, base: WorkspaceData = start()) => {
+    const [l, r] = [start(), start()];
+    local(nodes(l)); remote(nodes(r));
+    const result = mergeWorkspaces(base, l, r);
+    return { ...result, n: nodes(result.merged), l, r };
+  };
+  /** What the other person changed, everywhere. */
+  const theirs = ({ c, f, r, m }: ReturnType<typeof nodes>) => {
+    c.event = [script('prerequest', 'col2()')]; c.auth = { type: 'basic' } as never; c.info.description = 'about';
+    f.name = 'Renamed'; f.event = [script('test', 'folder2()')];
+    r.request!.method = 'POST'; r.request!.url = { raw: 'https://a.test/y' }; r.request!.auth = { type: 'noauth' } as never;
+    r.request!.body = { mode: 'raw', raw: '{}' }; r.request!.header = [{ key: 'B', value: '1' }]; r.apilix = { tags: ['t'] }; delete r.description;
+    (m.request!.mongodb as { script: string }).script = 's2';
+  };
+
+  it('takes every change of the other side', () => {
+    const { conflicts, merged, r } = run(() => {}, theirs);
+    expect(conflicts).toEqual([]);
+    expect(merged.collections).toEqual(r.collections);
+  });
+
+  it('keeps every local change', () => {
+    const { conflicts, merged, l } = run(theirs, () => {});
+    expect(conflicts).toEqual([]);
+    expect(merged.collections).toEqual(l.collections);
+  });
+
+  it('combines changes of different fields, also inside the MongoDB configuration', () => {
+    const { conflicts, n } = run(({ r, m }) => { r.request!.url = { raw: 'https://mine.test' }; (m.request!.mongodb as { maxTimeMS: number }).maxTimeMS = 9; r.request!.header![0].value = '2'; },
+      ({ r, m }) => { r.request!.method = 'PUT'; (m.request!.mongodb as { script: string }).script = 's2'; r.request!.header!.pop(); });
+    expect(conflicts).toEqual([]);
+    expect(n.r.request).toMatchObject({ method: 'PUT', url: { raw: 'https://mine.test' }, header: [{ key: 'A', value: '2' }] });
+    expect(n.m.request!.mongodb).toMatchObject({ script: 's2', maxTimeMS: 9 });
+  });
+
+  it('does not take what an editor adds on save for a change', () => {
+    const { conflicts, n } = run(({ r }) => { r.request!.url = { raw: 'https://a.test/x', variable: [] }; r.request!.body = undefined; r.request!.requestSettings = {}; r.event = []; }, ({ r }) => { r.request!.url = { raw: 'https://a.test/y' }; });
+    expect(conflicts).toEqual([]);
+    expect(n.r.request!.url).toEqual({ raw: 'https://a.test/y' });
+  });
+
+  it('asks when both changed the same field, and applies the choice', () => {
+    const both = (v: string) => ({ c, f, r, m }: ReturnType<typeof nodes>) => {
+      c.info.name = v; f.event = [script('test', v)]; c.event = [script('prerequest', v)]; r.name = v;
+      r.request!.url = { raw: v }; r.request!.header = [{ key: 'A', value: v }]; (m.request!.mongodb as { script: string }).script = v;
+      r.request!.auth = v === 'mine' ? { type: 'basic' } as never : undefined;
+    };
+    const { conflicts, merged, l, r } = run(both('mine'), both('yours'));
+    expect(conflicts.map((c) => c.id).sort()).toEqual(['c1#field:info.name', 'c1#prerequest', 'f#test', 'm#field:request.mongodb.script', 'r#field:name', 'r#field:request.auth', 'r#field:request.header', 'r#field:request.url']);
+    expect(merged.collections).toEqual(l.collections);
+    for (const c of conflicts) applyNodeResolution(merged, c, c.local);
+    expect(merged.collections).toEqual(l.collections);
+    for (const c of conflicts) applyNodeResolution(merged, c, c.remote);
+    expect(JSON.parse(JSON.stringify(merged.collections))).toEqual(JSON.parse(JSON.stringify(r.collections)));
+    applyNodeResolution(merged, conflicts.find((c) => c.id === 'r#field:request.url')!, '{ not json');
+    expect(nodes(merged).r.request!.url).toEqual({ raw: 'yours' });
+  });
+
+  it('a repeated header is not merged by name', () => {
+    const { conflicts, n } = run(({ r }) => { r.request!.header = [{ key: 'A', value: '1' }, { key: 'A', value: '2' }]; }, ({ r }) => { r.request!.header = [{ key: 'C', value: '1' }]; });
+    expect(conflicts.map((c) => c.id)).toEqual(['r#field:request.header']);
+    expect(n.r.request!.header).toHaveLength(2);
+  });
+
+  it('without a base, keeps what only one side has and asks about the rest', () => {
+    const { conflicts, merged } = run(({ c, r }) => { c.item.push({ id: 'mine', name: 'Mine' }); r.request!.method = 'PUT'; }, ({ c }) => { c.item.push({ id: 'yours', name: 'Yours' }); }, makeWorkspace());
+    expect(merged.collections[0].item.map((i) => i.id)).toEqual(['f', 'mine', 'yours']);
+    expect(conflicts.map((c) => c.id)).toEqual(['r#field:request.method']);
+  });
+
+  it('the choice to delete deletes', () => {
+    const { conflicts, merged } = run(({ f }) => { f.item!.shift(); }, ({ r }) => { r.request!.method = 'PUT'; });
+    expect(conflicts).toMatchObject([{ id: 'r', kind: 'delete-vs-edit', local: '' }]);
+    expect(nodes(merged).f.item).toHaveLength(2);
+    applyNodeResolution(merged, conflicts[0], '');
+    expect(nodes(merged).f.item!.map((i) => i.id)).toEqual(['m']);
+  });
+
+  it('keeps a variable switched off by one side', () => {
+    const env = (enabled: boolean) => makeWorkspace({ environments: [{ ...makeEnv('e', 'E'), values: [{ key: 'a', value: '1', enabled }] }] });
+    for (const [l, r] of [[false, true], [true, false]]) {
+      expect(mergeWorkspaces(env(true), env(l), env(r)).merged.environments[0].values[0].enabled).toBe(false);
+    }
   });
 });

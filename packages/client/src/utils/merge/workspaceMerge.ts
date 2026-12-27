@@ -239,22 +239,10 @@ function mergeCollectionShape(
   conflicts: MergeConflictNode[],
   onAuto: () => void,
 ): AppCollection {
-  const merged = { ...l };
-
-  // Detect rename-vs-rename
-  const lName = l.info.name;
-  const rName = r.info.name;
-  const bName = b?.info.name ?? lName;
-  if (lName !== bName && rName !== bName && lName !== rName) {
-    conflicts.push(makeConflict(l._id, 'collection', 'rename-vs-rename', lName, bName, lName, rName));
-  } else if (lName === bName && rName !== bName) {
-    merged.info = { ...l.info, name: rName };
-    onAuto();
-  } else if (lName !== bName && rName === bName) {
-    // local rename wins (already in merged)
-    onAuto();
-  }
-
+  const at: Place = { id: l._id, domain: 'collection', label: l.info.name, conflicts, onAuto };
+  const merged = mergeFields(b ?? undefined, l, r, ['_id', 'item', 'info', 'event'], '', at);
+  merged.info = mergeFields(b?.info, l.info, r.info, [], 'info.', at);
+  mergeScripts(b?.event, l.event, r.event, merged, at);
   return merged;
 }
 
@@ -309,23 +297,10 @@ function mergeItems(
     // Both present — merge request/folder
     const isFolder = Boolean(l.item);
     if (isFolder) {
-      const mergedFolder: CollectionItem = {
-        ...l,
-        item: mergeItems(
-          b?.item ?? [],
-          l.item ?? [],
-          r.item ?? [],
-          [...path, l.name],
-          localReqChanges,
-          remoteReqChanges,
-          conflicts,
-          onAuto,
-        ),
-      };
-      // Rename-vs-rename for folders
-      if (b && l.name !== b.name && r.name !== b.name && l.name !== r.name) {
-        conflicts.push(makeConflict(key, 'request', 'rename-vs-rename', l.name, b.name, l.name, r.name, path));
-      }
+      const at: Place = { id: key, domain: 'request', label: l.name, path, conflicts, onAuto };
+      const mergedFolder = mergeFields(b, l, r, ['id', 'item', 'event', 'request'], '', at);
+      mergeScripts(b?.event, l.event, r.event, mergedFolder, at);
+      mergedFolder.item = mergeItems(b?.item ?? [], l.item ?? [], r.item ?? [], [...path, l.name], localReqChanges, remoteReqChanges, conflicts, onAuto);
       ordered.push(mergedFolder);
     } else {
       const mergedItem = mergeRequestItem(b ?? null, l, r, path, conflicts, onAuto);
@@ -356,97 +331,237 @@ function mergeRequestItem(
   conflicts: MergeConflictNode[],
   onAuto: () => void,
 ): CollectionItem {
-  const merged: CollectionItem = { ...l };
-  const id = l.id ?? l.name;
-
-  // Name
-  if (b && l.name !== b.name && r.name !== b.name && l.name !== r.name) {
-    conflicts.push(makeConflict(id, 'request', 'rename-vs-rename', l.name, b.name, l.name, r.name, path));
-  } else if (b && l.name === b.name && r.name !== b.name) {
-    merged.name = r.name;
-    onAuto();
+  const at: Place = { id: l.id ?? l.name, domain: 'request', label: l.name, path, conflicts, onAuto };
+  const merged = mergeFields(b ?? undefined, l, r, ['id', 'event', 'request'], '', at);
+  mergeScripts(b?.event, l.event, r.event, merged, at);
+  if (!l.request || !r.request) {
+    merged.request = l.request ?? r.request;
+    return merged;
   }
-
-  // Request body
-  if (l.request?.body?.raw !== undefined || r.request?.body?.raw !== undefined) {
-    const bRaw = b?.request?.body?.raw ?? '';
-    const lRaw = l.request?.body?.raw ?? '';
-    const rRaw = r.request?.body?.raw ?? '';
-
-    if (lRaw !== rRaw) {
-      const jsonResult = mergeJson(bRaw, lRaw, rRaw);
-      const usedJsonMerge = jsonResult !== null;
-      const textResult = jsonResult ?? mergeText(bRaw, lRaw, rRaw);
-      if (textResult.autoMerged) {
-        merged.request = {
-          ...(l.request ?? r.request!),
-          body: { ...((l.request?.body ?? r.request?.body) ?? { mode: 'raw' }), raw: textResult.text },
-        };
-        onAuto();
-      } else {
-        // Field overlap in body — use local for now, record conflict
-        conflicts.push({
-          id: `${id}#body`,
-          domain: 'request',
-          kind: usedJsonMerge ? 'json-conflict' : (textResult.hunks.length ? 'json-parse-fallback' : 'field-overlap'),
-          label: `${l.name} — body`,
-          path,
-          base: bRaw || null,
-          local: lRaw,
-          remote: rRaw,
-        });
-      }
-    }
-  }
-
-  // Scripts
-  for (const listen of ['prerequest', 'test'] as const) {
-    const bScript = scriptExec(b?.event, listen);
-    const lScript = scriptExec(l.event, listen);
-    const rScript = scriptExec(r.event, listen);
-
-    if (lScript !== rScript) {
-      if (bScript === lScript) {
-        // Only remote changed — apply remote script
-        merged.event = setScript(merged.event, listen, rScript);
-        onAuto();
-      } else if (bScript === rScript) {
-        // Only local changed — keep local (already in merged)
-        onAuto();
-      } else {
-        // Both changed
-        const textResult = mergeText(bScript, lScript, rScript);
-        if (textResult.autoMerged) {
-          merged.event = setScript(merged.event, listen, textResult.text);
-          onAuto();
-        } else {
-          conflicts.push({
-            id: `${id}#${listen}`,
-            domain: 'request',
-            kind: 'field-overlap',
-            label: `${l.name} — ${listen} script`,
-            path,
-            base: bScript || null,
-            local: lScript,
-            remote: rScript,
-          });
-        }
-      }
-    }
-  }
-
-  // Headers: merge by key
-  if (l.request?.header || r.request?.header) {
-    const bHeaders = b?.request?.header ?? [];
-    const lHeaders = l.request?.header ?? [];
-    const rHeaders = r.request?.header ?? [];
-    const mergedHeaders = mergeKeyValueArray(bHeaders, lHeaders, rHeaders);
-    if (merged.request) {
-      merged.request = { ...merged.request, header: mergedHeaders };
-    }
-  }
-
+  merged.request = mergeFields(b?.request, l.request, r.request, ['header', 'body'], 'request.', at);
+  const header = mergeHeaders(b?.request?.header, l.request.header, r.request.header, at);
+  if (header) merged.request.header = header;
+  else delete merged.request.header;
+  const body = mergeBody(b?.request?.body, l.request.body, r.request.body, at);
+  if (body) merged.request.body = body;
+  else delete merged.request.body;
   return merged;
+}
+
+// ─── Fields of a collection, a folder or a request ───────────────────────────
+
+/** Where a merge is, for the conflicts it records. */
+interface Place {
+  id: string;
+  domain: 'collection' | 'request';
+  label: string;
+  path?: string[];
+  conflicts: MergeConflictNode[];
+  onAuto: () => void;
+}
+
+type Loose = Record<string, unknown>;
+const isPlain = (v: unknown): v is Loose => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Without what the editor adds when it saves an untouched request: empty texts, lists and objects. */
+function significant(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length ? value.map((v) => significant(v) ?? null) : undefined;
+  if (isPlain(value)) {
+    const entries = Object.entries(value).map(([k, v]) => [k, significant(v)] as const).filter(([, v]) => v !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return value === '' || value === null ? undefined : value;
+}
+
+/** An address is its text and its path variables: a saved request drops the parts Postman derives from the text. */
+const addressOf = (url: unknown) => (typeof url === 'string' ? { raw: url } : isPlain(url) && url.raw
+  ? { raw: url.raw, variable: url.variable, off: Array.isArray(url.query) ? url.query.filter((q) => q?.disabled) : [] }
+  : url);
+const same = (key: string, a: unknown, b: unknown) => (key === 'url'
+  ? deepEqual(significant(addressOf(a)), significant(addressOf(b)))
+  : deepEqual(significant(a), significant(b)));
+
+/** Settings made of independent fields: two people can each change one. */
+const NESTED = new Set(['mongodb', 'grpc', 'sql', 'database', 'requestSettings', 'apilix']);
+/** Shown and edited as they are in the conflict window; every other field is JSON. */
+const TEXT_FIELD = /(^|\.)(name|description|method|script)$/;
+const show = (field: string, value: unknown): string => (value === undefined ? '' : TEXT_FIELD.test(field) && typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+
+function fieldConflict(field: string, b: unknown, l: unknown, r: unknown, at: Place): void {
+  at.conflicts.push({
+    id: `${at.id}#field:${field}`,
+    domain: at.domain,
+    kind: /^(info\.)?name$/.test(field) ? 'rename-vs-rename' : 'field-overlap',
+    label: `${at.label} — ${field.replace(/^(request|info)\./, '')}`,
+    path: at.path,
+    base: b === undefined ? null : show(field, b),
+    local: show(field, l),
+    remote: show(field, r),
+  });
+}
+
+/** Takes each field from the side that changed it. Changed on both sides: a conflict, and the local value meanwhile. */
+function mergeFields<T extends object>(b: T | undefined, l: T, r: T, skip: string[], prefix: string, at: Place): T {
+  const [base, local, remote] = [(b ?? {}) as Loose, l as Loose, r as Loose];
+  const merged: Loose = { ...local };
+  for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    if (skip.includes(key) || key === '__proto__') continue;
+    const [bv, lv, rv] = [base[key], local[key], remote[key]];
+    if (same(key, lv, rv) || same(key, rv, bv)) {
+      if (!same(key, lv, rv)) at.onAuto();
+    } else if (same(key, lv, bv)) {
+      if (rv === undefined) delete merged[key];
+      else merged[key] = rv;
+      at.onAuto();
+    } else if (NESTED.has(key) && isPlain(lv) && isPlain(rv)) {
+      merged[key] = mergeFields(isPlain(bv) ? bv : undefined, lv, rv, [], `${prefix}${key}.`, at);
+    } else {
+      fieldConflict(prefix + key, bv, lv, rv, at);
+    }
+  }
+  return merged as T;
+}
+
+type Events = CollectionItem['event'];
+
+function mergeScripts(b: Events, l: Events, r: Events, merged: { event?: Events }, at: Place): void {
+  for (const listen of ['prerequest', 'test'] as const) {
+    const [bScript, lScript, rScript] = [b, l, r].map((e) => scriptExec(e, listen));
+    if (lScript === rScript) continue;
+    if (bScript === rScript) {
+      at.onAuto(); // only local changed: already in merged
+      continue;
+    }
+    const text = bScript === lScript ? rScript : mergedText(bScript, lScript, rScript);
+    if (text !== null) {
+      merged.event = setScript(merged.event, listen, text);
+      at.onAuto();
+      continue;
+    }
+    at.conflicts.push({ id: `${at.id}#${listen}`, domain: at.domain, kind: 'field-overlap', label: `${at.label} — ${listen} script`, path: at.path, base: bScript || null, local: lScript, remote: rScript });
+  }
+}
+
+/** Null when there is nothing to start from, or when both sides changed the same lines. */
+function mergedText(b: string, l: string, r: string): string | null {
+  if (!b) return l && r ? null : l || r;
+  const result = mergeText(b, l, r);
+  return result.autoMerged ? result.text : null;
+}
+
+type Body = NonNullable<CollectionItem['request']>['body'];
+
+function mergeBody(b: Body, l: Body, r: Body, at: Place): Body {
+  if (same('body', l, r)) return l;
+  if (same('body', r, b)) { at.onAuto(); return l; }
+  if (same('body', l, b)) { at.onAuto(); return r; }
+  if (!b || !l || !r || [b, l, r].some((v) => v.mode !== 'raw')) {
+    fieldConflict('request.body', b, l, r, at);
+    return l;
+  }
+  const merged = mergeFields(b, l, r, ['raw'], 'request.body.', at);
+  const [bRaw, lRaw, rRaw] = [b.raw ?? '', l.raw ?? '', r.raw ?? ''];
+  if (lRaw === rRaw || rRaw === bRaw) return merged;
+  if (lRaw === bRaw) { at.onAuto(); return { ...merged, raw: rRaw }; }
+  const jsonResult = mergeJson(bRaw, lRaw, rRaw);
+  const textResult = jsonResult ?? mergeText(bRaw, lRaw, rRaw);
+  if (textResult.autoMerged) { at.onAuto(); return { ...merged, raw: textResult.text }; }
+  // Field overlap in body — use local for now, record conflict
+  at.conflicts.push({
+    id: `${at.id}#body`,
+    domain: at.domain,
+    kind: jsonResult ? 'json-conflict' : (textResult.hunks.length ? 'json-parse-fallback' : 'field-overlap'),
+    label: `${at.label} — body`,
+    path: at.path,
+    base: bRaw || null,
+    local: lRaw,
+    remote: rRaw,
+  });
+  return merged;
+}
+
+type Headers = NonNullable<CollectionItem['request']>['header'];
+
+/** By name while each name appears once; a repeated name (or the same header changed on both sides) is a conflict. */
+function mergeHeaders(b: Headers, l: Headers, r: Headers, at: Place): Headers {
+  if (same('header', l, r)) return l;
+  if (same('header', r, b)) { at.onAuto(); return l; }
+  if (same('header', l, b)) { at.onAuto(); return r; }
+  const lists = [b, l, r].map((h) => (Array.isArray(h) ? h : []));
+  const [bMap, lMap, rMap] = lists.map((h) => new Map(h.map((row) => [row.key, row])));
+  const out: NonNullable<Headers> = [];
+  let clash = lists.some((h) => new Set(h.map((row) => row.key)).size !== h.length);
+  for (const key of new Set([...lMap.keys(), ...rMap.keys()])) {
+    const [bv, lv, rv] = [bMap.get(key), lMap.get(key), rMap.get(key)];
+    const pick = same('', lv, rv) || same('', rv, bv) ? lv : same('', lv, bv) ? rv : (clash = true, lv);
+    if (pick) out.push(pick);
+  }
+  if (clash) { fieldConflict('request.header', b, l, r, at); return l; }
+  at.onAuto();
+  return out;
+}
+
+/**
+ * Apply the user's choice for a conflict of a collection, a folder or a request. `value` is the text of the conflict
+ * window; one that cannot be read (invalid JSON) changes nothing. `explicit`: chosen, not the default.
+ */
+export function applyNodeResolution(data: WorkspaceData, conflict: MergeConflictNode, value: string, explicit = true): void {
+  const cut = conflict.id.lastIndexOf('#');
+  const part = cut < 0 ? '' : conflict.id.slice(cut + 1);
+  const field = part.startsWith('field:') ? part.slice('field:'.length) : null;
+  const known = field !== null || part === 'body' || part === 'prerequest' || part === 'test';
+  const id = known ? conflict.id.slice(0, cut) : conflict.id;
+  const found = findNode(data, conflict.domain, id);
+  if (!found) return;
+  const { list, index } = found;
+  const node = list[index] as AppCollection & CollectionItem;
+  if (!known) {
+    // the whole collection or request: deleted on one side, edited on the other
+    if (value.trim() === '') { if (explicit) list.splice(index, 1); return; }
+    const parsed = parseJson(value);
+    if (isPlain(parsed)) list[index] = parsed as unknown as typeof node;
+  } else if (part === 'body') {
+    if (node.request) node.request.body = { ...(node.request.body ?? { mode: 'raw' }), raw: value };
+  } else if (field === null) {
+    node.event = setScript(node.event, part as 'prerequest' | 'test', value);
+  } else {
+    const keys = field.split('.');
+    const last = keys.pop()!;
+    let target = node as unknown as Loose;
+    for (const key of keys) {
+      if (!Object.hasOwn(target, key) || !isPlain(target[key])) return;
+      target = target[key] as Loose;
+    }
+    if (value === '') delete target[last];
+    else {
+      const next = TEXT_FIELD.test(field) ? value : parseJson(value);
+      if (next !== undefined) target[last] = next;
+    }
+  }
+}
+
+function parseJson(text: string): unknown {
+  try { return JSON.parse(text); } catch { return undefined; }
+}
+
+function findNode(data: WorkspaceData, domain: ConflictDomain, id: string): { list: unknown[]; index: number } | null {
+  if (domain === 'collection') {
+    const index = data.collections.findIndex((c) => c._id === id);
+    return index < 0 ? null : { list: data.collections, index };
+  }
+  const walk = (list: CollectionItem[]): { list: unknown[]; index: number } | null => {
+    for (let index = 0; index < list.length; index++) {
+      if ((list[index].id ?? list[index].name) === id) return { list, index };
+      const below = list[index].item && walk(list[index].item!);
+      if (below) return below;
+    }
+    return null;
+  };
+  for (const c of data.collections) {
+    const found = walk(c.item ?? []);
+    if (found) return found;
+  }
+  return null;
 }
 
 // ─── Environments ─────────────────────────────────────────────────────────────
@@ -535,7 +650,11 @@ function mergeEnvironments(
       const bRow = bRows[key];
 
       if (!lChanged && !rChanged) {
-        if (lv !== undefined) mergedValues.push({ ...(bRow ?? lRow!), value: lv });
+        // the flags (enabled, type...) can change alone; a value secret on one side stays secret
+        if (lRow && rRow) {
+          const row = deepEqual(lRow, bRow) ? rRow : lRow;
+          mergedValues.push(lRow.secret || rRow.secret ? { ...row, secret: true } : row);
+        } else if (lRow) mergedValues.push(lRow);
       } else if (lChanged && !rChanged) {
         if (lv !== undefined) mergedValues.push({ ...(bRow ?? lRow!), ...lRow!, value: lv });
         else { /* deleted by local */ }
@@ -856,36 +975,6 @@ function setScript(
     existing.push(ev);
   }
   return existing;
-}
-
-function mergeKeyValueArray<T extends { key: string; value: string }>(
-  base: T[],
-  local: T[],
-  remote: T[],
-): T[] {
-  const bMap = new Map(base.map(h => [h.key, h]));
-  const lMap = new Map(local.map(h => [h.key, h]));
-  const rMap = new Map(remote.map(h => [h.key, h]));
-  const allKeys = new Set([...bMap.keys(), ...lMap.keys(), ...rMap.keys()]);
-  const result: T[] = [];
-
-  for (const key of allKeys) {
-    const b = bMap.get(key);
-    const l = lMap.get(key);
-    const r = rMap.get(key);
-
-    if (!l && !r) continue;
-    if (!l) { if (r) result.push(r); continue; }
-    if (!r) { result.push(l); continue; }
-
-    const lChanged = !deepEqual(b, l);
-    const rChanged = !deepEqual(b, r);
-
-    if (!lChanged && rChanged) result.push(r);
-    else result.push(l); // local default, including both-changed
-  }
-
-  return result;
 }
 
 // Re-export EntityChange for consumers

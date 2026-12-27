@@ -166,6 +166,14 @@ describe('scripts received by sync', () => {
     expect(applyMergedMock.mock.calls[0][1]).toEqual(remote);
   });
 
+  it('without a known base, local changes count and nothing is taken for the remote version', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue(null);
+    expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(true);
+    serve(makeData({ collections: [{ ...collection('theirs()'), _id: 'other' }] }));
+    const { mergeResult } = await pullForMerge(cfg, remote);
+    expect(mergeResult.merged.collections.map((c) => c._id).sort()).toEqual(['c', 'other']);
+  });
+
   it('a merge compares the scripts as the remote has them', async () => {
     vi.mocked(loadSnapshot).mockResolvedValue({ data: waiting } as never);
     serve(makeData({ collections: [collection('theirs2()')] }));

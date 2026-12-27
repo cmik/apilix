@@ -899,7 +899,7 @@ export default function App() {
   }
 
   async function persistSyncBase(cfg: SyncConfig, data: WorkspaceData, timestamp: string | null, version: string | null, summary: string): Promise<SyncMetadata> {
-    const baseSnapshotId = await SnapshotEngine.createSnapshot(cfg.workspaceId, data, summary);
+    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, data, summary);
     const nextMetadata: SyncMetadata = {
       ...(cfg.metadata ?? {}),
       lastSyncedAt: timestamp ?? new Date().toISOString(),

@@ -271,8 +271,8 @@ export async function testConnection(
  * Pull the remote workspace, load the last-known merge base from snapshot history,
  * run three-way merge, and return a ConflictPackage ready for the merge UI.
  *
- * Falls back to using `localData` as the base when no merge-base snapshot is found
- * (i.e. the first time conflict resolution runs after migration).
+ * Without a merge-base snapshot (first sync, base lost) nothing is known of who changed what: what only one side has
+ * is kept, and what differs is a conflict for the user.
  *
  * The package holds the scripts as the remote has them, so that the merge compares like with like: pass what comes
  * out of it to `receiveSynced` before storing it.
@@ -307,7 +307,7 @@ export async function pullForMerge(
   const remoteWasEmpty = remoteResult.data === null;
   const remoteData = remoteResult.data ?? localData;
 
-  const baseData = await resolveMergeBaseData(syncConfig, localData);
+  const baseData = await resolveMergeBaseData(syncConfig) ?? emptyBase(localData);
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
 
@@ -336,14 +336,17 @@ export async function hasLocalUnpushedChanges(
   if (!syncConfig.metadata?.lastMergeBaseSnapshotId && !syncConfig.metadata?.lastSyncedAt) {
     return true;
   }
-  const baseData = await resolveMergeBaseData(syncConfig, localData);
+  const baseData = await resolveMergeBaseData(syncConfig);
+  if (!baseData) return true;
   return !deepEqual(applyScopedLocalOverrides(baseData, localData, syncConfig), localData);
 }
 
-async function resolveMergeBaseData(
-  syncConfig: SyncConfig,
-  localData: WorkspaceData,
-): Promise<WorkspaceData> {
+/** `mockPort` is not worth a conflict: the remote one is taken. */
+const emptyBase = (localData: WorkspaceData): WorkspaceData => ({
+  collections: [], environments: [], activeEnvironmentId: null, collectionVariables: {}, globalVariables: {}, cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: localData.mockPort,
+});
+
+async function resolveMergeBaseData(syncConfig: SyncConfig): Promise<WorkspaceData | null> {
   // Load the merge base snapshot (the last version both sides agreed on)
   const baseSnapshotId = syncConfig.metadata?.lastMergeBaseSnapshotId;
   if (baseSnapshotId) {
@@ -351,18 +354,20 @@ async function resolveMergeBaseData(
     if (snap) return toWire(snap.data);
   }
 
-  if (syncConfig.metadata?.lastSyncedAt) {
+  // Only without an id: a snapshot of another moment may hold local changes that were never sent.
+  if (!baseSnapshotId && syncConfig.metadata?.lastSyncedAt) {
     // Backward-compatible fallback for older metadata that only has timestamps.
     // Choose the newest snapshot at or before lastSyncedAt.
     const history = await listHistory(syncConfig.workspaceId);
-    const target = history.find(h => h.timestamp <= syncConfig.metadata!.lastSyncedAt!);
+    const syncedAt = Date.parse(syncConfig.metadata.lastSyncedAt); // an HTTP date or an ISO one
+    const target = history.find(h => Date.parse(h.timestamp) <= syncedAt);
     if (target) {
       const snap = await loadSnapshot(syncConfig.workspaceId, target.snapshotId);
       if (snap) return toWire(snap.data);
     }
   }
 
-  return localData;
+  return null;
 }
 
 /**

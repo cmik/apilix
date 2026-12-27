@@ -16,7 +16,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { ConflictPackage, MergeConflictNode, WorkspaceData, AppCollection, AppEnvironment, CollectionItem, MockRoute } from '../types';
 import ConfirmModal from './ConfirmModal';
-import { applySchemaResolution } from '../utils/merge/workspaceMerge';
+import { applyNodeResolution, applySchemaResolution } from '../utils/merge/workspaceMerge';
 
 interface ConflictMergeModalProps {
   conflictPackage: ConflictPackage;
@@ -153,7 +153,9 @@ export default function ConflictMergeModal({
 
     for (const conflict of resolved) {
       const value = conflict.resolved ?? conflict.local;
-      if (value === conflict.local) continue; // already correct in merged
+      const explicit = resolutions.has(conflict.id);
+      // merged already has the local value, except when local deleted what remote edited: it kept the edit
+      if (value === conflict.local && !(explicit && value === '' && conflict.kind === 'delete-vs-edit')) continue;
       applyResolution(base, conflict, value);
     }
     return base;
@@ -513,12 +515,10 @@ function applyResolution(
   const parsed = tryParseJson(value);
 
   switch (conflict.domain) {
-    case 'collection': {
-      if (!parsed) return;
-      const idx = data.collections.findIndex(c => c._id === conflict.id);
-      if (idx >= 0) data.collections[idx] = parsed as AppCollection;
+    case 'collection':
+    case 'request':
+      applyNodeResolution(data, conflict, value);
       return;
-    }
     case 'environment': {
       if (conflict.id.includes('#')) {
         // Variable key within environment: env_id#varKey
@@ -529,6 +529,8 @@ function applyResolution(
           if (vi >= 0) env.values[vi].value = value;
           else env.values.push({ key: varKey, value, enabled: true });
         }
+      } else if (value === '') {
+        data.environments = data.environments.filter(e => e._id !== conflict.id); // deleted
       } else if (parsed) {
         const idx = data.environments.findIndex(e => e._id === conflict.id);
         if (idx >= 0) data.environments[idx] = parsed as AppEnvironment;
@@ -565,26 +567,12 @@ function applyResolution(
       data.collectionVariables[colId][varKey] = value;
       return;
     }
-    case 'request': {
-      // Could be body, script, or full item
-      if (conflict.id.endsWith('#body')) {
-        const itemId = conflict.id.replace('#body', '');
-        patchBodyInCollections(data.collections, itemId, value);
-      } else if (conflict.id.endsWith('#prerequest') || conflict.id.endsWith('#test')) {
-        const parts = conflict.id.split('#');
-        const listen = parts[parts.length - 1] as 'prerequest' | 'test';
-        const itemId = parts.slice(0, -1).join('#');
-        patchScriptInCollections(data.collections, itemId, listen, value);
-      } else if (parsed) {
-        patchItemInCollections(data.collections, conflict.id, parsed as CollectionItem);
-      }
-      return;
-    }
     case 'responseSchema': {
       applySchemaResolution(data, conflict.id, value);
       return;
     }
     case 'mockRoute': {
+      if (value === '') data.mockRoutes = data.mockRoutes.filter(r => r.id !== conflict.id); // deleted
       if (!parsed) return;
       const idx = data.mockRoutes.findIndex(r => r.id === conflict.id);
       if (idx >= 0) data.mockRoutes[idx] = parsed as MockRoute;
@@ -595,85 +583,4 @@ function applyResolution(
 
 function tryParseJson(s: string): unknown {
   try { return JSON.parse(s); } catch { return null; }
-}
-
-function patchBodyInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  body: string,
-): void {
-  for (const col of collections) {
-    if (patchBodyInItems(col.item ?? [], itemId, body)) return;
-  }
-}
-
-function patchBodyInItems(items: import('../types').CollectionItem[], itemId: string, body: string): boolean {
-  for (const item of items) {
-    if ((item.id ?? item.name) === itemId) {
-      if (item.request?.body) item.request.body.raw = body;
-      return true;
-    }
-    if (item.item && patchBodyInItems(item.item, itemId, body)) return true;
-  }
-  return false;
-}
-
-function patchScriptInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  listen: 'prerequest' | 'test',
-  exec: string,
-): void {
-  for (const col of collections) {
-    if (patchScriptInItems(col.item ?? [], itemId, listen, exec)) return;
-  }
-}
-
-function patchScriptInItems(
-  items: import('../types').CollectionItem[],
-  itemId: string,
-  listen: 'prerequest' | 'test',
-  exec: string,
-): boolean {
-  for (const item of items) {
-    if ((item.id ?? item.name) === itemId) {
-      const existing = item.event ?? [];
-      const idx = existing.findIndex(e => e.listen === listen);
-      const ev: import('../types').CollectionEvent = {
-        listen,
-        script: { type: 'text/javascript', exec: exec.split('\n') },
-      };
-      if (idx >= 0) existing[idx] = ev;
-      else existing.push(ev);
-      item.event = existing;
-      return true;
-    }
-    if (item.item && patchScriptInItems(item.item, itemId, listen, exec)) return true;
-  }
-  return false;
-}
-
-function patchItemInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  newItem: import('../types').CollectionItem,
-): void {
-  for (const col of collections) {
-    if (patchItemInItems(col.item ?? [], itemId, newItem)) return;
-  }
-}
-
-function patchItemInItems(
-  items: import('../types').CollectionItem[],
-  itemId: string,
-  newItem: import('../types').CollectionItem,
-): boolean {
-  for (let i = 0; i < items.length; i++) {
-    if ((items[i].id ?? items[i].name) === itemId) {
-      items[i] = newItem;
-      return true;
-    }
-    if (items[i].item && patchItemInItems(items[i].item!, itemId, newItem)) return true;
-  }
-  return false;
 }
