@@ -4,6 +4,7 @@ const { startChannel } = require('./mcp-channel');
 const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = require('electron');
 const { writeFileAtomicSync } = require('./atomic-write');
 const { createNavigationGuard } = require('./navigation-guard');
+const { createCloseGuard } = require('./close-guard');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -45,8 +46,13 @@ let mainWindow = null;
 let serverProcess = null;
 let appLoaded = false;
 let serverPort = null;
-let closeGuardTimeout = null;
 let cdpChromeProcess = null;
+
+const closeGuard = createCloseGuard({
+  ask: () => mainWindow?.webContents.send('app:will-close'),
+  destroyWindow: () => mainWindow?.destroy(),
+  quit: () => app.quit(),
+});
 
 function writeLog(msg) {
   try {
@@ -176,20 +182,13 @@ function createWindow() {
   // Intercept close so the renderer can warn about unsaved tabs.
   // If the splash is still showing (app not loaded yet), allow the window to
   // close naturally (no preventDefault).  Once the app is loaded we prevent
-  // default, ask the renderer, and set a 5-second safety timeout so that a
-  // hung/crashed renderer never leaves the window unclosable.
+  // default and ask the renderer (see close-guard.js).
   mainWindow.on('close', (e) => {
     if (!appLoaded) {
       return; // Let the OS close the window normally during splash.
     }
     e.preventDefault();
-    mainWindow.webContents.send('app:will-close');
-    // Safety fallback: destroy the window if the renderer never replies.
-    if (closeGuardTimeout) clearTimeout(closeGuardTimeout);
-    closeGuardTimeout = setTimeout(() => {
-      closeGuardTimeout = null;
-      if (mainWindow) mainWindow.destroy();
-    }, 5000);
+    closeGuard.closeRequested();
   });
 }
 
@@ -525,7 +524,6 @@ listenFromApp('mcp:response', (_e, { reqId, result, error }) => {
   mcpPending.delete(reqId); clearTimeout(p.timer);
   if (error) { const e = new Error(error.message || 'Failed'); e.code = error.code || 'EFAILED'; p.reject(e); } else p.resolve(result);
 });
-app.on('before-quit', () => { if (mcpChannel) { mcpChannel.close().catch(() => {}); mcpChannel = null; } });
 
 app.whenReady().then(async () => {
   // In dev, keep port 3001 so Vite's proxy config stays valid.
@@ -685,14 +683,10 @@ function killAllTerminalSessions() {
 
 // Renderer confirmed it is safe to close.
 listenFromApp('app:close-response', (_, { confirmed }) => {
-  if (closeGuardTimeout) {
-    clearTimeout(closeGuardTimeout);
-    closeGuardTimeout = null;
-  }
-  if (confirmed && mainWindow) {
-    mainWindow.destroy();
-  }
+  closeGuard.answered(!!confirmed);
 });
+// The renderer is showing the "Unsaved changes" question: the user takes the time they need.
+listenFromApp('app:close-asking', () => closeGuard.userIsAsked());
 
 app.on('window-all-closed', () => {
   killAllTerminalSessions();
@@ -700,10 +694,20 @@ app.on('window-all-closed', () => {
     serverProcess.kill();
     serverProcess = null;
   }
-  if (process.platform !== 'darwin') app.quit();
+  closeGuard.windowsClosed({ keepRunning: process.platform === 'darwin' });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', () => closeGuard.quitRequested());
+
+// Not in before-quit: the user can still cancel the quit there, and must find everything running.
+app.on('will-quit', (e) => {
+  if (mcpChannel) {
+    const channel = mcpChannel;
+    mcpChannel = null;
+    e.preventDefault();
+    channel.close().catch(() => {}).finally(() => app.quit());
+    return;
+  }
   killAllTerminalSessions();
   if (serverProcess) {
     serverProcess.kill();

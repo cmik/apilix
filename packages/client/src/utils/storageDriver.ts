@@ -27,6 +27,7 @@ interface ElectronAPI {
   encryptString: (value: string) => Promise<string | null>;
   decryptString: (encrypted: string) => Promise<string | null>;
   onWillClose: (cb: () => void) => void;
+  askingBeforeClose?: () => void;
   respondClose: (confirmed: boolean) => void;
   // Terminal
   terminalStart: (opts: { shellPath?: string; cwd?: string; cols?: number; rows?: number }) => Promise<{ sessionId: string; pid: number; cwd: string; shell: string }>;

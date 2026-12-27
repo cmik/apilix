@@ -88,6 +88,7 @@
   "build": {
     "appId": "com.apilix.app",
     "productName": "Apilix",
+    "afterPack": "scripts/after-pack.js",
     "files": [
       "electron/**/*",
       "!electron/**/*.test.js",
