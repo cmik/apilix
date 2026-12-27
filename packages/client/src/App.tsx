@@ -1,6 +1,6 @@
 import { workspaceDataForSync } from './utils/workspaceDataFromState';
 import { assertUnchangedSince } from './utils/syncGuard';
-import { receiveSynced, pendingAfterSync } from './utils/scriptQuarantine';
+import { receiveSynced, pendingAfterSync, unsentBase } from './utils/scriptQuarantine';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
 import VarInput from './components/VarInput';
@@ -899,7 +899,7 @@ export default function App() {
   }
 
   async function persistSyncBase(cfg: SyncConfig, data: WorkspaceData, timestamp: string | null, version: string | null, summary: string): Promise<SyncMetadata> {
-    const baseSnapshotId = await SnapshotEngine.createSnapshot(cfg.workspaceId, data, summary);
+    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, data, summary);
     const nextMetadata: SyncMetadata = {
       ...(cfg.metadata ?? {}),
       lastSyncedAt: timestamp ?? new Date().toISOString(),
@@ -1010,7 +1010,7 @@ export default function App() {
         assertUnchangedSince(state.activeWorkspaceId, localData);
         const meta = await persistSyncBase(
           currentCfg,
-          mergedData,
+          pushed ? mergedData : unsentBase(pkg.remoteData, localData), // not sent: still a local change next time
           pushedState.timestamp,
           pushedState.version,
           pushed
@@ -1051,7 +1051,7 @@ export default function App() {
           assertUnchangedSince(state.activeWorkspaceId, localData);
           const meta = await persistSyncBase(
             currentCfg,
-            mergedData,
+            unsentBase(pkg.remoteData, localData), // nothing is sent here
             remoteState.timestamp,
             remoteState.version,
             'sync base after quick-sync conflict auto-merge'
@@ -1148,7 +1148,7 @@ export default function App() {
 
       const remoteState = await getRemoteSyncState(currentCfg);
       assertUnchangedSince(state.activeWorkspaceId, preMergeLocal);
-      const meta = await persistSyncBase(currentCfg, mergedData, remoteState.timestamp, remoteState.version, 'sync base after quick-sync merge apply');
+      const meta = await persistSyncBase(currentCfg, currentCfg.readOnly ? unsentBase(currentPackage.remoteData, preMergeLocal) : mergedData, remoteState.timestamp, remoteState.version, 'sync base after quick-sync merge apply');
       currentCfg = { ...currentCfg, metadata: meta };
       setQuickSyncConfig(currentCfg);
       setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);

@@ -85,10 +85,16 @@ export function createSnapshot(
   return enqueue(workspaceId, () => writeSnapshot(workspaceId, data, summary));
 }
 
+/** The version both sides of a sync agree on, which the next merge starts from. Kept in the web version too. */
+export function createSyncBase(workspaceId: string, data: WorkspaceData, summary: string): Promise<string> {
+  return enqueue(workspaceId, () => writeSnapshot(workspaceId, data, summary, true));
+}
+
 async function writeSnapshot(
   workspaceId: string,
   data: WorkspaceData,
   summary?: string,
+  isSyncBase = false,
 ): Promise<string> {
   const snapshotId = generateId();
   const timestamp = new Date().toISOString();
@@ -98,7 +104,7 @@ async function writeSnapshot(
     ? await StorageDriver.encryptWorkspaceSecrets(data)
     : data;
   const snapshot: WorkspaceSnapshot = { snapshotId, timestamp, summary: autoSummary, data: encryptedData };
-  await StorageDriver.writeSnapshot(workspaceId, snapshotId, snapshot);
+  await StorageDriver.writeSnapshot(workspaceId, snapshotId, snapshot, isSyncBase);
 
   // Update history index
   const idx = (await StorageDriver.readHistoryIndex(workspaceId) ?? []) as HistoryEntry[];

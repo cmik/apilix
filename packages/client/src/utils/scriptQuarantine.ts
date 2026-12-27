@@ -147,6 +147,13 @@ export function receiveSynced(received: WorkspaceData, local: WorkspaceData): Wo
   };
 }
 
+/**
+ * The next sync base when nothing was sent: the remote version, so that local changes still count as such. Cookies and
+ * the open environment are not changes to send.
+ */
+export const unsentBase = (remote: WorkspaceData, local: WorkspaceData): WorkspaceData =>
+  ({ ...receiveSynced(remote, local), cookieJar: local.cookieJar, activeEnvironmentId: local.activeEnvironmentId });
+
 /** Added to the message of a sync: how many scripts wait for a review in what it brought, '' for none. */
 export function pendingAfterSync(data: WorkspaceData): string {
   const n = countScripts(data.collections ?? []) + pendingRouteScripts(data.mockRoutes ?? []).length;

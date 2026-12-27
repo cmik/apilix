@@ -16,7 +16,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { ConflictPackage, MergeConflictNode, WorkspaceData, AppCollection, AppEnvironment, CollectionItem, MockRoute } from '../types';
 import ConfirmModal from './ConfirmModal';
-import { applySchemaResolution } from '../utils/merge/workspaceMerge';
+import { applyNodeResolution, applySchemaResolution, DELETED, ENV_NAME, resolutionError } from '../utils/merge/workspaceMerge';
 
 interface ConflictMergeModalProps {
   conflictPackage: ConflictPackage;
@@ -61,6 +61,7 @@ export default function ConflictMergeModal({
   );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialConflicts.length > 0 ? initialConflicts[0].id : null
   );
@@ -116,18 +117,24 @@ export default function ConflictMergeModal({
   }
 
   function startEdit(conflict: MergeConflictNode) {
+    setEditError(null);
     setEditingId(conflict.id);
     setEditBuffer(resolutions.get(conflict.id) ?? conflict.local);
   }
 
   function commitEdit() {
-    if (editingId) {
-      resolve(editingId, editBuffer);
+    const conflict = initialConflicts.find(c => c.id === editingId);
+    if (conflict) {
+      const error = resolutionError(conflict, editBuffer);
+      setEditError(error);
+      if (error) return;
+      resolve(conflict.id, editBuffer);
       setEditingId(null);
     }
   }
 
   function cancelEdit() {
+    setEditError(null);
     setEditingId(null);
     setEditBuffer('');
   }
@@ -153,7 +160,9 @@ export default function ConflictMergeModal({
 
     for (const conflict of resolved) {
       const value = conflict.resolved ?? conflict.local;
-      if (value === conflict.local) continue; // already correct in merged
+      const explicit = resolutions.has(conflict.id);
+      // merged already has the local value, except when local deleted what remote edited: it kept the edit
+      if (value === conflict.local && !(explicit && (value === '' || value === DELETED) && conflict.kind === 'delete-vs-edit')) continue;
       applyResolution(base, conflict, value);
     }
     return base;
@@ -180,7 +189,7 @@ export default function ConflictMergeModal({
     if (!selected) return '';
     const value = resolutions.get(selected.id);
     if (value !== undefined) return value;
-    return selected.local; // unresolved defaults to local
+    return keepsRemote(selected) ? selected.remote : selected.local; // what the merge holds meanwhile
   }, [selected, resolutions]);
 
   return (
@@ -336,6 +345,7 @@ export default function ConflictMergeModal({
                     )}
                   </div>
                 </div>
+                {editingId === selected.id && editError && <p role="alert" className="px-3 py-1 text-xs text-red-300 bg-red-950/40 border-b border-red-900">{editError}</p>}
                 <div className="flex-1 min-h-0 overflow-auto">
                   {editingId === selected.id ? (
                     <textarea
@@ -355,7 +365,7 @@ export default function ConflictMergeModal({
                   {resolutions.has(selected.id) ? (
                     <span className="text-xs text-green-400">✓ Resolved</span>
                   ) : (
-                    <span className="text-xs text-yellow-400">⚠ Unresolved — defaults to local</span>
+                    <span className="text-xs text-yellow-400">⚠ Unresolved — {keepsRemote(selected) ? 'the remote version is kept' : 'defaults to local'}</span>
                   )}
                 </div>
               </div>
@@ -385,7 +395,7 @@ export default function ConflictMergeModal({
           </div>
           <div className="flex items-center gap-3">
             {unresolvedCount > 0 && (
-              <span className="text-xs text-yellow-400">{unresolvedCount} unresolved (will default to local)</span>
+              <span className="text-xs text-yellow-400">{unresolvedCount} unresolved (local, or the version not deleted)</span>
             )}
             <button
               onClick={handleApplyMerged}
@@ -505,33 +515,40 @@ function DiffPane({ title, accentClass, value, base, actionLabel, onAction, isAc
  * Apply a user-chosen resolution value back into the merged WorkspaceData.
  * Handles all conflict domains.
  */
-function applyResolution(
+export function applyResolution(
   data: WorkspaceData,
   conflict: MergeConflictNode,
   value: string,
 ): void {
   const parsed = tryParseJson(value);
+  const deleted = value === DELETED && conflict.kind === 'delete-vs-edit';
 
   switch (conflict.domain) {
-    case 'collection': {
-      if (!parsed) return;
-      const idx = data.collections.findIndex(c => c._id === conflict.id);
-      if (idx >= 0) data.collections[idx] = parsed as AppCollection;
+    case 'collection':
+    case 'request':
+      applyNodeResolution(data, conflict, value);
       return;
-    }
     case 'environment': {
-      if (conflict.id.includes('#')) {
+      if (conflict.kind !== 'rename-vs-rename' && conflict.id.includes('#')) {
         // Variable key within environment: env_id#varKey
-        const [envId, varKey] = conflict.id.split('#');
+        const [envId, varKey] = splitId(conflict.id);
         const env = data.environments.find(e => e._id === envId);
-        if (env) {
+        if (env && deleted) env.values = env.values.filter(v => v.key !== varKey);
+        else if (env) {
           const vi = env.values.findIndex(v => v.key === varKey);
           if (vi >= 0) env.values[vi].value = value;
           else env.values.push({ key: varKey, value, enabled: true });
         }
+      } else if (conflict.kind === 'rename-vs-rename') {
+        const env = data.environments.find(e => e._id === conflict.id.slice(ENV_NAME.length));
+        const name = typeof parsed === 'string' ? parsed : value;
+        if (env && name.trim()) env.name = name;
+      } else if (value === '' && conflict.kind === 'delete-vs-edit') {
+        data.environments = data.environments.filter(e => e._id !== conflict.id); // deleted
       } else if (parsed) {
         const idx = data.environments.findIndex(e => e._id === conflict.id);
-        if (idx >= 0) data.environments[idx] = parsed as AppEnvironment;
+        // the name is a conflict of its own
+        if (idx >= 0) data.environments[idx] = { ...(parsed as AppEnvironment), ...(conflict.kind === 'field-overlap' ? { name: data.environments[idx].name } : {}) };
       }
       return;
     }
@@ -555,29 +572,16 @@ function applyResolution(
       } else {
         // Standard value conflict
         const key = conflict.id.replace('global#', '');
-        data.globalVariables[key] = value;
+        if (deleted) delete data.globalVariables[key];
+        else data.globalVariables[key] = value;
       }
       return;
     }
     case 'collectionVariables': {
-      const [colId, varKey] = conflict.id.split('#');
+      const [colId, varKey] = splitId(conflict.id);
       if (!data.collectionVariables[colId]) data.collectionVariables[colId] = {};
-      data.collectionVariables[colId][varKey] = value;
-      return;
-    }
-    case 'request': {
-      // Could be body, script, or full item
-      if (conflict.id.endsWith('#body')) {
-        const itemId = conflict.id.replace('#body', '');
-        patchBodyInCollections(data.collections, itemId, value);
-      } else if (conflict.id.endsWith('#prerequest') || conflict.id.endsWith('#test')) {
-        const parts = conflict.id.split('#');
-        const listen = parts[parts.length - 1] as 'prerequest' | 'test';
-        const itemId = parts.slice(0, -1).join('#');
-        patchScriptInCollections(data.collections, itemId, listen, value);
-      } else if (parsed) {
-        patchItemInCollections(data.collections, conflict.id, parsed as CollectionItem);
-      }
+      if (deleted) delete data.collectionVariables[colId][varKey];
+      else data.collectionVariables[colId][varKey] = value;
       return;
     }
     case 'responseSchema': {
@@ -585,6 +589,7 @@ function applyResolution(
       return;
     }
     case 'mockRoute': {
+      if (value === '' && conflict.kind === 'delete-vs-edit') data.mockRoutes = data.mockRoutes.filter(r => r.id !== conflict.id); // deleted
       if (!parsed) return;
       const idx = data.mockRoutes.findIndex(r => r.id === conflict.id);
       if (idx >= 0) data.mockRoutes[idx] = parsed as MockRoute;
@@ -593,87 +598,15 @@ function applyResolution(
   }
 }
 
+/** Deleted here, edited there: nothing is lost before the user decides. */
+const keepsRemote = (c: MergeConflictNode) => c.kind === 'delete-vs-edit' && (c.local === '' || c.local === DELETED);
+
+/** `owner#name`: the name may itself hold a #. */
+function splitId(id: string): [string, string] {
+  const at = id.indexOf('#');
+  return [id.slice(0, at), id.slice(at + 1)];
+}
+
 function tryParseJson(s: string): unknown {
   try { return JSON.parse(s); } catch { return null; }
-}
-
-function patchBodyInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  body: string,
-): void {
-  for (const col of collections) {
-    if (patchBodyInItems(col.item ?? [], itemId, body)) return;
-  }
-}
-
-function patchBodyInItems(items: import('../types').CollectionItem[], itemId: string, body: string): boolean {
-  for (const item of items) {
-    if ((item.id ?? item.name) === itemId) {
-      if (item.request?.body) item.request.body.raw = body;
-      return true;
-    }
-    if (item.item && patchBodyInItems(item.item, itemId, body)) return true;
-  }
-  return false;
-}
-
-function patchScriptInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  listen: 'prerequest' | 'test',
-  exec: string,
-): void {
-  for (const col of collections) {
-    if (patchScriptInItems(col.item ?? [], itemId, listen, exec)) return;
-  }
-}
-
-function patchScriptInItems(
-  items: import('../types').CollectionItem[],
-  itemId: string,
-  listen: 'prerequest' | 'test',
-  exec: string,
-): boolean {
-  for (const item of items) {
-    if ((item.id ?? item.name) === itemId) {
-      const existing = item.event ?? [];
-      const idx = existing.findIndex(e => e.listen === listen);
-      const ev: import('../types').CollectionEvent = {
-        listen,
-        script: { type: 'text/javascript', exec: exec.split('\n') },
-      };
-      if (idx >= 0) existing[idx] = ev;
-      else existing.push(ev);
-      item.event = existing;
-      return true;
-    }
-    if (item.item && patchScriptInItems(item.item, itemId, listen, exec)) return true;
-  }
-  return false;
-}
-
-function patchItemInCollections(
-  collections: WorkspaceData['collections'],
-  itemId: string,
-  newItem: import('../types').CollectionItem,
-): void {
-  for (const col of collections) {
-    if (patchItemInItems(col.item ?? [], itemId, newItem)) return;
-  }
-}
-
-function patchItemInItems(
-  items: import('../types').CollectionItem[],
-  itemId: string,
-  newItem: import('../types').CollectionItem,
-): boolean {
-  for (let i = 0; i < items.length; i++) {
-    if ((items[i].id ?? items[i].name) === itemId) {
-      items[i] = newItem;
-      return true;
-    }
-    if (items[i].item && patchItemInItems(items[i].item!, itemId, newItem)) return true;
-  }
-  return false;
 }

@@ -288,11 +288,14 @@ function normalizeRequestKey(item: CollectionItem): string {
   return `${method}:${item.name.trim().toLowerCase()}:${pathOnly}`;
 }
 
+/** A key holding `undefined` counts as absent: a file read back has lost it. */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
-  const ka = Object.keys(a as object).sort();
-  const kb = Object.keys(b as object).sort();
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const present = (o: object) => Object.keys(o).filter((k) => (o as Record<string, unknown>)[k] !== undefined).sort();
+  const ka = present(a);
+  const kb = present(b);
   if (ka.length !== kb.length) return false;
   for (let i = 0; i < ka.length; i++) {
     if (ka[i] !== kb[i]) return false;

@@ -15,7 +15,7 @@ import {
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
 import { assertUnchangedSince, changedSince, WORKSPACE_CHANGED } from '../utils/syncGuard';
-import { quarantineWorkspaceData, receiveSynced, pendingAfterSync } from '../utils/scriptQuarantine';
+import { quarantineWorkspaceData, receiveSynced, pendingAfterSync, unsentBase } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
 import * as StorageDriver from '../utils/storageDriver';
@@ -1399,7 +1399,7 @@ function SyncTab() {
 
       await syncPush(cfg, data);
       const remoteState = await getRemoteSyncState(cfg);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, data, 'sync base after push');
+      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after push');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1438,7 +1438,7 @@ function SyncTab() {
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
-        const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, data, 'sync base after pull');
+        const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after pull');
         const nextMetadata: SyncMetadata = {
           ...(syncMetadata ?? {}),
           lastSyncedAt: result.remoteState.timestamp ?? new Date().toISOString(),
@@ -1475,7 +1475,7 @@ function SyncTab() {
             }
             const remoteState = await getRemoteSyncState(cfg);
             if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
-            const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after auto-merge');
+            const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
             const nextMetadata: SyncMetadata = {
               ...(syncMetadata ?? {}),
               lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1523,7 +1523,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       assertUnchangedSince(workspaceId, localData);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after merge apply');
+      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),

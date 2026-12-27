@@ -754,12 +754,12 @@ Pull ↓
      conflicts > 0                           → open ConflictMergeModal
   7. On Apply:
      - Write merged result to local workspace (scripts new to this computer are set aside)
-     - Update lastMergeBaseSnapshotId
+     - Update lastMergeBaseSnapshotId (read-only: to the remote version, so local changes still count as such)
      - If readOnly → stop here (remote is not written)
      - Else → push merged result to remote
 ```
 
-The **base** is the last snapshot written after a successful push or pull (stored in a ring buffer of up to 50 snapshots per workspace). If no base is available, the pipeline falls back to binary "Use Remote / Keep Local".
+The **base** is the last snapshot written after a successful push or pull (stored in a ring buffer of up to 50 snapshots per workspace). The web version keeps only the last one, in the browser (IndexedDB). If no base is available (first sync, cleared browser data), nothing says who changed what: what only one side has is kept, and every difference is a conflict to review.
 
 ### Differ — Request Identity and Change Classification
 
@@ -785,7 +785,7 @@ Requests are matched in two passes:
 
 #### Requests (`mergeRequestItem`)
 
-For each request modified on both sides, fields are merged independently:
+Collections, folders and requests are compared field by field with the base. A field changed on one side only takes that change; the table shows what happens when both sides changed it:
 
 | Field | Auto-merge rule | Conflict type when both sides differ |
 |---|---|---|
@@ -793,9 +793,12 @@ For each request modified on both sides, fields are merged independently:
 | **Body (`raw`)** | Try JSON key-level merge; fall back to line-based LCS | `json-conflict` (JSON) or `json-parse-fallback` / `field-overlap` (text) |
 | **Pre-request script** | Only one side changed → take that change; both changed → line-based merge | `field-overlap` |
 | **Test script** | Same as pre-request script | `field-overlap` |
-| **Headers** | Merged by header key name — non-overlapping key edits always auto-resolve | (no conflict currently produced for headers) |
+| **Headers** | Merged by header name | `field-overlap` when both sides changed the same header, or when a name is repeated |
+| **MongoDB, gRPC and database settings, request settings** | Each setting separately | `field-overlap` |
+| **URL, method, authentication, other body types, description, variables, examples, tags and assertions** | Taken from the side that changed it | `field-overlap` |
+| **Scripts, authentication, variables and description of a folder or collection** | Same rules as for a request | `field-overlap` |
 
-The merged result starts as a **shallow copy of local** (`merged = { ...local }`). Remote changes are applied only when the local side did not also change that field. This means local is always the default winner for any field not explicitly handled — no data is ever silently discarded from the local side.
+While a conflict is unresolved the merged result holds the local value, or the version that was not deleted. What the editor adds when it saves an untouched request (empty lists and texts) does not count as a change.
 
 **Structural item decisions (`mergeItems`):**
 
@@ -808,13 +811,17 @@ The merged result starts as a **shallow copy of local** (`merged = { ...local }`
 | Deleted by remote, unmodified by local | Omit | No |
 | **Deleted by local, modified by remote** | Include remote version | Yes — `delete-vs-edit` |
 | **Deleted by remote, modified by local** | Include local version | Yes — `delete-vs-edit` |
+| Moved by one side, modified by the other | One item, in its new place, with the changes | Only if fields overlap |
+| Deleted by one side, moved by the other | Include, in its new place | Yes — `delete-vs-edit` |
 | Present on both sides, both modified | Run `mergeRequestItem` | Yes if fields overlap |
+
+The order of requests, collections, environments and mock routes comes from the side that changed it, local if both did. A request moved into a folder that the other side deleted stays where that other side has it.
 
 Folders recurse: `mergeItems` is called on `item[]` for every folder node, so the same rules apply at any nesting depth.
 
 #### Body — JSON Structural Merge
 
-When both sides changed `request.body.raw` and all three versions (base, local, remote) parse as valid JSON objects or arrays, Apilix performs a **key-level** three-way merge:
+When both sides changed `request.body.raw` and all three versions (base, local, remote) parse as valid JSON objects, Apilix performs a **key-level** three-way merge:
 
 - Keys changed only by local → take local value
 - Keys changed only by remote → take remote value  
@@ -822,7 +829,7 @@ When both sides changed `request.body.raw` and all three versions (base, local, 
 - Keys added only by local or remote → include
 - Keys deleted by one side, unchanged by other → delete
 
-If any version does not parse as JSON, the merge falls back to **line-based LCS diff**. Non-overlapping changed line ranges are auto-resolved. Overlapping ranges produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
+If any version is not a JSON object (a list, or not JSON), the merge falls back to **line-based LCS diff**. Changed line ranges that neither overlap nor touch are auto-resolved. Others produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
 
 #### Environments
 
@@ -835,6 +842,9 @@ Merged by environment `_id`. Values are merged by variable key name:
 | Key changed by both, same value | Take either (auto) |
 | Key changed by both, different values | `field-overlap` conflict on `{envName} — {key}` |
 | Key deleted by one side, unchanged by other | Delete |
+| Key deleted by one side, changed by the other | `delete-vs-edit` conflict; the variable is kept until you choose |
+| Only a flag changed (enabled, secret) | Take the side that changed it; a variable secret on either side stays secret |
+| The same key written twice, changed by both | One conflict for the whole environment |
 
 Name renames follow the same rule as request names.
 
@@ -865,7 +875,7 @@ Names stay unique (case-insensitive) after a merge: later duplicates get a "(2)"
 |---|---|---|
 | `cookieJar` | Always keep local | Session-local; cookies are not meaningful across machines |
 | `activeEnvironmentId` | Always keep local | Per-session UI state |
-| `mockCollections` | Always keep local | Rarely edited concurrently |
+| `mockCollections` and database connections | Entry by entry: take the side that changed it, local if both did | Rarely edited concurrently |
 | `mockPort` | Take local if changed from base, else take remote | Simple last-writer-wins |
 
 ### Snapshot Ring Buffer

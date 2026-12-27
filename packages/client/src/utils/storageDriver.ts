@@ -9,6 +9,7 @@
  * is used, and the module remains crash-free.
  */
 
+import { deleteSyncBase, readSyncBase, saveSyncBase } from './syncBaseStore';
 import { aiDestination, normalizeBaseUrl } from './aiDefaults';
 import type { WorkspaceData, Workspace, SyncMetadata, SyncActivityEntry, AppSettings, HistoryRequest, SavedRunnerRun, RunHistoryEntry, SyncSharePolicy, AiSettings, AiKeyStatus } from '../types';
 
@@ -157,7 +158,10 @@ export async function deleteWorkspace(id: string): Promise<void> {
 
   // ── Electron (disk) ───────────────────────────────────────────────────────
   const api = eAPI();
-  if (!api) return;
+  if (!api) {
+    await deleteSyncBase(id);
+    return;
+  }
   const dir = await api.getDataDir();
 
   // Workspace data file
@@ -520,7 +524,10 @@ export async function writeHistoryIndex(workspaceId: string, index: unknown[]): 
 
 export async function readSnapshot(workspaceId: string, snapshotId: string): Promise<unknown | null> {
   const api = eAPI();
-  if (!api) return null;
+  if (!api) {
+    const base = await readSyncBase(workspaceId);
+    return base?.snapshotId === snapshotId ? base : null;
+  }
   const dir = await api.getDataDir();
   return api.readJsonFile(`${dir}/workspaces/${workspaceId}/snapshots/${snapshotId}.json`);
 }
@@ -553,9 +560,13 @@ export async function listSnapshotIds(workspaceId: string): Promise<string[]> {
   return names.filter(n => n.endsWith('.json')).map(n => n.slice(0, -'.json'.length));
 }
 
-export async function writeSnapshot(workspaceId: string, snapshotId: string, data: unknown): Promise<void> {
+/** The web version has no snapshot history: it only keeps the last sync base. */
+export async function writeSnapshot(workspaceId: string, snapshotId: string, data: unknown, isSyncBase = false): Promise<void> {
   const api = eAPI();
-  if (!api) return;
+  if (!api) {
+    if (isSyncBase) await saveSyncBase(workspaceId, data);
+    return;
+  }
   const dir = await api.getDataDir();
   await api.writeJsonFile(`${dir}/workspaces/${workspaceId}/snapshots/${snapshotId}.json`, data);
 }
