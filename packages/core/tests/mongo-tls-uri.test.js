@@ -124,3 +124,39 @@ test('the file named by NODE_EXTRA_CA_CERTS stays trusted when a ca list is pass
     if (before === undefined) delete process.env.NODE_EXTRA_CA_CERTS; else process.env.NODE_EXTRA_CA_CERTS = before;
   }
 });
+
+test('a client accepts the options of old connection strings that no longer have an effect', async () => {
+  const { createClient } = require('../src/mongo-engine');
+  for (const uri of [
+    'mongodb://h/app?useNewUrlParser=true&retryWrites=false&useUnifiedTopology=true',
+    'mongodb://a:1,b:2/app?retryWrites=false&USENEWURLPARSER=true',
+  ]) {
+    const client = createClient(uri, { maxPoolSize: 3 });
+    assert.equal(client.options.retryWrites, false);
+    assert.equal(client.options.maxPoolSize, 3);
+    assert.equal(client.options.dbName, 'app');
+    await client.close();
+  }
+  await createClient('mongodb://h/?useUnifiedTopology=true').close();
+  // an unknown option is still reported, at its place in the URI, without its name (it can hold a piece of a password)
+  assert.throws(() => createClient('mongodb://h/?s3cret=1'), /at position: 1$/);
+  assert.throws(() => createClient('mongodb://h/?useNewUrlParser=true&&retryWrites=true&s3cret=1'), (e) => /at position: 3$/.test(e.message) && !e.message.includes('s3cret'));
+});
+
+test('timeoutMS of the URI limits the wait for a reply', async () => {
+  const { createClient } = require('../src/mongo-engine');
+  const limit = async (query, options) => {
+    const client = createClient(`mongodb://h/app${query}`, options);
+    await client.close();
+    return client.options.socketTimeoutMS;
+  };
+  assert.equal(await limit('?retryWrites=false&timeoutMS=5000'), 5000);
+  assert.equal(await limit('?timeoutMS=5000', { socketTimeoutMS: 700 }), 700);
+  assert.equal(await limit('?timeoutMS=5000', { socketTimeoutMS: 1800000 }), 5000);
+  assert.equal(await limit('?socketTimeoutMS=900', { socketTimeoutMS: 1800000 }), 900);
+  assert.equal(await limit('?timeoutMS=5000&socketTimeoutMS=900'), 900);
+  const none = await limit('');
+  assert.equal(await limit('?timeoutMS=0'), none);
+  assert.equal(await limit('?socketTimeoutMS=0&timeoutMS=5000'), 0);
+  assert.equal(await limit('?waitQueueTimeoutMS=5000'), none);
+});

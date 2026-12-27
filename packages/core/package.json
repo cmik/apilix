@@ -190,7 +190,7 @@
     "csv-parse": "^7.0.3",
     "form-data": "^4.0.0",
     "json5": "^2.2.3",
-    "mongodb": "^6.21.0",
+    "mongodb": "^7.10.1",
     "protobufjs": "^7.6.6",
     "simple-git": "4.0.2",
     "xpath": "^0.0.34"

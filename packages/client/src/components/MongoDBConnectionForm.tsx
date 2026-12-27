@@ -145,7 +145,7 @@ export default function MongoDBConnectionForm({ value, onChange, variableSuggest
             <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
             <option value="SCRAM-SHA-1">SCRAM-SHA-1</option>
             <option value="MONGODB-X509">MONGODB-X509</option>
-            <option value="MONGODB-CR">MONGODB-CR</option>
+            {value.authMechanism === 'MONGODB-CR' && <option value="MONGODB-CR">MONGODB-CR (no longer supported)</option>}
           </select>
         </div>
         <div className="flex items-center gap-2 md:pt-6">

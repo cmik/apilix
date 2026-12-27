@@ -315,8 +315,7 @@ async function executeMongoOperation(mongoCfg, vars, context, options = {}) {
   });
 
   const execPromise = (async () => {
-    client = new (mongodb().MongoClient)(uri, {
-      ...require('./mongo-engine').mongoCaOptions(uri),
+    client = require('./mongo-engine').createClient(uri, {
       maxPoolSize: 20,
       minPoolSize: 0,
       maxIdleTimeMS: 30000,
@@ -665,8 +664,7 @@ const httpClient = axios.create({
  */
 async function executeMongoTest(uri, database = 'admin') {
   try {
-    const client = new (mongodb().MongoClient)(uri, {
-      ...require('./mongo-engine').mongoCaOptions(uri),
+    const client = require('./mongo-engine').createClient(uri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,
@@ -697,8 +695,7 @@ async function executeMongoIntrospect(uri, operation, database) {
     return { error: 'database is required for collections listing' };
   }
   try {
-    const client = new (mongodb().MongoClient)(uri, {
-      ...require('./mongo-engine').mongoCaOptions(uri),
+    const client = require('./mongo-engine').createClient(uri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
       socketTimeoutMS: 5000,
