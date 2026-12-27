@@ -39,7 +39,7 @@
     "xpath": "^0.0.34"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "^13.2.0",
     "oracledb": "^6.7.0",
     "win-ca": "^3.5.1"
   },

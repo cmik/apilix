@@ -26,7 +26,7 @@ This page walks you through installing Apilix, launching it for the first time, 
 
 | Mode | Requirement |
 |---|---|
-| Desktop App | No prerequisites — download and run the installer |
+| Desktop App | macOS 13 or later, or 64-bit Windows or Linux — download and run the installer |
 | Web / Source | Node.js **v22.12.0+** and npm **v9+** |
 | Electron Dev | Node.js **v22.12.0+** and npm **v9+** |
 

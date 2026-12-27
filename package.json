@@ -159,7 +159,6 @@
     }
   },
   "allowScripts": {
-    "better-sqlite3@12.10.0": true,
     "electron@45.8.2": true,
     "electron-winstaller@5.4.0": true,
     "esbuild@0.28.2": true,

@@ -84,7 +84,7 @@ export const RELEASES: WhatsNewRelease[] = [
       {
         title: 'The desktop app needs macOS 13 or later',
         text: 'Electron, which the desktop app is built on, was updated to version 45 for its security fixes. It no longer runs on macOS 12.',
-        wiki: 'Installation-and-Launch',
+        wiki: 'Getting-Started#prerequisites',
         behaviorChange: true,
       },
       {
