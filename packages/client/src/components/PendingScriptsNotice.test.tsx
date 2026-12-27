@@ -31,4 +31,26 @@ describe('PendingScriptsNotice', () => {
     open();
     expect(screen.getByRole('alert').textContent).toMatch(/local agent is set up/);
   });
+
+  it('does not enable scripts that changed while the window was open', () => {
+    const onEnable = vi.fn();
+    const next = [{ where: 'Col', kind: 'test', code: 'other()' }];
+    const { rerender } = render(<PendingScriptsNotice scripts={scripts} onEnable={onEnable} />);
+    fireEvent.click(screen.getByText('Review'));
+    rerender(<PendingScriptsNotice scripts={next} onEnable={onEnable} />);
+    fireEvent.click(screen.getByText('Enable this script'));
+    expect(onEnable).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/read them again/);
+    expect(screen.getByText('other()')).toBeTruthy();
+    fireEvent.click(screen.getByText('Enable this script'));
+    expect(onEnable).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open by itself once its list was emptied', () => {
+    const { rerender } = render(<PendingScriptsNotice scripts={scripts} onEnable={() => {}} />);
+    fireEvent.click(screen.getByText('Review'));
+    rerender(<PendingScriptsNotice scripts={[]} onEnable={() => {}} />);
+    rerender(<PendingScriptsNotice scripts={scripts} onEnable={() => {}} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });

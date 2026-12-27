@@ -13,6 +13,7 @@ Apilix workspaces can be synced to a remote provider so that your collections, e
   - [Overview](#overview)
   - [Opening Sync Settings](#opening-sync-settings)
   - [Sync Operations](#sync-operations)
+    - [New scripts wait for your review](#new-scripts-wait-for-your-review)
     - [Network Timeouts](#network-timeouts)
     - [Push Safety Checks](#push-safety-checks)
   - [Conflict Detection \& Resolution](#conflict-detection--resolution)
@@ -115,7 +116,23 @@ The top-bar **Sync** button (`Cmd/Ctrl+Shift+S`) is a pull-first workflow:
 3. If merge conflicts remain, open the merge modal and stop (no push is attempted).
 4. If merge resolves cleanly, push the merged result (except read-only workspaces, which apply locally only).
 
+If you save a change while a sync is running, the workspace is not replaced and a message asks you to sync again.
+
 This ordering reduces accidental overwrite risk by always reconciling with remote before upload.
+
+### New scripts wait for your review
+
+Whoever can write to the remote can change its scripts. So when a pull, a Quick Sync, a merge or **Import once** brings a script (pre-request, test, MongoDB or mock route) that is not already enabled in this workspace on this computer, the script is set aside and **does not run**. The sync message says how many are waiting.
+
+- Choose **Review** on the amber **scripts off** badge or notice to read them, then **Enable** them. Mock route scripts are reviewed in the mock server panel.
+- A script whose code you already have enabled stays enabled, even if its request was renamed or moved. A changed script, including one produced by merging two versions, is a new one. If a request receives several scripts of the same type and one is new, all of that type wait.
+- The choice stays on this computer. The remote and your teammates keep the scripts as they are, even if you push before reviewing them.
+- If you write a script where a received one is waiting, both are kept: yours runs here, and the next push sends the two one after the other.
+- A schedule skips the scripts that wait; the **Schedules** page shows the same notice, and exports them for a server only once they are reviewed.
+- The first pull on a new computer therefore asks for one review per collection.
+- If a script contains a `{{variable}}`, only its text is compared, not the value of the variable.
+
+The CLI does not use this review: it runs the file it is given.
 
 ### Network Timeouts
 
@@ -736,7 +753,7 @@ Pull ↓
   6. autoMergedCount > 0 and conflicts === 0 → apply silently
      conflicts > 0                           → open ConflictMergeModal
   7. On Apply:
-     - Write merged result to local workspace
+     - Write merged result to local workspace (scripts new to this computer are set aside)
      - Update lastMergeBaseSnapshotId
      - If readOnly → stop here (remote is not written)
      - Else → push merged result to remote

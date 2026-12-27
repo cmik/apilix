@@ -84,7 +84,7 @@ function remapNextRequestIdsInScripts(items: CollectionItem[], idMap: Map<string
   );
 
   for (const item of items) {
-    for (const event of item.event ?? []) {
+    for (const event of [...(item.event ?? []), ...(item.apilixPendingEvent ?? [])]) {
       event.script.exec = typeof event.script.exec === 'string'
         ? remapScript(event.script.exec)
         : event.script.exec.map(remapScript);

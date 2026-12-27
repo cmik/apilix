@@ -3,7 +3,8 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { allowedDomainsFor } from '../utils/domains';
-import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
+import { pendingScripts, enableInEditor, approveItem } from '../utils/scriptQuarantine';
+import { rebaseEdit } from '../utils/editRebase';
 import { createPortal } from 'react-dom';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DeclarativeAssertion, CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
@@ -622,6 +623,7 @@ function KvTable({
 }) {
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  const openedWithRef = useRef(''); // untouched text is never written back: the rows may have changed since
 
   // Flush in-progress bulk text back to the parent when this instance unmounts
   // (e.g. user switches request tabs while bulk edit is open).
@@ -631,7 +633,7 @@ function KvTable({
   bulkTextRef.current = bulkText;
   useEffect(() => {
     return () => {
-      if (bulkModeRef.current) {
+      if (bulkModeRef.current && bulkTextRef.current !== openedWithRef.current) {
         onChange(textToRows(bulkTextRef.current));
       }
     };
@@ -640,12 +642,13 @@ function KvTable({
   }, []);
 
   function enterBulk() {
-    setBulkText(rowsToText(rows));
+    openedWithRef.current = rowsToText(rows);
+    setBulkText(openedWithRef.current);
     setBulkMode(true);
   }
 
   function exitBulk() {
-    onChange(textToRows(bulkText));
+    if (bulkText !== openedWithRef.current) onChange(textToRows(bulkText));
     setBulkMode(false);
   }
 
@@ -988,15 +991,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
   const activeTab = state.tabs.find(t => t.id === state.activeTabId) ?? null;
   const activeTabId = state.activeTabId;
-  const activeTabItemKey = activeTab
-    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}`
-    : '';
+  const targetOf = (tab: { collectionId: string; item: CollectionItem }) => `${tab.collectionId}:${tab.item.id ?? tab.item.name}`;
+  const activeTabTarget = activeTab ? targetOf(activeTab) : '';
+  const activeTabItemKey = activeTab ? `${activeTabTarget}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}` : '';
 
   // Per-tab edit state lives in a ref (no store round-trips on every keystroke)
   const cacheRef = useRef<Map<string, TabCache>>(new Map());
   // Last agent revision each tab's editor was built from (see agentRev): a clean editor is rebuilt when it moves.
   const seenAgentRevRef = useRef<Map<string, number>>(new Map());
-  const seenScriptsRevRef = useRef(new Map<string, number>());
+  // The request each tab showed last, to tell the user's edits from what a sync changed.
+  const baseItemRef = useRef(new Map<string, { item: CollectionItem; rev: number; scriptsRev: number }>());
   const previewSourceRef = useRef<{ tabId: string; itemKey: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const _sendRef = useRef<() => void>(() => {});
@@ -1059,6 +1063,38 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId }); // also when it is the active one: "What's new" may be in front
   });
 
+  // Every tab, shown or not, or saving one in the background would undo the change. Before the effect below, which
+  // reads the cache.
+  useEffect(() => {
+    for (const tab of state.tabs) {
+      const base = baseItemRef.current.get(tab.id);
+      const cached = cacheRef.current.get(tab.id);
+      const rev = tab.agentRev ?? 0;
+      const scriptsRev = tab.scriptsRev ?? 0;
+      if (base && base.rev < rev && base.item.id === tab.item.id) {
+        if (cached) {
+          cached.edit = !cached.dirty ? itemToEditState(tab.item) : rebaseEdit(cached.edit, itemToEditState(base.item), itemToEditState(tab.item), {
+            saved: (e) => itemToEditState(buildUpdatedRequestItem(base.item, e)),
+            kindOf: (m) => (m === 'MONGO' || m === 'GRPC' || isDatabaseMethod(m) ? m : 'http'),
+          });
+        }
+        // the same request, maybe moved to another collection: a preview tab keeps its edits
+        if (previewSourceRef.current?.tabId === tab.id) previewSourceRef.current.itemKey = targetOf(tab);
+        setAiUndo(cur => (cur?.tabId === tab.id ? null : cur)); // it would bring the old request back
+      }
+      // unsaved edits stay; the scripts just enabled join them, or saving would drop them
+      if (scriptsRev !== (base?.scriptsRev ?? 0)) {
+        if (cached) {
+          // with unsaved edits only the scripts that waited are added: the saved ones are what the user is editing
+          const enabled = cached.dirty && base?.rev === rev ? approveItem({ ...base.item, event: undefined }) : tab.item;
+          cached.edit = enableInEditor(cached.edit, itemToEditState(enabled), cached.dirty);
+        }
+        setAiUndo(cur => (cur?.tabId === tab.id ? null : cur)); // it would bring back an editor without them
+      }
+      baseItemRef.current.set(tab.id, { item: tab.item, rev, scriptsRev });
+    }
+  }, [state.tabs]);
+
   // Swap edit state when active tab changes
   useEffect(() => {
     if (!activeTab) {
@@ -1069,16 +1105,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     const cached = cacheRef.current.get(activeTab.id);
     const previewTargetChanged = activeTab.isPreview && (
       previewSourceRef.current?.tabId !== activeTab.id ||
-      previewSourceRef.current.itemKey !== activeTabItemKey
+      previewSourceRef.current.itemKey !== activeTabTarget // same request, new revision: handled like any other tab
     );
-    const scriptsRev = activeTab.scriptsRev ?? 0;
-    if (scriptsRev !== (seenScriptsRevRef.current.get(activeTab.id) ?? 0)) {
-      seenScriptsRevRef.current.set(activeTab.id, scriptsRev);
-      if (cached) {
-        // unsaved edits stay; the enabled scripts join them, or saving would drop them
-        cached.edit = enableInEditor(cached.edit, itemToEditState(activeTab.item), cached.dirty);
-      }
-    }
     const agentRev = activeTab.agentRev ?? 0;
     const staleByAgent = !!cached && !cached.dirty && agentRev !== (seenAgentRevRef.current.get(activeTab.id) ?? 0);
     seenAgentRevRef.current.set(activeTab.id, agentRev);
@@ -1094,7 +1122,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       setActiveRequestTab('Params');
     }
     if (activeTab.isPreview) {
-      previewSourceRef.current = { tabId: activeTab.id, itemKey: activeTabItemKey };
+      previewSourceRef.current = { tabId: activeTab.id, itemKey: activeTabTarget };
     }
   }, [activeTabId, activeTabItemKey]); // eslint-disable-line react-hooks/exhaustive-deps
 

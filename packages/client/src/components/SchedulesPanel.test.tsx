@@ -40,6 +40,19 @@ function fillValid() {
 }
 
 describe('SchedulesPanel', () => {
+  it('says that scripts of a scheduled collection wait, and does not send them to a server unreviewed', () => {
+    (state.collections[0] as { apilixPendingEvent?: unknown }).apilixPendingEvent = [{ listen: 'test', script: { type: '', exec: ['x()'] } }];
+    render(<SchedulesPanel />);
+    expect(screen.queryByText('Review')).toBeNull(); // not scheduled yet
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fillValid();
+    fireEvent.click(screen.getByText('Create'));
+    expect(screen.getByText('Review')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Export for a server'));
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('Review the disabled scripts'));
+    expect(saveFile).not.toHaveBeenCalled();
+  });
+
   it('says so when there is nothing, and creates a schedule that is kept on this machine', () => {
     render(<SchedulesPanel />);
     expect(screen.getByText('No schedule yet.')).toBeInTheDocument();

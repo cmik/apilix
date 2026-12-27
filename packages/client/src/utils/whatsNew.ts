@@ -47,6 +47,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'New scripts received by sync wait for your review',
+        text: 'A script that a sync brings and that is not already enabled on this computer no longer runs until you review it. Your teammates and the remote are not affected.',
+        wiki: 'Sync-and-Collaboration#new-scripts-wait-for-your-review',
+        behaviorChange: true,
+      },
+      {
         title: 'Know what imported scripts do before enabling them',
         text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',

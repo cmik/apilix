@@ -3,6 +3,7 @@ import { useApp } from '../store';
 import type { AppCollection, AppEnvironment } from '../types';
 import { generateHarFromItems } from '../utils/harUtils';
 import { generateHurlFromItems } from '../utils/hurlUtils';
+import { approveCollection } from '../utils/scriptQuarantine';
 import { buildPostmanExport } from '../utils/postmanExport';
 import { useToast } from './Toast';
 
@@ -75,7 +76,7 @@ export default function ExportModal({ onClose }: ExportModalProps) {
       filename = `${safeName}.har`;
       mimeType = 'application/json';
     } else if (format === 'hurl') {
-      content = generateHurlFromItems(col.item);
+      content = generateHurlFromItems(approveCollection(col).item);
       filename = `${safeName}.hurl`;
       mimeType = 'text/plain';
     } else {
@@ -140,21 +141,10 @@ export default function ExportModal({ onClose }: ExportModalProps) {
             content = generateHarFromItems(col.item, col.info.name);
             filename = `${safeName}.har`;
           } else if (format === 'hurl') {
-            content = generateHurlFromItems(col.item);
+            content = generateHurlFromItems(approveCollection(col).item);
             filename = `${safeName}.hurl`;
           } else {
-            const exported = {
-              info: {
-                name: col.info.name,
-                description: col.info.description,
-                schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
-                _postman_id: col._id,
-              },
-              item: col.item,
-              auth: col.auth,
-              event: col.event,
-              variable: col.variable,
-            };
+            const exported = buildPostmanExport(col, state.responseSchemas);
             content = JSON.stringify(exported, null, 2);
             filename = `${safeName}.postman_collection.json`;
           }

@@ -17,6 +17,7 @@ import { loadSnapshot, listHistory } from './snapshotEngine';
 import { countUndecryptableSecrets } from './storageDriver';
 import { mergeWorkspaces } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
+import { receiveSynced, toWire } from './scriptQuarantine';
 import { StaleVersionError } from './sync/errors';
 import {
   encryptWorkspaceData,
@@ -149,7 +150,8 @@ export interface SyncAdapter {
  * If remote encryption is configured, the data is encrypted before upload.
  * Throws on provider error; caller should dispatch SET_SYNC_STATUS accordingly.
  */
-export async function push(syncConfig: SyncConfig, data: WorkspaceData): Promise<void> {
+export async function push(syncConfig: SyncConfig, localData: WorkspaceData): Promise<void> {
+  const data = toWire(localData);
   assertNoUndecryptableSecrets(data);
   const adapter = getAdapter(syncConfig.provider as string);
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
@@ -172,7 +174,7 @@ export async function applyMerged(
   const remoteData = (!isEnvSyncEnabled(syncConfig) || !isGlobalSyncEnabled(syncConfig))
     ? (await fetchRemoteResult(adapter, syncConfig)).data ?? null
     : null;
-  const outboundData = buildOutboundWorkspaceData(mergedData, remoteData, syncConfig);
+  const outboundData = buildOutboundWorkspaceData(toWire(mergedData), remoteData, syncConfig);
   const payload: SyncPushPayload = syncConfig.encryptRemote && syncConfig.remotePassphrase
     ? await encryptWorkspaceData(outboundData, syncConfig.remotePassphrase)
     : outboundData;
@@ -191,14 +193,20 @@ export async function applyMerged(
  */
 export async function pull(
   syncConfig: SyncConfig,
+  localData: WorkspaceData,
   resolution?: ConflictResolution,
 ): Promise<WorkspaceData | null> {
-  const result = await pullWithMeta(syncConfig, resolution);
+  const result = await pullWithMeta(syncConfig, localData, resolution);
   return result.data;
 }
 
+/**
+ * The scripts of the returned data that are not enabled in `localData` are set aside: they wait for a review. What is
+ * not synced (environments, globals) keeps its local value.
+ */
 export async function pullWithMeta(
   syncConfig: SyncConfig,
+  localData: WorkspaceData,
   resolution?: ConflictResolution,
 ): Promise<SyncPullResult> {
   const adapter = getAdapter(syncConfig.provider as string);
@@ -221,7 +229,9 @@ export async function pullWithMeta(
     return { data: null, remoteState: await getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config) };
   }
 
-  return fetchRemoteResult(adapter, syncConfig);
+  const result = await fetchRemoteResult(adapter, syncConfig);
+  if (!result.data) return result;
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(result.data as WorkspaceData, localData), localData, syncConfig) };
 }
 
 /**
@@ -263,11 +273,15 @@ export async function testConnection(
  *
  * Falls back to using `localData` as the base when no merge-base snapshot is found
  * (i.e. the first time conflict resolution runs after migration).
+ *
+ * The package holds the scripts as the remote has them, so that the merge compares like with like: pass what comes
+ * out of it to `receiveSynced` before storing it.
  */
 export async function pullForMerge(
   syncConfig: SyncConfig,
-  localData: WorkspaceData,
+  currentData: WorkspaceData,
 ): Promise<ConflictPackage> {
+  const localData = toWire(currentData);
   const adapter = getAdapter(syncConfig.provider as string);
   let remoteResult: SyncPullResult;
   if (adapter.pullWithMeta) {
@@ -316,8 +330,9 @@ export async function pullForMerge(
  */
 export async function hasLocalUnpushedChanges(
   syncConfig: SyncConfig,
-  localData: WorkspaceData,
+  currentData: WorkspaceData,
 ): Promise<boolean> {
+  const localData = toWire(currentData);
   if (!syncConfig.metadata?.lastMergeBaseSnapshotId && !syncConfig.metadata?.lastSyncedAt) {
     return true;
   }
@@ -333,7 +348,7 @@ async function resolveMergeBaseData(
   const baseSnapshotId = syncConfig.metadata?.lastMergeBaseSnapshotId;
   if (baseSnapshotId) {
     const snap = await loadSnapshot(syncConfig.workspaceId, baseSnapshotId);
-    if (snap) return snap.data;
+    if (snap) return toWire(snap.data);
   }
 
   if (syncConfig.metadata?.lastSyncedAt) {
@@ -343,7 +358,7 @@ async function resolveMergeBaseData(
     const target = history.find(h => h.timestamp <= syncConfig.metadata!.lastSyncedAt!);
     if (target) {
       const snap = await loadSnapshot(syncConfig.workspaceId, target.snapshotId);
-      if (snap) return snap.data;
+      if (snap) return toWire(snap.data);
     }
   }
 
@@ -358,9 +373,10 @@ async function resolveMergeBaseData(
  */
 export async function rebaseAfterStale(
   syncConfig: SyncConfig,
-  localData: WorkspaceData,
+  currentData: WorkspaceData,
   previousRemoteData: WorkspaceData,
 ): Promise<ConflictPackage> {
+  const localData = toWire(currentData);
   const adapter = getAdapter(syncConfig.provider as string);
   let remoteResult: SyncPullResult;
   if (adapter.pullWithMeta) {
