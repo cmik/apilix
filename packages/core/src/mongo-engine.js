@@ -28,10 +28,11 @@ class MongoEngine {
     try {
       await client.connect();
       await client.db('admin').command({ ping: 1 });
-      await client.close();
       return true;
     } catch (error) {
       return false;
+    } finally {
+      await client.close().catch(() => {});
     }
   }
 
@@ -44,15 +45,17 @@ class MongoEngine {
     if (this.clients.has(connectionUri)) return this.clients.get(connectionUri);
     // two calls at the same time share one connection: a second client could never be closed
     if (!this.connecting.has(connectionUri)) {
-      const pending = this.connect(connectionUri).finally(() => {
-        if (this.connecting.get(connectionUri) === pending) this.connecting.delete(connectionUri);
+      const current = () => this.connecting.get(connectionUri) === pending;
+      const pending = this.connect(connectionUri, current).finally(() => {
+        if (current()) this.connecting.delete(connectionUri);
       });
       this.connecting.set(connectionUri, pending);
     }
     return this.connecting.get(connectionUri);
   }
 
-  async connect(connectionUri) {
+  /** `current` tells whether the connection is still wanted: not once closeConnection or closeAll was called. */
+  async connect(connectionUri, current) {
     const client = createClient(connectionUri, {
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,
@@ -61,6 +64,7 @@ class MongoEngine {
 
     try {
       await client.connect();
+      if (!current()) throw new Error('the connection was closed');
       this.clients.set(connectionUri, client);
       return client;
     } catch (error) {
@@ -86,12 +90,16 @@ class MongoEngine {
       const result = await Promise.all(
         collections.map(async (col) => {
           try {
-            const [{ storageStats: stats }] = await db.collection(col.name).aggregate([{ $collStats: { storageStats: {} } }]).toArray();
+            // one document per shard
+            const shards = await db.collection(col.name).aggregate([{ $collStats: { storageStats: {} } }]).toArray();
+            const sum = (key) => shards.reduce((total, { storageStats: s }) => total + (Number(s[key]) || 0), 0);
+            const count = sum('count');
+            const size = sum('size');
             return {
               name: col.name,
-              count: stats.count || 0,
-              avgSize: stats.avgObjSize || 0,
-              totalSize: stats.size || 0,
+              count,
+              avgSize: count ? Math.round(size / count) : 0,
+              totalSize: size,
             };
           } catch {
             // If stats fail, return basic info
@@ -237,10 +245,11 @@ class MongoEngine {
    * @param {string} connectionUri - MongoDB connection string
    */
   async closeConnection(connectionUri) {
+    this.connecting.delete(connectionUri);
     const client = this.clients.get(connectionUri);
     if (client) {
-      await client.close();
       this.clients.delete(connectionUri);
+      await client.close();
     }
   }
 
@@ -248,14 +257,16 @@ class MongoEngine {
    * Close all cached connections
    */
   async closeAll() {
-    for (const [, client] of this.clients) {
+    const open = [...this.clients.values()];
+    this.clients.clear();
+    this.connecting.clear();
+    for (const client of open) {
       try {
         await client.close();
       } catch {
         // Ignore errors on close
       }
     }
-    this.clients.clear();
   }
 }
 
@@ -319,7 +330,8 @@ function mongoCaOptions(uri) {
 }
 
 // No effect since the driver 4, and refused by the driver 7. Many saved connection strings still have them.
-const LEGACY_URI_OPTIONS = new Set(['usenewurlparser', 'useunifiedtopology']);
+// timeoutMS is applied by replyTimeout.
+const LEGACY_URI_OPTIONS = new Set(['usenewurlparser', 'useunifiedtopology', 'timeoutms']);
 const isLegacyOption = (pair) => LEGACY_URI_OPTIONS.has(pair.split('=')[0].toLowerCase());
 
 /** The URI without the options the driver no longer knows; the rest is kept byte for byte. */
@@ -338,8 +350,11 @@ function dropLegacyUriOptions(uri) {
  * which no longer has an effect in the driver).
  */
 function replyTimeout(uri, asked) {
-  const read = (name) => Number((new RegExp(`[?&]${name}=(\\d{1,9})(?=&|#|$)`, 'i').exec(String(uri)) || [])[1]) || 0;
-  const limits = [asked, read('socketTimeoutMS') || read('timeoutMS')].filter((ms) => ms > 0);
+  const read = (name) => {
+    const found = new RegExp(`[?&]${name}=(\\d{1,9})(?=&|#|$)`, 'i').exec(String(uri));
+    return found ? Number(found[1]) : undefined;
+  };
+  const limits = [asked, read('socketTimeoutMS') ?? read('timeoutMS')].filter((ms) => ms > 0); // 0: no limit
   return limits.length ? { socketTimeoutMS: Math.min(...limits) } : {};
 }
 
@@ -351,7 +366,7 @@ function refusedInOriginal(err, uri) {
   const at = /^(.*unsupported options, at position: )([\d, ]+)$/.exec((err && err.message) || '');
   if (!at) return err;
   const kept = [];
-  uri.slice(uri.indexOf('?') + 1).split('&').forEach((pair, i) => { if (!isLegacyOption(pair)) kept.push(i + 1); });
+  uri.slice(uri.indexOf('?') + 1).split('&').filter(Boolean).forEach((pair, i) => { if (!isLegacyOption(pair)) kept.push(i + 1); });
   return new Error(at[1] + at[2].split(',').map((n) => kept[Number(n) - 1] || Number(n)).join(', '));
 }
 

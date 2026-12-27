@@ -182,3 +182,30 @@ test('two first calls at the same time share one client', async (t) => {
   assert.equal(connections, 1);
   await mongoEngine.closeConnection(uri);
 });
+
+test('a connection still pending when all are closed is not kept', async (t) => {
+  let closed = 0;
+  mockMongoClient(t);
+  t.mock.method(MongoClient.prototype, 'connect', async function () { await new Promise((r) => setTimeout(r, 10)); return this; });
+  t.mock.method(MongoClient.prototype, 'close', async function () { closed++; });
+  const uri = 'mongodb://127.0.0.1:27017/closed-while-connecting';
+  const first = mongoEngine.getClient(uri);
+  await mongoEngine.closeAll();
+  const before = closed;
+  const second = mongoEngine.getClient(uri); // a new attempt, not the abandoned one
+  await assert.rejects(first, /the connection was closed/);
+  assert.equal(closed, before + 1);
+  assert.equal(await second, await mongoEngine.getClient(uri));
+  await mongoEngine.closeConnection(uri);
+});
+
+test('listCollections adds up the shards of a collection', async (t) => {
+  mockMongoClient(t);
+  t.mock.method(MongoClient.prototype, 'db', () => ({
+    listCollections: () => ({ toArray: async () => [{ name: 'orders' }] }),
+    collection: () => ({ aggregate: () => ({ toArray: async () => [{ storageStats: { count: 10, size: 1000 } }, { storageStats: { count: 30, size: 1000 } }] }) }),
+  }));
+  const uri = 'mongodb://127.0.0.1:27017/shards';
+  assert.deepEqual(await mongoEngine.listCollections(uri, 'shop'), [{ name: 'orders', count: 40, avgSize: 50, totalSize: 2000 }]);
+  await mongoEngine.closeConnection(uri);
+});
