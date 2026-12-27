@@ -21,7 +21,7 @@
     "@yao-pkg/pkg": "6.23.0",
     "ajv": "^8.20.0",
     "ajv-draft-04": "^1.0.0",
-    "axios": "^1.15.2",
+    "axios": "^1.23.0",
     "buffer": "^5.7.1",
     "csv-parse": "7.0.3",
     "dompurify": "^3.5.1",
@@ -43,13 +43,13 @@
     "@types/react": "^18.3.28",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.2.1",
-    "@vitest/coverage-v8": "^4.1.4",
+    "@vitest/coverage-v8": "^4.1.12",
     "autoprefixer": "^10.4.17",
     "jsdom": "^29.0.2",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.3.3",
     "vite": "^6.4.2",
-    "vitest": "^4.1.4"
+    "vitest": "^4.1.12"
   }
 }
