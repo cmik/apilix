@@ -250,6 +250,8 @@ function extractMongoConnection(config, vars, context) {
   if ((!found || !found.uri) && Array.isArray(context && context.databases)) {
     const dbEntry = context.databases.find(d => d && d.type === 'mongodb' && d._id === connectionId);
     if (dbEntry && dbEntry.connectionUri) {
+      const unreadable = require('./stored-secrets').unreadableDatabase(dbEntry);
+      if (unreadable) throw new Error(unreadable);
       found = {
         uri: dbEntry.connectionUri,
         tls: dbEntry,

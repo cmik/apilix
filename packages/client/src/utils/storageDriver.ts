@@ -236,7 +236,7 @@ export interface StoredSyncConfig {
   readOnly?: boolean;
   /** When true, workspace data is encrypted before being pushed to the remote. */
   encryptRemote?: boolean;
-  /** Remote passphrase encrypted with Electron safeStorage (base64). Never plaintext. */
+  /** Remote passphrase encrypted with Electron safeStorage (base64), when the computer can encrypt. */
   encryptedRemotePassphrase?: string;
   /**
    * Transient field: populated by readSyncConfig after decrypting
@@ -410,6 +410,20 @@ export function countUndecryptableSecrets(data: WorkspaceData): number {
   return workspaceSlots(data).filter(s => looksEncrypted(s.value)).length;
 }
 
+let encryptionRefused = false;
+const refusalListeners = new Set<() => void>();
+function setEncryptionRefused(refused: boolean): void {
+  if (refused === encryptionRefused) return;
+  encryptionRefused = refused;
+  refusalListeners.forEach(listener => listener());
+}
+/** True when the last value to save could not be encrypted on this computer (access refused, or no keychain). */
+export const isEncryptionRefused = (): boolean => encryptionRefused;
+export function onEncryptionRefused(listener: () => void): () => void {
+  refusalListeners.add(listener);
+  return () => { refusalListeners.delete(listener); };
+}
+
 /** What this session has encrypted or decrypted, used again when the keychain stops answering. Memory only. */
 const knownCiphertext = new Map<string, string>();
 
@@ -422,15 +436,15 @@ export async function encryptValue(value: string): Promise<string> {
     let encrypted: string | null = null;
     try {
       encrypted = await api.encryptString(value);
-    } catch (err) {
-      // no plain text instead of a value that is encrypted on disk
-      if (!knownCiphertext.has(value)) throw err;
-    }
+    } catch { /* like a refusal */ }
+    setEncryptionRefused(!encrypted);
+    // no plain text instead of a value that is encrypted on disk
     encrypted ??= knownCiphertext.get(value) ?? null;
     if (encrypted) {
       knownCiphertext.set(value, encrypted);
       return encrypted;
     }
+    // A new value: saved as it is rather than lost with the rest of the workspace. The panels say so.
   }
   // Browser, or a system without a keychain: store as-is (no encryption available)
   return value;

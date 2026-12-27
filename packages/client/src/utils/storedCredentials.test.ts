@@ -65,7 +65,13 @@ describe('credentials on disk (desktop app)', () => {
       expect((await StorageDriver.readWorkspace('w'))!.mockPort).toBe(4000);
     }
     useDesktop({ encryptString: async () => { throw new Error('locked'); } });
-    await expect(StorageDriver.writeWorkspace('w', data([{ ...sql, password: 'typed-now' } as DatabaseConnection]))).rejects.toThrow('locked');
+    // a new value has no encrypted form: saved with the rest, and said in the panels
+    await StorageDriver.writeWorkspace('w', data([{ ...sql, password: 'typed-now' } as DatabaseConnection]));
+    expect((await StorageDriver.readWorkspace('w'))!.databases![0]).toMatchObject({ password: 'typed-now' });
+    expect(StorageDriver.isEncryptionRefused()).toBe(true);
+    useDesktop();
+    await StorageDriver.writeWorkspace('w', data([{ ...sql, password: 'typed-now' } as DatabaseConnection]));
+    expect(StorageDriver.isEncryptionRefused()).toBe(false);
     expect(everywhere()).not.toContain('typed-now');
   });
 
@@ -104,7 +110,7 @@ describe('credentials encrypted on another computer', () => {
     expect((await StorageDriver.readWorkspace('w'))!.databases).toEqual(stuck.databases);
     const fetched = vi.spyOn(globalThis, 'fetch');
     await expect(pull({ workspaceId: 'w', provider: 'http', config: { endpoint: 'https://h', token: foreign } } as SyncConfig, stuck)).rejects.toThrow(/cannot be decrypted on this computer/);
-    await expect(pull({ workspaceId: 'w', provider: 'http', config: { endpoint: 'https://h' }, encryptRemote: true, remotePassphrase: foreign, isShared: true } as unknown as SyncConfig, stuck)).rejects.toThrow(/Import the shared workspace again/);
+    await expect(pull({ workspaceId: 'w', provider: 'http', config: { endpoint: 'https://h' }, encryptRemote: true, remotePassphrase: foreign, isShared: true } as unknown as SyncConfig, stuck)).rejects.toThrow(/Ask for a new share file/);
     expect(fetched).not.toHaveBeenCalled();
   });
 

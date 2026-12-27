@@ -478,7 +478,7 @@ function adapterFor({ provider, config, encryptRemote, remotePassphrase, isShare
   // an unreadable passphrase would encrypt the remote with a key nobody has
   if ([...Object.values(config ?? {}), encryptRemote ? remotePassphrase : ''].some(looksLikeEncryptedBlob)) {
     throw new Error('The sync credentials saved here cannot be decrypted on this computer (encrypted on another computer or account). '
-      + (isShared ? 'Import the shared workspace again from its share file.' : 'Enter them again in the Sync tab.'));
+      + (isShared ? 'Ask for a new share file and import it again.' : 'Enter them again in the Sync tab.'));
   }
   return getAdapter(provider as string);
 }

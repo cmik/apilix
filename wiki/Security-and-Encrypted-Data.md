@@ -181,9 +181,9 @@ A value that is only a `{{variable}}` is not a credential and stays readable, li
 
 **Files saved by an older version** are converted once, a few seconds after the first start. An older version of Apilix does not read the converted values: after going back to it, enter the passwords again. It also refuses a backup made with beta.40 or later. The CLI cannot use the credentials of a workspace file of the app given to `--databases`: write them in a file of your own, or use a `{{variable}}`. The browser engine may keep a previous copy of `localStorage` in its own files for a while: to be sure that a password saved before beta.40 is of no use, change it.
 
-**When the values cannot be read** (data folder copied from another computer, access to the keychain refused), Apilix shows a warning in the Databases and Sync tabs, keeps the values as they are and does not send them to the sync server. Enter them again, import the share file again for a shared workspace, or restore a backup made on the other computer.
+**When the values cannot be read** (data folder copied from another computer, access to the keychain refused), Apilix shows a warning in the Databases and Sync tabs, keeps the values as they are and does not send them to the sync server. Enter them again; for databases and variables, you can also restore a backup made on the other computer; for a shared workspace, import a new share file.
 
-**When the system offers no encryption** (some Linux desktops without a keyring), the values are saved as they are.
+**When the system does not encrypt** (access to the keychain refused, some Linux desktops without a keyring), values already encrypted stay so, new ones are saved as they are, and the Environments, Databases and Sync panels say it.
 
 Not covered: what a sync sends to the remote (see [Remote Data Encryption](#remote-data-encryption)), including the local copy of a Git remote in `git-sync`; tokens typed in the authorization of a request (use a secret variable); the proxy address and client certificates in the settings.
 

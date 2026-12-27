@@ -54,6 +54,12 @@ function databaseSlots(databases, only) {
   return out;
 }
 
+/** Why this saved connection cannot be used here, or null: its credentials are still encrypted, and must not be sent. */
+function unreadableDatabase(config) {
+  if (!databaseSlots([config]).some((s) => looksEncrypted(s.value))) return null;
+  return `The credentials of the database connection "${config.name || config._id || config.type}" were encrypted by the desktop app and cannot be read here. Enter them again, or use a {{variable}}.`;
+}
+
 /** Credentials of the settings of a sync provider. */
 function syncConfigSlots(config) {
   if (!isObject(config)) return [];
@@ -76,4 +82,4 @@ function workspaceSlots(data) {
   return [...out, ...databaseSlots(data.databases)];
 }
 
-module.exports = { looksEncrypted, holdsCredentials, databaseSlots, syncConfigSlots, workspaceSlots };
+module.exports = { looksEncrypted, holdsCredentials, databaseSlots, unreadableDatabase, syncConfigSlots, workspaceSlots };

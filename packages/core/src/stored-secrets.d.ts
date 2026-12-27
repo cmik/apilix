@@ -4,3 +4,4 @@ export function holdsCredentials(address: unknown): boolean;
 export function databaseSlots(databases: unknown, only?: (value: string) => boolean): SecretSlot[];
 export function syncConfigSlots(config: unknown): SecretSlot[];
 export function workspaceSlots(data: unknown): SecretSlot[];
+export function unreadableDatabase(config: unknown): string | null;
