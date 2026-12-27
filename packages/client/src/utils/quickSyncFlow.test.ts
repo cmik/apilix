@@ -6,16 +6,20 @@ import {
 } from './quickSyncFlow';
 
 describe('getQuickSyncInitialPhase', () => {
-  it('chooses merge-before-push when local changes exist and workspace is writable', () => {
-    expect(getQuickSyncInitialPhase({ hasLocalUnpushed: true, readOnly: false })).toBe('merge-before-push');
+  const input = { readOnly: false, hasLocalUnpushed: true, everSynced: true, hasContent: true };
+  it('merges when local changes exist, in a read-only workspace too', () => {
+    expect(getQuickSyncInitialPhase(input)).toBe('merge-before-push');
+    expect(getQuickSyncInitialPhase({ ...input, readOnly: true })).toBe('merge-before-push');
+    expect(getQuickSyncInitialPhase({ ...input, readOnly: true, everSynced: false })).toBe('merge-before-push');
+    expect(getQuickSyncInitialPhase({ ...input, readOnly: true, hasContent: false })).toBe('merge-before-push'); // emptied here
   });
 
   it('chooses pull-only when there are no local changes', () => {
-    expect(getQuickSyncInitialPhase({ hasLocalUnpushed: false, readOnly: false })).toBe('pull-only');
+    expect(getQuickSyncInitialPhase({ ...input, hasLocalUnpushed: false })).toBe('pull-only');
   });
 
-  it('chooses pull-only for read-only workspaces even with local changes', () => {
-    expect(getQuickSyncInitialPhase({ hasLocalUnpushed: true, readOnly: true })).toBe('pull-only');
+  it('chooses pull-only for the first pull into an empty read-only workspace', () => {
+    expect(getQuickSyncInitialPhase({ readOnly: true, hasLocalUnpushed: true, everSynced: false, hasContent: false })).toBe('pull-only');
   });
 });
 

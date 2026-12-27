@@ -31,11 +31,16 @@ import {
   getRemoteSyncState,
   applyMerged as syncApplyMerged,
   pullForMerge,
+  hasLocalEdits,
+  hasLocalUnpushedChanges,
+  syncBaseOf,
   rebaseAfterStale,
   ConflictError,
   StaleVersionError,
   testConnection as syncTestConnection,
 } from '../utils/syncEngine';
+import { getQuickSyncInitialPhase } from '../utils/quickSyncFlow';
+import { hasContent } from '../utils/loadedShape';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import ConflictMergeModal from './ConflictMergeModal';
 import ConfirmModal from './ConfirmModal';
@@ -1194,6 +1199,7 @@ function SyncTab() {
   const [syncEnvironments, setSyncEnvironments] = useState(true);
   const [syncGlobalVariables, setSyncGlobalVariables] = useState(true);
   const [readOnly, setReadOnly] = useState(false);
+  const notSynced = [...(syncEnvironments ? [] : ['environments']), ...(syncGlobalVariables ? [] : ['global variables'])];
   const [encryptRemote, setEncryptRemote] = useState(false);
   const [remotePassphrase, setRemotePassphrase] = useState('');
   const [showRemotePassphrase, setShowRemotePassphrase] = useState(false);
@@ -1205,6 +1211,8 @@ function SyncTab() {
   const [activity, setActivity] = useState<SyncActivityEntry[]>([]);
   const [pendingPushConfirm, setPendingPushConfirm] = useState<{ message: string; resolve: (v: boolean) => void } | null>(null);
   const [pendingEmptyPushConfirm, setPendingEmptyPushConfirm] = useState<{ resolve: (v: boolean) => void } | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [pendingReplace, setPendingReplace] = useState<{ resolve: (v: boolean) => void } | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [exportEncrypt, setExportEncrypt] = useState(true);
   const [exportPassphrase, setExportPassphrase] = useState('');
@@ -1287,8 +1295,8 @@ function SyncTab() {
     await StorageDriver.appendSyncActivity(workspaceId, entry);
   }
 
-  async function saveConfig() {
-    await StorageDriver.writeSyncConfig(workspaceId, provider, fields, syncMetadata, readOnly, {
+  const writeSyncState = (metadata: SyncMetadata | undefined) =>
+    StorageDriver.writeSyncConfig(workspaceId, provider, fields, metadata, readOnly, {
       encryptRemote,
       remotePassphrase: remotePassphrase || undefined,
       syncEnvironments,
@@ -1297,9 +1305,15 @@ function SyncTab() {
       sharePolicy,
       importedEncrypted: importedEncrypted || undefined,
     });
+
+  async function saveConfig() {
+    await writeSyncState(syncMetadata);
     await logActivity('save-config', 'info', 'Sync configuration saved');
     dispatch({ type: 'BUMP_SYNC_CONFIG_VERSION' });
   }
+
+  const saveSyncBase = (data: WorkspaceData, summary: string) =>
+    SnapshotEngine.createSyncBase(workspaceId, syncBaseOf(getSyncConfig(), data), summary);
 
   function getSyncConfig(): SyncConfig {
     return {
@@ -1307,6 +1321,7 @@ function SyncTab() {
       provider,
       config: fields,
       metadata: syncMetadata,
+      readOnly: readOnly || undefined,
       syncEnvironments,
       syncGlobalVariables,
       encryptRemote,
@@ -1399,7 +1414,7 @@ function SyncTab() {
 
       await syncPush(cfg, data);
       const remoteState = await getRemoteSyncState(cfg);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after push');
+      const mergeBaseSnapshotId = await saveSyncBase(data, 'sync base after push');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1407,14 +1422,7 @@ function SyncTab() {
         lastMergeBaseSnapshotId: mergeBaseSnapshotId,
       };
       setSyncMetadata(nextMetadata);
-      await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, {
-        encryptRemote,
-        remotePassphrase: remotePassphrase || undefined,
-        syncEnvironments,
-        syncGlobalVariables,
-        isShared,
-        sharePolicy,
-      });
+      await writeSyncState(nextMetadata);
       await StorageDriver.writeWorkspace(workspaceId, data);
       dispatch({ type: 'SET_SYNC_STATUS', payload: { workspaceId, status: 'idle' } });
       await logActivity('push', 'success', 'Push completed', remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
@@ -1426,19 +1434,100 @@ function SyncTab() {
     }
   }
 
+  /** Merge the remote with the local workspace: applied at once without a conflict, else shown for review. */
+  async function mergeRemote(cfg: SyncConfig, localData: WorkspaceData) {
+    const keptLocal = readOnly && await hasLocalEdits(cfg, localData);
+    const pkg = await pullForMerge(cfg, localData);
+    if (readOnly && pkg.remoteWasEmpty) {
+      await logActivity('pull', 'info', 'Pull completed', 'Remote is empty');
+      setStatus('ok'); setMsg('Remote is empty — nothing to pull');
+      return;
+    }
+    if (pkg.mergeResult.conflicts.length === 0) {
+      // No real conflicts — apply the auto-merged result immediately.
+      const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
+      if (localData) await SnapshotEngine.createSnapshot(workspaceId, localData, 'pre-merge backup');
+      if (!readOnly) {
+        if (pkg.remoteVersion) {
+          await syncApplyMerged(cfg, mergedData, pkg.remoteVersion);
+        } else {
+          await syncPush(cfg, mergedData);
+        }
+      }
+      const remoteState = await getRemoteSyncState(cfg);
+      if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
+      const mergeBaseSnapshotId = await saveSyncBase(readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
+      const nextMetadata: SyncMetadata = {
+        ...(syncMetadata ?? {}),
+        lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
+        lastSyncedVersion: remoteState.version ?? syncMetadata?.lastSyncedVersion,
+        lastMergeBaseSnapshotId: mergeBaseSnapshotId,
+      };
+      setSyncMetadata(nextMetadata);
+      await writeSyncState(nextMetadata);
+      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+      await StorageDriver.writeWorkspace(workspaceId, mergedData);
+      await logActivity('merge-applied', 'success', 'Auto-merge applied (no manual conflicts)');
+      setStatus('ok'); setMsg(`${keptLocal ? 'Pulled — your local changes were kept (read-only: nothing was sent)' : readOnly ? 'Pulled successfully' : 'Pulled and auto-merged successfully'}${pendingAfterSync(mergedData)}`);
+    } else {
+      await logActivity('merge-opened', 'warning', 'Opened merge review', `${pkg.mergeResult.conflicts.length} conflict(s)`);
+      setConflictPackage(pkg);
+      setStatus('idle'); setMsg('');
+    }
+  }
+
+  /** The remote changes are left out. In a read-only workspace, which never sends its version, they are not asked again. */
+  async function keepLocal(pkg: ConflictPackage) {
+    setStatus('busy'); setMsg('Saving…');
+    try {
+      if (readOnly) {
+        const remoteState = await getRemoteSyncState(getSyncConfig());
+        const nextMetadata: SyncMetadata = {
+          ...(syncMetadata ?? {}),
+          lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
+          lastSyncedVersion: remoteState.version ?? syncMetadata?.lastSyncedVersion,
+          lastMergeBaseSnapshotId: await saveSyncBase(unsentBase(pkg.remoteData, getCurrentWorkspaceData()), 'sync base after keep-local'),
+        };
+        setSyncMetadata(nextMetadata);
+        await writeSyncState(nextMetadata);
+      }
+      setStatus('ok'); setMsg(readOnly ? 'Your version was kept — the remote changes made until now were left out for good' : 'Your local version was kept');
+    } catch (err: unknown) {
+      setStatus('error'); setMsg((err as Error).message);
+    }
+  }
+
+  /** Before the remote version replaces the workspace: asks if the user edited something since the last sync, and saves a snapshot. */
+  async function mayReplace(cfg: SyncConfig, localData: WorkspaceData): Promise<boolean> {
+    if (!await hasLocalEdits(cfg, localData)) return true;
+    const confirmed = await new Promise<boolean>(resolve => setPendingReplace({ resolve }));
+    if (!confirmed) { setStatus('ok'); setMsg('Canceled — nothing was changed'); return false; }
+    await SnapshotEngine.createSnapshot(workspaceId, localData, 'before replacing with the remote version');
+    return true;
+  }
+
   async function handlePull(resolution?: 'keep-local' | 'keep-remote') {
     setStatus('busy'); setMsg('Pulling…'); setConflict(null); setConflictPackage(null);
     try {
       await saveConfig();
       const cfg = getSyncConfig();
       const localData = getCurrentWorkspaceData();
+      if (!resolution && readOnly && getQuickSyncInitialPhase({
+        readOnly, hasLocalUnpushed: await hasLocalUnpushedChanges(cfg, localData),
+        everSynced: !!syncMetadata?.lastSyncedAt, hasContent: hasContent(localData),
+      }) === 'merge-before-push') {
+        await mergeRemote(cfg, localData);
+        return;
+      }
+      if (resolution === 'keep-remote') await SnapshotEngine.createSnapshot(workspaceId, localData, 'before replacing with the remote version');
       const result = await syncPullWithMeta(cfg, localData, resolution);
       const data = result.data;
       if (data) {
+        if (!resolution && !await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
-        const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, data, 'sync base after pull');
+        const mergeBaseSnapshotId = await saveSyncBase(data, 'sync base after pull');
         const nextMetadata: SyncMetadata = {
           ...(syncMetadata ?? {}),
           lastSyncedAt: result.remoteState.timestamp ?? new Date().toISOString(),
@@ -1446,9 +1535,11 @@ function SyncTab() {
           lastMergeBaseSnapshotId: mergeBaseSnapshotId,
         };
         setSyncMetadata(nextMetadata);
-        await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
+        await writeSyncState(nextMetadata);
         await logActivity('pull', 'success', 'Pull completed', result.remoteState.version ? `Version ${result.remoteState.version.slice(0, 8)}` : undefined);
         setStatus('ok'); setMsg(`Pulled successfully${pendingAfterSync(data)}`);
+      } else if (resolution === 'keep-local') {
+        setStatus('ok'); setMsg('Your local version was kept');
       } else {
         await logActivity('pull', 'info', 'Pull completed', 'Remote is empty');
         setStatus('ok'); setMsg('Remote is empty — nothing to pull');
@@ -1458,40 +1549,7 @@ function SyncTab() {
         await logActivity('conflict-detected', 'warning', 'Remote conflict detected', err.remoteVersion ? `Version ${err.remoteVersion.slice(0, 8)}` : undefined);
         setStatus('busy'); setMsg('Loading merge data…');
         try {
-          const localData = getCurrentWorkspaceData();
-          const cfg = getSyncConfig();
-          const pkg = await pullForMerge(cfg, localData);
-          await logActivity('merge-opened', 'warning', 'Opened merge review', `${pkg.mergeResult.conflicts.length} conflict(s)`);
-          if (pkg.mergeResult.conflicts.length === 0) {
-            // No real conflicts — apply the auto-merged result immediately.
-            const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
-            if (localData) await SnapshotEngine.createSnapshot(workspaceId, localData, 'pre-merge backup');
-            if (!readOnly) {
-              if (pkg.remoteVersion) {
-                await syncApplyMerged(cfg, mergedData, pkg.remoteVersion);
-              } else {
-                await syncPush(cfg, mergedData);
-              }
-            }
-            const remoteState = await getRemoteSyncState(cfg);
-            if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
-            const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
-            const nextMetadata: SyncMetadata = {
-              ...(syncMetadata ?? {}),
-              lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
-              lastSyncedVersion: remoteState.version ?? syncMetadata?.lastSyncedVersion,
-              lastMergeBaseSnapshotId: mergeBaseSnapshotId,
-            };
-            setSyncMetadata(nextMetadata);
-            await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
-            dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-            await StorageDriver.writeWorkspace(workspaceId, mergedData);
-            await logActivity('merge-applied', 'success', 'Auto-merge applied (no manual conflicts)');
-            setStatus('ok'); setMsg(`Pulled and auto-merged successfully${pendingAfterSync(mergedData)}`);
-          } else {
-            setConflictPackage(pkg);
-            setStatus('idle'); setMsg('');
-          }
+          await mergeRemote(getSyncConfig(), getCurrentWorkspaceData());
         } catch {
           setConflict({ remoteTimestamp: err.remoteLastModified, localTimestamp: err.localLastSaved });
           setStatus('idle'); setMsg('');
@@ -1523,7 +1581,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       assertUnchangedSince(workspaceId, localData);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
+      const mergeBaseSnapshotId = await saveSyncBase(readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1531,7 +1589,7 @@ function SyncTab() {
         lastMergeBaseSnapshotId: mergeBaseSnapshotId,
       };
       setSyncMetadata(nextMetadata);
-      await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
+      await writeSyncState(nextMetadata);
       dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
       await StorageDriver.writeWorkspace(workspaceId, mergedData);
       await logActivity('merge-applied', 'success', 'Merged workspace applied', readOnly ? 'local only (read-only)' : remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
@@ -1563,9 +1621,11 @@ function SyncTab() {
     try {
       const cfg = getSyncConfig();
       const localData = getCurrentWorkspaceData();
-      const result = await syncPullWithMeta(cfg, localData);
+      // the remote on screen may be another one than the last synced: its base and date say nothing here
+      const result = await syncPullWithMeta({ ...cfg, metadata: undefined }, localData);
       const data = result.data;
       if (data) {
+        if (!await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
@@ -1752,7 +1812,7 @@ function SyncTab() {
       <div className="flex items-center justify-between py-2 px-3 rounded-lg bg-slate-800/40 border border-slate-800">
         <div className="min-w-0">
           <p id="read-only-mode-label" className="text-xs font-medium text-slate-300">Read-only mode</p>
-          <p className="text-[10px] text-slate-500 mt-0.5">Pull only — push operations are disabled for this workspace</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Pull only — your changes stay on this computer and are never sent</p>
         </div>
         <button
           type="button"
@@ -1846,6 +1906,15 @@ function SyncTab() {
           </button>
         )}
       </div>
+      {readOnly && syncMetadata?.lastSyncedAt && (
+        <button
+          onClick={() => setConfirmReplace(true)}
+          disabled={status === 'busy'}
+          className="w-full py-1.5 text-xs text-slate-500 hover:text-slate-300 border border-dashed border-slate-700 hover:border-slate-600 rounded transition-colors disabled:opacity-50"
+        >
+          Discard my changes and use the remote version
+        </button>
+      )}
       {/* One-time import — hidden for shared workspaces */}
       {!isShared && (
         <button
@@ -1927,12 +1996,29 @@ function SyncTab() {
         <ConflictMergeModal
           conflictPackage={conflictPackage}
           onResolved={(merged) => handleMergeResolved(merged)}
-          onKeepLocal={() => { setConflictPackage(null); handlePull('keep-local'); }}
+          onKeepLocal={() => { setConflictPackage(null); void keepLocal(conflictPackage); }}
           onKeepRemote={() => { setConflictPackage(null); handlePull('keep-remote'); }}
           onClose={() => { setConflictPackage(null); }}
         />
       )}
 
+      {(confirmReplace || pendingReplace) && (
+        <ConfirmModal
+          title="Use the remote version?"
+          message={`This workspace becomes a copy of the remote one, and what you changed on this computer is removed.${notSynced.length ? ` Your ${notSynced.join(' and ')} stay as they are: they are not synced.` : ''}${isBrowserMode ? ' This cannot be undone.' : ' A snapshot is saved first in History.'}`}
+          confirmLabel="Discard my changes"
+          danger={true}
+          onConfirm={() => {
+            if (pendingReplace) { setPendingReplace(null); pendingReplace.resolve(true); return; }
+            setConfirmReplace(false);
+            void handlePull('keep-remote');
+          }}
+          onCancel={() => {
+            if (pendingReplace) { setPendingReplace(null); pendingReplace.resolve(false); return; }
+            setConfirmReplace(false);
+          }}
+        />
+      )}
       {pendingPushConfirm && (
         <ConfirmModal
           title="Unsaved changes"

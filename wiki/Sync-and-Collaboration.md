@@ -101,7 +101,7 @@ All four providers expose the same four actions:
 | Button | Operation | Description |
 |---|---|---|
 | **Push ↑** | Upload | Serialise the current workspace and upload it to the remote. Credentials are saved first. |
-| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. |
+| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. If you edited it since the last sync, Apilix asks first. In a [read-only workspace](#read-only-workspaces), your local changes are kept. |
 | **Save config** | Persist credentials | Save the connection fields to disk without pushing or pulling. |
 | **Import once ↓** | One-time clone | Pull once without persisting the sync configuration — useful for cloning a workspace without setting up ongoing sync. |
 
@@ -119,6 +119,13 @@ The top-bar **Sync** button (`Cmd/Ctrl+Shift+S`) is a pull-first workflow:
 If you save a change while a sync is running, the workspace is not replaced and a message asks you to sync again.
 
 This ordering reduces accidental overwrite risk by always reconciling with remote before upload.
+
+### Read-only workspaces
+
+With **Read-only mode** on in the Sync tab, Apilix takes the changes of the remote and never sends yours.
+
+- What you change on this computer is kept: **Pull ↓** and Quick Sync merge the remote changes with yours. If both sides changed the same thing, the merge window asks which version to keep.
+- To go back to an exact copy of the remote, choose **Discard my changes and use the remote version** in the Sync tab. Environments and global variables stay as they are if you turned their sync off. In the desktop app, a snapshot of your workspace is saved first in **History**.
 
 ### New scripts wait for your review
 
@@ -216,7 +223,7 @@ A **Filter: Unresolved only** toggle hides already-resolved conflicts to focus o
 
 | Button | Effect |
 |---|---|
-| **Keep All Local** | Resolve every conflict with the local value and close |
+| **Keep All Local** | Leave out all the remote changes, keep the local workspace as it is and close. In a read-only workspace those changes, conflicting or not, are not offered again: use **Discard my changes and use the remote version** to get them |
 | **Keep All Remote** | Resolve every conflict with the remote value and close |
 | **Apply Merged** | Apply the current mix of resolutions. Only enabled when all conflicts are resolved. |
 

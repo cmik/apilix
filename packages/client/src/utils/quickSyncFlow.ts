@@ -1,12 +1,19 @@
 export type QuickSyncInitialPhase = 'pull-only' | 'merge-before-push';
 
 export interface QuickSyncInitialPhaseInput {
-  hasLocalUnpushed: boolean;
   readOnly: boolean;
+  hasLocalUnpushed: boolean;
+  everSynced: boolean;
+  /** the workspace holds something (see `hasContent`) */
+  hasContent: boolean;
 }
 
+/**
+ * Local changes are merged with the remote, never replaced by it. A read-only workspace merges too, but sends nothing;
+ * its first pull while it is empty (just imported from a share package) has nothing to merge.
+ */
 export function getQuickSyncInitialPhase(input: QuickSyncInitialPhaseInput): QuickSyncInitialPhase {
-  if (input.readOnly) return 'pull-only';
+  if (input.readOnly && !input.everSynced && !input.hasContent) return 'pull-only';
   return input.hasLocalUnpushed ? 'merge-before-push' : 'pull-only';
 }
 

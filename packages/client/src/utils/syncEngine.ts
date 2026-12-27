@@ -12,11 +12,13 @@ import type {
   SyncRemoteState,
   SyncPullResult,
   ConflictPackage,
+  MergeResult,
 } from '../types';
 import { loadSnapshot, listHistory } from './snapshotEngine';
 import { countUndecryptableSecrets } from './storageDriver';
-import { mergeWorkspaces } from './merge/workspaceMerge';
+import { mergeWorkspaces, untested } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
+import { filledFrom, loadedShape } from './loadedShape';
 import { receiveSynced, toWire } from './scriptQuarantine';
 import { StaleVersionError } from './sync/errors';
 import {
@@ -231,7 +233,11 @@ export async function pullWithMeta(
 
   const result = await fetchRemoteResult(adapter, syncConfig);
   if (!result.data) return result;
-  return { ...result, data: applyScopedLocalOverrides(receiveSynced(result.data as WorkspaceData, localData), localData, syncConfig) };
+  const base = await resolveMergeBaseData(syncConfig, localData);
+  const received = base
+    ? loadedShape(filledFrom(result.data as WorkspaceData, base), base, localData)
+    : loadedShape(result.data as WorkspaceData, localData);
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(received, localData), localData, syncConfig) };
 }
 
 /**
@@ -281,37 +287,22 @@ export async function pullForMerge(
   syncConfig: SyncConfig,
   currentData: WorkspaceData,
 ): Promise<ConflictPackage> {
-  const localData = toWire(currentData);
+  const localData = loadedShape(toWire(currentData));
   const adapter = getAdapter(syncConfig.provider as string);
-  let remoteResult: SyncPullResult;
-  if (adapter.pullWithMeta) {
-    remoteResult = await adapter.pullWithMeta(syncConfig.workspaceId, syncConfig.config);
-  } else {
-    const [data, remoteState] = await Promise.all([
-      adapter.pull(syncConfig.workspaceId, syncConfig.config),
-      getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config),
-    ]);
-    remoteResult = { data, remoteState };
-  }
-
-  // Transparent decryption
-  if (remoteResult.data && isEncryptedEnvelope(remoteResult.data)) {
-    if (!syncConfig.remotePassphrase) {
-      throw new Error(
-        'Remote data is encrypted — enter the workspace passphrase in Sync settings to pull.',
-      );
-    }
-    remoteResult = { ...remoteResult, data: await decryptWorkspaceData(remoteResult.data, syncConfig.remotePassphrase) };
-  }
+  const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
-  const remoteData = remoteResult.data ?? localData;
+  const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
+  const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, baseData), baseData, localData) : localData;
 
-  const baseData = await resolveMergeBaseData(syncConfig) ?? emptyBase(localData);
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
 
-  const mergeResult = mergeWorkspaces(baseData, scopedLocalData, scopedRemoteData);
+  // Nothing to keep in a workspace that never sends its version: exactly the remote, not a merge that may write it otherwise.
+  const asRemote = syncConfig.readOnly && !remoteWasEmpty && !editedSince(baseData, localData, syncConfig);
+  const mergeResult: MergeResult = asRemote
+    ? { merged: { ...scopedRemoteData, cookieJar: localData.cookieJar, activeEnvironmentId: localData.activeEnvironmentId }, conflicts: [], autoMergedCount: 0 }
+    : mergeWorkspaces(applyScopedLocalOverrides(baseData, localData, syncConfig), scopedLocalData, scopedRemoteData);
 
   return {
     baseData,
@@ -332,13 +323,62 @@ export async function hasLocalUnpushedChanges(
   syncConfig: SyncConfig,
   currentData: WorkspaceData,
 ): Promise<boolean> {
-  const localData = toWire(currentData);
+  const localData = loadedShape(toWire(currentData));
   if (!syncConfig.metadata?.lastMergeBaseSnapshotId && !syncConfig.metadata?.lastSyncedAt) {
     return true;
   }
-  const baseData = await resolveMergeBaseData(syncConfig);
+  const baseData = await resolveMergeBaseData(syncConfig, localData);
   if (!baseData) return true;
-  return !deepEqual(applyScopedLocalOverrides(baseData, localData, syncConfig), localData);
+  return !deepEqual(known(applyScopedLocalOverrides(baseData, localData, syncConfig)), known(localData));
+}
+
+/**
+ * Whether the user edited something since the last sync. Unlike `hasLocalUnpushedChanges`, cookies, the open environment
+ * and the result of a connection test do not count: using the workspace changes them.
+ */
+export async function hasLocalEdits(syncConfig: SyncConfig, currentData: WorkspaceData): Promise<boolean> {
+  const localData = loadedShape(toWire(currentData));
+  const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
+  return editedSince(baseData, localData, syncConfig);
+}
+
+function editedSince(baseData: WorkspaceData, localData: WorkspaceData, syncConfig: SyncConfig): boolean {
+  const edited = (data: WorkspaceData) => ({ ...known(data), cookieJar: {}, activeEnvironmentId: null, databases: (data.databases ?? []).map(untested) });
+  return !deepEqual(edited(loadedShape(applyScopedLocalOverrides(baseData, localData, syncConfig))), edited(localData));
+}
+
+/** The fields of a workspace: a newer version may send others, which the app does not load. */
+const known = (data: WorkspaceData) => ({
+  collections: data.collections, environments: data.environments, activeEnvironmentId: data.activeEnvironmentId, databases: data.databases,
+  collectionVariables: data.collectionVariables, globalVariables: data.globalVariables, globalVariableMeta: data.globalVariableMeta,
+  cookieJar: data.cookieJar, mockCollections: data.mockCollections, mockRoutes: data.mockRoutes, mockPort: data.mockPort, responseSchemas: data.responseSchemas,
+});
+
+/**
+ * A sync base is also a snapshot that can be restored from History: it holds everything, and says what was not synced.
+ * Environments and globals that are not synced were never agreed on: taken as a base, they would pass for deleted by
+ * the remote on the day their sync is turned on.
+ */
+type SyncBase = WorkspaceData & { apilixNotSynced?: { environments: boolean; globals: boolean } };
+
+export const syncBaseOf = (syncConfig: SyncConfig, data: WorkspaceData): WorkspaceData => {
+  const base: SyncBase = { ...data, apilixNotSynced: { environments: !isEnvSyncEnabled(syncConfig), globals: !isGlobalSyncEnabled(syncConfig) } };
+  return base;
+};
+
+function baseFrom(saved: SyncBase, localData: WorkspaceData): WorkspaceData {
+  // an autosave taken as a base also holds the open database, a choice of this device that is not synced
+  const { activeDatabaseId: _open, apilixNotSynced: not, ...data } = saved; void _open;
+  return loadedShape(toWire({
+    ...data,
+    ...(not?.environments ? { environments: [], activeEnvironmentId: null } : {}),
+    ...(not?.globals ? { globalVariables: {}, globalVariableMeta: {} } : {}),
+  }), localData);
+}
+
+/** A base that cannot be read (damaged file) is a missing one: it must not block the sync, nor the ways out of it. */
+async function readBase(workspaceId: string, snapshotId: string) {
+  try { return await loadSnapshot(workspaceId, snapshotId); } catch { return null; }
 }
 
 /** `mockPort` is not worth a conflict: the remote one is taken. */
@@ -346,12 +386,12 @@ const emptyBase = (localData: WorkspaceData): WorkspaceData => ({
   collections: [], environments: [], activeEnvironmentId: null, collectionVariables: {}, globalVariables: {}, cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: localData.mockPort,
 });
 
-async function resolveMergeBaseData(syncConfig: SyncConfig): Promise<WorkspaceData | null> {
+async function resolveMergeBaseData(syncConfig: SyncConfig, localData: WorkspaceData): Promise<WorkspaceData | null> {
   // Load the merge base snapshot (the last version both sides agreed on)
   const baseSnapshotId = syncConfig.metadata?.lastMergeBaseSnapshotId;
   if (baseSnapshotId) {
-    const snap = await loadSnapshot(syncConfig.workspaceId, baseSnapshotId);
-    if (snap) return toWire(snap.data);
+    const snap = await readBase(syncConfig.workspaceId, baseSnapshotId);
+    if (snap) return baseFrom(snap.data, localData);
   }
 
   // Only without an id: a snapshot of another moment may hold local changes that were never sent.
@@ -362,8 +402,8 @@ async function resolveMergeBaseData(syncConfig: SyncConfig): Promise<WorkspaceDa
     const syncedAt = Date.parse(syncConfig.metadata.lastSyncedAt); // an HTTP date or an ISO one
     const target = history.find(h => Date.parse(h.timestamp) <= syncedAt);
     if (target) {
-      const snap = await loadSnapshot(syncConfig.workspaceId, target.snapshotId);
-      if (snap) return toWire(snap.data);
+      const snap = await readBase(syncConfig.workspaceId, target.snapshotId);
+      if (snap) return baseFrom(snap.data, localData);
     }
   }
 
@@ -381,34 +421,15 @@ export async function rebaseAfterStale(
   currentData: WorkspaceData,
   previousRemoteData: WorkspaceData,
 ): Promise<ConflictPackage> {
-  const localData = toWire(currentData);
+  const localData = loadedShape(toWire(currentData));
   const adapter = getAdapter(syncConfig.provider as string);
-  let remoteResult: SyncPullResult;
-  if (adapter.pullWithMeta) {
-    remoteResult = await adapter.pullWithMeta(syncConfig.workspaceId, syncConfig.config);
-  } else {
-    const [data, remoteState] = await Promise.all([
-      adapter.pull(syncConfig.workspaceId, syncConfig.config),
-      getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config),
-    ]);
-    remoteResult = { data, remoteState };
-  }
-
-  // Transparent decryption
-  if (remoteResult.data && isEncryptedEnvelope(remoteResult.data)) {
-    if (!syncConfig.remotePassphrase) {
-      throw new Error(
-        'Remote data is encrypted — enter the workspace passphrase in Sync settings to pull.',
-      );
-    }
-    remoteResult = { ...remoteResult, data: await decryptWorkspaceData(remoteResult.data, syncConfig.remotePassphrase) };
-  }
+  const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
-  const remoteData = remoteResult.data ?? localData;
+  const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, previousRemoteData), previousRemoteData, localData) : localData;
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
-  const mergeResult = mergeWorkspaces(previousRemoteData, scopedLocalData, scopedRemoteData);
+  const mergeResult = mergeWorkspaces(applyScopedLocalOverrides(previousRemoteData, localData, syncConfig), scopedLocalData, scopedRemoteData);
 
   return {
     baseData: previousRemoteData,

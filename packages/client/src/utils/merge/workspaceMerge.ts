@@ -152,7 +152,7 @@ function mergeResponseSchemas(
     const lChanged = key(l) !== key(b);
     const rChanged = key(r) !== key(b);
     let pick: ResponseSchema | undefined;
-    if (!lChanged && !rChanged) pick = l;
+    if (!lChanged && !rChanged) pick = deepEqual(l, b) ? r : l;
     else if (lChanged && !rChanged) { pick = l; onAuto(); }
     else if (!lChanged && rChanged) { pick = r; onAuto(); }
     else if (key(l) === key(r)) pick = l;
@@ -331,7 +331,7 @@ function arrange<T>(result: T[], base: T[], local: T[], remote: T[], keyOf: (ent
 }
 
 /** A connection without the result of its last test, which is not a change of the connection. */
-const untested = ({ lastTestedAt: _at, testStatus: _status, testError: _error, ...rest }: DatabaseConnection) => { void [_at, _status, _error]; return rest; };
+export const untested = ({ lastTestedAt: _at, testStatus: _status, testError: _error, ...rest }: DatabaseConnection) => { void [_at, _status, _error]; return rest; };
 
 /** Whole entries (database connections, mock collections): the side that changed one wins, and local when both did. */
 function mergeEntries<T>(base: T[] | undefined, local: T[] | undefined, remote: T[] | undefined, idOf: (entry: T) => string, content: (entry: T) => unknown = (e) => e): T[] {
@@ -451,6 +451,10 @@ function mergeRequestItem(
   conflicts: MergeConflictNode[],
   onAuto: () => void,
 ): CollectionItem {
+  if (b && deepEqual(b, l)) {
+    if (!deepEqual(l, r)) onAuto();
+    return r;
+  }
   const at: Place = { id: l.id ?? l.name, domain: 'request', label: l.name, path, conflicts, onAuto };
   const merged = mergeFields(b ?? undefined, l, r, ['id', 'event', 'request'], '', at);
   mergeScripts(b?.event, l.event, r.event, merged, at);
@@ -529,7 +533,12 @@ function mergeFields<T extends object>(b: T | undefined, l: T, r: T, skip: strin
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     if (skip.includes(key) || key === '__proto__') continue;
     const [bv, lv, rv] = [base[key], local[key], remote[key]];
-    if (same(key, lv, rv) || same(key, rv, bv)) {
+    if (deepEqual(lv, bv)) { // untouched here: exactly what the remote has, or the difference would later pass for an edit
+      if (deepEqual(lv, rv)) continue;
+      if (rv === undefined) delete merged[key];
+      else merged[key] = rv;
+      at.onAuto();
+    } else if (same(key, lv, rv) || same(key, rv, bv)) {
       if (!same(key, lv, rv)) at.onAuto();
     } else if (same(key, lv, bv)) {
       if (rv === undefined) delete merged[key];
@@ -547,6 +556,13 @@ function mergeFields<T extends object>(b: T | undefined, l: T, r: T, skip: strin
 type Events = CollectionItem['event'];
 
 function mergeScripts(b: Events, l: Events, r: Events, merged: { event?: Events }, at: Place): void {
+  if (deepEqual(b, l)) {
+    if (deepEqual(l, r)) return;
+    if (r) merged.event = r;
+    else delete merged.event;
+    at.onAuto();
+    return;
+  }
   for (const listen of ['prerequest', 'test'] as const) {
     const [bScript, lScript, rScript] = [b, l, r].map((e) => scriptExec(e, listen));
     if (lScript === rScript) continue;
@@ -987,6 +1003,7 @@ function mergeCollectionVars(
       conflicts,
       onAuto,
     );
+    if (!Object.hasOwn(remote, id) && Object.keys(result[id]).length === 0) delete result[id];
   }
   return result;
 }

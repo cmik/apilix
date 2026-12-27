@@ -55,6 +55,7 @@ import {
   rebaseAfterStale,
   getRemoteSyncState,
   hasLocalUnpushedChanges,
+  syncBaseOf,
   ConflictError,
   StaleVersionError,
 } from './utils/syncEngine';
@@ -71,6 +72,7 @@ import {
   getQuickSyncMergeAction,
   getQuickSyncSuccessMessage,
 } from './utils/quickSyncFlow';
+import { hasContent } from './utils/loadedShape';
 import { useUpdateCheck } from './utils/useUpdateCheck';
 import { useStartupSpecCheck } from './hooks/useStartupSpecCheck';
 
@@ -896,11 +898,12 @@ export default function App() {
       remotePassphrase: stored.remotePassphrase,
       isShared: stored.isShared,
       sharePolicy: stored.sharePolicy,
+      importedEncrypted: stored.importedEncrypted,
     };
   }
 
   async function persistSyncBase(cfg: SyncConfig, data: WorkspaceData, timestamp: string | null, version: string | null, summary: string): Promise<SyncMetadata> {
-    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, data, summary);
+    const baseSnapshotId = await SnapshotEngine.createSyncBase(cfg.workspaceId, syncBaseOf(cfg, data), summary);
     const nextMetadata: SyncMetadata = {
       ...(cfg.metadata ?? {}),
       lastSyncedAt: timestamp ?? new Date().toISOString(),
@@ -967,12 +970,18 @@ export default function App() {
 
       const hasUnpushed = await hasLocalUnpushedChanges(currentCfg, localData);
       const initialPhase = getQuickSyncInitialPhase({
-        hasLocalUnpushed: hasUnpushed,
         readOnly: currentCfg.readOnly === true,
+        hasLocalUnpushed: hasUnpushed,
+        everSynced: !!currentCfg.metadata?.lastSyncedAt,
+        hasContent: hasContent(localData),
       });
 
       if (initialPhase === 'merge-before-push') {
         const pkg = await pullForMerge(currentCfg, localData);
+        if (currentCfg.readOnly && pkg.remoteWasEmpty) {
+          setQuickSyncFeedback('Remote is empty — nothing to pull', 'info');
+          return;
+        }
         const mergeAction = getQuickSyncMergeAction({
           conflictCount: pkg.mergeResult.conflicts.length,
           readOnly: currentCfg.readOnly === true,
@@ -1560,9 +1569,22 @@ export default function App() {
           <ConflictMergeModal
             conflictPackage={quickSyncConflictPackage}
             onResolved={(merged) => handleQuickSyncMergeResolved(merged)}
-            onKeepLocal={() => {
+            onKeepLocal={async () => {
+              const pkg = quickSyncConflictPackage;
               setQuickSyncConflictPackage(null);
-              setQuickSyncFeedback('Kept local changes', 'warning');
+              setSyncBusy(true);
+              try {
+                if (quickSyncConfig?.readOnly) { // reviewed: the same conflicts are not asked again
+                  const remoteState = await getRemoteSyncState(quickSyncConfig);
+                  const meta = await persistSyncBase(quickSyncConfig, unsentBase(pkg.remoteData, getCurrentWorkspaceData()), remoteState.timestamp, remoteState.version, 'sync base after keep-local');
+                  setQuickSyncConfig({ ...quickSyncConfig, metadata: meta });
+                }
+                setQuickSyncFeedback(quickSyncConfig?.readOnly ? 'Kept your version — the remote changes made until now were left out for good' : 'Kept local changes', 'warning');
+              } catch (err: unknown) {
+                setQuickSyncFeedback((err as Error).message, 'error');
+              } finally {
+                setSyncBusy(false);
+              }
             }}
             onKeepRemote={async () => {
               if (!quickSyncConfig) {
@@ -1574,6 +1596,7 @@ export default function App() {
                 const localData = getCurrentWorkspaceData();
                 const result = await syncPullWithMeta(quickSyncConfig, localData, 'keep-remote');
                 if (result.data) {
+                  await SnapshotEngine.createSnapshot(state.activeWorkspaceId, localData, 'before replacing with the remote version');
                   assertUnchangedSince(state.activeWorkspaceId, localData);
                   dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
                   await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
