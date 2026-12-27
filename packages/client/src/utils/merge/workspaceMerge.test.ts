@@ -452,7 +452,7 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
       r.request!.auth = v === 'mine' ? { type: 'basic' } as never : undefined;
     };
     const { conflicts, merged, l, r } = run(both('mine'), both('yours'));
-    expect(conflicts.map((c) => c.id).sort()).toEqual(['c1#field:info.name', 'c1#prerequest', 'f#test', 'm#field:request.mongodb.script', 'r#field:name', 'r#field:request.auth', 'r#field:request.header', 'r#field:request.url']);
+    expect(conflicts.map((c) => c.id).sort()).toEqual(['c1#field:info.name', 'c1#script:prerequest', 'f#script:test', 'm#field:request.mongodb.script', 'r#field:name', 'r#field:request.auth', 'r#field:request.header', 'r#field:request.url']);
     expect(merged.collections).toEqual(l.collections);
     for (const c of conflicts) applyNodeResolution(merged, c, c.local);
     expect(merged.collections).toEqual(l.collections);
@@ -522,6 +522,9 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
     };
     const check = (result: ReturnType<typeof mergeWorkspaces>) => {
       expect(result.conflicts).toMatchObject([{ id: 'f', kind: 'delete-vs-edit' }]);
+      // keeping the folder does not bring a second, older copy
+      applyNodeResolution(result.merged, result.conflicts[0], result.conflicts[0].local || result.conflicts[0].remote);
+      expect(JSON.stringify(result.merged).match(/"id":"r"/g)).toHaveLength(1);
       applyNodeResolution(result.merged, result.conflicts[0], '');
       expect(result.merged.collections[0].item).toMatchObject([{ id: 'r', request: { method: 'PUT' } }]);
     };
@@ -557,6 +560,20 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
     }
   });
 
+  it('a request deleted by one side and moved by the other is a conflict', () => {
+    const { conflicts, merged } = run(({ f }) => { f.item!.shift(); }, ({ c, f }) => { c.item.push(f.item!.shift()!); });
+    expect(conflicts).toMatchObject([{ id: 'r', kind: 'delete-vs-edit', local: '' }]);
+    applyNodeResolution(merged, conflicts[0], '');
+    expect(JSON.stringify(merged)).not.toContain('"id":"r"');
+  });
+
+  it('a gRPC method can be emptied, and a whole entry only when a side deleted it', () => {
+    const at = { domain: 'request', kind: 'field-overlap', label: '', base: null, local: '', remote: '' } as const;
+    expect(resolutionError({ ...at, id: 'r#field:request.grpc.method' }, '')).toBeNull();
+    expect(resolutionError({ ...at, id: 'm', domain: 'mockRoute' }, '')).toMatch(/empty/);
+    expect(resolutionError({ ...at, id: 'm', domain: 'mockRoute', kind: 'delete-vs-edit' }, '')).toBeNull();
+  });
+
   it('a name cannot be emptied', () => {
     const { conflicts, merged } = run(({ c }) => { c.info.name = 'A'; }, ({ c }) => { c.info.name = 'B'; });
     applyNodeResolution(merged, conflicts[0], '');
@@ -569,7 +586,7 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
     const at = (id: string) => ({ id, domain: 'request', kind: 'field-overlap', label: '', base: null, local: '', remote: '' }) as const;
     expect(resolutionError(at('r#field:request.header'), '[{},]')).toMatch(/JSON/);
     expect(resolutionError(at('r#field:request.header'), '[]')).toBeNull();
-    for (const id of ['r#body', 'r#test', 'r#field:description', 'r#field:request.mongodb.script']) expect(resolutionError(at(id), '{ x')).toBeNull();
+    for (const id of ['r#body', 'r#script:test', 'r#field:description', 'r#field:request.mongodb.script']) expect(resolutionError(at(id), '{ x')).toBeNull();
   });
 });
 
@@ -617,6 +634,9 @@ describe('mergeWorkspaces: environments, variables and lists', () => {
     expect(new Set(conflicts.map((c) => c.id)).size).toBe(2);
     applyResolution(merged, conflicts.find((c) => c.kind === 'rename-vs-rename')!, '"B"');
     expect(merged.environments[0]).toMatchObject({ name: 'B', values: [{ key: 'u' }, { key: 'u' }] });
+    const list = conflicts.find((c) => c.kind === 'field-overlap')!;
+    applyResolution(merged, list, list.remote);
+    expect(merged.environments[0]).toMatchObject({ name: 'B', values: [{ value: '3' }] });
   });
 
   it('keeps a variable written twice', () => {
@@ -635,6 +655,9 @@ describe('mergeWorkspaces: environments, variables and lists', () => {
     const lists = (...ids: string[]) => makeWorkspace({ databases: ids.map((_id) => ({ _id, name: _id })) as never, mockCollections: ids.map((id) => ({ id, name: id, enabled: true, description: '' })) });
     const idsOf = (ws: WorkspaceData) => [ws.databases!.map((d) => d._id), ws.mockCollections.map((c) => c.id)];
     expect(idsOf(mergeWorkspaces(makeWorkspace(), lists('a'), lists('b')).merged)).toEqual([['a', 'b'], ['a', 'b']]);
+    const [tested, moved] = [lists('a'), lists('a')];
+    Object.assign(tested.databases![0], { testStatus: 'ok', lastTestedAt: 'now' }); Object.assign(moved.databases![0], { host: 'new' });
+    expect(mergeWorkspaces(lists('a'), tested, moved).merged.databases).toMatchObject([{ host: 'new' }]);
     expect(idsOf(mergeWorkspaces(lists('a', 'b'), lists('b', 'c'), lists('a', 'b')).merged)).toEqual([['b', 'c'], ['b', 'c']]);
   });
 });

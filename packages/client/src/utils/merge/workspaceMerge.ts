@@ -24,6 +24,7 @@ import type {
   AppEnvironment,
   CollectionItem,
   MockRoute,
+  DatabaseConnection,
   GlobalVariableMeta,
   MergeResult,
   MergeConflictNode,
@@ -85,7 +86,7 @@ export function mergeWorkspaces(
     ...(base.responseSchemas || local.responseSchemas || remote.responseSchemas
       ? { responseSchemas: mergeResponseSchemas(base.responseSchemas ?? [], local.responseSchemas ?? [], remote.responseSchemas ?? base.responseSchemas ?? [], conflicts, () => autoMergedCount++) }
       : {}),
-    ...(local.databases || remote.databases ? { databases: mergeEntries(base.databases, local.databases, remote.databases, (d) => d._id) } : {}),
+    ...(local.databases || remote.databases ? { databases: mergeEntries(base.databases, local.databases, remote.databases, (d) => d._id, untested) } : {}),
     ...(local.activeDatabaseId !== undefined ? { activeDatabaseId: local.activeDatabaseId } : {}),
     cookieJar: local.cookieJar, // session-local; don't merge
     activeEnvironmentId: local.activeEnvironmentId,
@@ -210,8 +211,9 @@ function mergeCollections(
     if (l && b && !r) {
       if (!deepEqual(b, l)) {
         // delete-vs-edit: keep local, record conflict
-        result.push({ ...l, item: mergeItems([], l.item ?? [], [], [l.info.name], id, changes, conflicts, onAuto) });
-        conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', l.info.name, b, l, null));
+        const kept = { ...l, item: mergeItems([], l.item ?? [], [], [l.info.name], id, changes, conflicts, onAuto) };
+        result.push(kept);
+        conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', l.info.name, b, kept, null));
       } else {
         onAuto(); // remote deletion wins
       }
@@ -220,8 +222,9 @@ function mergeCollections(
     // Local deleted, remote kept
     if (!l && b && r) {
       if (!deepEqual(b, r)) {
-        result.push({ ...r, item: mergeItems([], [], r.item ?? [], [r.info.name], id, changes, conflicts, onAuto) });
-        conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', r.info.name, b, null, r));
+        const kept = { ...r, item: mergeItems([], [], r.item ?? [], [r.info.name], id, changes, conflicts, onAuto) };
+        result.push(kept);
+        conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', r.info.name, b, null, kept));
       } else {
         onAuto(); // local deletion wins
       }
@@ -327,14 +330,18 @@ function arrange<T>(result: T[], base: T[], local: T[], remote: T[], keyOf: (ent
   return [...order.map((key) => byKey.get(key)!), ...result.filter((e) => !placed.has(keyOf(e)))];
 }
 
+/** A connection without the result of its last test, which is not a change of the connection. */
+const untested = ({ lastTestedAt: _at, testStatus: _status, testError: _error, ...rest }: DatabaseConnection) => { void [_at, _status, _error]; return rest; };
+
 /** Whole entries (database connections, mock collections): the side that changed one wins, and local when both did. */
-function mergeEntries<T>(base: T[] | undefined, local: T[] | undefined, remote: T[] | undefined, idOf: (entry: T) => string): T[] {
+function mergeEntries<T>(base: T[] | undefined, local: T[] | undefined, remote: T[] | undefined, idOf: (entry: T) => string, content: (entry: T) => unknown = (e) => e): T[] {
   const [b, l, r] = [base, local, remote].map((list) => new Map((list ?? []).map((e) => [idOf(e), e])));
   const out: T[] = [];
   for (const id of new Set([...l.keys(), ...r.keys()])) {
     const [bv, lv, rv] = [b.get(id), l.get(id), r.get(id)];
     // a list the other side never sent (older version) deletes nothing
-    const pick = !remote || deepEqual(rv, bv) ? lv : !local || deepEqual(lv, bv) ? rv : lv ?? rv;
+    const same = (x?: T, y?: T) => deepEqual(x && content(x), y && content(y));
+    const pick = !remote || same(rv, bv) ? lv : !local || same(lv, bv) ? rv : lv ?? rv;
     if (pick) out.push(pick);
   }
   return out;
@@ -375,9 +382,13 @@ function mergeItems(
       b = place.b?.item; l = place.l.item; r = place.r.item;
     }
     if ((l && !b && !r) || (r && !b && !l)) { // added by one side
-      const added = (l ?? r)!;
-      ordered.push(added.item ? { ...added, item: mergeItems([], l?.item ?? [], r?.item ?? [], [...path, added.name], key, changes, conflicts, onAuto) } : added);
-      onAuto();
+      const one = (l ?? r)!;
+      const added = one.item ? { ...one, item: mergeItems([], l?.item ?? [], r?.item ?? [], [...path, one.name], key, changes, conflicts, onAuto) } : one;
+      ordered.push(added);
+      const from = place.b;
+      if (from && from.parent !== parent && !(l ? place.r : place.l)) { // moved here, deleted there
+        conflicts.push(makeConflict(key, 'request', 'delete-vs-edit', added.name, from.item, l ? added : null, l ? null : added, path));
+      } else onAuto();
       return;
     }
 
@@ -390,13 +401,15 @@ function mergeItems(
       ? { ...item, item: mergeItems([], side === 'l' ? item.item : [], side === 'r' ? item.item : [], [...path, item.name], key, changes, conflicts, onAuto) }
       : item);
     if (!l && b && r && rc?.kind === 'modified') {
-      ordered.push(whole(r, 'r'));
-      conflicts.push(makeConflict(key, 'request', 'delete-vs-edit', r.name, b, null, r, path));
+      const kept = whole(r, 'r');
+      ordered.push(kept);
+      conflicts.push(makeConflict(key, 'request', 'delete-vs-edit', r.name, b, null, kept, path));
       return;
     }
     if (!r && b && l && lc?.kind === 'modified') {
-      ordered.push(whole(l, 'l'));
-      conflicts.push(makeConflict(key, 'request', 'delete-vs-edit', l.name, b, l, null, path));
+      const kept = whole(l, 'l');
+      ordered.push(kept);
+      conflicts.push(makeConflict(key, 'request', 'delete-vs-edit', l.name, b, kept, null, path));
       return;
     }
     if (!l || !r) { onAuto(); return; } // clean deletion by one side
@@ -493,7 +506,7 @@ const NESTED = new Set(['mongodb', 'grpc', 'sql', 'database', 'requestSettings',
 /** Shown and edited as they are in the conflict window; every other field is JSON. */
 const TEXT_FIELD = /(^|\.)(name|description|method|script)$/;
 /** Nothing works without them: they cannot be emptied. */
-const REQUIRED_FIELD = /(^|\.)(name|method)$/;
+const REQUIRED_FIELD = /^((info\.)?name|request\.method)$/;
 const show = (field: string, value: unknown): string => (value === undefined ? '' : TEXT_FIELD.test(field) && typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 
 function fieldConflict(field: string, b: unknown, l: unknown, r: unknown, at: Place): void {
@@ -547,7 +560,7 @@ function mergeScripts(b: Events, l: Events, r: Events, merged: { event?: Events 
       at.onAuto();
       continue;
     }
-    at.conflicts.push({ id: `${at.id}#${listen}`, domain: at.domain, kind: 'field-overlap', label: `${at.label} — ${listen} script`, path: at.path, base: bScript || null, local: lScript, remote: rScript });
+    at.conflicts.push({ id: `${at.id}#script:${listen}`, domain: at.domain, kind: 'field-overlap', label: `${at.label} — ${listen} script`, path: at.path, base: bScript || null, local: lScript, remote: rScript });
   }
 }
 
@@ -618,7 +631,7 @@ export function applyNodeResolution(data: WorkspaceData, conflict: MergeConflict
   const cut = conflict.id.lastIndexOf('#');
   const part = cut < 0 ? '' : conflict.id.slice(cut + 1);
   const field = part.startsWith('field:') ? part.slice('field:'.length) : null;
-  const known = field !== null || part === 'body' || part === 'prerequest' || part === 'test';
+  const known = field !== null || part === 'body' || part.startsWith('script:');
   const id = known ? conflict.id.slice(0, cut) : conflict.id;
   const found = findNode(data, conflict.domain, id);
   if (!found) return;
@@ -627,13 +640,13 @@ export function applyNodeResolution(data: WorkspaceData, conflict: MergeConflict
   if (!known) {
     // the whole collection or request: deleted on one side, edited on the other
     // with contradictory moves the id can be there twice: which one is meant is unknown, so both stay
-    if (value.trim() === '') { if (explicit && (conflict.domain === 'collection' || placesOf(data.collections).has(id) || !node.id)) list.splice(index, 1); return; }
+    if (value.trim() === '') { if (explicit && conflict.kind === 'delete-vs-edit' && (conflict.domain === 'collection' || placesOf(data.collections).has(id) || !node.id)) list.splice(index, 1); return; }
     const parsed = parseJson(value);
     if (isPlain(parsed)) list[index] = parsed as unknown as typeof node;
   } else if (part === 'body') {
     if (node.request) node.request.body = { ...(node.request.body ?? { mode: 'raw' }), raw: value };
   } else if (field === null) {
-    node.event = setScript(node.event, part as 'prerequest' | 'test', value);
+    node.event = setScript(node.event, part.slice('script:'.length) as 'prerequest' | 'test', value);
   } else {
     const keys = field.split('.');
     const last = keys.pop()!;
@@ -660,11 +673,13 @@ export function resolutionError(conflict: MergeConflictNode, value: string): str
     if (TEXT_FIELD.test(field)) return null;
   } else if (conflict.domain === 'environment' && conflict.kind === 'rename-vs-rename') {
     return value.trim() ? null : 'This cannot be empty.';
-  } else if (conflict.domain === 'collectionVariables' || (conflict.domain === 'environment' && part) || (node && ['body', 'prerequest', 'test'].includes(part))
+  } else if (conflict.domain === 'collectionVariables' || (conflict.domain === 'environment' && part) || (node && (part === 'body' || part.startsWith('script:')))
     || (conflict.domain === 'globalVariables' && !conflict.id.startsWith('global-meta#'))) {
     return null; // plain text
   }
-  return value === '' || parseJson(value) !== undefined ? null : 'This is not valid JSON.';
+  // an empty text removes a field; for a whole entry it means the deletion one side made
+  if (value.trim() === '') return part.startsWith('field:') || conflict.kind === 'delete-vs-edit' ? null : 'This cannot be empty.';
+  return parseJson(value) !== undefined ? null : 'This is not valid JSON.';
 }
 
 function parseJson(text: string): unknown {

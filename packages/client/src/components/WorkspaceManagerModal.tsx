@@ -15,7 +15,7 @@ import {
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
 import { assertUnchangedSince, changedSince, WORKSPACE_CHANGED } from '../utils/syncGuard';
-import { quarantineWorkspaceData, receiveSynced, pendingAfterSync } from '../utils/scriptQuarantine';
+import { quarantineWorkspaceData, receiveSynced, pendingAfterSync, unsentBase } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
 import * as StorageDriver from '../utils/storageDriver';
@@ -1475,7 +1475,7 @@ function SyncTab() {
             }
             const remoteState = await getRemoteSyncState(cfg);
             if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
-            const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? receiveSynced(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
+            const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(pkg.remoteData, localData) : mergedData, 'sync base after auto-merge');
             const nextMetadata: SyncMetadata = {
               ...(syncMetadata ?? {}),
               lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
@@ -1523,7 +1523,7 @@ function SyncTab() {
       }
       const remoteState = await getRemoteSyncState(cfg);
       assertUnchangedSince(workspaceId, localData);
-      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? receiveSynced(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
+      const mergeBaseSnapshotId = await SnapshotEngine.createSyncBase(workspaceId, readOnly ? unsentBase(currentConflictPackage.remoteData, localData) : mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
         lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),

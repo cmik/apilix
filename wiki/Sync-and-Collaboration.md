@@ -798,7 +798,7 @@ Collections, folders and requests are compared field by field with the base. A f
 | **URL, method, authentication, other body types, description, variables, examples, tags and assertions** | Taken from the side that changed it | `field-overlap` |
 | **Scripts, authentication, variables and description of a folder or collection** | Same rules as for a request | `field-overlap` |
 
-While a conflict is unresolved the merged result holds the local value. What the editor adds when it saves an untouched request (empty lists and texts) does not count as a change.
+While a conflict is unresolved the merged result holds the local value, or the version that was not deleted. What the editor adds when it saves an untouched request (empty lists and texts) does not count as a change.
 
 **Structural item decisions (`mergeItems`):**
 
@@ -812,6 +812,7 @@ While a conflict is unresolved the merged result holds the local value. What the
 | **Deleted by local, modified by remote** | Include remote version | Yes — `delete-vs-edit` |
 | **Deleted by remote, modified by local** | Include local version | Yes — `delete-vs-edit` |
 | Moved by one side, modified by the other | One item, in its new place, with the changes | Only if fields overlap |
+| Deleted by one side, moved by the other | Include, in its new place | Yes — `delete-vs-edit` |
 | Present on both sides, both modified | Run `mergeRequestItem` | Yes if fields overlap |
 
 The order of requests, collections, environments and mock routes comes from the side that changed it, local if both did. A request moved into a folder that the other side deleted stays where that other side has it.

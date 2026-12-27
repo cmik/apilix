@@ -189,7 +189,7 @@ export default function ConflictMergeModal({
     if (!selected) return '';
     const value = resolutions.get(selected.id);
     if (value !== undefined) return value;
-    return selected.local; // unresolved defaults to local
+    return keepsRemote(selected) ? selected.remote : selected.local; // what the merge holds meanwhile
   }, [selected, resolutions]);
 
   return (
@@ -365,7 +365,7 @@ export default function ConflictMergeModal({
                   {resolutions.has(selected.id) ? (
                     <span className="text-xs text-green-400">✓ Resolved</span>
                   ) : (
-                    <span className="text-xs text-yellow-400">⚠ Unresolved — defaults to local</span>
+                    <span className="text-xs text-yellow-400">⚠ Unresolved — {keepsRemote(selected) ? 'the remote version is kept' : 'defaults to local'}</span>
                   )}
                 </div>
               </div>
@@ -395,7 +395,7 @@ export default function ConflictMergeModal({
           </div>
           <div className="flex items-center gap-3">
             {unresolvedCount > 0 && (
-              <span className="text-xs text-yellow-400">{unresolvedCount} unresolved (will default to local)</span>
+              <span className="text-xs text-yellow-400">{unresolvedCount} unresolved (local, or the version not deleted)</span>
             )}
             <button
               onClick={handleApplyMerged}
@@ -543,11 +543,12 @@ export function applyResolution(
         const env = data.environments.find(e => e._id === conflict.id.slice(ENV_NAME.length));
         const name = typeof parsed === 'string' ? parsed : value;
         if (env && name.trim()) env.name = name;
-      } else if (value === '') {
+      } else if (value === '' && conflict.kind === 'delete-vs-edit') {
         data.environments = data.environments.filter(e => e._id !== conflict.id); // deleted
       } else if (parsed) {
         const idx = data.environments.findIndex(e => e._id === conflict.id);
-        if (idx >= 0) data.environments[idx] = parsed as AppEnvironment;
+        // the name is a conflict of its own
+        if (idx >= 0) data.environments[idx] = { ...(parsed as AppEnvironment), ...(conflict.kind === 'field-overlap' ? { name: data.environments[idx].name } : {}) };
       }
       return;
     }
@@ -588,7 +589,7 @@ export function applyResolution(
       return;
     }
     case 'mockRoute': {
-      if (value === '') data.mockRoutes = data.mockRoutes.filter(r => r.id !== conflict.id); // deleted
+      if (value === '' && conflict.kind === 'delete-vs-edit') data.mockRoutes = data.mockRoutes.filter(r => r.id !== conflict.id); // deleted
       if (!parsed) return;
       const idx = data.mockRoutes.findIndex(r => r.id === conflict.id);
       if (idx >= 0) data.mockRoutes[idx] = parsed as MockRoute;
@@ -596,6 +597,9 @@ export function applyResolution(
     }
   }
 }
+
+/** Deleted here, edited there: nothing is lost before the user decides. */
+const keepsRemote = (c: MergeConflictNode) => c.kind === 'delete-vs-edit' && (c.local === '' || c.local === DELETED);
 
 /** `owner#name`: the name may itself hold a #. */
 function splitId(id: string): [string, string] {

@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { parseCollectionFile, appReducer } from '../store';
-import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, toWire, pendingAfterSync } from './scriptQuarantine';
+import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, unsentBase, toWire, pendingAfterSync } from './scriptQuarantine';
 import { buildPostmanExport } from './postmanExport';
 import { parseHurlFile } from './hurlUtils';
 import PendingScriptsNotice from '../components/PendingScriptsNotice';
@@ -189,6 +189,11 @@ describe('imported scripts', () => {
       const got = receiveSynced(data, empty);
       got.collections[0].event = [event('test', 'mine()')] as never;
       expect(receiveSynced(toWire(got), got)).toEqual(got);
+    });
+
+    it('the base of a sync that sent nothing holds the remote version, without its cookies', () => {
+      const local = { ...remote(), cookieJar: { mine: [] }, activeEnvironmentId: 'mine' };
+      expect(unsentBase({ ...remote(), cookieJar: { theirs: [] }, activeEnvironmentId: 'theirs' }, local)).toEqual(local);
     });
 
     it('a mark on an enabled script means nothing', () => {
