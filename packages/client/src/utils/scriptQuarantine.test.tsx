@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { parseCollectionFile, appReducer } from '../store';
-import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems } from './scriptQuarantine';
+import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, toWire, pendingAfterSync } from './scriptQuarantine';
 import { buildPostmanExport } from './postmanExport';
 import { parseHurlFile } from './hurlUtils';
 import PendingScriptsNotice from '../components/PendingScriptsNotice';
@@ -81,6 +81,92 @@ describe('imported scripts', () => {
     expect(next.testScript).toBe('theirs()\nmine()');
     expect(next.preRequestScript).toBe('pre()');
     expect(enableInEditor({ ...open, bodyRaw: '{ half typed' }, open, true).bodyRaw).toBe('{ half typed');
+  });
+
+  describe('received by sync', () => {
+    const remote = (): WorkspaceData => ({
+      collections: [{ _id: 'c', ...file() }],
+      mockRoutes: [{ id: '1', method: 'GET', path: '/a', script: 'respond(200)' }, { id: '2', method: 'GET', path: '/b' }],
+    }) as unknown as WorkspaceData;
+    const empty = { collections: [], mockRoutes: [] } as unknown as WorkspaceData;
+
+    it('holds what this computer does not know, and says how many', () => {
+      const got = receiveSynced(remote(), empty);
+      expect(runnable(got.collections[0])).toEqual([]);
+      expect(got.mockRoutes[0].script).toBeUndefined();
+      expect(pendingScripts(got.collections[0], 'x')).toHaveLength(4);
+      expect(pendingAfterSync(got)).toBe(' — 5 scripts disabled until you review them');
+      expect(pendingAfterSync(receiveSynced(remote(), remote()))).toBe('');
+    });
+
+    it('keeps the scripts already enabled here, wherever they moved, and holds a changed one', () => {
+      expect(receiveSynced(remote(), remote())).toEqual(remote());
+      const changed = remote();
+      const [get, mongo] = changed.collections[0].item[0].item!;
+      get.name = 'Renamed';
+      changed.collections[0].item = [get, mongo];
+      changed.collections[0].event = [event('prerequest', 'other()')] as never;
+      mongo.request!.mongodb!.script = 'db.x.drop()';
+      const got = receiveSynced(changed, remote());
+      expect(runnable(got.collections[0])).toEqual(['one()', 'two()']);
+      expect(pendingScripts(got.collections[0], 'x').map((s) => s.code)).toEqual(['other()', 'db.x.drop()']);
+    });
+
+    it('an open tab follows a sync, so enabling runs the new version', () => {
+      const old = receiveSynced(remote(), remote());
+      const item = old.collections[0].item[0].item![0];
+      const state = { activeWorkspaceId: 'w', workspaces: [], collections: old.collections, tabs: [{ id: 't', collectionId: 'c', item }], activeTabId: 't', activeRequest: { collectionId: 'c', item } };
+      const changed = remote();
+      changed.collections[0].item[0].item![0].event = [event('test', 'new()')] as never;
+      const payload = { ...receiveSynced(changed, old), workspaces: [], activeWorkspaceId: 'w' };
+      const synced = appReducer(state as never, { type: 'HYDRATE_WORKSPACE', payload } as never);
+      expect(runnable(synced.tabs[0].item)).toEqual([]);
+      expect(synced.tabs[0].agentRev).toBe(1);
+      const enabled = appReducer(synced, { type: 'APPROVE_SCRIPTS', payload: { collectionId: 'c' } });
+      expect(runnable(enabled.tabs[0].item)).toEqual(['new()']);
+      expect(runnable(enabled.activeRequest!.item)).toEqual(['new()']);
+    });
+
+    it('a script waiting here does not become known by pulling it again', () => {
+      const once = receiveSynced(remote(), empty);
+      expect(receiveSynced(remote(), once)).toEqual(once);
+      expect(receiveSynced(once, once)).toEqual(once);
+    });
+
+    it('gives back exactly what was received', () => {
+      const data = remote();
+      data.collections[0].event = [event('test', 'a()'), event('prerequest', ''), event('test', 'b()'), event('prerequest', 'c()')] as never;
+      data.collections[0].item[0].apilixPendingEvent = [event('test', 'imported elsewhere')] as never;
+      for (const local of [empty, remote(), { ...empty, collections: [{ event: [event('test', 'a()'), event('prerequest', 'c()')], info: { name: '' }, item: [] }] } as never]) {
+        expect(toWire(receiveSynced(data, local))).toEqual(data);
+        // the snapshot files hold the same JSON
+        expect(JSON.parse(JSON.stringify(toWire(receiveSynced(data, local))))).toEqual(data);
+      }
+      const got = receiveSynced(data, empty);
+      got.collections[0] = approveCollection(got.collections[0]);
+      expect(runnable({ event: got.collections[0].event })).toEqual(['a()', '', 'b()', 'c()']);
+    });
+
+    it('keeps a script written here while the received one waits, and the empty ones an editor saves', () => {
+      const got = receiveSynced(remote(), empty);
+      const request = got.collections[0].item[0].item![0];
+      request.event = [event('prerequest', ''), event('test', '')] as never;
+      const back = () => toWire(got).collections[0].item[0].item![0].event!;
+      expect(back().map((e) => [e.listen, e.script.exec])).toEqual([['test', ['one()', 'two()']], ['prerequest', ['']]]);
+      request.event = [event('test', 'mine()')] as never;
+      expect(back().map((e) => e.script.exec)).toEqual([['{', 'one()', 'two()', '}', '{', 'mine()', '}']]);
+    });
+
+    it('enabling leaves nothing to push, and an import forgets the mark of a sync', () => {
+      const got = receiveSynced(remote(), empty);
+      const enabled = { ...got, collections: got.collections.map(approveCollection), mockRoutes: approveRoutes(got.mockRoutes) };
+      expect(enabled).toEqual(remote());
+      const imported = quarantineWorkspaceData(got);
+      expect(JSON.stringify(imported)).not.toContain('apilixSyncAt');
+      expect(JSON.stringify(imported)).not.toContain('apilixPendingSync');
+      expect(toWire(imported)).toEqual(imported); // still waiting for whoever receives it
+      expect(pendingRouteScripts(imported.mockRoutes)).toHaveLength(1);
+    });
   });
 
   it('shows the code before offering to enable it, as text', () => {

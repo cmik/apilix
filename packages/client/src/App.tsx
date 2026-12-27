@@ -1,4 +1,5 @@
 import { workspaceDataForSync } from './utils/workspaceDataFromState';
+import { receiveSynced, pendingAfterSync } from './utils/scriptQuarantine';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
 import VarInput from './components/VarInput';
@@ -982,7 +983,7 @@ export default function App() {
           return;
         }
 
-        const mergedData = pkg.mergeResult.merged;
+        const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
         await SnapshotEngine.createSnapshot(state.activeWorkspaceId, localData, 'pre-merge backup');
 
         let pushed = false;
@@ -1026,7 +1027,7 @@ export default function App() {
             pushed,
             remoteEmpty: pkg.remoteWasEmpty,
             usedMergePath: true,
-          }),
+          }) + pendingAfterSync(mergedData),
           'ok'
         );
         return;
@@ -1034,7 +1035,7 @@ export default function App() {
 
       let result: Awaited<ReturnType<typeof syncPullWithMeta>>;
       try {
-        result = await syncPullWithMeta(currentCfg);
+        result = await syncPullWithMeta(currentCfg, localData);
       } catch (err: unknown) {
         if (err instanceof ConflictError) {
           const pkg = await pullForMerge(currentCfg, localData);
@@ -1044,7 +1045,7 @@ export default function App() {
             return;
           }
 
-          const mergedData = pkg.mergeResult.merged;
+          const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
           const remoteState = await getRemoteSyncState(currentCfg);
           const meta = await persistSyncBase(
             currentCfg,
@@ -1064,7 +1065,7 @@ export default function App() {
               pushed: false,
               remoteEmpty: pkg.remoteWasEmpty,
               usedMergePath: true,
-            }),
+            }) + pendingAfterSync(mergedData),
             'ok'
           );
           return;
@@ -1112,7 +1113,7 @@ export default function App() {
           pushed,
           remoteEmpty,
           usedMergePath: false,
-        }),
+        }) + (result.data ? pendingAfterSync(result.data) : ''),
         pulledData || pushed ? 'ok' : 'info'
       );
     } catch (err: unknown) {
@@ -1122,7 +1123,7 @@ export default function App() {
     }
   }
 
-  async function handleQuickSyncMergeResolved(mergedData: WorkspaceData) {
+  async function handleQuickSyncMergeResolved(resolved: WorkspaceData) {
     if (!quickSyncConflictPackage || !quickSyncConfig) return;
     const currentPackage = quickSyncConflictPackage;
     let currentCfg = quickSyncConfig;
@@ -1131,6 +1132,7 @@ export default function App() {
     setQuickSyncFeedback('Applying merge…', 'info');
     try {
       const preMergeLocal = getCurrentWorkspaceData();
+      const mergedData = receiveSynced(resolved, preMergeLocal);
       await SnapshotEngine.createSnapshot(state.activeWorkspaceId, preMergeLocal, 'pre-quick-sync-merge backup');
 
       if (!currentCfg.readOnly) {
@@ -1149,12 +1151,12 @@ export default function App() {
 
       dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
       await StorageDriver.writeWorkspace(state.activeWorkspaceId, mergedData);
-      setQuickSyncFeedback(currentCfg.readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Sync merge applied successfully', 'ok');
+      setQuickSyncFeedback((currentCfg.readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Sync merge applied successfully') + pendingAfterSync(mergedData), 'ok');
     } catch (err: unknown) {
       if (err instanceof StaleVersionError) {
         setQuickSyncFeedback('Remote changed during apply. Rebuilding merge…', 'warning');
         try {
-          const rebased = await rebaseAfterStale(currentCfg, mergedData, currentPackage.remoteData);
+          const rebased = await rebaseAfterStale(currentCfg, resolved, currentPackage.remoteData);
           setQuickSyncConflictPackage(rebased);
           setQuickSyncFeedback('Remote changed during apply. Review updated merge.', 'warning');
         } catch (rebaseErr: unknown) {
@@ -1564,7 +1566,7 @@ export default function App() {
               }
               setSyncBusy(true);
               try {
-                const result = await syncPullWithMeta(quickSyncConfig, 'keep-remote');
+                const result = await syncPullWithMeta(quickSyncConfig, getCurrentWorkspaceData(), 'keep-remote');
                 if (result.data) {
                   dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
                   await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
@@ -1572,7 +1574,7 @@ export default function App() {
                   setQuickSyncConfig({ ...quickSyncConfig, metadata: meta });
                   setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);
                 }
-                setQuickSyncFeedback('Applied remote changes', 'ok');
+                setQuickSyncFeedback(`Applied remote changes${result.data ? pendingAfterSync(result.data) : ''}`, 'ok');
               } catch (err: unknown) {
                 setQuickSyncFeedback((err as Error).message, 'error');
               } finally {

@@ -128,8 +128,10 @@ export interface MongoRequestConfig {
   updateMode?: 'one' | 'many';
   distinctField?: string;
   script?: string;
-  /** Imported script not enabled yet. */
+  /** Imported or synced script not enabled yet. */
   apilixPendingScript?: string;
+  /** The pending script came by sync: it is pushed back as it was received. */
+  apilixPendingSync?: true;
   scriptContextCollection?: string;
   maxTimeMS?: number;
   useTransaction?: boolean;
@@ -197,6 +199,8 @@ export interface CollectionEvent {
     type: string;
     exec: string[] | string;
   };
+  /** Only in `apilixPendingEvent`: received by sync and unknown here; its place in `event` for what is pushed. */
+  apilixSyncAt?: number;
 }
 
 export interface CollectionItem {
@@ -911,8 +915,10 @@ export interface MockRoute {
   description: string;
   rules?: MockRouteRule[];
   script?: string;
-  /** Imported script not enabled yet. */
+  /** Imported or synced script not enabled yet. */
   apilixPendingScript?: string;
+  /** The pending script came by sync: it is pushed back as it was received. */
+  apilixPendingSync?: true;
   chaos?: MockRouteChaos;
   wsOnConnect?: WsOnConnectEvent[];
   wsMessageHandlers?: WsMessageHandler[];

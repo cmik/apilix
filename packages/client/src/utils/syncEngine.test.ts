@@ -17,7 +17,9 @@ vi.mock('./sync/teamAdapter', () => ({ teamAdapter: {} }));
 vi.mock('./snapshotEngine', () => ({ loadSnapshot: vi.fn(), listHistory: vi.fn() }));
 
 import { s3Adapter } from './sync/s3Adapter';
-import { applyMerged, applyScopedLocalOverrides, push } from './syncEngine';
+import { loadSnapshot } from './snapshotEngine';
+import { receiveSynced } from './scriptQuarantine';
+import { applyMerged, applyScopedLocalOverrides, hasLocalUnpushedChanges, pullForMerge, pullWithMeta, push, rebaseAfterStale } from './syncEngine';
 
 const pullWithMetaMock = vi.mocked(s3Adapter.pullWithMeta!);
 const applyMergedMock = vi.mocked(s3Adapter.applyMerged!);
@@ -127,5 +129,44 @@ describe('sync option scoping', () => {
     expect(written.environments).toEqual(local.environments);
     expect(written.activeEnvironmentId).toBe(local.activeEnvironmentId);
     expect(written.globalVariables).toEqual(remote.globalVariables);
+  });
+});
+describe('scripts received by sync', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const collection = (code: string, name = 'Get') => ({
+    _id: 'c', info: { name: 'Shared', schema: '' },
+    item: [{ id: 'r', name, request: { method: 'GET', url: { raw: 'https://example.test' } }, event: [{ listen: 'test', script: { type: 'text/javascript', exec: [code] } }] }],
+  }) as unknown as WorkspaceData['collections'][number];
+  const cfg = makeConfig({ syncEnvironments: true, syncGlobalVariables: true, metadata: { lastSyncedAt: '2026-01-01T00:00:00Z', lastMergeBaseSnapshotId: 's' } });
+  const remote = makeData({ collections: [collection('theirs()')] });
+  const waiting = receiveSynced(remote, makeData());
+  const serve = (data: WorkspaceData) => pullWithMetaMock.mockResolvedValue({ data, remoteState: { timestamp: null, version: 'v2' } });
+
+  it('a pull sets the unknown ones aside', async () => {
+    serve(remote);
+    const pulled = (await pullWithMeta(cfg, makeData(), 'keep-remote')).data as WorkspaceData;
+    expect(pulled.collections[0].item[0].event).toBeUndefined();
+    expect(pulled.collections[0].item[0].apilixPendingEvent).toHaveLength(1);
+    expect((await pullWithMeta(cfg, remote, 'keep-remote')).data).toEqual(remote);
+  });
+
+  it('waiting here is not a change to push, and a push sends them as received', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: waiting } as never);
+    expect(await hasLocalUnpushedChanges(cfg, waiting)).toBe(false);
+    expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(false); // enabled since
+    await push(cfg, waiting);
+    expect(vi.mocked(s3Adapter.push).mock.calls[0][1]).toEqual(remote);
+    await applyMerged(cfg, waiting, 'v1');
+    expect(applyMergedMock.mock.calls[0][1]).toEqual(remote);
+  });
+
+  it('a merge compares the scripts as the remote has them', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: waiting } as never);
+    serve(makeData({ collections: [collection('theirs2()')] }));
+    for (const pkg of [await pullForMerge(cfg, waiting), await rebaseAfterStale(cfg, waiting, remote)]) {
+      expect(pkg.mergeResult.conflicts).toEqual([]);
+      expect(pkg.mergeResult.merged.collections[0].item[0].event![0].script.exec).toEqual(['theirs2()']);
+      expect(receiveSynced(pkg.mergeResult.merged, waiting).collections[0].item[0].event).toBeUndefined();
+    }
   });
 });

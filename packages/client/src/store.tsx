@@ -200,6 +200,29 @@ const SHOWS_REQUEST = new Set<AppAction['type']>([
   'OPEN_TAB', 'PREVIEW_TAB', 'SET_ACTIVE_TAB', 'OPEN_HISTORY_SNAPSHOT', 'OPEN_BLANK_TAB', 'DUPLICATE_TAB', 'LEAVE_WHATS_NEW',
 ]);
 
+/**
+ * Open tabs hold their own copy of the request: refresh it from changed collections, or a later save would write the
+ * old content back over the change. The active request is a second copy of the active tab.
+ */
+function refreshOpenTabs(open: RequestTab[], next: AppState): Pick<AppState, 'tabs' | 'activeRequest'> {
+  const tabs = open.map((t) => {
+    if (!t.item.id || t.fromHistory) return t; // a tab opened from the history shows that past request
+    // the request may have moved to another collection: follow it, or saving the tab would not find it any more
+    const own = next.collections.find((c) => c._id === t.collectionId);
+    const col = own && findItemInTree(own.item, t.item.id) ? own : next.collections.find((c) => findItemInTree(c.item, t.item.id!));
+    const found = col ? findItemInTree(col.item, t.item.id) : null;
+    if (!col || !found) return t;
+    if (col._id !== t.collectionId) return { ...t, collectionId: col._id, item: found, agentRev: (t.agentRev ?? 0) + 1 };
+    return JSON.stringify(found) === JSON.stringify(t.item) ? t : { ...t, item: found, agentRev: (t.agentRev ?? 0) + 1 };
+  });
+  // variables are looked up through the collection of the active request
+  const active = tabs.find((t) => t.id === next.activeTabId);
+  const activeRequest = active && next.activeRequest && next.activeRequest.item.id === active.item.id
+    ? { collectionId: active.collectionId, item: active.item }
+    : next.activeRequest;
+  return { tabs, activeRequest };
+}
+
 export function appReducer(state: AppState, action: AppAction): AppState {
   const next = reduce(state, action);
   const news = next.whatsNew;
@@ -897,7 +920,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         ...col,
         item: ensureIds(col.item),
       }));
-      return {
+      const next: AppState = {
         ...state,
         workspaces,
         activeWorkspaceId,
@@ -918,6 +941,8 @@ function reduce(state: AppState, action: AppAction): AppState {
         responseSchemas: normalized.responseSchemas ?? [],
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
+      // a sync replaces the open workspace: its open tabs follow, unsaved edits are kept by the editor
+      return activeWorkspaceId === state.activeWorkspaceId ? { ...next, ...refreshOpenTabs(state.tabs, next) } : next;
     }
 
     case 'CREATE_WORKSPACE':
@@ -1098,25 +1123,9 @@ function reduce(state: AppState, action: AppAction): AppState {
     case 'APPLY_AGENT_CHANGES': {
       // Same data as a snapshot restore, but the open Mongo tabs and the terminal are left alone.
       const next = appReducer(state, { type: 'RESTORE_SNAPSHOT', payload: action.payload });
-      // Open tabs hold their own copy of the request: refresh it from the changed collections, or a later save would
-      // write the old content back over the agent's change. (Tabs with unsaved edits never get here: see mcpBridge.)
-      const tabs = state.tabs.map((t) => {
-        if (!t.item.id) return t;
-        // the request may have moved to another collection: follow it, or saving the tab would not find it any more
-        const own = next.collections.find((c) => c._id === t.collectionId);
-        const col = own && findItemInTree(own.item, t.item.id) ? own : next.collections.find((c) => findItemInTree(c.item, t.item.id!));
-        const found = col ? findItemInTree(col.item, t.item.id) : null;
-        if (!col || !found) return t;
-        if (col._id !== t.collectionId) return { ...t, collectionId: col._id, item: found, agentRev: (t.agentRev ?? 0) + 1 };
-        return JSON.stringify(found) === JSON.stringify(t.item) ? t : { ...t, item: found, agentRev: (t.agentRev ?? 0) + 1 };
-      });
+      const { tabs, activeRequest } = refreshOpenTabs(state.tabs, next);
       // The selected database connection is not part of what the agent changes: keep it while it still exists.
       const keepDb = state.activeDatabaseId && next.databases.some((d) => d._id === state.activeDatabaseId);
-      // the active request is a second copy of the active tab: variables are looked up through its collection
-      const active = tabs.find((t) => t.id === next.activeTabId);
-      const activeRequest = active && next.activeRequest && next.activeRequest.item.id === active.item.id
-        ? { collectionId: active.collectionId, item: active.item }
-        : next.activeRequest;
       return { ...next, tabs, activeRequest, activeDatabaseId: keepDb ? state.activeDatabaseId : next.activeDatabaseId, mongoQueryState: state.mongoQueryState, terminalSession: state.terminalSession };
     }
 

@@ -4,11 +4,11 @@ import { summarizeScripts } from '../utils/scriptSummary';
 import { getAgent, getSavedAgentUrl } from '../light/agent';
 import { isLightMode } from '../light/mode';
 
-/** Says that imported scripts are switched off, and lets the user read all of them before enabling them. */
+/** Says that imported or synced scripts are switched off, and lets the user read all of them before enabling them. */
 export default function PendingScriptsNotice({ scripts, onEnable, compact }: { scripts: PendingScript[]; onEnable: () => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   if (scripts.length === 0) return null;
-  const count = `${scripts.length} imported script${scripts.length === 1 ? '' : 's'}`;
+  const count = `${scripts.length} new script${scripts.length === 1 ? '' : 's'}`;
   return (
     <>
       {compact ? (
@@ -20,16 +20,16 @@ export default function PendingScriptsNotice({ scripts, onEnable, compact }: { s
         >scripts off</button>
       ) : (
         <div className="flex items-center gap-3 border-b border-amber-800 bg-amber-900/20 px-3 py-1.5 text-xs text-amber-200 shrink-0">
-          <span className="flex-1">{count} disabled: they do not run until you review them.</span>
+          <span className="flex-1">{count} disabled: {scripts.length === 1 ? 'it does not run until you review it' : 'they do not run until you review them'}.</span>
           <button type="button" onClick={() => setOpen(true)} className="rounded bg-amber-700 px-2 py-0.5 text-white hover:bg-amber-600">Review</button>
         </div>
       )}
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={(e) => e.stopPropagation()}>
-          <div role="dialog" aria-label="Imported scripts" className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-slate-700 bg-slate-900 text-slate-200 shadow-xl">
+          <div role="dialog" aria-label="Scripts to review" className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-slate-700 bg-slate-900 text-slate-200 shadow-xl">
             <div className="border-b border-slate-700 px-4 py-3">
-              <h3 className="text-sm font-semibold">Imported scripts</h3>
-              <p className="mt-1 text-xs text-slate-400">A script is a program that runs on this computer with your rights. Enable them only if you trust where this came from.</p>
+              <h3 className="text-sm font-semibold">Scripts to review</h3>
+              <p className="mt-1 text-xs text-slate-400">These scripts came from a file or a sync and are not enabled on this computer. A script acts for you: it can send requests and use your databases. Enable them only if you trust where this came from.</p>
               {isLightMode() && (getAgent() || getSavedAgentUrl()) && (
                 <p role="alert" className="mt-2 rounded border border-red-800 bg-red-900/30 px-2 py-1 text-xs text-red-200">A local agent is set up: with it connected, these scripts run while the app can reach your machine, its files and databases.</p>
               )}

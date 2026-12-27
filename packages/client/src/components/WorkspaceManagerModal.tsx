@@ -14,7 +14,7 @@ import {
   parseWorkspaceExportPackage,
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
-import { quarantineWorkspaceData } from '../utils/scriptQuarantine';
+import { quarantineWorkspaceData, receiveSynced, pendingAfterSync } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
 import * as StorageDriver from '../utils/storageDriver';
@@ -1431,7 +1431,7 @@ function SyncTab() {
     try {
       await saveConfig();
       const cfg = getSyncConfig();
-      const result = await syncPullWithMeta(cfg, resolution);
+      const result = await syncPullWithMeta(cfg, getCurrentWorkspaceData(), resolution);
       const data = result.data
         ? applyScopedLocalOverrides(result.data, getCurrentWorkspaceData(), cfg)
         : null;
@@ -1448,7 +1448,7 @@ function SyncTab() {
         setSyncMetadata(nextMetadata);
         await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
         await logActivity('pull', 'success', 'Pull completed', result.remoteState.version ? `Version ${result.remoteState.version.slice(0, 8)}` : undefined);
-        setStatus('ok'); setMsg('Pulled successfully');
+        setStatus('ok'); setMsg(`Pulled successfully${pendingAfterSync(data)}`);
       } else {
         await logActivity('pull', 'info', 'Pull completed', 'Remote is empty');
         setStatus('ok'); setMsg('Remote is empty — nothing to pull');
@@ -1464,7 +1464,7 @@ function SyncTab() {
           await logActivity('merge-opened', 'warning', 'Opened merge review', `${pkg.mergeResult.conflicts.length} conflict(s)`);
           if (pkg.mergeResult.conflicts.length === 0) {
             // No real conflicts — apply the auto-merged result immediately.
-            const mergedData = pkg.mergeResult.merged;
+            const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
             if (localData) await SnapshotEngine.createSnapshot(workspaceId, localData, 'pre-merge backup');
             if (!readOnly) {
               if (pkg.remoteVersion) {
@@ -1486,7 +1486,7 @@ function SyncTab() {
             dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
             await StorageDriver.writeWorkspace(workspaceId, mergedData);
             await logActivity('merge-applied', 'success', 'Auto-merge applied (no manual conflicts)');
-            setStatus('ok'); setMsg('Pulled and auto-merged successfully');
+            setStatus('ok'); setMsg(`Pulled and auto-merged successfully${pendingAfterSync(mergedData)}`);
           } else {
             setConflictPackage(pkg);
             setStatus('idle'); setMsg('');
@@ -1503,7 +1503,7 @@ function SyncTab() {
     }
   }
 
-  async function handleMergeResolved(mergedData: WorkspaceData) {
+  async function handleMergeResolved(resolved: WorkspaceData) {
     if (!conflictPackage) return;
     const currentConflictPackage = conflictPackage;
     setConflictPackage(null);
@@ -1511,6 +1511,7 @@ function SyncTab() {
     try {
       const cfg = getSyncConfig();
       const localData = getCurrentWorkspaceData();
+      const mergedData = receiveSynced(resolved, localData);
       if (localData) await SnapshotEngine.createSnapshot(workspaceId, localData, 'pre-merge backup');
       if (!readOnly) {
         if (currentConflictPackage.remoteVersion) {
@@ -1532,13 +1533,13 @@ function SyncTab() {
       dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
       await StorageDriver.writeWorkspace(workspaceId, mergedData);
       await logActivity('merge-applied', 'success', 'Merged workspace applied', readOnly ? 'local only (read-only)' : remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
-      setStatus('ok'); setMsg(readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Merge applied successfully');
+      setStatus('ok'); setMsg((readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Merge applied successfully') + pendingAfterSync(mergedData));
     } catch (err: unknown) {
       if (err instanceof StaleVersionError) {
         setStatus('busy'); setMsg('Remote changed during apply. Rebuilding merge…');
         try {
           const cfg = getSyncConfig();
-          const nextPackage = await rebaseAfterStale(cfg, mergedData, currentConflictPackage.remoteData);
+          const nextPackage = await rebaseAfterStale(cfg, resolved, currentConflictPackage.remoteData);
           setConflictPackage(nextPackage);
           await logActivity('merge-stale-rebase', 'warning', 'Remote changed during merge apply', `${nextPackage.mergeResult.conflicts.length} conflict(s) after rebase`);
           setStatus('idle');
@@ -1559,13 +1560,13 @@ function SyncTab() {
     setStatus('busy'); setMsg('Importing…'); setConflict(null); setConflictPackage(null);
     try {
       const cfg = getSyncConfig();
-      const result = await syncPullWithMeta(cfg);
+      const result = await syncPullWithMeta(cfg, getCurrentWorkspaceData());
       const data = result.data;
       if (data) {
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
         await logActivity('import', 'success', 'Imported remote workspace once');
-        setStatus('ok'); setMsg('Imported successfully — config was not saved');
+        setStatus('ok'); setMsg(`Imported successfully — config was not saved${pendingAfterSync(data)}`);
       } else {
         await logActivity('import', 'info', 'Import completed', 'Remote is empty');
         setStatus('ok'); setMsg('Remote is empty — nothing to import');
