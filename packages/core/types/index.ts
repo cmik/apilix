@@ -993,6 +993,7 @@ export interface SQLConnectionConfig extends DatabaseConnectionBase {
   sslCert?: string;      // Optional PEM certificate
   sslCAPath?: string;    // CA file (PEM) added to the trust list
   sslRejectUnauthorized?: boolean; // Default: true
+  allowPublicKeyRetrieval?: boolean; // MySQL without TLS: accept the server's key (always accepted on this computer)
   maxConnections?: number; // Pool size, default 5
 }
 

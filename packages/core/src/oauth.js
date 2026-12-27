@@ -4,7 +4,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const { makeHttpsAgent } = require('./tls-utils');
 const { resolveVariables } = require('./variable-resolver');
-const { isSameSite } = require('./redirect-credentials');
+const { isSameSite, restoreCredentials } = require('./redirect-credentials');
 
 const allowInsecureTls = process.env.OAUTH_ALLOW_INSECURE_TLS === 'true';
 
@@ -21,11 +21,12 @@ const httpClient = axios.create({
 });
 
 /** The token request holds the client secret: it does not follow a redirect to another site. */
-function stayOnSite(tokenUrl, checkUrl) {
+function stayOnSite(tokenUrl, headers, checkUrl) {
   return {
     beforeRedirect: (options) => {
       if (checkUrl) checkUrl(options.href);
       if (!isSameSite(tokenUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
+      restoreCredentials(options.headers, headers);
     },
   };
 }
@@ -166,7 +167,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
     }
 
     if (checkUrl) checkUrl(tokenUrl);
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl, checkUrl) });
+    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl, headers, checkUrl) });
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);
@@ -240,7 +241,7 @@ async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode
   };
 
   try {
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl) });
+    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl, headers) });
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);

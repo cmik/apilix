@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const { executeRequest } = require('../src/request-engine');
-const { isSameSite, dropCredentials } = require('../src/redirect-credentials');
+const { isSameSite, dropCredentials, restoreCredentials } = require('../src/redirect-credentials');
 
 /** One server reached as 127.0.0.1 and as localhost: two hosts for the client. The routes set in `routes` redirect. */
 async function withServer(fn) {
@@ -37,6 +37,12 @@ test('dropCredentials: by name, by known name, by value; other headers stay', ()
   const dropped = dropCredentials(headers, { names: ['x-acme'], secretValues: ['s3cret'] });
   assert.deepStrictEqual(headers, { Accept: 's3cret' });
   assert.deepStrictEqual(dropped, ['AUTHORIZATION', 'cookie', 'X-Acme', 'X-Tenant']);
+});
+
+test('restoreCredentials puts back only Authorization and Cookie, and never replaces one', () => {
+  const headers = { accept: 'a', cookie: 'new=1' };
+  restoreCredentials(headers, { Authorization: 'Bearer t', Cookie: 'old=1', 'X-Api-Key': 'k' });
+  assert.deepStrictEqual(headers, { accept: 'a', cookie: 'new=1', Authorization: 'Bearer t' });
 });
 
 test('a redirect to another host does not carry the credentials', async () => {

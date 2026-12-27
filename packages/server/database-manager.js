@@ -6,7 +6,7 @@
  * Pools are keyed by connection ID and lazily created on first use.
  */
 
-const { dbTlsOptions } = require('@apilix/core/tls-utils');
+const { dbTlsOptions, mysqlKeyOptions } = require('@apilix/core/tls-utils');
 
 // Pool registry: poolId → { client, type, config }
 const pools = new Map();
@@ -74,6 +74,7 @@ async function createPool(poolId, config) {
       password: config.password,
       database: config.database,
       ssl: dbTlsOptions(config),
+      ...mysqlKeyOptions(config),
       connectTimeout: timeout,
       connectionLimit: maxConns,
       waitForConnections: true,

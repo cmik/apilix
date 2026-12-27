@@ -17,6 +17,7 @@ Open it by clicking the gear icon (⚙️) in the bottom-left corner of the Acti
   - [Proxy](#proxy)
   - [CORS](#cors)
   - [About](#about)
+  - [MySQL without TLS](#mysql-without-tls)
   - [Closing the desktop app](#closing-the-desktop-app)
   - [Settings Reference](#settings-reference)
 
@@ -173,6 +174,15 @@ When a newer version is published, a card at the bottom right offers to **Downlo
 **What's new**
 
 After an update, a **What's new** tab opens once with the main changes since the version you had, each with a link to its wiki page. (Updating from beta.38 or older, which did not record their version, shows the changes since beta.38.) To open it again, click the version number in the status bar or, in the desktop app, use **Help > What's New**.
+
+---
+
+## MySQL without TLS
+
+A MySQL 8 server protects the password with a key it sends when the connection does not use TLS. Someone on the network could replace that key and read the password, so Apilix accepts it only from a server on this computer (`localhost`, `127.0.0.1`, `::1`). For another server:
+
+- turn on SSL for the connection (recommended), or
+- tick **Allow public key retrieval** in the connection, if you trust the network. In a CLI `--databases` file, add `"allowPublicKeyRetrieval": true`.
 
 ---
 

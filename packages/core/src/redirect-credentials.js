@@ -41,4 +41,16 @@ function dropCredentials(headers, { names = [], secretValues = [], keep = [] } =
   return dropped;
 }
 
-module.exports = { isSameSite, dropCredentials };
+/**
+ * axios removes Authorization and Cookie on any change of origin, the https upgrade of the same host included.
+ * For a redirect that stays on the same site, puts back those of `sent` that are missing from `headers` (in place).
+ */
+function restoreCredentials(headers, sent) {
+  const present = new Set(Object.keys(headers).map((n) => n.toLowerCase()));
+  for (const [name, value] of Object.entries(sent || {})) {
+    const lower = name.toLowerCase();
+    if ((lower === 'authorization' || lower === 'cookie') && !present.has(lower)) headers[name] = value;
+  }
+}
+
+module.exports = { isSameSite, dropCredentials, restoreCredentials };

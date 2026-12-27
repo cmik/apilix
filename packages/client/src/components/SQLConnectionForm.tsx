@@ -103,6 +103,21 @@ export default function SQLConnectionForm({ value, onChange, variableSuggestions
         )}
       </div>
 
+      {value.type === 'mysql' && !value.ssl && (
+        <div className="flex items-center gap-2">
+          <input
+            id="sql-key-retrieval"
+            type="checkbox"
+            checked={value.allowPublicKeyRetrieval === true}
+            onChange={e => set('allowPublicKeyRetrieval', e.target.checked)}
+            className="accent-orange-500"
+          />
+          <label htmlFor="sql-key-retrieval" className="text-sm text-slate-300">
+            Allow public key retrieval <span className="text-slate-500">(a remote MySQL 8 server without TLS: only on a network you trust)</span>
+          </label>
+        </div>
+      )}
+
       {value.ssl && (
         <TlsTrustFields
           idPrefix="sql"

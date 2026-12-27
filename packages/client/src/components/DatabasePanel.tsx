@@ -140,6 +140,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
   const [mongoAuthPassword, setMongoAuthPassword] = useState((initial as MongoDBConnectionConfig)?.auth?.password ?? '');
   const [mongoAuthSource, setMongoAuthSource] = useState((initial as MongoDBConnectionConfig)?.auth?.authSource ?? '');
   const [tlsAcceptInvalid, setTlsAcceptInvalid] = useState((initial as SQLConnectionConfig)?.sslRejectUnauthorized === false);
+  const [keyRetrieval, setKeyRetrieval] = useState((initial as SQLConnectionConfig)?.allowPublicKeyRetrieval === true);
   const [tlsCAPath, setTlsCAPath] = useState((initial as SQLConnectionConfig)?.sslCAPath ?? '');
 
   // SQLite
@@ -314,6 +315,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           // sslCert / sslMode are only editable in Settings -> Databases: keep them.
           ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode } : {}),
           ...tlsFields,
+          ...(type === 'mysql' ? { allowPublicKeyRetrieval: keyRetrieval || undefined } : {}),
         } as SQLConnectionConfig;
     }
   }
@@ -676,6 +678,12 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
             <input type="checkbox" className="accent-orange-500" checked={ssl} onChange={e => setSsl(e.target.checked)} />
             <span className="text-xs text-slate-300">Enable SSL</span>
           </label>
+          {type === 'mysql' && !ssl && (
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" className="accent-orange-500" checked={keyRetrieval} onChange={e => setKeyRetrieval(e.target.checked)} />
+              <span className="text-xs text-slate-300">Allow public key retrieval <span className="text-slate-500">(a remote MySQL 8 server without TLS: only on a network you trust)</span></span>
+            </label>
+          )}
           {['mongodb', 'mysql', 'postgres', 'redis'].includes(type) && (
             <>
               <label className="flex items-center gap-2 cursor-pointer">

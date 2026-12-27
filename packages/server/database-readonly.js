@@ -1,6 +1,6 @@
 'use strict';
 
-const { dbTlsOptions } = require('@apilix/core/tls-utils');
+const { dbTlsOptions, mysqlKeyOptions } = require('@apilix/core/tls-utils');
 
 /**
  * One read-only query on its own connection (never the shared pools), for the agent.
@@ -67,6 +67,7 @@ async function mysql(config, sql, { maxRows, timeoutMs }) {
     password: config.password,
     database: config.database,
     ssl: dbTlsOptions(config),
+    ...mysqlKeyOptions(config),
     connectTimeout: config.connectionTimeout ?? 10000,
     multipleStatements: false,
   });

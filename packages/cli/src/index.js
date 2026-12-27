@@ -36,7 +36,7 @@ const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 
-const { dbTlsOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
+const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
 function collectOption(value, previous) {
@@ -405,6 +405,7 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
         password: resolvedConfig.password,
         database: resolvedConfig.database,
         ssl: dbTlsOptions(resolvedConfig),
+        ...mysqlKeyOptions(resolvedConfig),
         connectTimeout: timeout,
         connectionLimit: maxConns,
         waitForConnections: true,

@@ -1,7 +1,7 @@
 'use strict';
 
 const { checkDomain } = require('./domain-allowlist');
-const { isSameSite, dropCredentials } = require('./redirect-credentials');
+const { isSameSite, dropCredentials, restoreCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
@@ -110,7 +110,7 @@ async function runScript(code, response, variables, deps) {
           // axios may have removed some before this: the names come from the script's own headers, once
           const dropped = dropCredentials(namedHeaders, { keep });
           if (dropped.length) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
-        }
+        } else restoreCredentials(options.headers, namedHeaders);
         hopUrl = options.href;
       } });
     const isText = typeof res.data === 'string';
