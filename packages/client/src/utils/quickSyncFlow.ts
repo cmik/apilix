@@ -1,13 +1,16 @@
+/** Local changes are merged with the remote, never replaced by it. A read-only workspace merges too, but sends nothing. */
 export type QuickSyncInitialPhase = 'pull-only' | 'merge-before-push';
 
-export interface QuickSyncInitialPhaseInput {
-  hasLocalUnpushed: boolean;
-  readOnly: boolean;
+export function getQuickSyncInitialPhase(input: { hasLocalUnpushed: boolean }): QuickSyncInitialPhase {
+  return input.hasLocalUnpushed ? 'merge-before-push' : 'pull-only';
 }
 
-export function getQuickSyncInitialPhase(input: QuickSyncInitialPhaseInput): QuickSyncInitialPhase {
-  if (input.readOnly) return 'pull-only';
-  return input.hasLocalUnpushed ? 'merge-before-push' : 'pull-only';
+/**
+ * Pull in a read-only workspace keeps what was changed on this computer: it can never be sent, so replacing it would
+ * lose it for good. The first pull into an empty workspace has nothing to keep.
+ */
+export function pullKeepsLocalChanges(input: { readOnly: boolean; hasLocalUnpushed: boolean; everSynced: boolean; collectionCount: number }): boolean {
+  return input.readOnly && input.hasLocalUnpushed && (input.everSynced || input.collectionCount > 0);
 }
 
 export type QuickSyncMergeAction = 'open-merge-review' | 'apply-merged-locally' | 'apply-merged-and-push';

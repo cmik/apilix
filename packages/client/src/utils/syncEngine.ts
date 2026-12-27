@@ -338,8 +338,13 @@ export async function hasLocalUnpushedChanges(
   }
   const baseData = await resolveMergeBaseData(syncConfig);
   if (!baseData) return true;
-  return !deepEqual(applyScopedLocalOverrides(baseData, localData, syncConfig), localData);
+  return !deepEqual(withDefaults(applyScopedLocalOverrides(baseData, localData, syncConfig)), withDefaults(localData));
 }
+
+/** A remote may leave these out; loading the workspace fills them, which is not a change made here. */
+const withDefaults = (data: WorkspaceData): WorkspaceData => ({
+  ...data, databases: data.databases ?? [], responseSchemas: data.responseSchemas ?? [], globalVariableMeta: data.globalVariableMeta ?? {},
+});
 
 /** `mockPort` is not worth a conflict: the remote one is taken. */
 const emptyBase = (localData: WorkspaceData): WorkspaceData => ({

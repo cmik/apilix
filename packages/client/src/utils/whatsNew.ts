@@ -64,6 +64,12 @@ export const RELEASES: WhatsNewRelease[] = [
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',
       },
       {
+        title: 'Read-only workspaces keep your changes',
+        text: 'Pull and Quick Sync no longer replace what you changed in a read-only workspace: they merge the remote changes with yours and send nothing. The Sync tab has a button to go back to the remote version.',
+        wiki: 'Sync-and-Collaboration#read-only-workspaces',
+        behaviorChange: true,
+      },
+      {
         title: 'Quitting the desktop app is safer',
         text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
         wiki: 'Settings-and-Configuration#closing-the-desktop-app',

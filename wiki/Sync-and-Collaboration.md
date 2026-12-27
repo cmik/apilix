@@ -101,7 +101,7 @@ All four providers expose the same four actions:
 | Button | Operation | Description |
 |---|---|---|
 | **Push ↑** | Upload | Serialise the current workspace and upload it to the remote. Credentials are saved first. |
-| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. |
+| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. In a [read-only workspace](#read-only-workspaces), your local changes are kept. |
 | **Save config** | Persist credentials | Save the connection fields to disk without pushing or pulling. |
 | **Import once ↓** | One-time clone | Pull once without persisting the sync configuration — useful for cloning a workspace without setting up ongoing sync. |
 
@@ -119,6 +119,13 @@ The top-bar **Sync** button (`Cmd/Ctrl+Shift+S`) is a pull-first workflow:
 If you save a change while a sync is running, the workspace is not replaced and a message asks you to sync again.
 
 This ordering reduces accidental overwrite risk by always reconciling with remote before upload.
+
+### Read-only workspaces
+
+With **Read-only mode** on in the Sync tab, Apilix takes the changes of the remote and never sends yours.
+
+- What you change on this computer is kept: **Pull ↓** and Quick Sync merge the remote changes with yours. If both sides changed the same thing, the merge window asks which version to keep.
+- To go back to an exact copy of the remote, choose **Discard my changes and use the remote version** in the Sync tab. In the desktop app, a snapshot of your workspace is saved first in **History**.
 
 ### New scripts wait for your review
 

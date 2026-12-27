@@ -166,6 +166,12 @@ describe('scripts received by sync', () => {
     expect(applyMergedMock.mock.calls[0][1]).toEqual(remote);
   });
 
+  it('a field the remote leaves out, filled when the workspace is loaded, is not a local change', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: remote } as never);
+    expect(await hasLocalUnpushedChanges(cfg, { ...remote, databases: [], responseSchemas: [] })).toBe(false);
+    expect(await hasLocalUnpushedChanges(cfg, { ...remote, databases: [{ _id: 'd' }] as never })).toBe(true);
+  });
+
   it('without a known base, local changes count and nothing is taken for the remote version', async () => {
     vi.mocked(loadSnapshot).mockResolvedValue(null);
     expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(true);

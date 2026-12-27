@@ -966,13 +966,14 @@ export default function App() {
       const localData = { ...getCurrentWorkspaceData(), collections: syncedCollections };
 
       const hasUnpushed = await hasLocalUnpushedChanges(currentCfg, localData);
-      const initialPhase = getQuickSyncInitialPhase({
-        hasLocalUnpushed: hasUnpushed,
-        readOnly: currentCfg.readOnly === true,
-      });
+      const initialPhase = getQuickSyncInitialPhase({ hasLocalUnpushed: hasUnpushed });
 
       if (initialPhase === 'merge-before-push') {
         const pkg = await pullForMerge(currentCfg, localData);
+        if (currentCfg.readOnly && pkg.remoteWasEmpty) {
+          setQuickSyncFeedback('Remote is empty — nothing to pull', 'info');
+          return;
+        }
         const mergeAction = getQuickSyncMergeAction({
           conflictCount: pkg.mergeResult.conflicts.length,
           readOnly: currentCfg.readOnly === true,
