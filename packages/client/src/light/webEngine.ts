@@ -47,6 +47,11 @@ function resolveUrl(urlObj: any, vars: Record<string, string>): string {
 
 const get = (list: Pair[] | undefined, key: string) => (list || []).find(b => b.key === key)?.value;
 
+const without = (scope: Record<string, string>, names: string[]): Record<string, string> => {
+  const drop = new Set(names);
+  return Object.fromEntries(Object.entries(scope).filter(([k]) => !drop.has(k)));
+};
+
 const scriptCode = (item: any, listen: string): string => {
   const e = (item?.event || []).find((ev: any) => ev.listen === listen);
   const exec = e?.script?.exec;
@@ -76,16 +81,20 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   // Same routing as the server engine: a script's changes go to the scope they belong to
   const applyMutations = (o: ScriptOutcome) => {
     const tracked = new Set([...Object.keys(o.updatedEnvMutations), ...Object.keys(o.updatedCollVarMutations), ...Object.keys(o.updatedGlobalMutations)]);
-    const env = { ...environment, ...o.updatedEnvMutations };
-    const coll = { ...collectionVariables, ...o.updatedCollVarMutations };
+    const removed = o.removed ?? { environment: [], collectionVariables: [], globals: [] };
+    const env = { ...without(environment, removed.environment), ...o.updatedEnvMutations };
+    const coll = { ...without(collectionVariables, removed.collectionVariables), ...o.updatedCollVarMutations };
     for (const [k, v] of Object.entries(o.updatedVariables)) {
       if (tracked.has(k)) continue;
       if (originalEnvKeys.has(k)) env[k] = v; else coll[k] = v;
     }
     environment = env;
     collectionVariables = coll;
-    globals = { ...globals, ...o.updatedGlobalMutations };
-    vars = { ...vars, ...o.updatedVariables, ...o.updatedGlobalMutations };
+    globals = { ...without(globals, removed.globals), ...o.updatedGlobalMutations };
+    // a removed variable falls back to the next scope that has it, or to nothing
+    const gone = Object.values(removed).flat();
+    const settled: Record<string, string> = { ...collVars, ...globals, ...collectionVariables, ...environment, ...(payload.dataRow || {}) };
+    vars = { ...without(vars, gone), ...Object.fromEntries(gone.filter(k => Object.hasOwn(settled, k)).map(k => [k, settled[k]])), ...o.updatedVariables, ...o.updatedGlobalMutations };
   };
   const childDepth = internal.childDepth || 0;
   const scriptDeps = (code: string, extra: Record<string, unknown> = {}) => ({

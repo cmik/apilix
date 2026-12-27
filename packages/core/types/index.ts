@@ -1526,11 +1526,11 @@ export type AppAction =
   | { type: 'SET_VIEW'; payload: AppView }
   | { type: 'SET_RUNNER_RESULTS'; payload: RunnerIteration[] | null }
   | { type: 'SET_RUNNING'; payload: boolean }
-  | { type: 'UPDATE_COLLECTION_VARS'; payload: { collectionId: string; vars: Record<string, string> } }
-  | { type: 'UPDATE_GLOBAL_VARS'; payload: Record<string, string> }
+  | { type: 'UPDATE_COLLECTION_VARS'; payload: { collectionId: string; vars: Record<string, string>; /** Names to delete (a script unset them). */ removed?: string[] } }
+  | { type: 'UPDATE_GLOBAL_VARS'; payload: Record<string, string>; removed?: string[] }
   | { type: 'SET_GLOBAL_VARS'; payload: Record<string, string> }
   | { type: 'SET_GLOBAL_VARS_WITH_META'; payload: { values: Record<string, string>; meta: Record<string, GlobalVariableMeta> } }
-  | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string> }
+  | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string>; removed?: string[] }
   | { type: 'UPDATE_COLLECTION'; payload: AppCollection }
   | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry }
   | { type: 'CLEAR_CONSOLE_LOGS' }

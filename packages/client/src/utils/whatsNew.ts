@@ -53,6 +53,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'Scripts can really remove a variable',
+        text: 'unset() and clear() on the environment, the collection variables and the globals now remove what was saved before the script, not only what it wrote itself. Secret variables are only removed by name, with unset().',
+        wiki: 'Scripting#variable-stores',
+        behaviorChange: true,
+      },
+      {
         title: 'Know what imported scripts do before enabling them',
         text: 'The review of imported scripts now starts with a summary of what they appear to do, such as sending requests of their own.',
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',

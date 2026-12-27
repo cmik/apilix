@@ -14,6 +14,8 @@ export interface ScriptOutcome {
   updatedEnvMutations: Record<string, string>;
   updatedCollVarMutations: Record<string, string>;
   updatedGlobalMutations: Record<string, string>;
+  /** Names removed from each scope with unset() or clear(). */
+  removed?: { environment: string[]; collectionVariables: string[]; globals: string[] };
   consoleLogs: Array<{ level: string; args: string[] }>;
   childRequests: unknown[];
   skipRequest?: boolean;

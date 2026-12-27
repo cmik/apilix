@@ -485,6 +485,9 @@ function displayUrl(edit: { method: string; url: string; bodyRaw: string }, vars
   return resolveVariables(edit.url, vars);
 }
 
+/** Variables sent with a request and missing from its result: a script removed them. */
+const namesRemoved = (sent: Record<string, string>, back: Record<string, string>) => Object.keys(sent).filter(k => !Object.hasOwn(back, k));
+
 function buildUpdatedRequestItem(item: CollectionItem, edit: EditState): CollectionItem {
   if (edit.method === 'GRPC') {
     return {
@@ -1703,16 +1706,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       logChildRequestsRecursively(result.testChildRequests);
 
       if (result.updatedEnvironment) {
-        dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment });
+        dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment, removed: namesRemoved(envVars, result.updatedEnvironment) });
       }
       if (result.updatedCollectionVariables) {
         dispatch({
           type: 'UPDATE_COLLECTION_VARS',
-          payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables },
+          payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables, removed: namesRemoved(collVars, result.updatedCollectionVariables) },
         });
       }
       if (result.updatedGlobals) {
-        dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals });
+        dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals, removed: namesRemoved(state.globalVariables, result.updatedGlobals) });
       }
       if (result.updatedCookies) {
         Object.entries(result.updatedCookies).forEach(([domain, cookies]) => {
@@ -1908,9 +1911,9 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           error: result.error,
         },
       });
-      if (result.updatedEnvironment) dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment });
-      if (result.updatedCollectionVariables) dispatch({ type: 'UPDATE_COLLECTION_VARS', payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables } });
-      if (result.updatedGlobals) dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals });
+      if (result.updatedEnvironment) dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment, removed: namesRemoved(envVars, result.updatedEnvironment) });
+      if (result.updatedCollectionVariables) dispatch({ type: 'UPDATE_COLLECTION_VARS', payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables, removed: namesRemoved(collVars, result.updatedCollectionVariables) } });
+      if (result.updatedGlobals) dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals, removed: namesRemoved(state.globalVariables, result.updatedGlobals) });
       if (result.updatedCookies) Object.entries(result.updatedCookies).forEach(([domain, cookies]) => dispatch({ type: 'UPSERT_DOMAIN_COOKIES', payload: { domain, cookies } }));
     } catch (err) {
       const errPayload = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: (err as Error).message, size: 0, testResults: [], error: (err as Error).message };

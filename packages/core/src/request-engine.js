@@ -9,7 +9,7 @@ const { checkDomain } = require('./domain-allowlist');
 const { isSameSite, dropCredentials } = require('./redirect-credentials');
 // Loaded on first use: the MongoDB driver is a large module that most requests never need.
 const mongodb = () => require('mongodb');
-const { runScript } = require('./script-runtime');
+const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
@@ -1285,9 +1285,9 @@ async function executeRequestCore(item, context) {
   // back into their respective scopes. Must be captured before any script runs.
   const originalEnvKeys = new Set(Object.keys(environment));
 
-  function applyScopedMutations(updatedVariables = {}, updatedEnvMutations = {}, updatedCollVarMutations = {}, updatedGlobalMutations = {}) {
-    const nextEnvironment = { ...environment, ...updatedEnvMutations };
-    const nextCollectionVariables = { ...collectionVariables, ...updatedCollVarMutations };
+  function applyScopedMutations(updatedVariables = {}, updatedEnvMutations = {}, updatedCollVarMutations = {}, updatedGlobalMutations = {}, removed) {
+    const nextEnvironment = { ...without(environment, removed.environment), ...updatedEnvMutations };
+    const nextCollectionVariables = { ...without(collectionVariables, removed.collectionVariables), ...updatedCollVarMutations };
     const trackedKeys = new Set([
       ...Object.keys(updatedEnvMutations),
       ...Object.keys(updatedCollVarMutations),
@@ -1354,9 +1354,12 @@ async function executeRequestCore(item, context) {
       const preUpdatedGlobals = result.updatedGlobalMutations || {};
       // Propagate pre-request mutations back into their respective scopes so the
       // test script context (and any child requests it fires) sees the updated values.
-      applyScopedMutations(preUpdatedVars, preEnvMutations, preCollVarMutations, preUpdatedGlobals);
-      globals = { ...globals, ...preUpdatedGlobals };
-      vars = { ...vars, ...preUpdatedVars, ...preUpdatedGlobals };
+      applyScopedMutations(preUpdatedVars, preEnvMutations, preCollVarMutations, preUpdatedGlobals, result.removed);
+      globals = { ...without(globals, result.removed.globals), ...preUpdatedGlobals };
+      // a removed variable falls back to the next scope that has it, or to nothing
+      const goneNames = Object.values(result.removed).flat();
+      const settled = goneNames.length ? buildVariables(environment, collectionVariables, globals, dataRow, collVars) : {};
+      vars = { ...without(vars, goneNames), ...Object.fromEntries(goneNames.filter(k => Object.hasOwn(settled, k)).map(k => [k, settled[k]])), ...preUpdatedVars, ...preUpdatedGlobals };
       scriptLogs = [...scriptLogs, ...result.consoleLogs];
       preChildRequests = result.childRequests || [];
       preSchemaTests = (result.tests || []).filter(t => t && (t.synthetic === true || t.depthLimit === true));
@@ -1508,6 +1511,7 @@ async function executeRequestCore(item, context) {
       let testResults = [];
       let updatedVars = {};
       let testEnvMutations = {};
+      let removed = { environment: [], collectionVariables: [], globals: [] };
       let testCollVarMutations = {};
       let testUpdatedGlobals = {};
 
@@ -1557,7 +1561,8 @@ async function executeRequestCore(item, context) {
           testEnvMutations = result.updatedEnvMutations || {};
           testCollVarMutations = result.updatedCollVarMutations || {};
           testUpdatedGlobals = result.updatedGlobalMutations || {};
-          globals = { ...globals, ...testUpdatedGlobals };
+          removed = result.removed;
+          globals = { ...without(globals, removed.globals), ...testUpdatedGlobals };
           scriptLogs = [...scriptLogs, ...result.consoleLogs];
           testChildRequests = result.childRequests || [];
           if (result.nextRequest !== undefined) nextRequestSignal = result.nextRequest;
@@ -1566,8 +1571,8 @@ async function executeRequestCore(item, context) {
         }
       }
 
-      const updatedEnv = { ...environment, ...testEnvMutations };
-      const updatedCollVars = { ...collectionVariables, ...testCollVarMutations };
+      const updatedEnv = { ...without(environment, removed.environment), ...testEnvMutations };
+      const updatedCollVars = { ...without(collectionVariables, removed.collectionVariables), ...testCollVarMutations };
       const trackedKeys = new Set([
         ...Object.keys(testEnvMutations),
         ...Object.keys(testCollVarMutations),
@@ -1629,6 +1634,7 @@ async function executeRequestCore(item, context) {
       let testResults = [];
       let updatedVars = {};
       let testEnvMutations = {};
+      let removed = { environment: [], collectionVariables: [], globals: [] };
       let testCollVarMutations = {};
       let testUpdatedGlobals = {};
 
@@ -1678,7 +1684,8 @@ async function executeRequestCore(item, context) {
           testEnvMutations = result.updatedEnvMutations || {};
           testCollVarMutations = result.updatedCollVarMutations || {};
           testUpdatedGlobals = result.updatedGlobalMutations || {};
-          globals = { ...globals, ...testUpdatedGlobals };
+          removed = result.removed;
+          globals = { ...without(globals, removed.globals), ...testUpdatedGlobals };
           scriptLogs = [...scriptLogs, ...result.consoleLogs];
           testChildRequests = result.childRequests || [];
           if (result.nextRequest !== undefined) nextRequestSignal = result.nextRequest;
@@ -1687,8 +1694,8 @@ async function executeRequestCore(item, context) {
         }
       }
 
-      const updatedEnv = { ...environment, ...testEnvMutations };
-      const updatedCollVars = { ...collectionVariables, ...testCollVarMutations };
+      const updatedEnv = { ...without(environment, removed.environment), ...testEnvMutations };
+      const updatedCollVars = { ...without(collectionVariables, removed.collectionVariables), ...testCollVarMutations };
       const trackedKeys = new Set([
         ...Object.keys(testEnvMutations),
         ...Object.keys(testCollVarMutations),
@@ -1861,6 +1868,7 @@ async function executeRequestCore(item, context) {
     let testResults = [];
     let updatedVars = {};
     let testEnvMutations = {};
+    let removed = { environment: [], collectionVariables: [], globals: [] };
     let testCollVarMutations = {};
     let testUpdatedGlobals = {};
 
@@ -1917,7 +1925,8 @@ async function executeRequestCore(item, context) {
         testEnvMutations = result.updatedEnvMutations || {};
         testCollVarMutations = result.updatedCollVarMutations || {};
         testUpdatedGlobals = result.updatedGlobalMutations || {};
-        globals = { ...globals, ...testUpdatedGlobals };
+        removed = result.removed;
+        globals = { ...without(globals, removed.globals), ...testUpdatedGlobals };
         scriptLogs = [...scriptLogs, ...result.consoleLogs];
         testChildRequests = result.childRequests || [];
         if (result.nextRequest !== undefined) nextRequestSignal = result.nextRequest;
@@ -1931,8 +1940,8 @@ async function executeRequestCore(item, context) {
     // returned separately via the `globals` variable, not via env/collVars.
     // Explicit env/collection writes are replayed from their dedicated buckets,
     // while generic apx.variables writes still fall back to original scope.
-    const updatedEnv = { ...environment, ...testEnvMutations };
-    const updatedCollVars = { ...collectionVariables, ...testCollVarMutations };
+    const updatedEnv = { ...without(environment, removed.environment), ...testEnvMutations };
+    const updatedCollVars = { ...without(collectionVariables, removed.collectionVariables), ...testCollVarMutations };
     const trackedKeys = new Set([
       ...Object.keys(testEnvMutations),
       ...Object.keys(testCollVarMutations),
