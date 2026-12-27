@@ -17,13 +17,17 @@ const codeOf = (e: CollectionEvent): string => {
 };
 const written = (events: CollectionEvent[] | undefined) => (events ?? []).filter((e) => codeOf(e).trim() !== '');
 
-/** Both lists, one entry per kind. Two scripts of the same kind each keep their own block scope. */
+/** Two scripts of the same place, each in its own block scope: neither is lost. */
+const joined = (first: string, second: string) => `{\n${first}\n}\n{\n${second}\n}`;
+const both = (first?: string, second?: string) => (!first?.trim() ? second : !second?.trim() ? first : joined(first, second));
+
+/** Both lists, one entry per kind. */
 function mergeEvents(first: CollectionEvent[], second: CollectionEvent[]): CollectionEvent[] {
   const out = [...first];
   for (const e of second) {
     const i = out.findIndex((o) => o.listen === e.listen);
     if (i < 0) out.push(e);
-    else out[i] = { ...out[i], script: { ...out[i].script, exec: ['{', ...codeOf(out[i]).split('\n'), '}', '{', ...codeOf(e).split('\n'), '}'] } };
+    else out[i] = { ...out[i], script: { ...out[i].script, exec: joined(codeOf(out[i]), codeOf(e)).split('\n') } };
   }
   return out;
 }
@@ -35,6 +39,8 @@ type Node = { event?: CollectionEvent[]; apilixPendingEvent?: CollectionEvent[];
 /** Puts the scripts a sync set aside back where they were (this node only, always a copy). */
 function restoreNode(node: Node): Node {
   const next: Node = { ...node };
+  // the mark only means something on a waiting script
+  if (next.event?.some((e) => e?.apilixSyncAt !== undefined)) next.event = next.event.map(({ apilixSyncAt: _mark, ...e }) => { void _mark; return e; });
   const held = (next.apilixPendingEvent ?? []).filter((e) => e.apilixSyncAt !== undefined);
   if (held.length) {
     const rest = next.apilixPendingEvent!.filter((e) => e.apilixSyncAt === undefined);
@@ -55,7 +61,7 @@ function restoreRoute<T extends { script?: string; apilixPendingScript?: string;
   if (!route.apilixPendingSync) return route;
   const { apilixPendingScript, apilixPendingSync: _mark, ...rest } = route;
   void _mark;
-  return { ...rest, script: rest.script?.trim() ? rest.script : apilixPendingScript } as T;
+  return { ...rest, script: both(apilixPendingScript, rest.script) } as T;
 }
 
 function restoreTree<T extends Node>(node: T): T {
@@ -75,17 +81,30 @@ export function toWire(data: WorkspaceData): WorkspaceData {
 
 const eventKey = (e: CollectionEvent) => `event ${codeOf(e)}`;
 
-/** The code of every script that can run in this workspace. */
-function runnableScripts(data: WorkspaceData): Set<string> {
+/**
+ * The code of every script that can run in this workspace. `mixed`: a script waiting here and one written here in the
+ * same place are sent as one; when that one comes back, the part written here goes on running.
+ */
+function runnableScripts(data: WorkspaceData): { known: Set<string>; mixed: Map<string, { theirs: string; mine: string }> } {
   const known = new Set<string>();
+  const mixed = new Map<string, { theirs: string; mine: string }>();
+  const mix = (kind: string, theirs?: string, mine?: string) => { if (theirs?.trim() && mine?.trim()) mixed.set(`${kind} ${joined(theirs, mine)}`, { theirs, mine }); };
   const walk = (node: Node) => {
-    for (const e of written(node.event)) known.add(eventKey(e));
-    if (node.request?.mongodb?.script) known.add(`mongo ${node.request.mongodb.script}`);
+    for (const e of written(node.event)) {
+      known.add(eventKey(e));
+      for (const held of node.apilixPendingEvent ?? []) if (held.apilixSyncAt !== undefined && held.listen === e.listen) mix('event', codeOf(held), codeOf(e));
+    }
+    const mongo = node.request?.mongodb;
+    if (mongo?.script) known.add(`mongo ${mongo.script}`);
+    if (mongo?.apilixPendingSync) mix('mongo', mongo.apilixPendingScript, mongo.script);
     node.item?.forEach(walk);
   };
   (data.collections ?? []).forEach((c) => walk(c as AppCollection & Node));
-  for (const r of data.mockRoutes ?? []) if (r.script) known.add(`mock ${r.script}`);
-  return known;
+  for (const r of data.mockRoutes ?? []) {
+    if (r.script) known.add(`mock ${r.script}`);
+    if (r.apilixPendingSync) mix('mock', r.apilixPendingScript, r.script);
+  }
+  return { known, mixed };
 }
 
 /**
@@ -93,22 +112,28 @@ function runnableScripts(data: WorkspaceData): Set<string> {
  * enabled, any other one waits for the user's review.
  */
 export function receiveSynced(received: WorkspaceData, local: WorkspaceData): WorkspaceData {
-  const known = runnableScripts(local);
+  const { known, mixed } = runnableScripts(local);
+  const holdScript = <T extends { script?: string }>(kind: string, route: T): T => {
+    if (!route.script?.trim() || known.has(`${kind} ${route.script}`)) return route;
+    const { script, ...rest } = route;
+    const mix = mixed.get(`${kind} ${script}`);
+    return { ...rest, ...(mix ? { script: mix.mine } : {}), apilixPendingScript: mix?.theirs ?? script, apilixPendingSync: true } as unknown as T;
+  };
   const hold = <T extends Node>(node: T): T => {
     const next: Node = { ...node };
     const kinds = new Set(written(next.event).filter((e) => !known.has(eventKey(e))).map((e) => e.listen));
     if (kinds.size) {
-      const held = next.event!.flatMap((e, i) => (kinds.has(e.listen) ? [{ ...e, apilixSyncAt: i }] : []));
-      const rest = next.event!.filter((e) => !kinds.has(e.listen));
+      const withCode = (e: CollectionEvent, code: string) => ({ ...e, script: { ...e.script, exec: code.split('\n') } });
+      const alone = (e: CollectionEvent) => next.event!.filter((o) => o.listen === e.listen).length === 1;
+      const mixOf = (e: CollectionEvent) => (kinds.has(e.listen) && alone(e) ? mixed.get(eventKey(e)) : undefined);
+      const held = next.event!.flatMap((e, i) => (kinds.has(e.listen) ? [{ ...(mixOf(e) ? withCode(e, mixOf(e)!.theirs) : e), apilixSyncAt: i }] : []));
+      const rest = next.event!.flatMap((e) => (!kinds.has(e.listen) ? [e] : mixOf(e) ? [withCode(e, mixOf(e)!.mine)] : []));
       next.apilixPendingEvent = [...(next.apilixPendingEvent ?? []), ...held];
       if (rest.length) next.event = rest;
       else delete next.event;
     }
     const mongo = next.request?.mongodb;
-    if (mongo?.script?.trim() && !known.has(`mongo ${mongo.script}`)) {
-      const { script, ...rest } = mongo;
-      next.request = { ...next.request!, mongodb: { ...rest, apilixPendingScript: script, apilixPendingSync: true } };
-    }
+    if (mongo) next.request = { ...next.request!, mongodb: holdScript('mongo', mongo) };
     if (next.item) next.item = next.item.map(hold);
     return next as T;
   };
@@ -116,11 +141,7 @@ export function receiveSynced(received: WorkspaceData, local: WorkspaceData): Wo
   return {
     ...wire,
     ...(wire.collections ? { collections: wire.collections.map((c) => hold(c as AppCollection & Node)) } : {}),
-    ...(wire.mockRoutes ? { mockRoutes: wire.mockRoutes.map((r) => {
-      if (!r.script?.trim() || known.has(`mock ${r.script}`)) return r;
-      const { script, ...rest } = r;
-      return { ...rest, apilixPendingScript: script, apilixPendingSync: true as const };
-    }) } : {}),
+    ...(wire.mockRoutes ? { mockRoutes: wire.mockRoutes.map((r) => holdScript('mock', r)) } : {}),
   };
 }
 
@@ -158,7 +179,7 @@ function enable<T extends Node>(node: T): T {
   const mongo = next.request?.mongodb;
   if (mongo?.apilixPendingScript !== undefined) {
     const { apilixPendingScript, ...rest } = mongo;
-    next.request = { ...next.request!, mongodb: { ...rest, script: rest.script?.trim() ? rest.script : apilixPendingScript } };
+    next.request = { ...next.request!, mongodb: { ...rest, script: both(apilixPendingScript, rest.script) } };
   }
   if (next.item) next.item = next.item.map(enable);
   return next as T;
@@ -172,7 +193,7 @@ export const approveCollection = <T extends AppCollection>(col: T): T => enable(
 export const approveRoutes = (routes: MockRoute[]): MockRoute[] => routes.map(restoreRoute).map((r) => {
   if (r.apilixPendingScript === undefined) return r;
   const { apilixPendingScript, ...rest } = r;
-  return { ...rest, script: rest.script?.trim() ? rest.script : apilixPendingScript };
+  return { ...rest, script: both(apilixPendingScript, rest.script) };
 });
 
 /** An imported workspace file: the scripts of its collections and of its mock routes. */
@@ -232,6 +253,12 @@ export function pendingScripts(root: Node, name: string): PendingScript[] {
 
 export const pendingRouteScripts = (routes: MockRoute[]): PendingScript[] =>
   routes.filter((r) => r.apilixPendingScript).map((r) => ({ where: `${r.method} ${r.path}`, kind: 'mock route', code: r.apilixPendingScript! }));
+
+/** Whether every script waiting in `item` is among the ones shown for review. */
+export function allReviewed(item: CollectionItem, shown: PendingScript[]): boolean {
+  const codes = new Set(shown.map((s) => `${s.kind} ${s.code}`));
+  return pendingScripts(item, '').every((s) => codes.has(`${s.kind} ${s.code}`));
+}
 
 export const countScripts = (collections: AppCollection[]): number =>
   collections.reduce((n, c) => n + pendingScripts(c, c.info.name).length, 0);

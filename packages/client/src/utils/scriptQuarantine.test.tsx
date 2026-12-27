@@ -157,6 +157,42 @@ describe('imported scripts', () => {
       expect(back().map((e) => e.script.exec)).toEqual([['{', 'one()', 'two()', '}', '{', 'mine()', '}']]);
     });
 
+    it('keeps both the waiting script and the one written here, and the latter goes on running after a sync', () => {
+      const got = receiveSynced(remote(), empty);
+      const [get, mongo] = got.collections[0].item[0].item!;
+      get.event = [event('test', 'mine()')] as never;
+      mongo.request!.mongodb!.script = 'db.mine.find()';
+      got.mockRoutes[0].script = 'mine(200)';
+      const sent = toWire(got);
+      expect(sent.mockRoutes[0].script).toBe('{\nrespond(200)\n}\n{\nmine(200)\n}');
+      expect(sent.collections[0].item[0].item![1].request!.mongodb!.script).toBe('{\ndb.x.find()\n}\n{\ndb.mine.find()\n}');
+      expect(receiveSynced(sent, got)).toEqual(got);
+      expect(approveRoutes(got.mockRoutes)[0].script).toBe(sent.mockRoutes[0].script);
+      expect(runnable(receiveSynced(sent, empty).collections[0])).toEqual([]);
+    });
+
+    it('a mark on an enabled script means nothing', () => {
+      const marked = [{ ...event('test', 'x()'), apilixSyncAt: 0 }] as never;
+      const imported = quarantineItems([{ name: 'a', event: marked }]);
+      expect(imported[0].apilixPendingEvent).toEqual([event('test', 'x()')]);
+      const data = { ...empty, collections: [{ _id: 'c', info: { name: 'c' }, item: [], event: marked }] } as never;
+      expect(receiveSynced(data, data)).toEqual({ ...empty, collections: [{ _id: 'c', info: { name: 'c' }, item: [], event: [event('test', 'x()')] }] });
+    });
+
+    it('enabling does not touch a tab holding a script the review did not show', () => {
+      const v1 = receiveSynced(remote(), empty);
+      const past = { id: 'h', collectionId: 'c', fromHistory: true, item: v1.collections[0].item[0].item![0] };
+      const changed = remote();
+      changed.collections[0].item[0].item![0].event = [event('test', 'v2()')] as never;
+      const v2 = receiveSynced(changed, v1);
+      const state = { activeWorkspaceId: 'w', workspaces: [], collections: v1.collections, tabs: [past], activeTabId: 'h', activeRequest: { collectionId: 'c', item: past.item } };
+      const synced = appReducer(state as never, { type: 'HYDRATE_WORKSPACE', payload: { ...v2, workspaces: [], activeWorkspaceId: 'w' } } as never);
+      const next = appReducer(synced, { type: 'APPROVE_SCRIPTS', payload: { collectionId: 'c' } });
+      expect(runnable(next.collections[0])).toContain('v2()');
+      expect(runnable(next.tabs[0].item)).toEqual([]);
+      expect(runnable(next.activeRequest!.item)).toEqual([]);
+    });
+
     it('enabling leaves nothing to push, and an import forgets the mark of a sync', () => {
       const got = receiveSynced(remote(), empty);
       const enabled = { ...got, collections: got.collections.map(approveCollection), mockRoutes: approveRoutes(got.mockRoutes) };

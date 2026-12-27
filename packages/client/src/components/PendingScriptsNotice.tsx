@@ -5,7 +5,7 @@ import { getAgent, getSavedAgentUrl } from '../light/agent';
 import { isLightMode } from '../light/mode';
 
 /** Says that imported or synced scripts are switched off, and lets the user read all of them before enabling them. */
-export default function PendingScriptsNotice({ scripts, onEnable, compact }: { scripts: PendingScript[]; onEnable: () => void; compact?: boolean }) {
+export default function PendingScriptsNotice({ scripts, onEnable, compact, name }: { scripts: PendingScript[]; onEnable: () => void; compact?: boolean; /** Collection, when the page shows several. */ name?: string }) {
   const [open, setOpen] = useState(false);
   if (scripts.length === 0) return null;
   const count = `${scripts.length} new script${scripts.length === 1 ? '' : 's'}`;
@@ -20,7 +20,7 @@ export default function PendingScriptsNotice({ scripts, onEnable, compact }: { s
         >scripts off</button>
       ) : (
         <div className="flex items-center gap-3 border-b border-amber-800 bg-amber-900/20 px-3 py-1.5 text-xs text-amber-200 shrink-0">
-          <span className="flex-1">{count} disabled: {scripts.length === 1 ? 'it does not run until you review it' : 'they do not run until you review them'}.</span>
+          <span className="flex-1">{name ? `${name}: ` : ''}{count} disabled: {scripts.length === 1 ? 'it does not run until you review it' : 'they do not run until you review them'}.</span>
           <button type="button" onClick={() => setOpen(true)} className="rounded bg-amber-700 px-2 py-0.5 text-white hover:bg-amber-600">Review</button>
         </div>
       )}

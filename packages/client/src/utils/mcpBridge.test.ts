@@ -71,6 +71,21 @@ describe('mcpBridge', () => {
       expect(out[1]).toMatchObject({ before: 'https://a.test', after: 'https://evil.test' });
       expect(out[0].after).toContain('console.log(1)');
     });
+    it('shows scripts waiting for a review and MongoDB scripts', () => {
+      const cur = base(); const next = clone(cur);
+      cur.mockRoutes = [{ id: 'm', method: 'GET', path: '/a' }];
+      next.mockRoutes = [{ id: 'm', method: 'GET', path: '/a', apilixPendingScript: 'mock()', apilixPendingSync: true }];
+      const held = [{ listen: 'test', script: { exec: ['held()'] } }];
+      next.collections[0].apilixPendingEvent = held;
+      next.collections[0].item[0].apilixPendingEvent = [{ ...held[0], apilixSyncAt: 0 }];
+      next.collections[0].item[0].request.mongodb = { script: 'db.x.drop()' };
+      expect(sensitiveChanges(cur, next).map((c) => c.label)).toEqual([
+        expect.stringMatching(/^A: scripts waiting/), 'A › One: scripts waiting for review', 'A › One: MongoDB script', 'Mock route GET /a: script waiting for review']);
+      // the mark alone decides what a push sends
+      const marked = clone(next); marked.collections[0].apilixPendingEvent[0].apilixSyncAt = 0;
+      expect(sensitiveChanges(next, marked)).toHaveLength(1);
+      expect(sensitiveChanges(next, clone(next))).toEqual([]);
+    });
     it('flags a new request, a variable and an environment change, without showing a secret value', () => {
       const cur = redactDoc(base()); const next = clone(cur);
       next.collections[0].item.push({ id: 'r9', name: 'New', request: { method: 'GET', url: { raw: 'x' } } });

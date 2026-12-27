@@ -4,6 +4,8 @@ import { runScheduleNow } from '../api';
 import { MAX_PRESETS, presetsOf } from '../utils/runPresets';
 import { removePresets } from '../utils/schedulePresetDraft';
 import { buildMonitorBundleTar } from '../utils/monitorBundle';
+import { pendingScripts } from '../utils/scriptQuarantine';
+import PendingScriptsNotice from './PendingScriptsNotice';
 import { saveResponseToFile } from '../utils/responseFileSave';
 import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, untilLabel } from '../utils/schedules';
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
@@ -193,7 +195,7 @@ function History({ status, now }: { status: ScheduleStatus; now: number }) {
 
 /** Schedules: collections the local server runs on an interval while Apilix is open, with webhook alerts. */
 export default function SchedulesPanel() {
-  const { state } = useApp();
+  const { state, dispatch } = useApp();
   const toast = useToast();
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
   const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean } | null>(null);
@@ -289,6 +291,10 @@ export default function SchedulesPanel() {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden" data-testid="schedules-panel">
+      {/* a scheduled run skips the scripts that wait: without this it could stay green while checking nothing */}
+      {state.collections.filter(c => snap.schedules.some(s => s.collectionId === c._id)).map(c => (
+        <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />
+      ))}
       <div className="px-6 pt-5 pb-3 shrink-0 max-h-[40%] overflow-y-auto">
         <div className="flex items-center justify-between mb-1">
           <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>

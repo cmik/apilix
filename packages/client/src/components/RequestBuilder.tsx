@@ -4,6 +4,7 @@ import PendingScriptsNotice from './PendingScriptsNotice';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { allowedDomainsFor } from '../utils/domains';
 import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
+import { rebaseEdit } from '../utils/editRebase';
 import { createPortal } from 'react-dom';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DeclarativeAssertion, CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
@@ -988,15 +989,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
   const activeTab = state.tabs.find(t => t.id === state.activeTabId) ?? null;
   const activeTabId = state.activeTabId;
-  const activeTabItemKey = activeTab
-    ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}`
-    : '';
+  const activeTabTarget = activeTab ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}` : '';
+  const activeTabItemKey = activeTab ? `${activeTabTarget}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}` : '';
 
   // Per-tab edit state lives in a ref (no store round-trips on every keystroke)
   const cacheRef = useRef<Map<string, TabCache>>(new Map());
   // Last agent revision each tab's editor was built from (see agentRev): a clean editor is rebuilt when it moves.
   const seenAgentRevRef = useRef<Map<string, number>>(new Map());
   const seenScriptsRevRef = useRef(new Map<string, number>());
+  // The request each tab showed last, to tell the user's edits from what a sync changed.
+  const baseItemRef = useRef(new Map<string, { item: CollectionItem; rev: number }>());
   const previewSourceRef = useRef<{ tabId: string; itemKey: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const _sendRef = useRef<() => void>(() => {});
@@ -1059,6 +1061,19 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId }); // also when it is the active one: "What's new" may be in front
   });
 
+  // A sync changed the request of a tab with unsaved edits (before the effect below, which reads the cache)
+  useEffect(() => {
+    for (const tab of state.tabs) {
+      const base = baseItemRef.current.get(tab.id);
+      const cached = cacheRef.current.get(tab.id);
+      const rev = tab.agentRev ?? 0;
+      if (base && base.rev !== rev && base.item.id === tab.item.id && cached?.dirty) {
+        cached.edit = rebaseEdit(cached.edit, itemToEditState(base.item), itemToEditState(tab.item));
+      }
+      baseItemRef.current.set(tab.id, { item: tab.item, rev });
+    }
+  }, [state.tabs]);
+
   // Swap edit state when active tab changes
   useEffect(() => {
     if (!activeTab) {
@@ -1069,7 +1084,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     const cached = cacheRef.current.get(activeTab.id);
     const previewTargetChanged = activeTab.isPreview && (
       previewSourceRef.current?.tabId !== activeTab.id ||
-      previewSourceRef.current.itemKey !== activeTabItemKey
+      previewSourceRef.current.itemKey !== activeTabTarget // same request, new revision: handled like any other tab
     );
     const scriptsRev = activeTab.scriptsRev ?? 0;
     if (scriptsRev !== (seenScriptsRevRef.current.get(activeTab.id) ?? 0)) {
@@ -1094,7 +1109,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       setActiveRequestTab('Params');
     }
     if (activeTab.isPreview) {
-      previewSourceRef.current = { tabId: activeTab.id, itemKey: activeTabItemKey };
+      previewSourceRef.current = { tabId: activeTab.id, itemKey: activeTabTarget };
     }
   }, [activeTabId, activeTabItemKey]); // eslint-disable-line react-hooks/exhaustive-deps
 

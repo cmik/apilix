@@ -13,7 +13,7 @@ import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
-import { quarantineCollection, approveCollection, approveItem, approveRoutes } from './utils/scriptQuarantine';
+import { quarantineCollection, approveCollection, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
 import { addToHistory, historyModeOf } from './utils/runHistory';
@@ -1103,8 +1103,11 @@ function reduce(state: AppState, action: AppAction): AppState {
     case 'APPROVE_SCRIPTS': {
       const collections = state.collections.map(c => (c._id === action.payload.collectionId ? approveCollection(c) : c));
       // open tabs and the active request hold their own copy of the request
-      const enabled = (item: CollectionItem) => approveItem(item);
-      const tabs = state.tabs.map(t => (t.collectionId === action.payload.collectionId && (t.item.apilixPendingEvent || t.item.request?.mongodb?.apilixPendingScript)
+      const owner = state.collections.find(c => c._id === action.payload.collectionId);
+      const shown = owner ? pendingScripts(owner, '') : [];
+      // a tab of a past or deleted request may hold a script the review did not show: that one keeps waiting
+      const enabled = (item: CollectionItem) => (allReviewed(item, shown) ? approveItem(item) : item);
+      const tabs = state.tabs.map(t => (t.collectionId === action.payload.collectionId && (t.item.apilixPendingEvent || t.item.request?.mongodb?.apilixPendingScript) && allReviewed(t.item, shown)
         ? { ...t, item: enabled(t.item), scriptsRev: (t.scriptsRev ?? 0) + 1 }
         : t));
       const activeRequest = state.activeRequest && state.activeRequest.collectionId === action.payload.collectionId

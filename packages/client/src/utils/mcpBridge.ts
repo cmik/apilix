@@ -94,6 +94,13 @@ const scriptsOf = (event: unknown): string | null => {
   if (!Array.isArray(event) || event.length === 0) return null;
   return event.map((e: any) => `[${e?.listen ?? '?'}]\n${Array.isArray(e?.script?.exec) ? e.script.exec.join('\n') : String(e?.script?.exec ?? '')}`).join('\n\n');
 };
+/** Scripts waiting for a review, with their sync mark: a push sends the marked ones as they were received. */
+const waitingOf = (node: any): string | null => {
+  const m = node?.request?.mongodb ?? node;
+  const parts = [...(node?.apilixPendingEvent ?? []).map((e: any) => `${scriptsOf([e])}${e?.apilixSyncAt === undefined ? '' : `\n(from sync, ${e.apilixSyncAt})`}`),
+    ...(m?.apilixPendingScript || m?.apilixPendingSync ? [`${m.apilixPendingScript ?? ''}${m.apilixPendingSync ? '\n(from sync)' : ''}`] : [])];
+  return parts.length ? parts.join('\n\n') : null;
+};
 const urlOf = (req: any): string | null => (req ? text(typeof req.url === 'string' ? req.url : req.url?.raw) : null);
 const rowsText = (rows: unknown): string | null => {
   if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -171,6 +178,8 @@ export function sensitiveChanges(
       // compared even when absent now: removing a script or an authentication matters as much as adding one
       const below = Array.isArray(item.item) ? belowText(item.item) : '';
       cmp(`${here}: scripts${below}`, scriptsOf(was?.event), scriptsOf(item.event));
+      cmp(`${here}: scripts waiting for review`, waitingOf(was), waitingOf(item));
+      cmp(`${here}: MongoDB script`, text(was?.request?.mongodb?.script) || null, text(item.request?.mongodb?.script) || null);
       if (Array.isArray(item.item)) cmp(`${here}: authentication${below}`, text(was?.auth), text(item.auth)); // folder
       if (item.request) {
         // a request without its own authentication sends the one above it, to whatever address it now has
@@ -191,6 +200,7 @@ export function sensitiveChanges(
     const name = col.info?.name ?? col._id;
     const below = belowText(col.item);
     cmp(`${name}: scripts${below}`, scriptsOf(was?.event), scriptsOf(col.event));
+    cmp(`${name}: scripts waiting for review`, waitingOf(was), waitingOf(col));
     cmp(`${name}: authentication${below}`, text(was?.auth), text(col.auth));
     cmp(`${name}: variables`, rowsText(was?.variable), rowsText(col.variable));
     cmp(`${name}: collection variables`, text(cur.collectionVariables?.[col._id]), text(nxt.collectionVariables?.[col._id]));
@@ -208,7 +218,10 @@ export function sensitiveChanges(
   for (const [id, c] of curDbs) if (!dbs(nxt).has(id)) cmp(`Database "${c.name}"`, dbLine(c), null);
   const routes = (d: Record<string, any>) => new Map<string, any>((d.mockRoutes ?? []).map((r: any) => [r.id, r]));
   const curRoutes = routes(cur);
-  for (const [id, r] of routes(nxt)) cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
+  for (const [id, r] of routes(nxt)) {
+    cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
+    cmp(`Mock route ${r.method} ${r.path}: script waiting for review`, waitingOf(curRoutes.get(id)), waitingOf(r));
+  }
   const schemaText = (s: any) => `name: ${s.name}\n${JSON.stringify(s.schema, null, 1)}`;
   for (const was of cur.responseSchemas ?? []) {
     const now = (nxt.responseSchemas ?? []).find((s: any) => s.id === was.id);
