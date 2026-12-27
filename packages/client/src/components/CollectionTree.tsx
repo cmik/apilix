@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo, createContext, useContext, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
-import { pendingScripts } from '../utils/scriptQuarantine';
+import { approveCollection, pendingScripts } from '../utils/scriptQuarantine';
 import { createPortal } from 'react-dom';
 import type { CollectionItem, AppCollection, MockCollection, MockRoute } from '../types';
 import { useApp, generateId } from '../store';
@@ -1289,7 +1289,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
   }
 
   function handleExportHurl() {
-    const hurlContent = generateHurlFromItems(collection.item);
+    const hurlContent = generateHurlFromItems(approveCollection(collection).item);
     const blob = new Blob([hurlContent], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -57,11 +57,13 @@ function restoreNode(node: Node): Node {
   return next;
 }
 
-function restoreRoute<T extends { script?: string; apilixPendingScript?: string; apilixPendingSync?: true }>(route: T): T {
+type Held = { script?: string; apilixPendingScript?: string; apilixPendingSync?: true; apilixPendingImport?: string };
+
+function restoreRoute<T extends Held>(route: T): T {
   if (!route.apilixPendingSync) return route;
-  const { apilixPendingScript, apilixPendingSync: _mark, ...rest } = route;
+  const { apilixPendingScript, apilixPendingSync: _mark, apilixPendingImport, ...rest } = route;
   void _mark;
-  return { ...rest, script: both(apilixPendingScript, rest.script) } as T;
+  return { ...rest, script: both(apilixPendingScript, rest.script), ...(apilixPendingImport !== undefined ? { apilixPendingScript: apilixPendingImport } : {}) } as unknown as T;
 }
 
 function restoreTree<T extends Node>(node: T): T {
@@ -113,19 +115,19 @@ function runnableScripts(data: WorkspaceData): { known: Set<string>; mixed: Map<
  */
 export function receiveSynced(received: WorkspaceData, local: WorkspaceData): WorkspaceData {
   const { known, mixed } = runnableScripts(local);
-  const holdScript = <T extends { script?: string }>(kind: string, route: T): T => {
+  const holdScript = <T extends Held>(kind: string, route: T): T => {
     if (!route.script?.trim() || known.has(`${kind} ${route.script}`)) return route;
-    const { script, ...rest } = route;
+    const { script, apilixPendingScript: imported, ...rest } = route;
     const mix = mixed.get(`${kind} ${script}`);
-    return { ...rest, ...(mix ? { script: mix.mine } : {}), apilixPendingScript: mix?.theirs ?? script, apilixPendingSync: true } as unknown as T;
+    return { ...rest, ...(mix ? { script: mix.mine } : {}), apilixPendingScript: mix?.theirs ?? script, apilixPendingSync: true, ...(imported !== undefined ? { apilixPendingImport: imported } : {}) } as unknown as T;
   };
   const hold = <T extends Node>(node: T): T => {
     const next: Node = { ...node };
     const kinds = new Set(written(next.event).filter((e) => !known.has(eventKey(e))).map((e) => e.listen));
     if (kinds.size) {
       const withCode = (e: CollectionEvent, code: string) => ({ ...e, script: { ...e.script, exec: code.split('\n') } });
-      const alone = (e: CollectionEvent) => next.event!.filter((o) => o.listen === e.listen).length === 1;
-      const mixOf = (e: CollectionEvent) => (kinds.has(e.listen) && alone(e) ? mixed.get(eventKey(e)) : undefined);
+      const first = (e: CollectionEvent) => next.event!.find((o) => o.listen === e.listen) === e; // the one a script written here joins
+      const mixOf = (e: CollectionEvent) => (kinds.has(e.listen) && first(e) ? mixed.get(eventKey(e)) : undefined);
       const held = next.event!.flatMap((e, i) => (kinds.has(e.listen) ? [{ ...(mixOf(e) ? withCode(e, mixOf(e)!.theirs) : e), apilixSyncAt: i }] : []));
       const rest = next.event!.flatMap((e) => (!kinds.has(e.listen) ? [e] : mixOf(e) ? [withCode(e, mixOf(e)!.mine)] : []));
       next.apilixPendingEvent = [...(next.apilixPendingEvent ?? []), ...held];
@@ -236,6 +238,8 @@ export function enableInEditor<T extends EditorScripts>(edit: T, enabled: Editor
   };
 }
 
+const waitingCode = (held?: Held): string[] => [held?.apilixPendingImport, held?.apilixPendingScript].filter((c): c is string => !!c);
+
 const KINDS: Record<string, string> = { prerequest: 'pre-request', test: 'test' };
 
 /** Everything set aside in a collection (or a list of items), for the review window. */
@@ -243,8 +247,7 @@ export function pendingScripts(root: Node, name: string): PendingScript[] {
   const out: PendingScript[] = [];
   const walk = (node: Node, where: string) => {
     for (const e of written(node.apilixPendingEvent)) out.push({ where, kind: KINDS[e.listen] ?? e.listen, code: codeOf(e) });
-    const mongo = node.request?.mongodb?.apilixPendingScript;
-    if (mongo) out.push({ where, kind: 'MongoDB', code: mongo });
+    for (const code of waitingCode(node.request?.mongodb)) out.push({ where, kind: 'MongoDB', code });
     for (const child of node.item ?? []) walk(child, `${where} › ${child.name}`);
   };
   walk(root, name);
@@ -252,7 +255,7 @@ export function pendingScripts(root: Node, name: string): PendingScript[] {
 }
 
 export const pendingRouteScripts = (routes: MockRoute[]): PendingScript[] =>
-  routes.filter((r) => r.apilixPendingScript).map((r) => ({ where: `${r.method} ${r.path}`, kind: 'mock route', code: r.apilixPendingScript! }));
+  routes.flatMap((r) => waitingCode(r).map((code) => ({ where: `${r.method} ${r.path}`, kind: 'mock route', code })));
 
 /** Whether every script waiting in `item` is among the ones shown for review. */
 export function allReviewed(item: CollectionItem, shown: PendingScript[]): boolean {

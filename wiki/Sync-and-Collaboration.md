@@ -126,7 +126,7 @@ Whoever can write to the remote can change its scripts. So when a pull, a Quick 
 - A script whose code you already have enabled stays enabled, even if its request was renamed or moved. A changed script, including one produced by merging two versions, is a new one.
 - The choice stays on this computer. The remote and your teammates keep the scripts as they are, even if you push before reviewing them.
 - If you write a script where a received one is waiting, both are kept: yours runs here, and the next push sends the two one after the other.
-- A schedule skips the scripts that wait; the **Schedules** page shows the same notice.
+- A schedule skips the scripts that wait; the **Schedules** page shows the same notice, and exports them for a server only once they are reviewed.
 - The first pull on a new computer therefore asks for one review per collection.
 - If a script contains a `{{variable}}`, only its text is compared, not the value of the variable.
 

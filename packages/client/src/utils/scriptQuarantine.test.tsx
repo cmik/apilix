@@ -171,6 +171,25 @@ describe('imported scripts', () => {
       expect(runnable(receiveSynced(sent, empty).collections[0])).toEqual([]);
     });
 
+    it('an imported script already waiting in the same place is kept, shown, and sent back as it was', () => {
+      const data = remote();
+      data.mockRoutes[0].apilixPendingScript = 'imported()';
+      data.collections[0].item[0].item![1].request!.mongodb!.apilixPendingScript = 'db.imported.find()';
+      const got = receiveSynced(data, empty);
+      expect(toWire(got)).toEqual(data);
+      expect(receiveSynced(data, got)).toEqual(got);
+      expect(pendingRouteScripts(got.mockRoutes).map((s) => s.code)).toEqual(['imported()', 'respond(200)']);
+      expect(pendingScripts(got.collections[0], '').map((s) => s.code)).toContain('db.imported.find()');
+      expect(approveRoutes(got.mockRoutes)[0]).toEqual({ ...remote().mockRoutes[0], script: '{\nimported()\n}\n{\nrespond(200)\n}' });
+    });
+
+    it('a script written here goes on running next to several received ones', () => {
+      const data = { ...empty, collections: [{ _id: 'c', info: { name: 'c' }, item: [], event: [event('test', 'a()'), event('test', 'b()')] }] } as never;
+      const got = receiveSynced(data, empty);
+      got.collections[0].event = [event('test', 'mine()')] as never;
+      expect(receiveSynced(toWire(got), got)).toEqual(got);
+    });
+
     it('a mark on an enabled script means nothing', () => {
       const marked = [{ ...event('test', 'x()'), apilixSyncAt: 0 }] as never;
       const imported = quarantineItems([{ name: 'a', event: marked }]);

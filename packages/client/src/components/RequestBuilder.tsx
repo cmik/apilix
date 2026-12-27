@@ -996,9 +996,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   const cacheRef = useRef<Map<string, TabCache>>(new Map());
   // Last agent revision each tab's editor was built from (see agentRev): a clean editor is rebuilt when it moves.
   const seenAgentRevRef = useRef<Map<string, number>>(new Map());
-  const seenScriptsRevRef = useRef(new Map<string, number>());
   // The request each tab showed last, to tell the user's edits from what a sync changed.
-  const baseItemRef = useRef(new Map<string, { item: CollectionItem; rev: number }>());
+  const baseItemRef = useRef(new Map<string, { item: CollectionItem; rev: number; scriptsRev: number }>());
   const previewSourceRef = useRef<{ tabId: string; itemKey: string } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const _sendRef = useRef<() => void>(() => {});
@@ -1061,16 +1060,20 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     dispatch({ type: 'SET_ACTIVE_TAB', payload: tabId }); // also when it is the active one: "What's new" may be in front
   });
 
-  // A sync changed the request of a tab with unsaved edits (before the effect below, which reads the cache)
+  // Every tab, shown or not, or saving one in the background would undo the change. Before the effect below, which
+  // reads the cache.
   useEffect(() => {
     for (const tab of state.tabs) {
       const base = baseItemRef.current.get(tab.id);
       const cached = cacheRef.current.get(tab.id);
       const rev = tab.agentRev ?? 0;
+      const scriptsRev = tab.scriptsRev ?? 0;
       if (base && base.rev !== rev && base.item.id === tab.item.id && cached?.dirty) {
         cached.edit = rebaseEdit(cached.edit, itemToEditState(base.item), itemToEditState(tab.item));
       }
-      baseItemRef.current.set(tab.id, { item: tab.item, rev });
+      // unsaved edits stay; the scripts just enabled join them, or saving would drop them
+      if (cached && scriptsRev !== (base?.scriptsRev ?? 0)) cached.edit = enableInEditor(cached.edit, itemToEditState(tab.item), cached.dirty);
+      baseItemRef.current.set(tab.id, { item: tab.item, rev, scriptsRev });
     }
   }, [state.tabs]);
 
@@ -1086,14 +1089,6 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       previewSourceRef.current?.tabId !== activeTab.id ||
       previewSourceRef.current.itemKey !== activeTabTarget // same request, new revision: handled like any other tab
     );
-    const scriptsRev = activeTab.scriptsRev ?? 0;
-    if (scriptsRev !== (seenScriptsRevRef.current.get(activeTab.id) ?? 0)) {
-      seenScriptsRevRef.current.set(activeTab.id, scriptsRev);
-      if (cached) {
-        // unsaved edits stay; the enabled scripts join them, or saving would drop them
-        cached.edit = enableInEditor(cached.edit, itemToEditState(activeTab.item), cached.dirty);
-      }
-    }
     const agentRev = activeTab.agentRev ?? 0;
     const staleByAgent = !!cached && !cached.dirty && agentRev !== (seenAgentRevRef.current.get(activeTab.id) ?? 0);
     seenAgentRevRef.current.set(activeTab.id, agentRev);

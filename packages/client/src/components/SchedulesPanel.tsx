@@ -216,6 +216,9 @@ export default function SchedulesPanel() {
 
   // The schedules as a folder `apilix monitor` runs on a server; the webhook URLs stay here (see monitorBundle.ts).
   async function exportForServer() {
+    // the server has no review step: a script that waits here would run there
+    const waiting = state.collections.filter(c => snap.schedules.some(s => s.enabled && s.collectionId === c._id) && pendingScripts(c, '').length > 0);
+    if (waiting.length > 0) { toast.warning(`Review the disabled scripts of ${waiting.map(c => `"${c.info.name}"`).join(', ')} before exporting.`); return; }
     const { tar, bundle } = buildMonitorBundleTar(snap.schedules, {
       collections: state.collections,
       environments: state.environments,

@@ -98,6 +98,7 @@ const scriptsOf = (event: unknown): string | null => {
 const waitingOf = (node: any): string | null => {
   const m = node?.request?.mongodb ?? node;
   const parts = [...(node?.apilixPendingEvent ?? []).map((e: any) => `${scriptsOf([e])}${e?.apilixSyncAt === undefined ? '' : `\n(from sync, ${e.apilixSyncAt})`}`),
+    ...(m?.apilixPendingImport ? [String(m.apilixPendingImport)] : []),
     ...(m?.apilixPendingScript || m?.apilixPendingSync ? [`${m.apilixPendingScript ?? ''}${m.apilixPendingSync ? '\n(from sync)' : ''}`] : [])];
   return parts.length ? parts.join('\n\n') : null;
 };

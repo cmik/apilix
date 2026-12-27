@@ -132,6 +132,8 @@ export interface MongoRequestConfig {
   apilixPendingScript?: string;
   /** The pending script came by sync: it is pushed back as it was received. */
   apilixPendingSync?: true;
+  /** An imported script that was already waiting when the sync brought the pending one. */
+  apilixPendingImport?: string;
   scriptContextCollection?: string;
   maxTimeMS?: number;
   useTransaction?: boolean;
@@ -919,6 +921,8 @@ export interface MockRoute {
   apilixPendingScript?: string;
   /** The pending script came by sync: it is pushed back as it was received. */
   apilixPendingSync?: true;
+  /** An imported script that was already waiting when the sync brought the pending one. */
+  apilixPendingImport?: string;
   chaos?: MockRouteChaos;
   wsOnConnect?: WsOnConnectEvent[];
   wsMessageHandlers?: WsMessageHandler[];
