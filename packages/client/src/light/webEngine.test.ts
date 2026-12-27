@@ -163,6 +163,16 @@ const withScripts = (request: Record<string, unknown>, events: Array<[string, st
 describe('web engine: scripts', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.mocked(runScriptInWorker).mockReset(); });
 
+  it('forgets the variables a script removed, and uses the next scope that has them', async () => {
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ removed: { environment: ['host'], collectionVariables: [], globals: ['g'] } }));
+    const r = await executeInBrowser({
+      item: { name: 'a', event: [{ listen: 'prerequest', script: { type: '', exec: ['x'] } }], request: { method: 'GET', url: { raw: 'https://{{host}}/' } } } as never,
+      environment: { host: 'env.test', keep: '1' }, collectionVariables: { host: 'coll.test' }, globals: { g: '1' }, collVars: [], cookies: {},
+    } as never);
+    expect(r.resolvedUrl).toBe('https://coll.test/');
+    expect([r.updatedEnvironment, r.updatedGlobals]).toEqual([{ keep: '1' }, {}]);
+  });
+
   it('a pre-request script sets a variable the request then uses, and adds a header', async () => {
     const fn = mockFetch(new Response('{}', { headers: { 'content-type': 'application/json' } }));
     vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ updatedEnvMutations: { base: 'https://api.test' }, updatedVariables: { base: 'https://api.test' }, headers: { 'X-Pre': 'yes' }, consoleLogs: [{ level: 'log', args: ['hi'] }] }));

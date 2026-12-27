@@ -140,9 +140,10 @@ async function runScript(code, response, variables, deps) {
     const globals = unseal(changed.globals);
     const unscoped = omit(unseal(changed.variables), (k) => [env, collVars, globals].some(scope => Object.hasOwn(scope, k)));
 
-    const childEnv = { ...execContext.environment, ...env };
-    const childCollVars = { ...execContext.collectionVariables, ...collVars, ...unscoped };
-    const childGlobals = { ...execContext.globals, ...globals };
+    const gone = removedIn(changed.removed);
+    const childEnv = { ...without(execContext.environment, gone.environment), ...env };
+    const childCollVars = { ...without(execContext.collectionVariables, gone.collectionVariables), ...collVars, ...unscoped };
+    const childGlobals = { ...without(execContext.globals, gone.globals), ...globals };
 
     const result = await deps.executeRequestFn(item, {
       environment: childEnv,
@@ -188,6 +189,7 @@ async function runScript(code, response, variables, deps) {
 
     // What the child request changed (a token stored by "Get token") goes back to this script, and through it to
     // the request it belongs to.
+    const lost = (after, before) => (after ? Object.keys(before).filter((k) => !Object.hasOwn(after, k)) : []);
     const changes = (after, before) => sealSecrets(Object.fromEntries(Object.entries(after || {}).filter(([k, v]) => before[k] !== v)));
 
     // Record the child request so it appears in the console
@@ -202,6 +204,11 @@ async function runScript(code, response, variables, deps) {
         environment: changes(result && result.updatedEnvironment, childEnv),
         collectionVariables: changes(result && result.updatedCollectionVariables, childCollVars),
         globals: changes(result && result.updatedGlobals, childGlobals),
+        removed: {
+          environment: lost(result && result.updatedEnvironment, childEnv),
+          collectionVariables: lost(result && result.updatedCollectionVariables, childCollVars),
+          globals: lost(result && result.updatedGlobals, childGlobals),
+        },
       },
       result: hidden.size ? sanitizeChildResult(result, isHidden, childValues) : result,
     };
@@ -214,6 +221,7 @@ async function runScript(code, response, variables, deps) {
       environment: visible(execContext.environment),
       collectionVariables: visible(execContext.collectionVariables),
       globals: visible(execContext.globals),
+      defaults: visible(Object.fromEntries((execContext.collVars || []).filter(v => v && v.key && !v.disabled).map(v => [v.key, v.value]))),
       dataRow: execContext.dataRow || {},
       hidden: [...hidden],
       requestId: deps.requestId || '',
@@ -282,6 +290,8 @@ async function runScript(code, response, variables, deps) {
     updatedEnvMutations: unseal(left.updatedEnvMutations),
     updatedCollVarMutations: unseal(left.updatedCollVarMutations),
     updatedGlobalMutations: unseal(left.updatedGlobalMutations),
+    /** Names removed from each scope with unset() or clear(). */
+    removed: removedIn(left.removed),
     consoleLogs,
     childRequests,
     skipRequest: left.skipRequest === true,
@@ -291,6 +301,19 @@ async function runScript(code, response, variables, deps) {
   };
 }
 
+/** A copy of a scope without some names. */
+function without(scope, names) {
+  const out = { ...scope };
+  for (const name of names) if (Object.hasOwn(out, name)) delete out[name];
+  return out;
+}
+
+/** The names a script says it removed: only text is believed. */
+const removedIn = (removed) => Object.fromEntries(['environment', 'collectionVariables', 'globals'].map((scope) => {
+  const names = removed && removed[scope];
+  return [scope, Array.isArray(names) ? names.filter((n) => typeof n === 'string') : []];
+}));
+
 /** The `apx` object with no app behind it: for tools that describe the API (@apilix/ai). It must not run scripts. */
 function describeApx() {
   const none = () => { throw new Error('Not available'); };
@@ -299,4 +322,4 @@ function describeApx() {
   return require('./sandbox/guest/apx').createApx(input, io).globals.apx;
 }
 
-module.exports = { runScript, describeApx };
+module.exports = { runScript, describeApx, without };

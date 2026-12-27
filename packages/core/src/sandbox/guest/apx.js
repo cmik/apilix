@@ -379,11 +379,32 @@ function createApx(input, io) {
     }).catch((err) => io.fail(err));
   }
 
-  const makeVarStore = (namespaceBucket, namespaceSrc) => {
+  // The names this script removed, by scope: a value written later takes its name out.
+  const removed = { environment: new Set(), collectionVariables: new Set(), globals: new Set() };
+  // drops what a store remembers of its own writes, by the set of its removed names
+  const forget = new Map();
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  // from the strongest scope to the weakest, as in buildVariables (request-engine.js)
+  const scopes = [
+    [updatedEnvMutations, input.environment || {}, removed.environment],
+    [updatedCollVarMutations, input.collectionVariables || {}, removed.collectionVariables],
+    [updatedGlobalMutations, input.globals || {}, removed.globals],
+  ];
+  /** What apx.variables gives for a name nobody wrote: once removed from its scope, the value of the next one. */
+  function flatValue(k) {
+    if (inDataRow(k) || !scopes.some(([, , gone]) => gone.has(k))) return own(variables, k) ? variables[k] : undefined;
+    for (const [bucket, src, gone] of scopes) {
+      if (own(bucket, k)) return bucket[k];
+      if (own(src, k) && !gone.has(k)) return src[k];
+    }
+    return own(input.defaults || {}, k) ? input.defaults[k] : undefined;
+  }
+
+  const makeVarStore = (namespaceBucket, namespaceSrc, deletedKeys) => {
     const isNamespaced = namespaceSrc !== undefined;
-    const deletedKeys = new Set();
     // a hidden name only ever gives back what was written into this very scope by this script
     const ownWrites = new Map();
+    if (deletedKeys) forget.set(deletedKeys, (k) => ownWrites.delete(k));
     const written = (k) => (isNamespaced ? ownWrites : scriptWrites);
     return {
       get(key) {
@@ -401,14 +422,14 @@ function createApx(input, io) {
         }
         // Generic (apx.variables): mutations overlay takes priority over original flat
         if (updatedVariables[k] !== undefined) return updatedVariables[k];
-        return Object.prototype.hasOwnProperty.call(variables, k) ? variables[k] : undefined;
+        return flatValue(k);
       },
       set(key, value) {
         const k = String(key).trim();
         updatedVariables[k] = String(value);
         ownWrites.set(k, String(value));
         scriptWrites.set(k, String(value));
-        deletedKeys.delete(k);
+        if (deletedKeys) deletedKeys.delete(k);
         if (namespaceBucket) namespaceBucket[k] = String(value);
       },
       unset(key) {
@@ -431,7 +452,7 @@ function createApx(input, io) {
           if (namespaceBucket && Object.prototype.hasOwnProperty.call(namespaceBucket, k)) return true;
           return !!(namespaceSrc && Object.prototype.hasOwnProperty.call(namespaceSrc, k));
         }
-        return k in variables || k in updatedVariables;
+        return k in updatedVariables || flatValue(k) !== undefined;
       },
       clear() {
         if (isNamespaced) {
@@ -441,7 +462,7 @@ function createApx(input, io) {
           Object.keys(namespaceBucket || {}).forEach(k => {
             delete updatedVariables[k];
             delete namespaceBucket[k];
-            deletedKeys.add(k);
+            if (!isHidden(k)) deletedKeys.add(k); // a saved secret is only removed by name
           });
         }
       },
@@ -456,6 +477,8 @@ function createApx(input, io) {
       },
     };
   };
+
+  const removedNames = () => Object.fromEntries(Object.entries(removed).map(([scope, names]) => [scope, [...names]]));
 
   let softFailures = [];
 
@@ -495,11 +518,11 @@ function createApx(input, io) {
       }
     },
 
-    environment: makeVarStore(updatedEnvMutations, input.environment || {}),
-    collection: makeVarStore(updatedCollVarMutations, input.collectionVariables || {}),
+    environment: makeVarStore(updatedEnvMutations, input.environment || {}, removed.environment),
+    collection: makeVarStore(updatedCollVarMutations, input.collectionVariables || {}, removed.collectionVariables),
     get collectionVariables() { return this.collection; }, // Postman compatibility alias
     globals: (() => {
-      const globalStore = makeVarStore(updatedGlobalMutations, input.globals || {});
+      const globalStore = makeVarStore(updatedGlobalMutations, input.globals || {}, removed.globals);
       return {
         get(key) { return globalStore.get(key); },
         has(key) { return globalStore.has(key); },
@@ -515,11 +538,11 @@ function createApx(input, io) {
       get(key) {
         const k = String(key);
         if (inDataRow(k)) return dataRow[k];
-        return refused(k.trim()) ? undefined : variables[key];
+        return refused(k.trim()) ? undefined : flatValue(k);
       },
       has(key) {
         const k = String(key);
-        return inDataRow(k) || (!refused(k.trim()) && key in variables);
+        return inDataRow(k) || (!refused(k.trim()) && flatValue(k) !== undefined);
       },
     },
 
@@ -615,13 +638,30 @@ function createApx(input, io) {
 
     executeRequest(requestName, callback) {
       answer((async () => {
+        const buckets = { environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations };
+        const sent = Object.fromEntries(Object.entries({ ...buckets, variables: updatedVariables }).map(([scope, values]) => [scope, { ...values }]));
         const reply = await io.request('child', requestName, {
-          variables: updatedVariables, environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations,
+          variables: updatedVariables, environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations, removed: removedNames(),
         });
         tests.push(...reply.tests);
         if (reply.error) throw new Error(reply.error);
         // What the child request changed is seen by the rest of this script, and by the request it belongs to.
         const { environment, collectionVariables, globals } = reply.changes;
+        const before = { ...updatedVariables };
+        for (const scope of Object.keys(removed)) {
+          for (const key of Object.keys(reply.changes[scope] || {})) removed[scope].delete(key);
+          for (const key of (reply.changes.removed || {})[scope] || []) {
+            // written by this script while the child was running: the script has the last word
+            if (buckets[scope][key] !== sent[scope][key] || before[key] !== sent.variables[key]) continue;
+            removed[scope].add(key);
+            delete buckets[scope][key];
+            forget.get(removed[scope])(key);
+            scriptWrites.delete(key);
+            const holder = scopes.find(([bucket]) => own(bucket, key));
+            if (holder) updatedVariables[key] = holder[0][key];
+            else delete updatedVariables[key];
+          }
+        }
         Object.assign(updatedEnvMutations, environment);
         Object.assign(updatedCollVarMutations, collectionVariables);
         Object.assign(updatedGlobalMutations, globals);
@@ -677,6 +717,7 @@ function createApx(input, io) {
       updatedEnvMutations,
       updatedCollVarMutations,
       updatedGlobalMutations,
+      removed: removedNames(),
       headers: newHeaders,
       ...signals,
     }),

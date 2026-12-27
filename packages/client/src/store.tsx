@@ -224,6 +224,12 @@ function refreshOpenTabs(open: RequestTab[], next: AppState): Pick<AppState, 'ta
   return { tabs, activeRequest };
 }
 
+function withoutNames(scope: Record<string, string>, names: string[] | undefined): Record<string, string> {
+  if (!names?.length) return scope;
+  const gone = new Set(names);
+  return Object.fromEntries(Object.entries(scope).filter(([k]) => !gone.has(k)));
+}
+
 export function appReducer(state: AppState, action: AppAction): AppState {
   const next = reduce(state, action);
   const news = next.whatsNew;
@@ -702,18 +708,16 @@ function reduce(state: AppState, action: AppAction): AppState {
         collectionVariables: {
           ...state.collectionVariables,
           [action.payload.collectionId]: {
-            ...(state.collectionVariables[action.payload.collectionId] || {}),
+            ...withoutNames(state.collectionVariables[action.payload.collectionId] || {}, action.payload.removed),
             ...action.payload.vars,
           },
         },
       };
 
-    case 'UPDATE_GLOBAL_VARS':
-      return {
-        ...state,
-        globalVariables: { ...state.globalVariables, ...action.payload },
-        globalVariableMeta: mergeGlobalMetaWithValues({ ...state.globalVariables, ...action.payload }, state.globalVariableMeta ?? {}),
-      };
+    case 'UPDATE_GLOBAL_VARS': {
+      const globalVariables = { ...withoutNames(state.globalVariables, action.removed), ...action.payload };
+      return { ...state, globalVariables, globalVariableMeta: mergeGlobalMetaWithValues(globalVariables, state.globalVariableMeta ?? {}) };
+    }
 
     case 'SET_GLOBAL_VARS':
       return {
@@ -893,10 +897,13 @@ function reduce(state: AppState, action: AppAction): AppState {
       return { ...state, runnerPreselection: action.payload };
 
     case 'UPDATE_ACTIVE_ENV_VARS': {
-      if (!state.activeEnvironmentId) return state;
+      const environmentId = action.environmentId ?? state.activeEnvironmentId;
+      if (!environmentId) return state;
       const updatedEnvs = state.environments.map(env => {
-        if (env._id !== state.activeEnvironmentId) return env;
-        const updatedValues = env.values.map(v => ({
+        if (env._id !== environmentId) return env;
+        // a row switched off was not sent to the script: it stays
+        const gone = new Set(action.removed ?? []);
+        const updatedValues = env.values.filter(v => !v.enabled || !gone.has(v.key)).map(v => ({
           ...v,
           value: action.payload[v.key] !== undefined ? action.payload[v.key] : v.value,
         }));
