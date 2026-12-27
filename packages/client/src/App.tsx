@@ -813,7 +813,7 @@ export default function App() {
 
   useEffect(() => {
     if (isBrowserMode) return;
-    const api = (window as { electronAPI?: { onWillClose?: (cb: () => void) => void; respondClose?: (confirmed: boolean) => void } }).electronAPI;
+    const api = (window as { electronAPI?: { onWillClose?: (cb: () => void) => void; askingBeforeClose?: () => void; respondClose?: (confirmed: boolean) => void } }).electronAPI;
     if (!api?.onWillClose || !api?.respondClose) return;
     api.onWillClose(async () => {
       const summary = await getUnsavedRequestTabSummary();
@@ -822,6 +822,7 @@ export default function App() {
         return;
       }
       closeGuardDirtyCountRef.current = summary.dirtyTabIds.length;
+      api.askingBeforeClose?.(); // the window is not closed while the user reads the question
       setCloseGuardOpen(true);
     });
   }, [isBrowserMode]);

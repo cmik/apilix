@@ -41,6 +41,11 @@ jobs:
         run: npm run test:server
         shell: bash
 
+      - name: Run Electron main process tests
+        if: matrix.suite == 'server'
+        run: npm run test:electron
+        shell: bash
+
       - name: Run client tests
         if: matrix.suite == 'client'
         run: npm run test:client

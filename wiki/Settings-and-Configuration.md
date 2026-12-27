@@ -17,6 +17,7 @@ Open it by clicking the gear icon (⚙️) in the bottom-left corner of the Acti
   - [Proxy](#proxy)
   - [CORS](#cors)
   - [About](#about)
+  - [Closing the desktop app](#closing-the-desktop-app)
   - [Settings Reference](#settings-reference)
 
 ---
@@ -172,6 +173,14 @@ When a newer version is published, a card at the bottom right offers to **Downlo
 **What's new**
 
 After an update, a **What's new** tab opens once with the main changes since the version you had, each with a link to its wiki page. (Updating from beta.38 or older, which did not record their version, shows the changes since beta.38.) To open it again, click the version number in the status bar or, in the desktop app, use **Help > What's New**.
+
+---
+
+## Closing the desktop app
+
+When request tabs have unsaved changes, Apilix asks before it closes, and waits for your answer: **Close anyway** discards them, **Cancel** keeps the app open.
+
+On macOS, closing the window leaves Apilix in the Dock with its server running, so schedules go on. **Quit** (⌘Q) stops it.
 
 ---
 

@@ -66,5 +66,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Close guard: main process notifies renderer before closing the window.
   onWillClose: (cb) => ipcRenderer.on('app:will-close', () => cb()),
+  askingBeforeClose: () => ipcRenderer.send('app:close-asking'),
   respondClose: (confirmed) => ipcRenderer.send('app:close-response', { confirmed }),
 });

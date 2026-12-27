@@ -64,6 +64,11 @@ export const RELEASES: WhatsNewRelease[] = [
         wiki: 'Import-and-Export#imported-scripts-are-disabled-until-you-review-them',
       },
       {
+        title: 'Quitting the desktop app is safer',
+        text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
+        wiki: 'Settings-and-Configuration#closing-the-desktop-app',
+      },
+      {
         title: 'Be told when a new version is out',
         text: 'Apilix shows a card at startup when a newer version is published. You can skip a version, or turn the check off in Settings > About.',
         wiki: 'Settings-and-Configuration#about',
