@@ -70,6 +70,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'Remote MySQL servers without TLS may need a setting',
+        text: 'If a MySQL 8 server asks to send its public key without TLS, Apilix now refuses, because the password could be intercepted. Turn on SSL for the connection, or allow public key retrieval in its settings.',
+        wiki: 'Settings-and-Configuration#mysql-without-tls',
+        behaviorChange: true,
+      },
+      {
         title: 'Quitting the desktop app is safer',
         text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
         wiki: 'Settings-and-Configuration#closing-the-desktop-app',

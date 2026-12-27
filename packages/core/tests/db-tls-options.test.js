@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { dbTlsOptions, setAppCAs, getSystemCAs } = require('../src/tls-utils');
+const { dbTlsOptions, mysqlKeyOptions, setAppCAs, getSystemCAs } = require('../src/tls-utils');
 
 const PEM = (name) => `-----BEGIN CERTIFICATE-----\n${name}\n-----END CERTIFICATE-----`;
 
@@ -72,5 +72,15 @@ test('the app CAs are shared with the Mongo engine setting', () => {
     assert.ok(dbTlsOptions({ ssl: true }).ca.includes(PEM('SHARED')));
   } finally {
     engine.setCustomCAs('');
+  }
+});
+
+test('mysqlKeyOptions accepts the key of a server on this computer, or when the connection allows it', () => {
+  const allowed = (cfg) => mysqlKeyOptions(cfg).allowPublicKeyRetrieval;
+  for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '::1', undefined]) assert.equal(allowed({ host }), true, String(host));
+  for (const host of ['db.example.com', '10.0.0.4', '127.0.0.1.example.com', 'localhost.example.com']) {
+    assert.equal(allowed({ host }), false, host);
+    assert.equal(allowed({ host, allowPublicKeyRetrieval: 'true' }), false, host);
+    assert.equal(allowed({ host, allowPublicKeyRetrieval: true }), true, host);
   }
 });

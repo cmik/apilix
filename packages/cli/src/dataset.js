@@ -1,6 +1,6 @@
 'use strict';
 
-const { dbTlsOptions } = require('@apilix/core/tls-utils');
+const { dbTlsOptions, mysqlKeyOptions } = require('@apilix/core/tls-utils');
 const { loadDataSourceRows, isChosenLimit, DataSourceError } = require('@apilix/core/dataset-source');
 
 /**
@@ -41,7 +41,7 @@ async function mysqlRows(config, sql, { maxRows, timeoutMs }) {
   const mysql = require('mysql2/promise');
   const conn = await mysql.createConnection({
     host: config.host, port: config.port ?? 3306, user: config.username, password: config.password, database: config.database,
-    ssl: dbTlsOptions(config), connectTimeout: config.connectionTimeout ?? 10000, multipleStatements: false,
+    ssl: dbTlsOptions(config), ...mysqlKeyOptions(config), connectTimeout: config.connectionTimeout ?? 10000, multipleStatements: false,
   });
   try {
     await conn.query('SET SESSION TRANSACTION READ ONLY');

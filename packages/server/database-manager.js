@@ -6,7 +6,7 @@
  * Pools are keyed by connection ID and lazily created on first use.
  */
 
-const { dbTlsOptions } = require('@apilix/core/tls-utils');
+const { dbTlsOptions, mysqlKeyOptions } = require('@apilix/core/tls-utils');
 
 // Pool registry: poolId → { client, type, config }
 const pools = new Map();
@@ -74,6 +74,7 @@ async function createPool(poolId, config) {
       password: config.password,
       database: config.database,
       ssl: dbTlsOptions(config),
+      ...mysqlKeyOptions(config),
       connectTimeout: timeout,
       connectionLimit: maxConns,
       waitForConnections: true,
@@ -312,6 +313,9 @@ async function testConnection(config) {
     return { ok: true, latencyMs };
 
   } catch (err) {
+    if (err.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED') {
+      return { ok: false, error: 'This MySQL server needs its public key to be fetched without TLS, where the password could be intercepted. Turn on SSL for this connection, or tick "Allow public key retrieval" if you trust the network.' };
+    }
     return { ok: false, error: err.message };
   } finally {
     await closePool(tempId);

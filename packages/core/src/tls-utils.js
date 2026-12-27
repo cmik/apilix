@@ -138,4 +138,16 @@ function dbTlsOptions(cfg, force = false) {
   return opts;
 }
 
-module.exports = { getSystemCAs, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions };
+const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i;
+
+/**
+ * Without TLS, a MySQL 8 server may have to send the key that protects the password. On a network, someone in the
+ * middle could send their own key and read the password: accepted only on this computer, or when the connection says so.
+ * @param {{ host?: string, allowPublicKeyRetrieval?: boolean }} cfg
+ */
+function mysqlKeyOptions(cfg) {
+  const host = String((cfg && cfg.host) || 'localhost').trim();
+  return { allowPublicKeyRetrieval: (cfg && cfg.allowPublicKeyRetrieval === true) || LOOPBACK_HOST.test(host) };
+}
+
+module.exports = { getSystemCAs, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions, mysqlKeyOptions };

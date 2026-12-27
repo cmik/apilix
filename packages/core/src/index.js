@@ -105,6 +105,7 @@ module.exports = {
   getSystemCAs: tlsUtils.getSystemCAs,
   makeHttpsAgent: tlsUtils.makeHttpsAgent,
   dbTlsOptions: tlsUtils.dbTlsOptions,
+  mysqlKeyOptions: tlsUtils.mysqlKeyOptions,
 
   // runner reporters
   summarizeRun: runnerReporters.summarizeRun,

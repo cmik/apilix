@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const { executeRequest } = require('../src/request-engine');
-const { isSameSite, dropCredentials } = require('../src/redirect-credentials');
+const { isSameSite, dropCredentials, restoreCredentials, urlCredentials } = require('../src/redirect-credentials');
 
 /** One server reached as 127.0.0.1 and as localhost: two hosts for the client. The routes set in `routes` redirect. */
 async function withServer(fn) {
@@ -37,6 +37,16 @@ test('dropCredentials: by name, by known name, by value; other headers stay', ()
   const dropped = dropCredentials(headers, { names: ['x-acme'], secretValues: ['s3cret'] });
   assert.deepStrictEqual(headers, { Accept: 's3cret' });
   assert.deepStrictEqual(dropped, ['AUTHORIZATION', 'cookie', 'X-Acme', 'X-Tenant']);
+});
+
+test('restoreCredentials puts back only Authorization and Cookie, and never replaces one', () => {
+  const options = { headers: { accept: 'a', cookie: 'new=1' }, auth: undefined };
+  restoreCredentials(options, { Authorization: 'Bearer t', Cookie: 'old=1', 'X-Api-Key': 'k' });
+  assert.deepStrictEqual(options, { headers: { accept: 'a', cookie: 'new=1', Authorization: 'Bearer t' }, auth: undefined });
+  restoreCredentials(options, {}, urlCredentials('http://us%40er:p%3Aw@a.test/'));
+  assert.strictEqual(options.auth, 'us@er:p:w');
+  assert.strictEqual(urlCredentials('http://a.test/'), undefined);
+  assert.strictEqual(urlCredentials('http://us%40er:100%@a.test/'), 'us@er:100%');
 });
 
 test('a redirect to another host does not carry the credentials', async () => {
@@ -271,5 +281,15 @@ test('apx.sendRequest: the same for the headers named like a credential', async 
     hits.length = 0;
     await executeRequest(send(to(a, '/end')), {});
     assert.strictEqual(hits.find((h) => h.path === '/end').headers['x-api-key'], 'k');
+  });
+});
+
+test('apx.sendRequest: the credentials of the address win over the header, on each hop of the same site', async () => {
+  const { runScript } = require('../src/script-runtime');
+  await withServer(async ({ to, a, hits }) => {
+    const url = to(a, `${a}/end`).replace('http://', 'http://user:pass@');
+    await runScript(`apx.sendRequest({ url: ${JSON.stringify(url)}, method: 'GET', header: [{ key: 'Authorization', value: 'Bearer t' }] }, () => {});`, null, {}, {});
+    const basic = `Basic ${Buffer.from('user:pass').toString('base64')}`;
+    assert.deepStrictEqual(hits.map((h) => h.headers.authorization), [basic, basic]);
   });
 });

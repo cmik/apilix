@@ -32,6 +32,19 @@ describe('trust settings of a SQL connection', () => {
   });
 });
 
+describe('public key retrieval', () => {
+  it('is offered for MySQL without TLS only', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<SQLConnectionForm value={sql({ ssl: false })} onChange={onChange} />);
+    expect(screen.queryByLabelText(/public key retrieval/)).not.toBeInTheDocument();
+    rerender(<SQLConnectionForm value={sql({ type: 'mysql', ssl: true })} onChange={onChange} />);
+    expect(screen.queryByLabelText(/public key retrieval/)).not.toBeInTheDocument();
+    rerender(<SQLConnectionForm value={sql({ type: 'mysql', ssl: false })} onChange={onChange} />);
+    await userEvent.click(screen.getByLabelText(/public key retrieval/));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ allowPublicKeyRetrieval: true }));
+  });
+});
+
 describe('trust settings of a Redis connection', () => {
   it('has a Use TLS switch and the trust fields', async () => {
     const onChange = vi.fn();
