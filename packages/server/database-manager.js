@@ -101,12 +101,10 @@ async function createPool(poolId, config) {
     pools.set(poolId, { client: pool, type: 'postgres', config });
 
   } else if (config.type === 'mongodb') {
-    const { MongoClient } = require('mongodb');
     // TLS settings go through the URI, so an option written in the URI is not overridden.
     const mongoEngine = require('@apilix/core/mongo-engine');
     const uri = mongoEngine.applyTlsToUri(config.connectionUri, config);
-    const client = new MongoClient(uri, {
-      ...mongoEngine.mongoCaOptions(uri),
+    const client = mongoEngine.createClient(uri, {
       maxPoolSize: maxConns,
       connectTimeoutMS: timeout,
       serverSelectionTimeoutMS: timeout,

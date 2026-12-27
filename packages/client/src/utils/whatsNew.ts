@@ -76,6 +76,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'MongoDB 4.4 is now the oldest supported version',
+        text: 'The MongoDB driver was updated for its security fixes and no longer connects to a 4.2 server. In a MongoDB script, ObjectId no longer accepts a number: use ObjectId.createFromTime().',
+        wiki: 'MongoDB-Requests#connection-tab',
+        behaviorChange: true,
+      },
+      {
         title: 'Quitting the desktop app is safer',
         text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
         wiki: 'Settings-and-Configuration#closing-the-desktop-app',

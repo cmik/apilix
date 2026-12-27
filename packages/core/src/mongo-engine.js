@@ -19,8 +19,7 @@ class MongoEngine {
    * @returns {Promise<boolean>} true if connection succeeds
    */
   async testConnection(connectionUri) {
-    const client = new (mongodb().MongoClient)(connectionUri, {
-      ...mongoCaOptions(connectionUri),
+    const client = createClient(connectionUri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
     });
@@ -45,8 +44,7 @@ class MongoEngine {
       return this.clients.get(connectionUri);
     }
 
-    const client = new (mongodb().MongoClient)(connectionUri, {
-      ...mongoCaOptions(connectionUri),
+    const client = createClient(connectionUri, {
       serverSelectionTimeoutMS: 10000,
       connectTimeoutMS: 10000,
       maxPoolSize: 5,
@@ -310,9 +308,39 @@ function mongoCaOptions(uri) {
   return tlsUtils.caOption();
 }
 
+// No effect since the driver 4, and refused by the driver 7. Many saved connection strings still have them.
+const LEGACY_URI_OPTIONS = new Set(['usenewurlparser', 'useunifiedtopology']);
+
+/** The URI without the options the driver no longer knows; the rest is kept byte for byte. */
+function dropLegacyUriOptions(uri) {
+  if (typeof uri !== 'string') return uri;
+  const q = uri.indexOf('?');
+  if (q < 0) return uri;
+  const pairs = uri.slice(q + 1).split('&');
+  const kept = pairs.filter(pair => !LEGACY_URI_OPTIONS.has(pair.split('=')[0].toLowerCase()));
+  if (kept.length === pairs.length) return uri;
+  return kept.length ? `${uri.slice(0, q)}?${kept.join('&')}` : uri.slice(0, q);
+}
+
+/**
+ * `timeoutMS` of the URI no longer has an effect in the driver: its value limits the wait for a reply instead.
+ * A socketTimeoutMS in the URI, or one given by the caller, wins.
+ */
+function replyTimeout(uri) {
+  if (typeof uri !== 'string' || /[?&]socketTimeoutMS=/i.test(uri)) return {};
+  const found = /[?&]timeoutMS=(\d{1,9})(?=&|#|$)/i.exec(uri);
+  return found && Number(found[1]) > 0 ? { socketTimeoutMS: Number(found[1]) } : {};
+}
+
+/** Every MongoClient of the app is created here: same trusted certificates, same accepted URIs, same time limit. */
+function createClient(uri, options = {}) {
+  return new (mongodb().MongoClient)(dropLegacyUriOptions(uri), { ...mongoCaOptions(uri), ...replyTimeout(uri), ...options });
+}
+
 // Export singleton instance
 const engine = new MongoEngine();
 engine.applyTlsToUri = applyTlsToUri;
 engine.setCustomCAs = setCustomCAs;
 engine.mongoCaOptions = mongoCaOptions;
+engine.createClient = createClient;
 module.exports = engine;
