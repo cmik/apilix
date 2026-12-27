@@ -989,7 +989,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
   const activeTab = state.tabs.find(t => t.id === state.activeTabId) ?? null;
   const activeTabId = state.activeTabId;
-  const activeTabTarget = activeTab ? `${activeTab.collectionId}:${activeTab.item.id ?? activeTab.item.name}` : '';
+  const targetOf = (tab: { collectionId: string; item: CollectionItem }) => `${tab.collectionId}:${tab.item.id ?? tab.item.name}`;
+  const activeTabTarget = activeTab ? targetOf(activeTab) : '';
   const activeTabItemKey = activeTab ? `${activeTabTarget}:${activeTab.agentRev ?? 0}:${activeTab.scriptsRev ?? 0}` : '';
 
   // Per-tab edit state lives in a ref (no store round-trips on every keystroke)
@@ -1068,8 +1069,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       const cached = cacheRef.current.get(tab.id);
       const rev = tab.agentRev ?? 0;
       const scriptsRev = tab.scriptsRev ?? 0;
-      if (base && base.rev !== rev && base.item.id === tab.item.id && cached?.dirty) {
-        cached.edit = rebaseEdit(cached.edit, itemToEditState(base.item), itemToEditState(tab.item));
+      if (base && base.rev < rev && base.item.id === tab.item.id) {
+        if (cached) {
+          cached.edit = !cached.dirty ? itemToEditState(tab.item) : rebaseEdit(cached.edit, itemToEditState(base.item), itemToEditState(tab.item), {
+            saved: (e) => itemToEditState(buildUpdatedRequestItem(base.item, e)),
+            kindOf: (m) => (m === 'MONGO' || m === 'GRPC' || isDatabaseMethod(m) ? m : 'http'),
+          });
+        }
+        // the same request, maybe moved to another collection: a preview tab keeps its edits
+        if (previewSourceRef.current?.tabId === tab.id) previewSourceRef.current.itemKey = targetOf(tab);
+        setAiUndo(cur => (cur?.tabId === tab.id ? null : cur)); // it would bring the old request back
       }
       // unsaved edits stay; the scripts just enabled join them, or saving would drop them
       if (cached && scriptsRev !== (base?.scriptsRev ?? 0)) cached.edit = enableInEditor(cached.edit, itemToEditState(tab.item), cached.dirty);

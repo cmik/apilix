@@ -23,10 +23,10 @@ const parsed = (text: unknown): Fields | null => {
   }
 };
 
-function rebaseFields(edit: Fields, before: Fields, after: Fields, group: (key: string) => string): Fields {
+function rebaseFields(edit: Fields, before: Fields, after: Fields, group: (key: string) => string, touched: (key: string) => boolean): Fields {
   const next = { ...edit };
   const keys = Object.keys({ ...before, ...after });
-  const edited = new Set(keys.filter((k) => !same(edit[k], before[k])).map(group));
+  const edited = new Set(keys.filter(touched).map(group));
   for (const key of keys) {
     if (edited.has(group(key))) continue;
     if (key in after) next[key] = after[key];
@@ -35,12 +35,27 @@ function rebaseFields(edit: Fields, before: Fields, after: Fields, group: (key: 
   return next;
 }
 
-export function rebaseEdit<T extends { method: string; bodyRaw: string }>(edit: T, before: T, after: T): T {
-  const next = rebaseFields(edit as Fields, before as Fields, after as Fields, groupOf) as T;
+type Edit = { method: string; bodyRaw: string; bodyFile?: unknown };
+
+interface Options<T> {
+  /** The state as a save would give it back: the editor keeps leftovers (the raw body after a switch to a form...). */
+  saved?: (edit: T) => T;
+  /** 'http', or the type whose whole configuration sits in `bodyRaw`. */
+  kindOf?: (method: string) => string;
+}
+
+export function rebaseEdit<T extends Edit>(edit: T, before: T, after: T, { saved = (e) => e, kindOf = (m) => m }: Options<T> = {}): T {
+  const [mine, was] = [saved(edit) as Fields, saved(before) as Fields];
+  // a request that became another type is taken whole: its old body means nothing there
+  const converted = kindOf(before.method) !== kindOf(after.method);
+  const touched = (key: string) => (converted && (key === 'method' || ['body', 'url'].includes(groupOf(key))) ? false
+    : key === 'bodyFile' ? edit.bodyFile !== before.bodyFile : !same(mine[key], was[key]));
+  const next = rebaseFields(edit as Fields, before as Fields, after as Fields, groupOf, touched) as T;
   // the MongoDB editor holds its whole configuration, script included, as one text
   if ([edit, before, after].every((e) => e.method === 'MONGO') && !same(edit.bodyRaw, before.bodyRaw)) {
-    const [mine, was, now] = [edit, before, after].map((e) => parsed(e.bodyRaw));
-    if (mine && was && now) next.bodyRaw = JSON.stringify(rebaseFields(mine, was, now, (k) => (/script$|^apilixPending/i.test(k) ? 'script' : k)), null, 2);
+    const [a, b, c] = [edit, before, after].map((e) => parsed(e.bodyRaw));
+    // the scripts waiting for a review are never edited here: always the ones the sync left
+    if (a && b && c) next.bodyRaw = JSON.stringify(rebaseFields(a, b, c, (k) => k, (k) => !k.startsWith('apilixPending') && !same(a[k], b[k])), null, 2);
   }
   return next;
 }

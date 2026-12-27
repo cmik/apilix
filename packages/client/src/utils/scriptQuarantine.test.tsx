@@ -78,7 +78,7 @@ describe('imported scripts', () => {
     const open = { method: 'MONGO', testScript: 'mine()', preRequestScript: '', bodyRaw: pending };
     const next = enableInEditor(open, { method: 'MONGO', testScript: 'theirs()', preRequestScript: 'pre()', bodyRaw: '' }, true);
     expect(JSON.parse(next.bodyRaw)).toEqual({ operation: 'script', collection: 'edited', script: 'db.x.find()' });
-    expect(next.testScript).toBe('theirs()\nmine()');
+    expect(next.testScript).toBe('{\ntheirs()\n}\n{\nmine()\n}'); // two versions of a script often declare the same names
     expect(next.preRequestScript).toBe('pre()');
     expect(enableInEditor({ ...open, bodyRaw: '{ half typed' }, open, true).bodyRaw).toBe('{ half typed');
   });
@@ -180,6 +180,7 @@ describe('imported scripts', () => {
       expect(receiveSynced(data, got)).toEqual(got);
       expect(pendingRouteScripts(got.mockRoutes).map((s) => s.code)).toEqual(['imported()', 'respond(200)']);
       expect(pendingScripts(got.collections[0], '').map((s) => s.code)).toContain('db.imported.find()');
+      expect(quarantineWorkspaceData(got).mockRoutes[0].apilixPendingScript).toBe('{\nimported()\n}\n{\nrespond(200)\n}');
       expect(approveRoutes(got.mockRoutes)[0]).toEqual({ ...remote().mockRoutes[0], script: '{\nimported()\n}\n{\nrespond(200)\n}' });
     });
 

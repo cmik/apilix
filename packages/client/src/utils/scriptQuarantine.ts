@@ -165,7 +165,7 @@ function setAside<T extends Node>(node: T): T {
   const mongo = next.request?.mongodb;
   if (mongo?.script?.trim()) {
     const { script, ...rest } = mongo;
-    next.request = { ...next.request!, mongodb: { ...rest, apilixPendingScript: script } };
+    next.request = { ...next.request!, mongodb: { ...rest, apilixPendingScript: both(rest.apilixPendingScript, script) } };
   }
   if (next.item) next.item = next.item.map(setAside);
   return next as T;
@@ -206,7 +206,7 @@ export function quarantineWorkspaceData(data: WorkspaceData): WorkspaceData {
     mockRoutes: (data.mockRoutes ?? []).map(restoreRoute).map((r) => {
       if (!r.script?.trim()) return r;
       const { script, ...rest } = r;
-      return { ...rest, apilixPendingScript: script };
+      return { ...rest, apilixPendingScript: both(rest.apilixPendingScript, script) };
     }),
   };
 }
@@ -229,7 +229,7 @@ function approveMongoText(text: string): string {
  * editor state of the enabled item; unsaved edits (`dirty`) are kept.
  */
 export function enableInEditor<T extends EditorScripts>(edit: T, enabled: EditorScripts, dirty: boolean): T {
-  const join = (mine: string, theirs: string) => (!dirty || !mine.trim() ? theirs : !theirs.trim() || theirs.includes(mine) ? theirs : `${theirs}\n${mine}`);
+  const join = (mine: string, theirs: string) => (!dirty || !mine.trim() ? theirs : !theirs.trim() || theirs.includes(mine) ? theirs : joined(theirs, mine));
   return {
     ...edit,
     testScript: join(edit.testScript, enabled.testScript),
