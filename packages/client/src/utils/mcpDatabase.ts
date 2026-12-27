@@ -6,7 +6,7 @@ export const AGENT_QUERY_ENGINES = ['postgres', 'mysql', 'sqlite'];
 /** Everything that decides where a query goes and as whom. Kept in memory only, never sent anywhere. */
 export function connectionFingerprint(c: DatabaseConnection): string {
   const r = c as unknown as Record<string, unknown>;
-  return JSON.stringify(['type', 'host', 'port', 'database', 'username', 'password', 'connectionUri', 'filePath', 'ssl', 'sslMode'].map((k) => r[k] ?? null));
+  return JSON.stringify(['type', 'host', 'port', 'database', 'username', 'password', 'connectionUri', 'filePath', 'ssl', 'sslMode', 'sslRejectUnauthorized', 'sslCAPath', 'sslCert', 'allowPublicKeyRetrieval'].map((k) => r[k] ?? null));
 }
 
 /** One line for the approval window: where the connection points, never a credential. */

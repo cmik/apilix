@@ -312,8 +312,8 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           username,
           password,
           database,
-          // sslCert / sslMode are only editable in Settings -> Databases: keep them.
-          ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode } : {}),
+          // sslCert / sslMode / maxConnections are only editable in Settings -> Databases: keep them.
+          ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode, maxConnections: (initial as SQLConnectionConfig).maxConnections } : {}),
           ...tlsFields,
           ...(type === 'mysql' ? { allowPublicKeyRetrieval: keyRetrieval || undefined } : {}),
         } as SQLConnectionConfig;

@@ -19,7 +19,7 @@ const {
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
-const { registerLoadRoutes } = require('./load-routes');
+const { registerLoadRoutes, takeDataFile } = require('./load-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
 const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
@@ -967,7 +967,7 @@ app.post('/api/run/:runId/stop', (req, res) => {
 
 // ─── Run an entire collection (optionally with CSV) — SSE streaming ───────────
 
-app.post('/api/run', upload.single('csvFile'), async (req, res) => {
+app.post('/api/run', takeDataFile(upload), async (req, res) => {
   let runId = null;
   try {
     const payload = JSON.parse(req.body.data || '{}');

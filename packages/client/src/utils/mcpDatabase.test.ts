@@ -8,7 +8,7 @@ describe('agent database queries', () => {
   it('a connection that points elsewhere or logs in differently is not the one that was approved', () => {
     const base = connectionFingerprint(conn());
     expect(connectionFingerprint(conn())).toBe(base);
-    for (const change of [{ host: 'other.test' }, { database: 'x' }, { username: 'admin' }, { password: '{{other}}' }, { port: 1 }]) expect(connectionFingerprint(conn(change))).not.toBe(base);
+    for (const change of [{ host: 'other.test' }, { database: 'x' }, { username: 'admin' }, { password: '{{other}}' }, { port: 1 }, { sslRejectUnauthorized: false }, { sslCAPath: '/x.pem' }, { allowPublicKeyRetrieval: true }]) expect(connectionFingerprint(conn(change))).not.toBe(base);
     expect(connectionFingerprint(conn({ name: 'Renamed' }))).toBe(base);
   });
 

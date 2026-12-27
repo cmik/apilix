@@ -1,7 +1,7 @@
 'use strict';
 
 const { checkDomain } = require('./domain-allowlist');
-const { isSameSite, dropCredentials, restoreCredentials } = require('./redirect-credentials');
+const { isSameSite, dropCredentials, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
 const https = require('https');
@@ -98,19 +98,21 @@ async function runScript(code, response, variables, deps) {
     const reqHeaders = { ...request.headers };
     checkDomain(url, allowedDomains, blockedSink);
     let hopUrl = url;
+    let urlAuth = urlCredentials(url);
     const namedHeaders = { ...reqHeaders };
     const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
       // Node follows redirects itself: each one is checked (a browser does not let a page do that)
-      beforeRedirect: (options) => {
+      beforeRedirect: (options, _response, previous) => {
         checkDomain(options.href, allowedDomains, blockedSink);
         // Host and Proxy-Authorization are those of the new hop: axios has just set them
         if (!isSameSite(hopUrl, options.href)) {
+          urlAuth = undefined;
           const keep = ['host', 'proxy-authorization'];
           dropCredentials(options.headers, { keep });
           // axios may have removed some before this: the names come from the script's own headers, once
           const dropped = dropCredentials(namedHeaders, { keep });
           if (dropped.length) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
-        } else restoreCredentials(options.headers, namedHeaders);
+        } else restoreCredentials(options, previous.headers, urlAuth);
         hopUrl = options.href;
       } });
     const isText = typeof res.data === 'string';

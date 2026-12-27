@@ -41,16 +41,26 @@ function dropCredentials(headers, { names = [], secretValues = [], keep = [] } =
   return dropped;
 }
 
-/**
- * axios removes Authorization and Cookie on any change of origin, the https upgrade of the same host included.
- * For a redirect that stays on the same site, puts back those of `sent` that are missing from `headers` (in place).
- */
-function restoreCredentials(headers, sent) {
-  const present = new Set(Object.keys(headers).map((n) => n.toLowerCase()));
-  for (const [name, value] of Object.entries(sent || {})) {
-    const lower = name.toLowerCase();
-    if ((lower === 'authorization' || lower === 'cookie') && !present.has(lower)) headers[name] = value;
-  }
+/** The user:password written in an address, as Node's `auth` option, or undefined. */
+function urlCredentials(address) {
+  try {
+    const { username, password } = new URL(address);
+    return username || password ? `${decodeURIComponent(username)}:${decodeURIComponent(password)}` : undefined;
+  } catch (_) { return undefined; }
 }
 
-module.exports = { isSameSite, dropCredentials, restoreCredentials };
+/**
+ * axios removes Authorization and Cookie on any change of origin, the https upgrade of the same host included.
+ * To call in `beforeRedirect` when the redirect stays on the same site: puts back what the previous hop sent
+ * (`previous`: its headers; `auth`: the user:password of the address, see urlCredentials).
+ */
+function restoreCredentials(options, previous, auth) {
+  const present = new Set(Object.keys(options.headers).map((n) => n.toLowerCase()));
+  for (const [name, value] of Object.entries(previous || {})) {
+    const lower = name.toLowerCase();
+    if ((lower === 'authorization' || lower === 'cookie') && !present.has(lower)) options.headers[name] = value;
+  }
+  if (auth && !options.auth) options.auth = auth;
+}
+
+module.exports = { isSameSite, dropCredentials, restoreCredentials, urlCredentials };

@@ -32,6 +32,13 @@ function pickPayload(raw) {
   return out;
 }
 
+/** Reads the `csvFile` upload; one that is too large, or malformed, is a JSON 400, not a server error. */
+const takeDataFile = (upload) => (req, res, next) => upload.single('csvFile')(req, res, (err) => {
+  if (!err) return next();
+  const tooLarge = { LIMIT_FILE_SIZE: 'The data file is too large', LIMIT_FIELD_VALUE: 'The collection to run is too large' };
+  return res.status(400).json({ error: tooLarge[err.code] || `Invalid upload: ${err.message}` });
+});
+
 function registerLoadRoutes(app, { upload }) {
   const loads = new Map(); // id -> AbortController (at most one)
 
@@ -43,10 +50,7 @@ function registerLoadRoutes(app, { upload }) {
 
   // A busy server refuses before buffering an upload; a bad upload (too large) is a JSON 400, not the default error page.
   const busy = (_req, res, next) => (loads.size > 0 ? res.status(409).json({ error: 'A load test is already running', code: 'busy' }) : next());
-  const takeFile = (req, res, next) => upload.single('csvFile')(req, res, (err) => {
-    if (!err) return next();
-    return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The data file is too large' : `Invalid upload: ${err.message}` });
-  });
+  const takeFile = takeDataFile(upload);
 
   app.post('/api/load', busy, takeFile, async (req, res) => {
     if (loads.size > 0) return res.status(409).json({ error: 'A load test is already running', code: 'busy' }); // another one slipped in during the upload
@@ -103,4 +107,4 @@ function registerLoadRoutes(app, { upload }) {
   });
 }
 
-module.exports = { registerLoadRoutes, pickPayload };
+module.exports = { registerLoadRoutes, takeDataFile, pickPayload };

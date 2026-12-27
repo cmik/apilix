@@ -194,3 +194,16 @@ test('the secret names sent by the app reach the engine', async () => {
     assert.ok(!hits.some(h => h.includes('sk-very-secret')));
   }));
 });
+
+test('an upload over the limits is a 400 with a clear message', async () => {
+  const { takeDataFile } = require('./load-routes');
+  const app = express();
+  app.post('/up', takeDataFile(multer({ storage: multer.memoryStorage(), limits: { fileSize: 10, fieldSize: 20 } })), (_req, res) => res.json({ ok: true }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const send = async (...args) => { const r = await fetch(`http://127.0.0.1:${server.address().port}/up`, { method: 'POST', body: form(...args) }); return [r.status, (await r.json()).error]; };
+  try {
+    assert.deepEqual(await send('{}', 'a\n1'), [200, undefined]);
+    assert.deepEqual(await send('{}', 'a\n1234567890'), [400, 'The data file is too large']);
+    assert.deepEqual(await send('x'.repeat(30)), [400, 'The collection to run is too large']);
+  } finally { server.closeAllConnections?.(); await new Promise(r => server.close(r)); }
+});
