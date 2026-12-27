@@ -1,3 +1,5 @@
+import UndecryptableSecretsNotice from './UndecryptableSecretsNotice';
+import { syncConfigSlots } from '@apilix/core/stored-secrets';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { SECURE_CONTEXT_MESSAGE } from '../utils/webCrypto';
 import { createPortal } from 'react-dom';
@@ -986,6 +988,11 @@ function ExportPanel({
       return;
     }
 
+    if ([...Object.values(fields), encryptRemote ? inheritedPassphrase : ''].some(StorageDriver.looksLikeEncryptedBlob)) {
+      setExportStatus('Not exported: these credentials cannot be decrypted on this computer, so nobody could use the file.');
+      return;
+    }
+
     const sharePolicy: SyncSharePolicy | undefined = { forceReadOnly: forcedReadOnly ? true : forceReadOnly, sharingEnabled };
 
     // Always embed the remote passphrase when remote encryption is configured
@@ -1722,6 +1729,11 @@ function SyncTab() {
           </div>
         </div>
       )}
+
+      <UndecryptableSecretsNotice
+        secretValues={[...syncConfigSlots(fields).map(s => s.value), remotePassphrase]}
+        advice={isShared ? 'Ask for a new share file and import it again.' : 'Enter them again below.'}
+      />
 
       {/* Provider-specific fields — hidden for shared workspaces */}
       {!isShared && (

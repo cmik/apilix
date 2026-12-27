@@ -19,6 +19,7 @@ const {
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
+const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { registerLoadRoutes, takeDataFile } = require('./load-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
@@ -143,6 +144,13 @@ function applyMongoConnectionAuth(config) {
   };
 }
 
+/** The connection a script, a data source or a schedule is about to use. */
+function resolveForQuery(config, runtimeVars) {
+  const unreadable = unreadableDatabase(config);
+  if (unreadable) throw new Error(unreadable);
+  return resolveDatabaseConfigTemplates(config, runtimeVars);
+}
+
 function resolveDatabaseConfigTemplates(config, runtimeVars) {
   if (!config || typeof config !== 'object') return config;
   const vars = runtimeVars || {};
@@ -214,6 +222,8 @@ function validateSqliteFilePath(filePath) {
 }
 
 function validateDatabaseConfig(config, requireId = false) {
+  const unreadable = unreadableDatabase(config);
+  if (unreadable) return unreadable;
   if (!config || typeof config !== 'object') return 'Invalid database config';
   if (requireId) {
     if (typeof config._id !== 'string' || !config._id.trim()) return 'Missing required fields: _id, type';
@@ -363,7 +373,7 @@ function makeDatabaseQueryFn(databases, defaultRuntimeVars = {}) {
       ...defaultRuntimeVars,
       ...buildRuntimeVarsFromScriptContext(scriptContext),
     };
-    const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
+    const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
     const previousKey = activePoolKeyByConnection.get(connectionId);
 
@@ -392,7 +402,7 @@ function makeDatabaseMongoQueryFn(databases, defaultRuntimeVars = {}) {
       ...defaultRuntimeVars,
       ...buildRuntimeVarsFromScriptContext(scriptContext),
     };
-    const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
+    const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
     const previousKey = activePoolKeyByConnection.get(connectionId);
 
@@ -419,7 +429,7 @@ function makeDatasetDeps(databases, runtimeVars = {}) {
     databases,
     runtimeVars,
     resolveConfig: (config, vars) => {
-      const resolved = resolveDatabaseConfigTemplates(config, vars);
+      const resolved = resolveForQuery(config, vars);
       const problem = validateDatabaseConfig(resolved, false);
       if (problem) throw new InputError(problem);
       return resolved;
@@ -465,7 +475,7 @@ function makeDatabaseRedisCommandFn(databases, defaultRuntimeVars = {}) {
       ...defaultRuntimeVars,
       ...buildRuntimeVarsFromScriptContext(scriptContext),
     };
-    const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
+    const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
     const previousKey = activePoolKeyByConnection.get(connectionId);
 
@@ -491,7 +501,7 @@ function makeDatabaseDynamoOperationFn(databases, defaultRuntimeVars = {}) {
       ...defaultRuntimeVars,
       ...buildRuntimeVarsFromScriptContext(scriptContext),
     };
-    const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
+    const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
     const previousKey = activePoolKeyByConnection.get(connectionId);
 
@@ -629,6 +639,9 @@ function resolveIntrospectUri(input) {
   // auth fields must already have {{variables}} resolved by the client
   const auth = input?.auth && typeof input.auth === 'object' ? input.auth : null;
 
+  const unreadable = unreadableDatabase({ type: 'mongodb', connectionUri: uri, auth });
+  if (unreadable) return { errorStatus: 400, error: unreadable };
+
   let resolvedUri;
 
   if (uri) {
@@ -647,6 +660,8 @@ function resolveIntrospectUri(input) {
     if (!conn || typeof conn.connectionUri !== 'string' || !conn.connectionUri.trim()) {
       return { errorStatus: 404, error: 'Connection not found' };
     }
+    const stored = unreadableDatabase(conn);
+    if (stored) return { errorStatus: 400, error: stored };
     if (!validateMongoUri(conn.connectionUri)) {
       return { errorStatus: 400, error: 'stored connection URI must use the mongodb:// or mongodb+srv:// scheme' };
     }

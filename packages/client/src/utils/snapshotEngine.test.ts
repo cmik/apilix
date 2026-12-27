@@ -145,9 +145,9 @@ describe('createSnapshot secrets', () => {
     expect(StorageDriver.encryptWorkspaceSecrets).toHaveBeenCalledTimes(1);
   });
 
-  it('does not encrypt a workspace without secrets', async () => {
+  it('leaves it to the storage to find the credentials (databases have some without any secret variable)', async () => {
     await createSnapshot('ws', makeData({ globalVariables: { A: '1' }, globalVariableMeta: { A: {} } }));
-    expect(StorageDriver.encryptWorkspaceSecrets).not.toHaveBeenCalled();
+    expect(StorageDriver.encryptWorkspaceSecrets).toHaveBeenCalledTimes(1);
   });
 });
 

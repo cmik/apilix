@@ -36,6 +36,7 @@ const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 
+const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
@@ -345,6 +346,9 @@ function buildRuntimeVars(scriptContext, defaultRuntimeVars = {}) {
 }
 
 function resolveDatabaseConfigTemplates(config, runtimeVars) {
+  // e.g. a workspace file of the desktop app given to --databases
+  const unreadable = unreadableDatabase(config);
+  if (unreadable) throw new Error(unreadable);
   const vars = runtimeVars || {};
   const resolved = { ...config };
   const fields = [

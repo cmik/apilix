@@ -987,7 +987,7 @@ export interface SQLConnectionConfig extends DatabaseConnectionBase {
   host: string;
   port: number;
   username: string;
-  password: string;      // Encrypted on disk; supports {{variables}}
+  password: string;      // Encrypted on disk in the desktop app; supports {{variables}}
   database: string;      // Schema/database name
   sslMode?: 'require' | 'prefer' | 'disable'; // PostgreSQL-specific
   sslCert?: string;      // Optional PEM certificate

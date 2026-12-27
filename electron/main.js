@@ -5,6 +5,7 @@ const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = requir
 const { writeFileAtomicSync } = require('./atomic-write');
 const { createNavigationGuard } = require('./navigation-guard');
 const { createCloseGuard } = require('./close-guard');
+const { protectStoredSecrets } = require('./stored-secrets');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -316,10 +317,11 @@ handleFromApp('shell-open-path', async (_event, { dirPath }) => {
 });
 
 // Encrypt a string using OS keychain (safeStorage)
-handleFromApp('encrypt-string', (_event, { value }) => {
+function encryptForThisComputer(value) {
   if (!safeStorage.isEncryptionAvailable()) return null;
   return safeStorage.encryptString(value).toString('base64');
-});
+}
+handleFromApp('encrypt-string', (_event, { value }) => encryptForThisComputer(value));
 
 // Decrypt a base64-encoded string previously encrypted with encrypt-string
 handleFromApp('decrypt-string', (_event, { encrypted }) => {
@@ -423,6 +425,24 @@ async function waitAndLoadApp(port) {
   if (mainWindow) {
     appLoaded = true;
     mainWindow.loadURL(APP_URL);
+    mainWindow.webContents.once('did-finish-load', () => setTimeout(encryptOlderFiles, 3000));
+  }
+}
+
+// Credentials saved in plain text by an older version (see stored-secrets.js)
+async function encryptOlderFiles() {
+  try {
+    const coreDir = isDev
+      ? path.join(__dirname, '..', 'packages', 'core')
+      : path.join(process.resourcesPath, 'packages', 'server', 'node_modules', '@apilix', 'core');
+    const result = await protectStoredSecrets({
+      dataDir: app.getPath('userData'),
+      core: require(path.join(coreDir, 'src', 'stored-secrets.js')),
+      encrypt: encryptForThisComputer,
+    });
+    if (result.files || result.failed || !result.available) writeLog(`Stored credentials: ${result.files} file(s) encrypted, ${result.failed} failed, encryption ${result.available ? 'available' : 'not available'}`);
+  } catch (err) {
+    writeLog('Could not encrypt the stored credentials: ' + err.message);
   }
 }
 

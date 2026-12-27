@@ -6,12 +6,15 @@
  * computer (Keychain / DPAPI) and never leaves it, so copying the data folder does not work.
  * A backup re-encrypts the secrets with a key derived from a passphrase instead.
  */
+import { databaseSlots } from '@apilix/core/stored-secrets';
 import type { Workspace, WorkspaceData } from '../types';
 import { deriveKey, encryptField, decryptField } from './syncExportUtils';
 import { parseWorkspaceExportPackage, buildWorkspaceExportPackage } from './workspaceExportUtils';
 import { looksLikeEncryptedBlob } from './storageDriver';
 
-export const BACKUP_VERSION = '1' as const;
+/** '2': the credentials of the databases are encrypted too. An older Apilix refuses it instead of restoring them unreadable. */
+export const BACKUP_VERSION = '2' as const;
+const READABLE_VERSIONS: unknown[] = ['1', BACKUP_VERSION];
 /** Higher than the sync export (200k): a backup is a long-lived file that can be attacked offline. */
 export const BACKUP_PBKDF2_ITERATIONS = 600_000;
 const MAX_ITERATIONS = 5_000_000;
@@ -28,7 +31,7 @@ interface BackupContent {
 }
 
 export interface BackupPackage {
-  apilixBackup: typeof BACKUP_VERSION;
+  apilixBackup: '1' | typeof BACKUP_VERSION;
   exportedAt: string;
   kdf: { name: 'PBKDF2-SHA256'; iterations: number; salt: string };
   /** true: the whole content is one encrypted blob. false: only secret values are encrypted. */
@@ -44,7 +47,7 @@ export interface BackupPackage {
 
 export interface BuildBackupResult {
   pkg: BackupPackage;
-  /** Secret values that were already unreadable blobs (not recoverable, included as-is). */
+  /** Secret values and credentials that were already unreadable blobs (not recoverable, included as-is). */
   undecryptableSecrets: number;
 }
 
@@ -75,6 +78,16 @@ async function mapSecrets(data: WorkspaceData, fn: (v: string) => Promise<string
   return { ...data, environments, globalVariables };
 }
 
+/** Marks an encrypted database credential: older backups hold them in plain text. */
+const DB_TAG = 'apilix-encrypted:';
+
+async function mapDatabases(data: WorkspaceData, fn: (v: string) => Promise<string>, only?: (v: string) => boolean): Promise<WorkspaceData> {
+  if (!data.databases) return data;
+  const databases = structuredClone(data.databases);
+  for (const s of databaseSlots(databases, only)) s.set(await fn(s.value));
+  return { ...data, databases };
+}
+
 /**
  * Build a backup. `entries` must hold plaintext data (as returned by StorageDriver.readWorkspace).
  */
@@ -97,7 +110,7 @@ export async function buildBackup(
 
   const workspaces: BackupWorkspaceEntry[] = [];
   for (const e of entries) {
-    workspaces.push({ workspace: e.workspace, data: await mapSecrets(e.data, protect) });
+    workspaces.push({ workspace: e.workspace, data: await mapDatabases(await mapSecrets(e.data, protect), async v => DB_TAG + await protect(v)) });
   }
 
   const base = {
@@ -119,7 +132,7 @@ export async function buildBackup(
 
 export function isBackupPackage(raw: unknown): raw is BackupPackage {
   return !!raw && typeof raw === 'object' && !Array.isArray(raw)
-    && (raw as Record<string, unknown>).apilixBackup === BACKUP_VERSION;
+    && READABLE_VERSIONS.includes((raw as Record<string, unknown>).apilixBackup);
 }
 
 /** Validate the envelope of a parsed JSON file. Throws a user-readable error. */
@@ -196,7 +209,7 @@ export async function decryptBackup(
   const entries = normaliseEntries(rawEntries);
   const workspaces: BackupWorkspaceEntry[] = [];
   for (const e of entries) {
-    workspaces.push({ workspace: e.workspace, data: await mapSecrets(e.data, v => decryptField(v, key)) });
+    workspaces.push({ workspace: e.workspace, data: await mapDatabases(await mapSecrets(e.data, v => decryptField(v, key)), v => decryptField(v.slice(DB_TAG.length), key), v => v.startsWith(DB_TAG)) });
   }
   return { activeWorkspaceId: typeof activeWorkspaceId === 'string' ? activeWorkspaceId : '', workspaces };
 }
@@ -244,5 +257,18 @@ export function repairUnreadableSecrets(local: WorkspaceData, backup: WorkspaceD
     if (readable(fixed)) { repaired++; globalVariables[key] = fixed; } else remaining++;
   }
 
-  return { data: { ...local, environments, globalVariables }, repaired, remaining };
+  const databases = local.databases ? structuredClone(local.databases) : local.databases;
+  for (const db of databases ?? []) {
+    const source = structuredClone(backup.databases?.find(b => b._id === db._id));
+    const all = () => true;
+    const here = databaseSlots([db], all);
+    const there = new Map(databaseSlots([source], all).map(s => [s.name, s.value]));
+    for (const s of here) {
+      if (!looksLikeEncryptedBlob(s.value)) continue;
+      const fixed = there.get(s.name);
+      if (readable(fixed)) { repaired++; s.set(fixed); } else remaining++;
+    }
+  }
+
+  return { data: { ...local, environments, globalVariables, databases }, repaired, remaining };
 }

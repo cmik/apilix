@@ -23,6 +23,7 @@ export default defineConfig({
       { find: '@apilix/core/assertion-convert', replacement: resolve(__dirname, '../core/src/assertion-convert.js') },
       { find: '@apilix/core/monitor-alerts', replacement: resolve(__dirname, '../core/src/monitor-alerts.js') },
       { find: '@apilix/core/domain-allowlist', replacement: resolve(__dirname, '../core/src/domain-allowlist.js') },
+      { find: '@apilix/core/stored-secrets', replacement: resolve(__dirname, '../core/src/stored-secrets.js') },
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
       // the browser Runner (light mode): the real collection runner, fed by the browser engine
       { find: '@apilix/core/collection-runner', replacement: resolve(__dirname, '../core/src/collection-runner.js') },

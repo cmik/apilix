@@ -66,7 +66,7 @@ export default function SnapshotHistory() {
       await StorageDriver.writeWorkspace(workspaceId, snap.data);
       const undecryptable = StorageDriver.countUndecryptableSecrets(snap.data);
       setNotice(undecryptable > 0
-        ? { kind: 'warning', text: `Snapshot restored, but ${plural(undecryptable, 'secret value')} could not be decrypted on this computer (encrypted on another computer or account). Re-enter them in the environments.` }
+        ? { kind: 'warning', text: `Snapshot restored, but ${plural(undecryptable, 'secret value')} could not be decrypted on this computer (encrypted on another computer or account). Re-enter them in the environments or the database connections.` }
         : { kind: 'ok', text: 'Snapshot restored.' });
     } catch (err) {
       setNotice({ kind: 'error', text: `Could not restore this snapshot: ${err instanceof Error ? err.message : String(err)}` });

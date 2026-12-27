@@ -608,12 +608,12 @@ describe('encryptValue — secrets this computer cannot decrypt', () => {
     expect(encryptString).not.toHaveBeenCalled();
   });
 
-  it('still encrypts a blob-shaped value this computer can decrypt', async () => {
+  it('never encrypts an encrypted value again, even once the keychain can read it', async () => {
     (window as unknown as Record<string, unknown>).electronAPI = {
       encryptString: vi.fn().mockResolvedValue('NEW-CIPHERTEXT'),
       decryptString: vi.fn().mockResolvedValue('something'),
     };
-    await expect(encryptValue(FOREIGN_BLOB)).resolves.toBe('NEW-CIPHERTEXT');
+    await expect(encryptValue(FOREIGN_BLOB)).resolves.toBe(FOREIGN_BLOB);
   });
 
   it('encrypts ordinary values without probing decryption', async () => {

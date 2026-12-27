@@ -65,6 +65,10 @@
       "require": "./src/openapi-coverage-html.js",
       "default": "./src/openapi-coverage-html.js"
     },
+    "./stored-secrets": {
+      "require": "./src/stored-secrets.js",
+      "default": "./src/stored-secrets.js"
+    },
     "./domain-allowlist": {
       "require": "./src/domain-allowlist.js",
       "default": "./src/domain-allowlist.js"
