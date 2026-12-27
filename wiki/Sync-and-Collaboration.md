@@ -101,7 +101,7 @@ All four providers expose the same four actions:
 | Button | Operation | Description |
 |---|---|---|
 | **Push ↑** | Upload | Serialise the current workspace and upload it to the remote. Credentials are saved first. |
-| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. In a [read-only workspace](#read-only-workspaces), your local changes are kept. |
+| **Pull ↓** | Download | Check for conflicts, then download remote data and replace the local workspace. If you edited it since the last sync, Apilix asks first. In a [read-only workspace](#read-only-workspaces), your local changes are kept. |
 | **Save config** | Persist credentials | Save the connection fields to disk without pushing or pulling. |
 | **Import once ↓** | One-time clone | Pull once without persisting the sync configuration — useful for cloning a workspace without setting up ongoing sync. |
 

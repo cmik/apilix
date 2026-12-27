@@ -19,7 +19,7 @@ vi.mock('./snapshotEngine', () => ({ loadSnapshot: vi.fn(), listHistory: vi.fn()
 import { s3Adapter } from './sync/s3Adapter';
 import { loadSnapshot } from './snapshotEngine';
 import { receiveSynced } from './scriptQuarantine';
-import { applyMerged, applyScopedLocalOverrides, hasLocalUnpushedChanges, pullForMerge, pullWithMeta, push, rebaseAfterStale } from './syncEngine';
+import { applyMerged, applyScopedLocalOverrides, hasLocalEdits, hasLocalUnpushedChanges, pullForMerge, pullWithMeta, push, rebaseAfterStale } from './syncEngine';
 
 const pullWithMetaMock = vi.mocked(s3Adapter.pullWithMeta!);
 const applyMergedMock = vi.mocked(s3Adapter.applyMerged!);
@@ -188,6 +188,40 @@ describe('scripts received by sync', () => {
       expect(mergeResult.merged.collections[0].item[0].item!.map((i) => [i.id, (i.request!.url as { raw: string }).raw])).toEqual([[ids[0], 'two'], [ids[1], 'twin']]);
       expect(mergeResult.merged.globalVariables).toEqual({ mine: '1' });
     }
+  });
+
+  it('fields the remote leaves out are not deletions', async () => {
+    const full = makeData({ databases: [{ _id: 'd1', name: 'D' }] as never, responseSchemas: [{ id: 's1', name: 'S', schema: '{}' }] as never, mockRoutes: [{ id: 'm1' }] as never });
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: full } as never);
+    const { databases: _d, responseSchemas: _s, mockRoutes: _m, ...older } = full; void [_d, _s, _m];
+    serve({ ...older, globalVariables: { TOKEN: 'theirs' } } as unknown as WorkspaceData);
+    for (const pkg of [await pullForMerge(cfg, full), await rebaseAfterStale(cfg, full, full)]) {
+      expect(pkg.mergeResult.conflicts).toEqual([]);
+      expect(pkg.mergeResult.merged).toMatchObject({ databases: full.databases, responseSchemas: full.responseSchemas, mockRoutes: full.mockRoutes, globalVariables: { TOKEN: 'theirs' } });
+    }
+  });
+
+  it('a request renamed here is still the same one for a remote without ids', async () => {
+    const item = (name: string, id?: string) => ({ ...(id ? { id } : {}), name, request: { method: 'GET', header: [], url: { raw: name.toLowerCase() } } });
+    const data = (...item_: ReturnType<typeof item>[]) => makeData({ collections: [{ _id: 'c', info: { name: 'C', schema: '' }, item: item_ }] as never });
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: data(item('A', 'x')) } as never);
+    serve(data(item('A'), item('B')));
+    // A was renamed to B here and a new A was written; the remote has its own new B
+    const { mergeResult, remoteData } = await pullForMerge(cfg, data(item('B', 'x'), item('A', 'new')));
+    expect(remoteData.collections[0].item[0].id).toBe('x');
+    expect(remoteData.collections[0].item[1].id).toMatch(/^sync-/);
+    expect(mergeResult.conflicts).toEqual([]);
+    expect(mergeResult.merged.collections[0].item.map((i) => i.name).sort()).toEqual(['A', 'B', 'B']);
+  });
+
+  it('using a workspace is not editing it', async () => {
+    vi.mocked(loadSnapshot).mockResolvedValue({ data: remote } as never);
+    expect(await hasLocalEdits(cfg, { ...remote, activeEnvironmentId: null, cookieJar: { 'x.io': [] } })).toBe(false);
+    expect(await hasLocalEdits(cfg, { ...remote, globalVariables: { TOKEN: 'mine' } })).toBe(true);
+    vi.mocked(loadSnapshot).mockResolvedValue(null);
+    const empty = makeData({ environments: [], globalVariables: {}, globalVariableMeta: {} });
+    expect(await hasLocalEdits(cfg, empty)).toBe(false);
+    expect(await hasLocalEdits(cfg, remote)).toBe(true);
   });
 
   it('without a known base, local changes count and nothing is taken for the remote version', async () => {

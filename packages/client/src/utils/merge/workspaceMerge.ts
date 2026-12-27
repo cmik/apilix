@@ -331,7 +331,7 @@ function arrange<T>(result: T[], base: T[], local: T[], remote: T[], keyOf: (ent
 }
 
 /** A connection without the result of its last test, which is not a change of the connection. */
-const untested = ({ lastTestedAt: _at, testStatus: _status, testError: _error, ...rest }: DatabaseConnection) => { void [_at, _status, _error]; return rest; };
+export const untested = ({ lastTestedAt: _at, testStatus: _status, testError: _error, ...rest }: DatabaseConnection) => { void [_at, _status, _error]; return rest; };
 
 /** Whole entries (database connections, mock collections): the side that changed one wins, and local when both did. */
 function mergeEntries<T>(base: T[] | undefined, local: T[] | undefined, remote: T[] | undefined, idOf: (entry: T) => string, content: (entry: T) => unknown = (e) => e): T[] {

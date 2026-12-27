@@ -15,9 +15,9 @@ import type {
 } from '../types';
 import { loadSnapshot, listHistory } from './snapshotEngine';
 import { countUndecryptableSecrets } from './storageDriver';
-import { mergeWorkspaces } from './merge/workspaceMerge';
+import { mergeWorkspaces, untested } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
-import { loadedShape } from './loadedShape';
+import { filledFrom, loadedShape } from './loadedShape';
 import { receiveSynced, toWire } from './scriptQuarantine';
 import { StaleVersionError } from './sync/errors';
 import {
@@ -91,7 +91,6 @@ function buildOutboundWorkspaceData(
 async function fetchRemoteResult(
   adapter: SyncAdapter,
   syncConfig: SyncConfig,
-  localData?: WorkspaceData,
 ): Promise<SyncPullResult> {
   let result: SyncPullResult;
   if (adapter.pullWithMeta) {
@@ -113,7 +112,7 @@ async function fetchRemoteResult(
     result = { ...result, data: await decryptWorkspaceData(result.data, syncConfig.remotePassphrase) };
   }
 
-  return result.data ? { ...result, data: loadedShape(result.data as WorkspaceData, localData) } : result;
+  return result;
 }
 
 export interface SyncConflict {
@@ -231,9 +230,9 @@ export async function pullWithMeta(
     return { data: null, remoteState: await getAdapterRemoteState(adapter, syncConfig.workspaceId, syncConfig.config) };
   }
 
-  const result = await fetchRemoteResult(adapter, syncConfig, localData);
+  const result = await fetchRemoteResult(adapter, syncConfig);
   if (!result.data) return result;
-  return { ...result, data: applyScopedLocalOverrides(receiveSynced(result.data as WorkspaceData, localData), localData, syncConfig) };
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(loadedShape(result.data as WorkspaceData, localData), localData), localData, syncConfig) };
 }
 
 /**
@@ -285,12 +284,12 @@ export async function pullForMerge(
 ): Promise<ConflictPackage> {
   const localData = loadedShape(toWire(currentData));
   const adapter = getAdapter(syncConfig.provider as string);
-  const remoteResult = await fetchRemoteResult(adapter, syncConfig, localData);
+  const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
-  const remoteData = remoteResult.data ?? localData;
-
   const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
+  const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, baseData), baseData, localData) : localData;
+
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
 
@@ -322,6 +321,17 @@ export async function hasLocalUnpushedChanges(
   const baseData = await resolveMergeBaseData(syncConfig, localData);
   if (!baseData) return true;
   return !deepEqual(applyScopedLocalOverrides(baseData, localData, syncConfig), localData);
+}
+
+/**
+ * Whether the user edited something since the last sync. Unlike `hasLocalUnpushedChanges`, cookies, the open environment
+ * and the result of a connection test do not count: using the workspace changes them.
+ */
+export async function hasLocalEdits(syncConfig: SyncConfig, currentData: WorkspaceData): Promise<boolean> {
+  const localData = loadedShape(toWire(currentData));
+  const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
+  const edited = (data: WorkspaceData) => ({ ...data, cookieJar: {}, activeEnvironmentId: null, databases: (data.databases ?? []).map(untested) });
+  return !deepEqual(edited(loadedShape(applyScopedLocalOverrides(baseData, localData, syncConfig))), edited(localData));
 }
 
 /** `mockPort` is not worth a conflict: the remote one is taken. */
@@ -366,10 +376,10 @@ export async function rebaseAfterStale(
 ): Promise<ConflictPackage> {
   const localData = loadedShape(toWire(currentData));
   const adapter = getAdapter(syncConfig.provider as string);
-  const remoteResult = await fetchRemoteResult(adapter, syncConfig, localData);
+  const remoteResult = await fetchRemoteResult(adapter, syncConfig);
 
   const remoteWasEmpty = remoteResult.data === null;
-  const remoteData = remoteResult.data ?? localData;
+  const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, previousRemoteData), previousRemoteData, localData) : localData;
   const scopedLocalData = applyScopedLocalOverrides(localData, localData, syncConfig);
   const scopedRemoteData = applyScopedLocalOverrides(remoteData, localData, syncConfig);
   const mergeResult = mergeWorkspaces(previousRemoteData, scopedLocalData, scopedRemoteData);

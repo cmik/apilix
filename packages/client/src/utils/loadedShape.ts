@@ -56,19 +56,25 @@ function shortHash(text: string): string {
 /**
  * Synced data as loading it in the app makes it: no field missing, an id on every item. The remote, the last sync base
  * and the open workspace can then be compared, whoever wrote the remote. An item without an id takes the one of the
- * item at the same place in `local`, else one that depends only on its place: the same at every sync.
+ * item at the same place in the first of `alike` that has one (give the sync base before the open workspace, where a
+ * rename may have moved the names), else one that depends only on its place: the same at every sync.
  */
-export function loadedShape(data: WorkspaceData, local?: WorkspaceData): WorkspaceData {
+export function loadedShape(data: WorkspaceData, ...alike: WorkspaceData[]): WorkspaceData {
   const globals = normalizeGlobalState(data.globalVariables, data.globalVariableMeta);
   const collections = data.collections ?? [];
   let prepared = collections;
   if (collections.some(c => treeNeedsIds(c.item ?? []))) {
     const used = new Set<string>();
     everyItem(collections, id => { if (id != null) used.add(id); });
-    const localIds = new Map<string, string>();
-    everyItem(local?.collections ?? [], (id, place) => { if (id != null) localIds.set(place, id); });
+    const idAt = new Map<string, string>();
+    const taken = new Set<string>();
+    for (const other of alike) {
+      const found: [string, string][] = [];
+      everyItem(other.collections ?? [], (id, place) => { if (id != null && !taken.has(id)) found.push([place, id]); });
+      for (const [place, id] of found) { taken.add(id); if (!idAt.has(place)) idAt.set(place, id); }
+    }
     const idFor = (place: string) => {
-      const known = localIds.get(place);
+      const known = idAt.get(place);
       let id = known !== undefined && !used.has(known) ? known : `sync-${shortHash(place)}`;
       while (used.has(id)) id += '_';
       used.add(id);
@@ -91,6 +97,12 @@ export function loadedShape(data: WorkspaceData, local?: WorkspaceData): Workspa
     mockPort: data.mockPort ?? 3002,
     responseSchemas: data.responseSchemas ?? [],
   };
+}
+
+/** What a remote leaves out (an older version, another tool) is not a deletion: it is as it was at the last sync. */
+export function filledFrom(data: WorkspaceData, base: WorkspaceData): WorkspaceData {
+  const sent = Object.entries(data).filter(([, value]) => value !== undefined);
+  return { ...base, ...Object.fromEntries(sent) } as WorkspaceData;
 }
 
 /** Whether the workspace holds anything a pull could overwrite. */

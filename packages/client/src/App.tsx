@@ -1571,6 +1571,7 @@ export default function App() {
             onKeepLocal={async () => {
               const pkg = quickSyncConflictPackage;
               setQuickSyncConflictPackage(null);
+              setSyncBusy(true);
               try {
                 if (quickSyncConfig?.readOnly) { // reviewed: the same conflicts are not asked again
                   const remoteState = await getRemoteSyncState(quickSyncConfig);
@@ -1580,6 +1581,8 @@ export default function App() {
                 setQuickSyncFeedback('Kept local changes', 'warning');
               } catch (err: unknown) {
                 setQuickSyncFeedback((err as Error).message, 'error');
+              } finally {
+                setSyncBusy(false);
               }
             }}
             onKeepRemote={async () => {

@@ -31,6 +31,7 @@ import {
   getRemoteSyncState,
   applyMerged as syncApplyMerged,
   pullForMerge,
+  hasLocalEdits,
   hasLocalUnpushedChanges,
   rebaseAfterStale,
   ConflictError,
@@ -1210,6 +1211,7 @@ function SyncTab() {
   const [pendingPushConfirm, setPendingPushConfirm] = useState<{ message: string; resolve: (v: boolean) => void } | null>(null);
   const [pendingEmptyPushConfirm, setPendingEmptyPushConfirm] = useState<{ resolve: (v: boolean) => void } | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [pendingReplace, setPendingReplace] = useState<{ resolve: (v: boolean) => void } | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [exportEncrypt, setExportEncrypt] = useState(true);
   const [exportPassphrase, setExportPassphrase] = useState('');
@@ -1429,7 +1431,7 @@ function SyncTab() {
 
   /** Merge the remote with the local workspace: applied at once without a conflict, else shown for review. */
   async function mergeRemote(cfg: SyncConfig, localData: WorkspaceData) {
-    const keptLocal = readOnly && await hasLocalUnpushedChanges(cfg, localData);
+    const keptLocal = readOnly && await hasLocalEdits(cfg, localData);
     const pkg = await pullForMerge(cfg, localData);
     if (readOnly && pkg.remoteWasEmpty) {
       await logActivity('pull', 'info', 'Pull completed', 'Remote is empty');
@@ -1471,6 +1473,7 @@ function SyncTab() {
 
   /** The remote changes are left out. In a read-only workspace, which never sends its version, they are not asked again. */
   async function keepLocal(pkg: ConflictPackage) {
+    setStatus('busy'); setMsg('Saving…');
     try {
       if (readOnly) {
         const remoteState = await getRemoteSyncState(getSyncConfig());
@@ -1487,6 +1490,15 @@ function SyncTab() {
     } catch (err: unknown) {
       setStatus('error'); setMsg((err as Error).message);
     }
+  }
+
+  /** Before the remote version replaces the workspace: asks if the user edited something since the last sync, and saves a snapshot. */
+  async function mayReplace(cfg: SyncConfig, localData: WorkspaceData): Promise<boolean> {
+    if (!await hasLocalEdits(cfg, localData)) return true;
+    const confirmed = await new Promise<boolean>(resolve => setPendingReplace({ resolve }));
+    if (!confirmed) { setStatus('ok'); setMsg('Canceled — nothing was changed'); return false; }
+    await SnapshotEngine.createSnapshot(workspaceId, localData, 'before replacing with the remote version');
+    return true;
   }
 
   async function handlePull(resolution?: 'keep-local' | 'keep-remote') {
@@ -1506,6 +1518,7 @@ function SyncTab() {
       const result = await syncPullWithMeta(cfg, localData, resolution);
       const data = result.data;
       if (data) {
+        if (!resolution && !await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
@@ -1606,6 +1619,7 @@ function SyncTab() {
       const result = await syncPullWithMeta(cfg, localData);
       const data = result.data;
       if (data) {
+        if (!await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
@@ -1982,14 +1996,21 @@ function SyncTab() {
         />
       )}
 
-      {confirmReplace && (
+      {(confirmReplace || pendingReplace) && (
         <ConfirmModal
           title="Use the remote version?"
           message={`This workspace becomes a copy of the remote one, and what you changed on this computer is removed.${notSynced.length ? ` Your ${notSynced.join(' and ')} stay as they are: they are not synced.` : ''}${isBrowserMode ? ' This cannot be undone.' : ' A snapshot is saved first in History.'}`}
           confirmLabel="Discard my changes"
           danger={true}
-          onConfirm={() => { setConfirmReplace(false); void handlePull('keep-remote'); }}
-          onCancel={() => setConfirmReplace(false)}
+          onConfirm={() => {
+            if (pendingReplace) { setPendingReplace(null); pendingReplace.resolve(true); return; }
+            setConfirmReplace(false);
+            void handlePull('keep-remote');
+          }}
+          onCancel={() => {
+            if (pendingReplace) { setPendingReplace(null); pendingReplace.resolve(false); return; }
+            setConfirmReplace(false);
+          }}
         />
       )}
       {pendingPushConfirm && (
