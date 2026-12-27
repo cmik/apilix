@@ -75,6 +75,20 @@ describe('credentials on disk (desktop app)', () => {
     expect(everywhere()).not.toContain('typed-now');
   });
 
+  it('an empty secret is not a refusal of the keychain', async () => {
+    useDesktop({ encryptString: async (v: string) => (v === '' ? '' : enc(v)) });
+    const environments = [{ _id: 'e', name: 'E', values: [{ key: 'a', value: 'x', enabled: true, secret: true }, { key: 'b', value: '', enabled: true, secret: true }] }];
+    await StorageDriver.writeWorkspace('w', { ...data(), environments } as WorkspaceData);
+    expect(StorageDriver.isEncryptionRefused()).toBe(false);
+  });
+
+  it('saving the sync of one workspace encrypts what an older version left for the others', async () => {
+    disk.set('/data/sync-config.json', JSON.stringify({ other: { provider: 'http', config: { token: 'plain-token' }, encryptedRemotePassphrase: 'plain-phrase' } }));
+    await StorageDriver.writeSyncConfig('w', 'http', { token: 'plain-mine' });
+    expect(everywhere()).not.toMatch(/plain-/);
+    expect(await StorageDriver.readSyncConfig('other')).toMatchObject({ config: { token: 'plain-token' }, remotePassphrase: 'plain-phrase' });
+  });
+
   it('a keychain refused at load and accepted later does not encrypt twice', async () => {
     await StorageDriver.writeWorkspace('w', data());
     useDesktop({ decryptString: async () => null });

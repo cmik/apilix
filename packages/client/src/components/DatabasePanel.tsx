@@ -379,7 +379,7 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
 
         {/* Body */}
         <div className="px-4 py-4 flex flex-col gap-3 flex-1">
-          <UndecryptableSecretsNotice secretValues={databaseSlots([{ password, connectionUri: uri, secretAccessKey, sessionToken, auth: { password: mongoAuthPassword } }, { connectionUri: redisUri }]).map(s => s.value)} />
+          <UndecryptableSecretsNotice secretValues={databaseSlots([buildConfig()]).map(s => s.value)} />
           {/* Connection type */}
           <div>
             <label className={labelClass}>Type</label>

@@ -10,7 +10,7 @@
  */
 
 import { deleteSyncBase, readSyncBase, saveSyncBase } from './syncBaseStore';
-import { databaseSlots, looksEncrypted, syncConfigSlots, workspaceSlots } from '@apilix/core/stored-secrets';
+import { databaseSlots, looksEncrypted, syncConfigSlots, syncEntrySlots, workspaceSlots } from '@apilix/core/stored-secrets';
 import { aiDestination, normalizeBaseUrl } from './aiDefaults';
 import type { WorkspaceData, Workspace, SyncMetadata, SyncActivityEntry, AppSettings, HistoryRequest, SavedRunnerRun, RunHistoryEntry, SyncSharePolicy, AiSettings, AiKeyStatus } from '../types';
 
@@ -351,6 +351,9 @@ export async function writeSyncConfig(
     try {
       const dir = await api.getDataDir();
       store = (await api.readJsonFile(`${dir}/sync-config.json`) as SyncConfigStore | null) ?? {};
+      // the other workspaces too: read before the files of an older version were converted, they would undo it
+      const plain = Object.values(store).flatMap(syncEntrySlots).filter(s => !looksEncrypted(s.value));
+      await Promise.all(plain.map(async s => s.set(await encryptValue(s.value))));
       store[workspaceId] = entry;
       await api.writeJsonFile(`${dir}/sync-config.json`, store);
     } catch { /* fall through */ }
@@ -430,7 +433,7 @@ const knownCiphertext = new Map<string, string>();
 export async function encryptValue(value: string): Promise<string> {
   // Already encrypted: a value this computer could not decrypt when it was loaded. Encrypting it a second time, now or
   // once the keychain answers again, would make the original unrecoverable.
-  if (looksEncrypted(value)) return value;
+  if (looksEncrypted(value) || value === '') return value;
   const api = eAPI();
   if (api) {
     let encrypted: string | null = null;
@@ -568,7 +571,7 @@ export async function protectLocalCopies(): Promise<void> {
       const raw = localStorage.getItem(key);
       const doc = raw ? JSON.parse(raw) : null;
       if (!doc) continue;
-      const slots = (key === LS_SYNC_CONFIG ? Object.values(doc).flatMap(e => syncConfigSlots((e as StoredSyncConfig | null)?.config)) : workspaceSlots(doc))
+      const slots = (key === LS_SYNC_CONFIG ? Object.values(doc).flatMap(syncEntrySlots) : workspaceSlots(doc))
         .filter(s => !looksEncrypted(s.value));
       if (slots.length === 0) continue;
       await Promise.all(slots.map(async s => s.set(await encryptValue(s.value))));

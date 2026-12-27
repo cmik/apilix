@@ -639,6 +639,9 @@ function resolveIntrospectUri(input) {
   // auth fields must already have {{variables}} resolved by the client
   const auth = input?.auth && typeof input.auth === 'object' ? input.auth : null;
 
+  const unreadable = unreadableDatabase({ type: 'mongodb', connectionUri: uri, auth });
+  if (unreadable) return { errorStatus: 400, error: unreadable };
+
   let resolvedUri;
 
   if (uri) {
@@ -657,6 +660,8 @@ function resolveIntrospectUri(input) {
     if (!conn || typeof conn.connectionUri !== 'string' || !conn.connectionUri.trim()) {
       return { errorStatus: 404, error: 'Connection not found' };
     }
+    const stored = unreadableDatabase(conn);
+    if (stored) return { errorStatus: 400, error: stored };
     if (!validateMongoUri(conn.connectionUri)) {
       return { errorStatus: 400, error: 'stored connection URI must use the mongodb:// or mongodb+srv:// scheme' };
     }

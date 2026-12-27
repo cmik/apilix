@@ -5,3 +5,4 @@ export function databaseSlots(databases: unknown, only?: (value: string) => bool
 export function syncConfigSlots(config: unknown): SecretSlot[];
 export function workspaceSlots(data: unknown): SecretSlot[];
 export function unreadableDatabase(config: unknown): string | null;
+export function syncEntrySlots(entry: unknown): SecretSlot[];

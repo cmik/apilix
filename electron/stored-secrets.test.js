@@ -21,7 +21,7 @@ function withData(fn) {
 }
 
 test('every saved copy is encrypted, once', withData(async ({ write, read, run }) => {
-  write('sync-config.json', { w1: { provider: 'http', config: { endpoint: 'https://h/w', token: 'plain-token' }, metadata: { a: 1 } }, w2: null });
+  write('sync-config.json', { w1: { provider: 'http', config: { endpoint: 'https://h/w', token: 'plain-token' }, metadata: { a: 1 }, encryptedRemotePassphrase: 'plain-phrase' }, w2: null });
   write('workspaces.json', { workspaces: [] });
   write('workspaces/w1.json', workspace('plain-1'));
   write('workspaces/w1/snapshots/s1.json', { snapshotId: 's1', data: workspace('plain-2') });

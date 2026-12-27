@@ -31,6 +31,12 @@ test('a connection whose credentials are still encrypted is refused, with the re
       assert.equal(res.status, 400, route);
       assert.match((await res.json()).error, reason);
     }
+    const blob = connection.password;
+    for (const body of [{ uri: `mongodb://127.0.0.1:${db.address().port}`, auth: { mode: 'scram', username: 'u', password: blob } }, { uri: blob }]) {
+      const res = await post('/mongo/introspect/databases', body);
+      assert.equal(res.status, 400);
+      assert.match((await res.json()).error, /were encrypted by the desktop app/);
+    }
     // from a script
     const code = "const { error } = await apx.db.query('d', 'select 1'); apx.test('told', () => apx.expect(error).to.include('encrypted by the desktop app'));";
     const run = await (await post('/execute', { item: { id: 'r', name: 'R', request: { method: 'GET', url: { raw: `${base}/health` } }, event: [{ listen: 'test', script: { exec: [code] } }] }, databases: [connection] })).json();

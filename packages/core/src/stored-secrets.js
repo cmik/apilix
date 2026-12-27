@@ -68,6 +68,12 @@ function syncConfigSlots(config) {
     .map((key) => slot(config, key));
 }
 
+/** The same for a whole entry of sync-config.json: its passphrase is in plain text when it was saved without a keychain. */
+function syncEntrySlots(entry) {
+  if (!isObject(entry)) return [];
+  return [...syncConfigSlots(entry.config), ...(isText(entry.encryptedRemotePassphrase) ? [slot(entry, 'encryptedRemotePassphrase')] : [])];
+}
+
 /** Variables marked secret, and database credentials, of a workspace. */
 function workspaceSlots(data) {
   if (!isObject(data)) return [];
@@ -82,4 +88,4 @@ function workspaceSlots(data) {
   return [...out, ...databaseSlots(data.databases)];
 }
 
-module.exports = { looksEncrypted, holdsCredentials, databaseSlots, unreadableDatabase, syncConfigSlots, workspaceSlots };
+module.exports = { looksEncrypted, holdsCredentials, databaseSlots, unreadableDatabase, syncConfigSlots, syncEntrySlots, workspaceSlots };

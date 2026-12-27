@@ -23,11 +23,11 @@ function subfolders(dir) {
 }
 
 /** Every file that can hold credentials, with the way to find them in it. */
-function targets(dataDir, { syncConfigSlots, workspaceSlots }) {
+function targets(dataDir, { syncEntrySlots, workspaceSlots }) {
   const workspaces = path.join(dataDir, 'workspaces');
   const inData = (doc) => workspaceSlots(doc && doc.data);
   return [
-    { file: path.join(dataDir, 'sync-config.json'), slots: (doc) => Object.values(doc || {}).flatMap((entry) => syncConfigSlots(entry && entry.config)) },
+    { file: path.join(dataDir, 'sync-config.json'), slots: (doc) => Object.values(doc || {}).flatMap(syncEntrySlots) },
     ...jsonFiles(workspaces).map((file) => ({ file, slots: workspaceSlots })),
     ...subfolders(workspaces).flatMap((dir) => jsonFiles(path.join(dir, 'snapshots'))).map((file) => ({ file, slots: inData })),
     ...jsonFiles(path.join(dataDir, 'workspaces-trash')).map((file) => ({ file, slots: inData })),
