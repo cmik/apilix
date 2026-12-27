@@ -313,6 +313,9 @@ async function testConnection(config) {
     return { ok: true, latencyMs };
 
   } catch (err) {
+    if (err.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED') {
+      return { ok: false, error: 'This MySQL server needs its public key to be fetched without TLS, where the password could be intercepted. Turn on SSL for this connection, or tick "Allow public key retrieval" if you trust the network.' };
+    }
     return { ok: false, error: err.message };
   } finally {
     await closePool(tempId);

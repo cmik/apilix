@@ -22,11 +22,13 @@ const httpClient = axios.create({
 
 /** The token request holds the client secret: it does not follow a redirect to another site. */
 function stayOnSite(tokenUrl, checkUrl) {
+  let hopUrl = tokenUrl;
   return {
     beforeRedirect: (options, _response, previous) => {
       if (checkUrl) checkUrl(options.href);
-      if (!isSameSite(tokenUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
+      if (!isSameSite(hopUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
       restoreCredentials(options, previous.headers, urlCredentials(tokenUrl));
+      hopUrl = options.href;
     },
   };
 }

@@ -46,6 +46,7 @@ test('restoreCredentials puts back only Authorization and Cookie, and never repl
   restoreCredentials(options, {}, urlCredentials('http://us%40er:p%3Aw@a.test/'));
   assert.strictEqual(options.auth, 'us@er:p:w');
   assert.strictEqual(urlCredentials('http://a.test/'), undefined);
+  assert.strictEqual(urlCredentials('http://us%40er:100%@a.test/'), 'us@er:100%');
 });
 
 test('a redirect to another host does not carry the credentials', async () => {

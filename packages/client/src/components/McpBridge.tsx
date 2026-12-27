@@ -217,17 +217,17 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       if (!conn) throw new BridgeError('EBADREQUEST', 'No such database connection in this workspace.');
       if (!AGENT_QUERY_ENGINES.includes(conn.type)) throw new BridgeError('EBADREQUEST', `Queries are limited to ${AGENT_QUERY_ENGINES.join(', ')} connections: read-only cannot be enforced on ${conn.type}.`);
       if (typeof p.sql !== 'string' || !p.sql.trim() || p.sql.length > 100000) throw new BridgeError('EBADREQUEST', 'sql must be a non-empty string.');
-      const keyOf = (c: typeof conn) => `${s.activeWorkspaceId}|${c._id}|${connectionFingerprint(c)}`;
+      const keyOf = (c: typeof conn, st: AppState) => `${s.activeWorkspaceId}|${c._id}|${connectionFingerprint(c, databaseVariables(st))}`;
       const skip = s.settings.agentSkipApproval === true || (s.settings.agentSkipApprovalFor ?? []).includes(s.activeWorkspaceId);
-      if (!skip && !approvedQueries.current.has(keyOf(conn))) {
-        const accepted = await ask({ tool: 'run_database_query', changes: [], sensitive: [], removed: [], query: { connection: describeConnection(conn), sql: p.sql }, timeoutMs: p.approvalTimeoutMs });
+      if (!skip && !approvedQueries.current.has(keyOf(conn, s))) {
+        const accepted = await ask({ tool: 'run_database_query', changes: [], sensitive: [], removed: [], query: { connection: describeConnection(conn, databaseVariables(s)), sql: p.sql }, timeoutMs: p.approvalTimeoutMs });
         if (!accepted) throw new BridgeError('EREJECTED', 'The user refused (or did not answer) the first query on this connection. Nothing was run.');
-        approvedQueries.current.add(keyOf(conn));
+        approvedQueries.current.add(keyOf(conn, s));
       }
       const now = stateRef.current;
       const latest = find(now);
       // the connection may have been edited while the window was open: it is the approved one or nothing runs
-      if (!latest || now.activeWorkspaceId !== s.activeWorkspaceId || (!skip && !approvedQueries.current.has(keyOf(latest)))) throw new BridgeError('ECONFLICT', 'The connection changed while waiting: ask again.');
+      if (!latest || now.activeWorkspaceId !== s.activeWorkspaceId || (!skip && !approvedQueries.current.has(keyOf(latest, now)))) throw new BridgeError('ECONFLICT', 'The connection changed while waiting: ask again.');
       try {
         return await readOnlyDatabaseQuery(latest, databaseVariables(now), p.sql, { maxRows: p.maxRows, timeoutMs: p.timeoutMs });
       } catch (e: any) {

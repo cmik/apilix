@@ -45,7 +45,9 @@ function dropCredentials(headers, { names = [], secretValues = [], keep = [] } =
 function urlCredentials(address) {
   try {
     const { username, password } = new URL(address);
-    return username || password ? `${decodeURIComponent(username)}:${decodeURIComponent(password)}` : undefined;
+    // a bare % is sent as it is
+    const decode = (text) => { try { return decodeURIComponent(text); } catch (_) { return text; } };
+    return username || password ? `${decode(username)}:${decode(password)}` : undefined;
   } catch (_) { return undefined; }
 }
 

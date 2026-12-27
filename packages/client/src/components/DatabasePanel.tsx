@@ -212,6 +212,8 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
       createdAt: initial?.createdAt ?? new Date().toISOString(),
       connectionTimeout: initial?.connectionTimeout,
       queryTimeout: initial?.queryTimeout,
+      // only editable in Settings -> Databases
+      ...(initial && initial.type === type && 'maxConnections' in initial ? { maxConnections: initial.maxConnections } : {}),
     };
 
     // Trust settings, for the types that have TLS fields in this form.
@@ -312,8 +314,8 @@ export function ConnectionEditorModal({ initial, runtimeVars, onSave, onClose }:
           username,
           password,
           database,
-          // sslCert / sslMode / maxConnections are only editable in Settings -> Databases: keep them.
-          ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode, maxConnections: (initial as SQLConnectionConfig).maxConnections } : {}),
+          // sslCert / sslMode are only editable in Settings -> Databases: keep them.
+          ...(initial && initial.type === type ? { sslCert: (initial as SQLConnectionConfig).sslCert, sslMode: (initial as SQLConnectionConfig).sslMode } : {}),
           ...tlsFields,
           ...(type === 'mysql' ? { allowPublicKeyRetrieval: keyRetrieval || undefined } : {}),
         } as SQLConnectionConfig;

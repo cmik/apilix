@@ -110,7 +110,7 @@ app.use('/api/schemas', createSchemaRouter());
 app.use('/api/conformance', createConformanceRouter());
 app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: process.env.APILIX_DATA_DIR }));
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, fieldSize: 50 * 1024 * 1024 } }); // `data` holds the whole run: same limit as the JSON routes
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, fieldSize: 50 * 1024 * 1024, fields: 1, files: 1 } }); // `data` holds the whole run: same limit as the JSON routes
 registerLoadRoutes(app, { upload });
 registerGrpcRoutes(app);
 
