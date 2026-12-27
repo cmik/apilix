@@ -4,7 +4,7 @@
   "description": "APILIX backend server",
   "main": "index.js",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.14.0"
   },
   "scripts": {
     "start": "node index.js",
@@ -39,7 +39,7 @@
     "xpath": "^0.0.34"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "^13.2.0",
     "oracledb": "^6.7.0",
     "win-ca": "^3.5.1"
   },

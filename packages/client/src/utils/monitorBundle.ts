@@ -141,7 +141,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
   add('README.txt', [
     'Apilix monitor bundle: the schedules of the app, to run around the clock on a server.',
     '',
-    '1. Install the Apilix CLI on the server (Node 22.12 or newer).',
+    '1. Install the Apilix CLI on the server (Node 22.14 or newer).',
     '2. Copy .env.example to .env and fill in the webhook URLs.',
     '3. Start it:   set -a; . ./.env; set +a; apilix monitor monitor.json',
     '   (Ctrl+C or SIGTERM stops it cleanly; --once runs every target once and exits 1 if one fails, for cron.)',

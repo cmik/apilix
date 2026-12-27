@@ -7,7 +7,7 @@
     "apilix": "bin/apilix.js"
   },
   "engines": {
-    "node": ">=22.12.0",
+    "node": ">=22.14.0",
     "npm": ">=9"
   },
   "workspaces": [
@@ -55,7 +55,7 @@
     "@electron/rebuild": "^4.2.1",
     "@yao-pkg/pkg": "^6.23.0",
     "concurrently": "^8.2.2",
-    "electron": "^41.1.1",
+    "electron": "^45.8.2",
     "electron-builder": "^26.5.0",
     "wait-on": "^8.0.0"
   },
@@ -159,8 +159,6 @@
     }
   },
   "allowScripts": {
-    "better-sqlite3@12.10.0": true,
-    "electron@41.10.7": true,
     "electron-winstaller@5.4.0": true,
     "esbuild@0.28.2": true,
     "esbuild@0.25.12": true,

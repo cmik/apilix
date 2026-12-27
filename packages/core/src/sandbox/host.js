@@ -76,6 +76,11 @@ function errorReply(err) {
   return { ok: false, error };
 }
 
+// Node.js 22.13 to 22.21 decode windows-1252 as latin1: the bytes 0x80 to 0x9f come out as control characters.
+// Correct Node.js versions only give those for the five bytes the encoding does not define, kept as they are here.
+const WINDOWS_1252 = '\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178';
+const fixWindows1252 = (text) => text.replace(/[\x80-\x9f]/g, (c) => WINDOWS_1252[c.charCodeAt(0) - 0x80]);
+
 /** Random numbers, digests and text decoding, for scripts that use `crypto` and `TextDecoder`. */
 function platformHandlers() {
   const decoders = [];
@@ -87,7 +92,10 @@ function platformHandlers() {
         const decoder = new TextDecoder(String(label), options || {});
         return { id: decoders.push(decoder) - 1, encoding: decoder.encoding };
       },
-      decodeText: (id, bytes, stream) => decoders[id].decode(bytes, { stream: stream === true }),
+      decodeText: (id, bytes, stream) => {
+        const text = decoders[id].decode(bytes, { stream: stream === true });
+        return decoders[id].encoding === 'windows-1252' ? fixWindows1252(text) : text;
+      },
     },
     later: {
       subtle: (name, args) => {

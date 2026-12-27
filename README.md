@@ -77,7 +77,7 @@ Data (collections, environments) is stored locally in the app profile:
 
 ### Prerequisites
 
-- **Node.js** v22.12+
+- **Node.js** v22.14+
 - **npm** v9+
 
 ### Repository layout
@@ -349,7 +349,7 @@ Output directory:
 
 ## Build Desktop Installers
 
-Always run server dist preparation first. This installs production server dependencies and rebuilds native modules (for example `better-sqlite3`) for the packaged Electron runtime.
+Always run server dist preparation first. This installs production server dependencies and, on Windows, rebuilds the native module `node-pty` for the packaged Electron runtime.
 
 ```bash
 npm run dist:prepare:server
@@ -364,7 +364,7 @@ npm run dist:mac    # → dist/Apilix-x.x.x.dmg
 npm run dist:win    # → dist/Apilix Setup x.x.x.exe
 ```
 
-`better-sqlite3` is a native addon. Desktop installers must be built on the same OS/arch they target (for example, build Windows installers on Windows runners).
+`node-pty` (the integrated terminal) is a native addon. Desktop installers must be built on the same OS/arch they target (for example, build Windows installers on Windows runners).
 
 If you hit an Electron native addon ABI mismatch error (for example `NODE_MODULE_VERSION` mismatch), re-run:
 

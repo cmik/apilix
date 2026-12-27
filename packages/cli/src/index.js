@@ -508,8 +508,13 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
       serverSelectionTimeoutMS: timeout,
       authMechanism: resolvedConfig.authMechanism || undefined,
     });
-    await client.connect();
-    mongoClients.set(clientKey, client);
+    mongoClients.set(clientKey, client); // before connecting: two first queries at the same time share it
+    try {
+      await client.connect();
+    } catch (error) {
+      if (mongoClients.get(clientKey) === client) mongoClients.delete(clientKey);
+      throw error;
+    }
     return client;
   }
 

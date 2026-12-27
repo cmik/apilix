@@ -198,13 +198,19 @@ function createWindow() {
   });
 }
 
+// Without a folder, Electron opens its dialogs in Downloads each time: go back to the last folder used.
+let lastFolder;
+
 // IPC: let the renderer pick an export folder
 handleFromApp('choose-export-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose export folder',
     properties: ['openDirectory', 'createDirectory'],
+    defaultPath: lastFolder,
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled) return null;
+  lastFolder = result.filePaths[0];
+  return result.filePaths[0];
 });
 
 // IPC: write a file straight to disk (used after folder is chosen)
@@ -216,9 +222,10 @@ handleFromApp('save-file-to-disk', async (_event, { filePath, content }) => {
 handleFromApp('save-response-file', async (_event, { defaultPath, content }) => {
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save Response',
-    defaultPath,
+    defaultPath: lastFolder && defaultPath && !path.isAbsolute(defaultPath) ? path.join(lastFolder, path.basename(defaultPath)) : defaultPath,
   });
   if (result.canceled || !result.filePath) return { canceled: true };
+  lastFolder = path.dirname(result.filePath);
   await fs.promises.writeFile(result.filePath, content);
   return { canceled: false, filePath: result.filePath };
 });
@@ -295,8 +302,11 @@ handleFromApp('open-file-dialog', async (_event, { filters } = {}) => {
     title: 'Open file',
     properties: ['openFile'],
     filters: filters ?? [{ name: 'All Files', extensions: ['*'] }],
+    defaultPath: lastFolder,
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled) return null;
+  lastFolder = path.dirname(result.filePaths[0]);
+  return result.filePaths[0];
 });
 
 // Reveal a path in Finder / Explorer

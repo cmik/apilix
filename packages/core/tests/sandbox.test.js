@@ -86,6 +86,14 @@ test('crypto, encodings and Buffer', async () => {
   assert.deepEqual(rest, { type: 'secret32true', valid: 'true', text: 'é€', url: 'YT8-w6ka?>é', b64: 'w6k=é', uuid: '36', random: 'true' });
 });
 
+test('windows-1252 text is decoded the same on every Node.js version', async () => {
+  const r = await run("apx.environment.set('t', new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 256 }, (_, i) => i)));");
+  const text = r.updatedEnvMutations.t;
+  assert.equal(text.slice(0x80, 0xa0), '\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178');
+  assert.equal(text.slice(0xa0), Buffer.from(Uint8Array.from({ length: 96 }, (_, i) => i + 0xa0)).toString('latin1'));
+  assert.equal(text.length, 256);
+});
+
 test('database rows keep their types', async () => {
   const dbQueryFn = async (_id, _sql, params) => ({ rows: [{ at: new Date(5), bytes: Buffer.from('ab'), big: 12n, none: undefined, sent: params[0] }] });
   const r = await run(`const { success, rows: [row] } = await apx.db.query('c', 'q', [new Date(7)]);

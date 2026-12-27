@@ -82,6 +82,12 @@ export const RELEASES: WhatsNewRelease[] = [
         behaviorChange: true,
       },
       {
+        title: 'The desktop app needs macOS 13 or later',
+        text: 'Electron, which the desktop app is built on, was updated to version 45 for its security fixes. It no longer runs on macOS 12. To run Apilix from its source, Node.js 22.14 or later is needed.',
+        wiki: 'Getting-Started#prerequisites',
+        behaviorChange: true,
+      },
+      {
         title: 'Quitting the desktop app is safer',
         text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
         wiki: 'Settings-and-Configuration#closing-the-desktop-app',

@@ -26,14 +26,14 @@ This page walks you through installing Apilix, launching it for the first time, 
 
 | Mode | Requirement |
 |---|---|
-| Desktop App | No prerequisites — download and run the installer |
-| Web / Source | Node.js **v22.12.0+** and npm **v9+** |
-| Electron Dev | Node.js **v22.12.0+** and npm **v9+** |
+| Desktop App | macOS 13 or later, or 64-bit Windows or Linux — download and run the installer |
+| Web / Source | Node.js **v22.14.0+** and npm **v9+** |
+| Electron Dev | Node.js **v22.14.0+** and npm **v9+** |
 
 To verify your Node.js version:
 
 ```bash
-node --version   # should print v22.12.0 or higher
+node --version   # should print v22.14.0 or higher
 npm --version    # should print 9.x.x or higher
 ```
 
@@ -142,9 +142,11 @@ npm run setup          # install all dependencies
 npm run electron:dev   # start server + client + Electron shell
 ```
 
+The first start downloads Electron. To download it beforehand, run `npx install-electron`.
+
 > **Native modules:** The Integrated Terminal feature uses `node-pty`, a native Node.js addon. After `npm run setup` (or after upgrading the Electron version), rebuild native modules against the Electron headers:
 > ```bash
-> npm run rebuild:native
+> npx @electron/rebuild -f -w node-pty
 > ```
 > Skip this step if you do not need the Integrated Terminal, or if you are running in web mode only.
 

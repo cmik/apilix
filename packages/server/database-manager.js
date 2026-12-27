@@ -56,7 +56,18 @@ function buildOracleConnectString(config) {
  * @param {string} poolId  Unique identifier for this pool
  * @param {object} config  DatabaseConnection config object
  */
-async function createPool(poolId, config) {
+function createPool(poolId, config) {
+  // two first queries at the same time share one pool: the second would replace the first, which nobody could close
+  const wanted = JSON.stringify(config);
+  const running = opening.get(poolId);
+  if (running && running.wanted === wanted) return running.promise;
+  const promise = openPool(poolId, config).finally(() => { if (opening.get(poolId)?.promise === promise) opening.delete(poolId); });
+  opening.set(poolId, { wanted, promise });
+  return promise;
+}
+const opening = new Map(); // poolId -> { wanted, promise }
+
+async function openPool(poolId, config) {
   // Close existing pool if it exists
   if (pools.has(poolId)) {
     await closePool(poolId);
@@ -114,7 +125,7 @@ async function createPool(poolId, config) {
     pools.set(poolId, { client, type: 'mongodb', config });
 
   } else if (config.type === 'sqlite') {
-    const Database = requireDriver('better-sqlite3', 'Run: npm install better-sqlite3 in packages/server');
+    const Database = require('./sqlite-driver').loadSqlite();
     const db = new Database(config.filePath, { readonly: config.readonly === true });
     db.pragma('foreign_keys = ON');
     pools.set(poolId, { client: db, type: 'sqlite', config });
