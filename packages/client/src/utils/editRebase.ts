@@ -44,12 +44,14 @@ interface Options<T> {
   kindOf?: (method: string) => string;
 }
 
-export function rebaseEdit<T extends Edit>(edit: T, before: T, after: T, { saved = (e) => e, kindOf = (m) => m }: Options<T> = {}): T {
+export function rebaseEdit<T extends Edit>(edit: T, before: T, after: T, { saved = (e) => e, kindOf = () => 'http' }: Options<T> = {}): T {
   const [mine, was] = [saved(edit) as Fields, saved(before) as Fields];
   // a request that became another type is taken whole: its old body means nothing there
   const converted = kindOf(before.method) !== kindOf(after.method);
   const touched = (key: string) => (converted && (key === 'method' || ['body', 'url'].includes(groupOf(key))) ? false
-    : key === 'bodyFile' ? edit.bodyFile !== before.bodyFile : !same(mine[key], was[key]));
+    : key === 'bodyFile' ? edit.bodyFile !== before.bodyFile
+    : key === 'bodyRaw' && kindOf(edit.method) !== 'http' ? edit.bodyRaw !== before.bodyRaw // maybe half typed, which a save would replace
+    : !same(mine[key], was[key]));
   const next = rebaseFields(edit as Fields, before as Fields, after as Fields, groupOf, touched) as T;
   // the MongoDB editor holds its whole configuration, script included, as one text
   if ([edit, before, after].every((e) => e.method === 'MONGO') && !same(edit.bodyRaw, before.bodyRaw)) {

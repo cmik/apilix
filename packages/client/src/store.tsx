@@ -13,6 +13,7 @@ import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
+import { noteWorkspaceState } from './utils/syncGuard';
 import { quarantineCollection, approveCollection, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
@@ -1341,6 +1342,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
+  noteWorkspaceState(state);
   // The AI features go through the server: in the web version without a local agent they are off, whatever was saved.
   const webOnly = useWebOnly();
   const exposedState = useMemo(() => (webOnly && state.ai.settings.enabled ? { ...state, ai: { ...state.ai, settings: { ...state.ai.settings, enabled: false } } } : state), [state, webOnly]);

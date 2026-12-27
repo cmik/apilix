@@ -1,4 +1,5 @@
 import { workspaceDataForSync } from './utils/workspaceDataFromState';
+import { assertUnchangedSince } from './utils/syncGuard';
 import { receiveSynced, pendingAfterSync } from './utils/scriptQuarantine';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
@@ -50,7 +51,6 @@ import {
   push as syncPush,
   pullWithMeta as syncPullWithMeta,
   pullForMerge,
-  applyScopedLocalOverrides,
   applyMerged as syncApplyMerged,
   rebaseAfterStale,
   getRemoteSyncState,
@@ -1007,6 +1007,7 @@ export default function App() {
         }
 
         const pushedState = await getRemoteSyncState(currentCfg);
+        assertUnchangedSince(state.activeWorkspaceId, localData);
         const meta = await persistSyncBase(
           currentCfg,
           mergedData,
@@ -1047,6 +1048,7 @@ export default function App() {
 
           const mergedData = receiveSynced(pkg.mergeResult.merged, localData);
           const remoteState = await getRemoteSyncState(currentCfg);
+          assertUnchangedSince(state.activeWorkspaceId, localData);
           const meta = await persistSyncBase(
             currentCfg,
             mergedData,
@@ -1078,6 +1080,7 @@ export default function App() {
       let pushed = false;
 
       if (result.data) {
+        assertUnchangedSince(state.activeWorkspaceId, localData);
         pulledData = true;
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(currentCfg.workspaceId, result.data);
@@ -1144,6 +1147,7 @@ export default function App() {
       }
 
       const remoteState = await getRemoteSyncState(currentCfg);
+      assertUnchangedSince(state.activeWorkspaceId, preMergeLocal);
       const meta = await persistSyncBase(currentCfg, mergedData, remoteState.timestamp, remoteState.version, 'sync base after quick-sync merge apply');
       currentCfg = { ...currentCfg, metadata: meta };
       setQuickSyncConfig(currentCfg);
@@ -1566,8 +1570,10 @@ export default function App() {
               }
               setSyncBusy(true);
               try {
-                const result = await syncPullWithMeta(quickSyncConfig, getCurrentWorkspaceData(), 'keep-remote');
+                const localData = getCurrentWorkspaceData();
+                const result = await syncPullWithMeta(quickSyncConfig, localData, 'keep-remote');
                 if (result.data) {
+                  assertUnchangedSince(state.activeWorkspaceId, localData);
                   dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
                   await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
                   const meta = await persistSyncBase(quickSyncConfig, result.data, result.remoteState.timestamp, result.remoteState.version, 'sync base after keep-remote');

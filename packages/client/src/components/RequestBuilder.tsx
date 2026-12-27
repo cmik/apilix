@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { allowedDomainsFor } from '../utils/domains';
-import { pendingScripts, enableInEditor } from '../utils/scriptQuarantine';
+import { pendingScripts, enableInEditor, approveItem } from '../utils/scriptQuarantine';
 import { rebaseEdit } from '../utils/editRebase';
 import { createPortal } from 'react-dom';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
@@ -623,6 +623,7 @@ function KvTable({
 }) {
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  const openedWithRef = useRef(''); // untouched text is never written back: the rows may have changed since
 
   // Flush in-progress bulk text back to the parent when this instance unmounts
   // (e.g. user switches request tabs while bulk edit is open).
@@ -632,7 +633,7 @@ function KvTable({
   bulkTextRef.current = bulkText;
   useEffect(() => {
     return () => {
-      if (bulkModeRef.current) {
+      if (bulkModeRef.current && bulkTextRef.current !== openedWithRef.current) {
         onChange(textToRows(bulkTextRef.current));
       }
     };
@@ -641,12 +642,13 @@ function KvTable({
   }, []);
 
   function enterBulk() {
-    setBulkText(rowsToText(rows));
+    openedWithRef.current = rowsToText(rows);
+    setBulkText(openedWithRef.current);
     setBulkMode(true);
   }
 
   function exitBulk() {
-    onChange(textToRows(bulkText));
+    if (bulkText !== openedWithRef.current) onChange(textToRows(bulkText));
     setBulkMode(false);
   }
 
@@ -1081,7 +1083,14 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         setAiUndo(cur => (cur?.tabId === tab.id ? null : cur)); // it would bring the old request back
       }
       // unsaved edits stay; the scripts just enabled join them, or saving would drop them
-      if (cached && scriptsRev !== (base?.scriptsRev ?? 0)) cached.edit = enableInEditor(cached.edit, itemToEditState(tab.item), cached.dirty);
+      if (scriptsRev !== (base?.scriptsRev ?? 0)) {
+        if (cached) {
+          // with unsaved edits only the scripts that waited are added: the saved ones are what the user is editing
+          const enabled = cached.dirty && base?.rev === rev ? approveItem({ ...base.item, event: undefined }) : tab.item;
+          cached.edit = enableInEditor(cached.edit, itemToEditState(enabled), cached.dirty);
+        }
+        setAiUndo(cur => (cur?.tabId === tab.id ? null : cur)); // it would bring back an editor without them
+      }
       baseItemRef.current.set(tab.id, { item: tab.item, rev, scriptsRev });
     }
   }, [state.tabs]);

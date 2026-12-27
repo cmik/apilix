@@ -150,6 +150,12 @@ describe('scripts received by sync', () => {
     expect((await pullWithMeta(cfg, remote, 'keep-remote')).data).toEqual(remote);
   });
 
+  it('a pull leaves what is not synced alone', async () => {
+    serve(makeData({ environments: [], globalVariables: {} }));
+    const pulled = (await pullWithMeta({ ...cfg, syncEnvironments: false, syncGlobalVariables: false }, makeData(), 'keep-remote')).data;
+    expect(pulled).toMatchObject({ environments: makeData().environments, globalVariables: makeData().globalVariables });
+  });
+
   it('waiting here is not a change to push, and a push sends them as received', async () => {
     vi.mocked(loadSnapshot).mockResolvedValue({ data: waiting } as never);
     expect(await hasLocalUnpushedChanges(cfg, waiting)).toBe(false);

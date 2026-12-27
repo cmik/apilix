@@ -200,7 +200,10 @@ export async function pull(
   return result.data;
 }
 
-/** The scripts of the returned data that are not enabled in `localData` are set aside: they wait for a review. */
+/**
+ * The scripts of the returned data that are not enabled in `localData` are set aside: they wait for a review. What is
+ * not synced (environments, globals) keeps its local value.
+ */
 export async function pullWithMeta(
   syncConfig: SyncConfig,
   localData: WorkspaceData,
@@ -227,7 +230,8 @@ export async function pullWithMeta(
   }
 
   const result = await fetchRemoteResult(adapter, syncConfig);
-  return result.data ? { ...result, data: receiveSynced(result.data as WorkspaceData, localData) } : result;
+  if (!result.data) return result;
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(result.data as WorkspaceData, localData), localData, syncConfig) };
 }
 
 /**

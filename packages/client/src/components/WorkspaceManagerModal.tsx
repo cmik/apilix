@@ -14,6 +14,7 @@ import {
   parseWorkspaceExportPackage,
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
+import { assertUnchangedSince, changedSince, WORKSPACE_CHANGED } from '../utils/syncGuard';
 import { quarantineWorkspaceData, receiveSynced, pendingAfterSync } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
@@ -31,7 +32,6 @@ import {
   applyMerged as syncApplyMerged,
   pullForMerge,
   rebaseAfterStale,
-  applyScopedLocalOverrides,
   ConflictError,
   StaleVersionError,
   testConnection as syncTestConnection,
@@ -1431,11 +1431,11 @@ function SyncTab() {
     try {
       await saveConfig();
       const cfg = getSyncConfig();
-      const result = await syncPullWithMeta(cfg, getCurrentWorkspaceData(), resolution);
-      const data = result.data
-        ? applyScopedLocalOverrides(result.data, getCurrentWorkspaceData(), cfg)
-        : null;
+      const localData = getCurrentWorkspaceData();
+      const result = await syncPullWithMeta(cfg, localData, resolution);
+      const data = result.data;
       if (data) {
+        assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
         const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, data, 'sync base after pull');
@@ -1474,6 +1474,7 @@ function SyncTab() {
               }
             }
             const remoteState = await getRemoteSyncState(cfg);
+            if (changedSince(workspaceId, localData)) { setStatus('error'); setMsg(WORKSPACE_CHANGED); return; }
             const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after auto-merge');
             const nextMetadata: SyncMetadata = {
               ...(syncMetadata ?? {}),
@@ -1521,6 +1522,7 @@ function SyncTab() {
         }
       }
       const remoteState = await getRemoteSyncState(cfg);
+      assertUnchangedSince(workspaceId, localData);
       const mergeBaseSnapshotId = await SnapshotEngine.createSnapshot(workspaceId, mergedData, 'sync base after merge apply');
       const nextMetadata: SyncMetadata = {
         ...(syncMetadata ?? {}),
@@ -1560,9 +1562,11 @@ function SyncTab() {
     setStatus('busy'); setMsg('Importing…'); setConflict(null); setConflictPackage(null);
     try {
       const cfg = getSyncConfig();
-      const result = await syncPullWithMeta(cfg, getCurrentWorkspaceData());
+      const localData = getCurrentWorkspaceData();
+      const result = await syncPullWithMeta(cfg, localData);
       const data = result.data;
       if (data) {
+        assertUnchangedSince(workspaceId, localData);
         dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
         await StorageDriver.writeWorkspace(workspaceId, data);
         await logActivity('import', 'success', 'Imported remote workspace once');
