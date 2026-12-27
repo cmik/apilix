@@ -14,6 +14,7 @@ import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { noteWorkspaceState } from './utils/syncGuard';
+import { ensureIds as assignIds } from './utils/loadedShape';
 import { quarantineCollection, approveCollection, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
@@ -23,27 +24,7 @@ import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSet
 
 const STORAGE_KEY = 'apilix_persist'; // legacy key — kept for migration only
 
-function treeNeedsIds(items: CollectionItem[]): boolean {
-  return items.some(item =>
-    item.id == null
-    || (item.response != null && item.response.some(ex => ex.id == null))
-    || (item.item != null && treeNeedsIds(item.item)));
-}
-
-function ensureIds(items: CollectionItem[]): CollectionItem[] {
-  if (!treeNeedsIds(items)) return items;
-  return items.map(item => {
-    const id = item.id ?? generateId();
-    return {
-      ...item,
-      id,
-      item: item.item ? ensureIds(item.item) : undefined,
-      // Postman examples carry no id; the tree needs one to select, rename and delete them.
-      // Derived from the item id + position so it stays stable across re-renders.
-      ...(item.response ? { response: item.response.map((ex, i) => ({ ...ex, id: ex.id ?? `${id}:ex${i}` })) } : {}),
-    };
-  });
-}
+const ensureIds = (items: CollectionItem[]) => assignIds(items, generateId);
 
 type PersistedTabRef = { id: string; collectionId: string; itemId: string };
 

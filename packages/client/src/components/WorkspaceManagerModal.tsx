@@ -37,7 +37,8 @@ import {
   StaleVersionError,
   testConnection as syncTestConnection,
 } from '../utils/syncEngine';
-import { pullKeepsLocalChanges } from '../utils/quickSyncFlow';
+import { getQuickSyncInitialPhase } from '../utils/quickSyncFlow';
+import { hasContent } from '../utils/loadedShape';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import ConflictMergeModal from './ConflictMergeModal';
 import ConfirmModal from './ConfirmModal';
@@ -1196,6 +1197,7 @@ function SyncTab() {
   const [syncEnvironments, setSyncEnvironments] = useState(true);
   const [syncGlobalVariables, setSyncGlobalVariables] = useState(true);
   const [readOnly, setReadOnly] = useState(false);
+  const notSynced = [...(syncEnvironments ? [] : ['environments']), ...(syncGlobalVariables ? [] : ['global variables'])];
   const [encryptRemote, setEncryptRemote] = useState(false);
   const [remotePassphrase, setRemotePassphrase] = useState('');
   const [showRemotePassphrase, setShowRemotePassphrase] = useState(false);
@@ -1290,8 +1292,8 @@ function SyncTab() {
     await StorageDriver.appendSyncActivity(workspaceId, entry);
   }
 
-  async function saveConfig() {
-    await StorageDriver.writeSyncConfig(workspaceId, provider, fields, syncMetadata, readOnly, {
+  const writeSyncState = (metadata: SyncMetadata | undefined) =>
+    StorageDriver.writeSyncConfig(workspaceId, provider, fields, metadata, readOnly, {
       encryptRemote,
       remotePassphrase: remotePassphrase || undefined,
       syncEnvironments,
@@ -1300,6 +1302,9 @@ function SyncTab() {
       sharePolicy,
       importedEncrypted: importedEncrypted || undefined,
     });
+
+  async function saveConfig() {
+    await writeSyncState(syncMetadata);
     await logActivity('save-config', 'info', 'Sync configuration saved');
     dispatch({ type: 'BUMP_SYNC_CONFIG_VERSION' });
   }
@@ -1410,14 +1415,7 @@ function SyncTab() {
         lastMergeBaseSnapshotId: mergeBaseSnapshotId,
       };
       setSyncMetadata(nextMetadata);
-      await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, {
-        encryptRemote,
-        remotePassphrase: remotePassphrase || undefined,
-        syncEnvironments,
-        syncGlobalVariables,
-        isShared,
-        sharePolicy,
-      });
+      await writeSyncState(nextMetadata);
       await StorageDriver.writeWorkspace(workspaceId, data);
       dispatch({ type: 'SET_SYNC_STATUS', payload: { workspaceId, status: 'idle' } });
       await logActivity('push', 'success', 'Push completed', remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
@@ -1459,7 +1457,7 @@ function SyncTab() {
         lastMergeBaseSnapshotId: mergeBaseSnapshotId,
       };
       setSyncMetadata(nextMetadata);
-      await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
+      await writeSyncState(nextMetadata);
       dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
       await StorageDriver.writeWorkspace(workspaceId, mergedData);
       await logActivity('merge-applied', 'success', 'Auto-merge applied (no manual conflicts)');
@@ -1471,16 +1469,36 @@ function SyncTab() {
     }
   }
 
+  /** The remote changes are left out. In a read-only workspace, which never sends its version, they are not asked again. */
+  async function keepLocal(pkg: ConflictPackage) {
+    try {
+      if (readOnly) {
+        const remoteState = await getRemoteSyncState(getSyncConfig());
+        const nextMetadata: SyncMetadata = {
+          ...(syncMetadata ?? {}),
+          lastSyncedAt: remoteState.timestamp ?? new Date().toISOString(),
+          lastSyncedVersion: remoteState.version ?? syncMetadata?.lastSyncedVersion,
+          lastMergeBaseSnapshotId: await SnapshotEngine.createSyncBase(workspaceId, unsentBase(pkg.remoteData, getCurrentWorkspaceData()), 'sync base after keep-local'),
+        };
+        setSyncMetadata(nextMetadata);
+        await writeSyncState(nextMetadata);
+      }
+      setStatus('ok'); setMsg('Your local version was kept');
+    } catch (err: unknown) {
+      setStatus('error'); setMsg((err as Error).message);
+    }
+  }
+
   async function handlePull(resolution?: 'keep-local' | 'keep-remote') {
     setStatus('busy'); setMsg('Pulling…'); setConflict(null); setConflictPackage(null);
     try {
       await saveConfig();
       const cfg = getSyncConfig();
       const localData = getCurrentWorkspaceData();
-      if (!resolution && readOnly && pullKeepsLocalChanges({
+      if (!resolution && readOnly && getQuickSyncInitialPhase({
         readOnly, hasLocalUnpushed: await hasLocalUnpushedChanges(cfg, localData),
-        everSynced: !!syncMetadata?.lastSyncedAt, collectionCount: localData.collections.length,
-      })) {
+        everSynced: !!syncMetadata?.lastSyncedAt, hasContent: hasContent(localData),
+      }) === 'merge-before-push') {
         await mergeRemote(cfg, localData);
         return;
       }
@@ -1499,9 +1517,11 @@ function SyncTab() {
           lastMergeBaseSnapshotId: mergeBaseSnapshotId,
         };
         setSyncMetadata(nextMetadata);
-        await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
+        await writeSyncState(nextMetadata);
         await logActivity('pull', 'success', 'Pull completed', result.remoteState.version ? `Version ${result.remoteState.version.slice(0, 8)}` : undefined);
         setStatus('ok'); setMsg(`Pulled successfully${pendingAfterSync(data)}`);
+      } else if (resolution === 'keep-local') {
+        setStatus('ok'); setMsg('Your local version was kept');
       } else {
         await logActivity('pull', 'info', 'Pull completed', 'Remote is empty');
         setStatus('ok'); setMsg('Remote is empty — nothing to pull');
@@ -1551,7 +1571,7 @@ function SyncTab() {
         lastMergeBaseSnapshotId: mergeBaseSnapshotId,
       };
       setSyncMetadata(nextMetadata);
-      await StorageDriver.writeSyncConfig(workspaceId, provider, fields, nextMetadata, readOnly, { encryptRemote, remotePassphrase: remotePassphrase || undefined, syncEnvironments, syncGlobalVariables, isShared, sharePolicy });
+      await writeSyncState(nextMetadata);
       dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
       await StorageDriver.writeWorkspace(workspaceId, mergedData);
       await logActivity('merge-applied', 'success', 'Merged workspace applied', readOnly ? 'local only (read-only)' : remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
@@ -1956,7 +1976,7 @@ function SyncTab() {
         <ConflictMergeModal
           conflictPackage={conflictPackage}
           onResolved={(merged) => handleMergeResolved(merged)}
-          onKeepLocal={() => { setConflictPackage(null); handlePull('keep-local'); }}
+          onKeepLocal={() => { setConflictPackage(null); void keepLocal(conflictPackage); }}
           onKeepRemote={() => { setConflictPackage(null); handlePull('keep-remote'); }}
           onClose={() => { setConflictPackage(null); }}
         />
@@ -1965,7 +1985,7 @@ function SyncTab() {
       {confirmReplace && (
         <ConfirmModal
           title="Use the remote version?"
-          message={`This workspace becomes a copy of the remote one, and what you changed on this computer is removed.${isBrowserMode ? ' This cannot be undone.' : ' A snapshot is saved first in History.'}`}
+          message={`This workspace becomes a copy of the remote one, and what you changed on this computer is removed.${notSynced.length ? ` Your ${notSynced.join(' and ')} stay as they are: they are not synced.` : ''}${isBrowserMode ? ' This cannot be undone.' : ' A snapshot is saved first in History.'}`}
           confirmLabel="Discard my changes"
           danger={true}
           onConfirm={() => { setConfirmReplace(false); void handlePull('keep-remote'); }}

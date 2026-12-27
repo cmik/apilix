@@ -147,7 +147,7 @@ describe('scripts received by sync', () => {
     const pulled = (await pullWithMeta(cfg, makeData(), 'keep-remote')).data as WorkspaceData;
     expect(pulled.collections[0].item[0].event).toBeUndefined();
     expect(pulled.collections[0].item[0].apilixPendingEvent).toHaveLength(1);
-    expect((await pullWithMeta(cfg, remote, 'keep-remote')).data).toEqual(remote);
+    expect((await pullWithMeta(cfg, remote, 'keep-remote')).data).toMatchObject(remote);
   });
 
   it('a pull leaves what is not synced alone', async () => {
@@ -170,6 +170,24 @@ describe('scripts received by sync', () => {
     vi.mocked(loadSnapshot).mockResolvedValue({ data: remote } as never);
     expect(await hasLocalUnpushedChanges(cfg, { ...remote, databases: [], responseSchemas: [] })).toBe(false);
     expect(await hasLocalUnpushedChanges(cfg, { ...remote, databases: [{ _id: 'd' }] as never })).toBe(true);
+  });
+
+  it('a remote without ids nor optional fields: its next change still arrives, and nothing counts as changed here', async () => {
+    const bare = (url: string) => ({ collections: [{ _id: 'c', info: { name: 'C', schema: '' }, item: [{ name: 'Folder', item: [{ name: 'A', request: { method: 'GET', header: [], url: { raw: url } } }, { name: 'A', request: { method: 'GET', header: [], url: { raw: 'twin' } } }] }] }] }) as unknown as WorkspaceData;
+    const empty = makeData({ environments: [], activeEnvironmentId: null, globalVariables: {}, globalVariableMeta: {} });
+    serve(bare('one'));
+    const pulled = (await pullWithMeta(cfg, empty, 'keep-remote')).data!;
+    const ids = pulled.collections[0].item[0].item!.map((i) => i.id);
+    expect(new Set(ids).size).toBe(2);
+    for (const base of [pulled, bare('one')]) { // the base of today, and one saved by an older version
+      vi.mocked(loadSnapshot).mockResolvedValue({ data: base } as never);
+      expect(await hasLocalUnpushedChanges(cfg, pulled)).toBe(false);
+      serve(bare('two'));
+      const { mergeResult } = await pullForMerge(cfg, { ...pulled, globalVariables: { mine: '1' } });
+      expect(mergeResult.conflicts).toEqual([]);
+      expect(mergeResult.merged.collections[0].item[0].item!.map((i) => [i.id, (i.request!.url as { raw: string }).raw])).toEqual([[ids[0], 'two'], [ids[1], 'twin']]);
+      expect(mergeResult.merged.globalVariables).toEqual({ mine: '1' });
+    }
   });
 
   it('without a known base, local changes count and nothing is taken for the remote version', async () => {

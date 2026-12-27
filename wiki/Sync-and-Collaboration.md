@@ -125,7 +125,7 @@ This ordering reduces accidental overwrite risk by always reconciling with remot
 With **Read-only mode** on in the Sync tab, Apilix takes the changes of the remote and never sends yours.
 
 - What you change on this computer is kept: **Pull ↓** and Quick Sync merge the remote changes with yours. If both sides changed the same thing, the merge window asks which version to keep.
-- To go back to an exact copy of the remote, choose **Discard my changes and use the remote version** in the Sync tab. In the desktop app, a snapshot of your workspace is saved first in **History**.
+- To go back to an exact copy of the remote, choose **Discard my changes and use the remote version** in the Sync tab. Environments and global variables stay as they are if you turned their sync off. In the desktop app, a snapshot of your workspace is saved first in **History**.
 
 ### New scripts wait for your review
 
@@ -223,7 +223,7 @@ A **Filter: Unresolved only** toggle hides already-resolved conflicts to focus o
 
 | Button | Effect |
 |---|---|
-| **Keep All Local** | Resolve every conflict with the local value and close |
+| **Keep All Local** | Leave out all the remote changes, keep the local workspace as it is and close |
 | **Keep All Remote** | Resolve every conflict with the remote value and close |
 | **Apply Merged** | Apply the current mix of resolutions. Only enabled when all conflicts are resolved. |
 

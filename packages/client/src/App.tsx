@@ -71,6 +71,7 @@ import {
   getQuickSyncMergeAction,
   getQuickSyncSuccessMessage,
 } from './utils/quickSyncFlow';
+import { hasContent } from './utils/loadedShape';
 import { useUpdateCheck } from './utils/useUpdateCheck';
 import { useStartupSpecCheck } from './hooks/useStartupSpecCheck';
 
@@ -896,6 +897,7 @@ export default function App() {
       remotePassphrase: stored.remotePassphrase,
       isShared: stored.isShared,
       sharePolicy: stored.sharePolicy,
+      importedEncrypted: stored.importedEncrypted,
     };
   }
 
@@ -966,7 +968,12 @@ export default function App() {
       const localData = { ...getCurrentWorkspaceData(), collections: syncedCollections };
 
       const hasUnpushed = await hasLocalUnpushedChanges(currentCfg, localData);
-      const initialPhase = getQuickSyncInitialPhase({ hasLocalUnpushed: hasUnpushed });
+      const initialPhase = getQuickSyncInitialPhase({
+        readOnly: currentCfg.readOnly === true,
+        hasLocalUnpushed: hasUnpushed,
+        everSynced: !!currentCfg.metadata?.lastSyncedAt,
+        hasContent: hasContent(localData),
+      });
 
       if (initialPhase === 'merge-before-push') {
         const pkg = await pullForMerge(currentCfg, localData);
@@ -1561,9 +1568,19 @@ export default function App() {
           <ConflictMergeModal
             conflictPackage={quickSyncConflictPackage}
             onResolved={(merged) => handleQuickSyncMergeResolved(merged)}
-            onKeepLocal={() => {
+            onKeepLocal={async () => {
+              const pkg = quickSyncConflictPackage;
               setQuickSyncConflictPackage(null);
-              setQuickSyncFeedback('Kept local changes', 'warning');
+              try {
+                if (quickSyncConfig?.readOnly) { // reviewed: the same conflicts are not asked again
+                  const remoteState = await getRemoteSyncState(quickSyncConfig);
+                  const meta = await persistSyncBase(quickSyncConfig, unsentBase(pkg.remoteData, getCurrentWorkspaceData()), remoteState.timestamp, remoteState.version, 'sync base after keep-local');
+                  setQuickSyncConfig({ ...quickSyncConfig, metadata: meta });
+                }
+                setQuickSyncFeedback('Kept local changes', 'warning');
+              } catch (err: unknown) {
+                setQuickSyncFeedback((err as Error).message, 'error');
+              }
             }}
             onKeepRemote={async () => {
               if (!quickSyncConfig) {
