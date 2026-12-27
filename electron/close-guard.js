@@ -25,6 +25,8 @@ function createCloseGuard({ ask, destroyWindow, quit, timeoutMs = 5000 }) {
       if (confirmed) destroyWindow();
       else quitting = false;
     },
+    /** The page was reloaded or crashed: a question it was showing is gone, and so is the quit that waited for it. */
+    pageLost() { stopTimer(); quitting = false; },
     windowsClosed({ keepRunning }) { if (quitting || !keepRunning) quit(); },
   };
 }

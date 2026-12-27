@@ -49,6 +49,18 @@ test('a quit that the user cancelled is forgotten', async () => {
   assert.deepEqual(log, ['ask', 'ask', 'destroy']);
 });
 
+test('a quit whose question went away with the page is forgotten', async () => {
+  const { guard, log } = setup();
+  guard.quitRequested();
+  guard.closeRequested();
+  guard.userIsAsked();
+  guard.pageLost();
+  guard.closeRequested();
+  guard.answered(true);
+  guard.windowsClosed({ keepRunning: true });
+  assert.deepEqual(log, ['ask', 'ask', 'destroy']);
+});
+
 test('closing the last window quits where the app does not stay in the Dock', () => {
   const { guard, log } = setup();
   guard.windowsClosed({ keepRunning: false });

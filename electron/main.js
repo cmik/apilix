@@ -170,6 +170,12 @@ function createWindow() {
     enableWhatsNew(!mainWindow.webContents.getURL().endsWith('/splash.html'));
   });
 
+  // The "Unsaved changes" question goes away with the page, without an answer
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (appLoaded && details.isMainFrame && !details.isSameDocument) closeGuard.pageLost();
+  });
+  mainWindow.webContents.on('render-process-gone', () => closeGuard.pageLost());
+
   // Show splash immediately — eliminates blank window during server startup.
   mainWindow.loadFile(path.join(__dirname, 'splash.html'));
 
@@ -699,13 +705,14 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => closeGuard.quitRequested());
 
-// Not in before-quit: the user can still cancel the quit there, and must find everything running.
+// Not in before-quit: the user can still cancel the quit there, and must find the terminals and MCP access running.
 app.on('will-quit', (e) => {
   if (mcpChannel) {
     const channel = mcpChannel;
     mcpChannel = null;
     e.preventDefault();
-    channel.close().catch(() => {}).finally(() => app.quit());
+    // a later turn: Electron ignores a quit asked for while it is still cancelling this one
+    channel.close().catch(() => {}).finally(() => setImmediate(() => app.quit()));
     return;
   }
   killAllTerminalSessions();

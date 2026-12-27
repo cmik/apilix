@@ -66,7 +66,7 @@ export const RELEASES: WhatsNewRelease[] = [
       {
         title: 'Quitting the desktop app is safer',
         text: 'The window no longer closes by itself while it asks about unsaved changes, and on macOS Quit really quits. SQLite databases now work in the Intel version for Mac.',
-        wiki: 'Settings-and-Configuration',
+        wiki: 'Settings-and-Configuration#closing-the-desktop-app',
       },
       {
         title: 'Be told when a new version is out',

@@ -59,15 +59,19 @@ module.exports = async function afterPack(context) {
 	const resources = context.packager.getResourcesDir(context.appOutDir);
 	const serverDir = path.join(resources, 'packages', 'server');
 	const sqlite = path.join(serverDir, 'node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node');
-	const pty = path.join(resources, 'app.asar.unpacked', 'node_modules', 'node-pty', 'build', 'Release', 'pty.node');
+	const ptyDir = path.join(resources, 'app.asar.unpacked', 'node_modules', 'node-pty');
+	const compiledPty = path.join(ptyDir, 'build', 'Release', 'pty.node');
+	// without a compiled copy, node-pty loads its prebuilt file for this target (there is none for Linux)
+	const pty = fs.existsSync(compiledPty) ? compiledPty : path.join(ptyDir, 'prebuilds', `${platform}-${arch}`, 'pty.node');
 
-	if (!fs.existsSync(sqlite)) throw new Error(`[after-pack] better-sqlite3 is missing from the app (expected ${sqlite}).`);
+	for (const [name, file] of [['better-sqlite3', sqlite], ['node-pty', pty]]) {
+		if (!fs.existsSync(file)) throw new Error(`[after-pack] ${name} is missing from the app (expected ${file}).`);
+	}
 	if (!matches(sqlite, platform, arch) && platform === process.platform) {
 		console.log(`[after-pack] Compiling better-sqlite3 for ${platform}/${arch}...`);
 		rebuildSqlite(serverDir, context.packager.config.electronVersion || require('electron/package.json').version, arch);
 	}
-	// without a compiled copy, node-pty loads one of its prebuilt files
-	for (const file of [sqlite, pty].filter((f) => f === sqlite || fs.existsSync(f))) {
+	for (const file of [sqlite, pty]) {
 		if (!matches(file, platform, arch)) {
 			const found = binaryTarget(file);
 			throw new Error(`[after-pack] ${path.basename(file)} was built for ${found ? `${found.platform}/${found.arch}` : 'an unknown target'}, the app is ${platform}/${arch}.`);
