@@ -5,8 +5,8 @@
  * request body, scripts, and arbitrary string fields.
  *
  * Strategy:
- *  1. If all three versions parse as JSON objects/arrays, merge at the
- *     key/index level so non-overlapping key edits auto-resolve.
+ *  1. If all three versions parse as JSON objects, merge at the
+ *     key level so non-overlapping key edits auto-resolve.
  *  2. Otherwise fall back to line-based LCS diff. Consecutive changed
  *     lines are grouped into hunks; a hunk is a conflict only when both
  *     local and remote changed the same lines relative to base.
@@ -39,8 +39,9 @@ export interface TextMergeResult {
 // ─── JSON structural merge ────────────────────────────────────────────────────
 
 /**
- * Key-level three-way merge for JSON objects/arrays.
- * Returns `null` when the inputs are not all JSON objects/arrays.
+ * Key-level three-way merge for JSON objects.
+ * Returns `null` when the inputs are not all JSON objects: an element inserted in a list shifts the others, so lists
+ * are left to the line merge.
  */
 export function mergeJson(
   base: string,
@@ -56,9 +57,7 @@ export function mergeJson(
     return null;
   }
 
-  if (!isPlainObject(bj) && !Array.isArray(bj)) return null;
-  if (!isPlainObject(lj) && !Array.isArray(lj)) return null;
-  if (!isPlainObject(rj) && !Array.isArray(rj)) return null;
+  if (!isPlainObject(bj) || !isPlainObject(lj) || !isPlainObject(rj)) return null;
 
   const { merged, conflicts } = mergeObjects(
     bj as Record<string, unknown>,
@@ -164,30 +163,15 @@ export function mergeText(base: string, local: string, remote: string): TextMerg
   const hunks: Hunk[] = [];
   let i = 0; // cursor in base
 
-  // Merge hunk lists sorted by start position
-  const allBoundaries = sortedUnion(
-    localHunks.map(h => h.baseStart),
-    remoteHunks.map(h => h.baseStart),
-  );
-
-  const lhMap = new Map(localHunks.map(h => [h.baseStart, h]));
-  const rhMap = new Map(remoteHunks.map(h => [h.baseStart, h]));
-
-  for (const pos of allBoundaries) {
-    const lh = lhMap.get(pos);
-    const rh = rhMap.get(pos);
-
-    if (!lh && !rh) continue;
-
-    const end = Math.max(lh?.baseEnd ?? pos, rh?.baseEnd ?? pos);
-
+  // Changes of both sides that touch the same base lines are looked at together, over their whole range
+  for (const { start: pos, end, local: lh, remote: rh } of groupHunks(localHunks, remoteHunks)) {
     // Emit unchanged lines before this hunk
     result.push(...baseLines.slice(i, pos));
     i = end;
 
     const baseSlice = baseLines.slice(pos, end);
-    const localSlice = lh ? lh.lines : baseSlice;
-    const remoteSlice = rh ? rh.lines : baseSlice;
+    const localSlice = applyHunks(baseLines, pos, end, lh);
+    const remoteSlice = applyHunks(baseLines, pos, end, rh);
 
     if (arraysEqual(localSlice, remoteSlice)) {
       // Both sides made the same change — auto-accept
@@ -200,9 +184,9 @@ export function mergeText(base: string, local: string, remote: string): TextMerg
         remote: remoteSlice,
         resolved: localSlice,
       });
-    } else if (lh && !rh) {
+    } else if (rh.length === 0) {
       result.push(...localSlice);
-    } else if (!lh && rh) {
+    } else if (lh.length === 0) {
       result.push(...remoteSlice);
     } else {
       // Both changed differently — conflict
@@ -231,6 +215,35 @@ interface DiffHunkRaw {
   baseStart: number;
   baseEnd: number;
   lines: string[];
+}
+
+interface HunkGroup { start: number; end: number; local: DiffHunkRaw[]; remote: DiffHunkRaw[] }
+
+function groupHunks(local: DiffHunkRaw[], remote: DiffHunkRaw[]): HunkGroup[] {
+  const all = [...local.map((h) => ({ h, side: 'local' as const })), ...remote.map((h) => ({ h, side: 'remote' as const }))]
+    .sort((a, b) => a.h.baseStart - b.h.baseStart || a.h.baseEnd - b.h.baseEnd);
+  const groups: HunkGroup[] = [];
+  for (const { h, side } of all) {
+    let group = groups[groups.length - 1];
+    if (!group || (h.baseStart >= group.end && h.baseStart !== group.start)) {
+      group = { start: h.baseStart, end: h.baseEnd, local: [], remote: [] };
+      groups.push(group);
+    }
+    group.end = Math.max(group.end, h.baseEnd);
+    group[side].push(h);
+  }
+  return groups;
+}
+
+/** The base lines `start`..`end` with the changes of one side. */
+function applyHunks(base: string[], start: number, end: number, hunks: DiffHunkRaw[]): string[] {
+  const out: string[] = [];
+  let at = start;
+  for (const h of hunks) {
+    out.push(...base.slice(at, h.baseStart), ...h.lines);
+    at = h.baseEnd;
+  }
+  return [...out, ...base.slice(at, end)];
 }
 
 function buildDiffHunks(base: string[], changed: string[]): DiffHunkRaw[] {
@@ -323,10 +336,6 @@ function splitLines(text: string): string[] {
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((v, i) => v === b[i]);
-}
-
-function sortedUnion(a: number[], b: number[]): number[] {
-  return [...new Set([...a, ...b])].sort((x, y) => x - y);
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

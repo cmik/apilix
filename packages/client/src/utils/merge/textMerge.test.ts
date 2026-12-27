@@ -137,3 +137,26 @@ describe('mergeText', () => {
     expect(result.autoMerged).toBe(true);
   });
 });
+
+describe('overlapping changes', () => {
+  const lines = (s: string) => s.split('').join('\n');
+  it('a change inside the range the other side changed is a conflict', () => {
+    expect(mergeText(lines('abcd'), lines('ABCd'), lines('abXd')).autoMerged).toBe(false);
+    expect(mergeText(lines('abcd'), '', lines('abXd')).autoMerged).toBe(false);
+    expect(mergeText(lines('abcd'), lines('abXd'), lines('ABCd')).hunks).toMatchObject([{ base: ['a', 'b', 'c'], local: ['a', 'b', 'X'], remote: ['A', 'B', 'C'] }]);
+  });
+  it('separate changes are both kept', () => {
+    expect(mergeText(lines('abcde'), lines('Abcde'), lines('abcdE'))).toMatchObject({ autoMerged: true, text: lines('AbcdE') });
+  });
+  it('a side that changed nothing never matters', () => {
+    // every pair of short texts, both ways
+    const texts = ['', 'a', 'ab', 'ba', 'abc', 'xbc', 'axc', 'abcabc', 'cab'].map(lines);
+    for (const base of texts) for (const other of texts) {
+      expect(mergeText(base, other, base)).toMatchObject({ autoMerged: true, text: other });
+      expect(mergeText(base, base, other)).toMatchObject({ autoMerged: true, text: other });
+    }
+  });
+  it('a JSON list stays a list', () => {
+    expect(mergeJson('[1,2]', '[9,2]', '[1,8]')).toBeNull();
+  });
+});

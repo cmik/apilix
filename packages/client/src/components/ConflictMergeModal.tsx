@@ -16,7 +16,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { ConflictPackage, MergeConflictNode, WorkspaceData, AppCollection, AppEnvironment, CollectionItem, MockRoute } from '../types';
 import ConfirmModal from './ConfirmModal';
-import { applyNodeResolution, applySchemaResolution } from '../utils/merge/workspaceMerge';
+import { applyNodeResolution, applySchemaResolution, resolutionError } from '../utils/merge/workspaceMerge';
 
 interface ConflictMergeModalProps {
   conflictPackage: ConflictPackage;
@@ -61,6 +61,7 @@ export default function ConflictMergeModal({
   );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialConflicts.length > 0 ? initialConflicts[0].id : null
   );
@@ -116,18 +117,24 @@ export default function ConflictMergeModal({
   }
 
   function startEdit(conflict: MergeConflictNode) {
+    setEditError(null);
     setEditingId(conflict.id);
     setEditBuffer(resolutions.get(conflict.id) ?? conflict.local);
   }
 
   function commitEdit() {
-    if (editingId) {
-      resolve(editingId, editBuffer);
+    const conflict = initialConflicts.find(c => c.id === editingId);
+    if (conflict) {
+      const error = resolutionError(conflict, editBuffer);
+      setEditError(error);
+      if (error) return;
+      resolve(conflict.id, editBuffer);
       setEditingId(null);
     }
   }
 
   function cancelEdit() {
+    setEditError(null);
     setEditingId(null);
     setEditBuffer('');
   }
@@ -338,6 +345,7 @@ export default function ConflictMergeModal({
                     )}
                   </div>
                 </div>
+                {editingId === selected.id && editError && <p role="alert" className="px-3 py-1 text-xs text-red-300 bg-red-950/40 border-b border-red-900">{editError}</p>}
                 <div className="flex-1 min-h-0 overflow-auto">
                   {editingId === selected.id ? (
                     <textarea
@@ -507,12 +515,13 @@ function DiffPane({ title, accentClass, value, base, actionLabel, onAction, isAc
  * Apply a user-chosen resolution value back into the merged WorkspaceData.
  * Handles all conflict domains.
  */
-function applyResolution(
+export function applyResolution(
   data: WorkspaceData,
   conflict: MergeConflictNode,
   value: string,
 ): void {
   const parsed = tryParseJson(value);
+  const deleted = value === '' && conflict.kind === 'delete-vs-edit';
 
   switch (conflict.domain) {
     case 'collection':
@@ -522,13 +531,18 @@ function applyResolution(
     case 'environment': {
       if (conflict.id.includes('#')) {
         // Variable key within environment: env_id#varKey
-        const [envId, varKey] = conflict.id.split('#');
+        const [envId, varKey] = splitId(conflict.id);
         const env = data.environments.find(e => e._id === envId);
-        if (env) {
+        if (env && deleted) env.values = env.values.filter(v => v.key !== varKey);
+        else if (env) {
           const vi = env.values.findIndex(v => v.key === varKey);
           if (vi >= 0) env.values[vi].value = value;
           else env.values.push({ key: varKey, value, enabled: true });
         }
+      } else if (conflict.kind === 'rename-vs-rename') {
+        const env = data.environments.find(e => e._id === conflict.id);
+        const name = typeof parsed === 'string' ? parsed : value;
+        if (env && name.trim()) env.name = name;
       } else if (value === '') {
         data.environments = data.environments.filter(e => e._id !== conflict.id); // deleted
       } else if (parsed) {
@@ -557,14 +571,16 @@ function applyResolution(
       } else {
         // Standard value conflict
         const key = conflict.id.replace('global#', '');
-        data.globalVariables[key] = value;
+        if (deleted) delete data.globalVariables[key];
+        else data.globalVariables[key] = value;
       }
       return;
     }
     case 'collectionVariables': {
-      const [colId, varKey] = conflict.id.split('#');
+      const [colId, varKey] = splitId(conflict.id);
       if (!data.collectionVariables[colId]) data.collectionVariables[colId] = {};
-      data.collectionVariables[colId][varKey] = value;
+      if (deleted) delete data.collectionVariables[colId][varKey];
+      else data.collectionVariables[colId][varKey] = value;
       return;
     }
     case 'responseSchema': {
@@ -579,6 +595,12 @@ function applyResolution(
       return;
     }
   }
+}
+
+/** `owner#name`: the name may itself hold a #. */
+function splitId(id: string): [string, string] {
+  const at = id.indexOf('#');
+  return [id.slice(0, at), id.slice(at + 1)];
 }
 
 function tryParseJson(s: string): unknown {

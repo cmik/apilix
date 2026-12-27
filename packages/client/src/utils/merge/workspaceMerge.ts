@@ -46,6 +46,21 @@ export function mergeWorkspaces(
   const conflicts: MergeConflictNode[] = [];
   let autoMergedCount = 0;
 
+  // A request moved by one side and edited by the other is followed to its new place. When moves contradict each other
+  // (each put its folder in the other's) something would vanish: they are then seen as a deletion and an addition.
+  const attempt = (moves: Moves | null) => {
+    const found: MergeConflictNode[] = [];
+    let auto = 0;
+    const collections = mergeCollections(base, local, remote, localDiff, remoteDiff, found, () => auto++, moves);
+    return { collections, found, auto };
+  };
+  const moves = findMoves(base, local, remote);
+  let mergedCollections = attempt(moves);
+  const kept = placesOf(mergedCollections.collections);
+  if ([...moves.local.keys()].some((id) => moves.remote.has(id) && !kept.has(id))) mergedCollections = attempt(null);
+  conflicts.push(...mergedCollections.found);
+  autoMergedCount += mergedCollections.auto;
+
   const mergedGlobals = mergeGlobalVariables(
     base.globalVariables,
     base.globalVariableMeta ?? {},
@@ -59,19 +74,18 @@ export function mergeWorkspaces(
 
   const merged: WorkspaceData = {
     ...base,
-    collections: mergeCollections(base, local, remote, localDiff, remoteDiff, conflicts, () => autoMergedCount++),
-    environments: mergeEnvironments(base.environments, local.environments, remote.environments, localDiff, remoteDiff, conflicts, () => autoMergedCount++),
+    collections: mergedCollections.collections,
+    environments: mergeEnvironments(base.environments, local.environments, remote.environments, conflicts, () => autoMergedCount++),
     globalVariables: mergedGlobals.values,
     ...(Object.keys(mergedGlobals.meta).length > 0 ? { globalVariableMeta: mergedGlobals.meta } : {}),
     collectionVariables: mergeCollectionVars(base.collectionVariables, local.collectionVariables, remote.collectionVariables, conflicts, () => autoMergedCount++),
     mockRoutes: mergeMockRoutes(base.mockRoutes, local.mockRoutes, remote.mockRoutes, localDiff, remoteDiff, conflicts, () => autoMergedCount++),
-    mockCollections: local.mockCollections, // last-write-wins (rarely edited by teams)
+    mockCollections: mergeEntries(base.mockCollections, local.mockCollections, remote.mockCollections, (c) => c.id),
     mockPort: local.mockPort !== base.mockPort ? local.mockPort : remote.mockPort,
     ...(base.responseSchemas || local.responseSchemas || remote.responseSchemas
       ? { responseSchemas: mergeResponseSchemas(base.responseSchemas ?? [], local.responseSchemas ?? [], remote.responseSchemas ?? base.responseSchemas ?? [], conflicts, () => autoMergedCount++) }
       : {}),
-    // Connections are not merged field by field: this device's list stays (a base saved before the fix has none).
-    ...(local.databases ? { databases: local.databases } : {}),
+    ...(local.databases || remote.databases ? { databases: mergeEntries(base.databases, local.databases, remote.databases, (d) => d._id) } : {}),
     ...(local.activeDatabaseId !== undefined ? { activeDatabaseId: local.activeDatabaseId } : {}),
     cookieJar: local.cookieJar, // session-local; don't merge
     activeEnvironmentId: local.activeEnvironmentId,
@@ -162,15 +176,13 @@ function mergeCollections(
   remoteDiff: ReturnType<typeof diffWorkspace>,
   conflicts: MergeConflictNode[],
   onAuto: () => void,
+  moves: Moves | null,
 ): AppCollection[] {
   const baseMap = new Map(base.collections.map(c => [c._id, c]));
   const localMap = new Map(local.collections.map(c => [c._id, c]));
   const remoteMap = new Map(remote.collections.map(c => [c._id, c]));
 
-  const localColChanges = indexById(localDiff.collections);
-  const remoteColChanges = indexById(remoteDiff.collections);
-  const localReqChanges = indexById(localDiff.requests);
-  const remoteReqChanges = indexById(remoteDiff.requests);
+  const changes: Changes = { local: indexById(localDiff.requests), remote: indexById(remoteDiff.requests), moves };
 
   const allIds = new Set([...baseMap.keys(), ...localMap.keys(), ...remoteMap.keys()]);
   const result: AppCollection[] = [];
@@ -180,18 +192,23 @@ function mergeCollections(
     const l = localMap.get(id);
     const r = remoteMap.get(id);
 
-    const localChange = localColChanges.get(id);
-    const remoteChange = remoteColChanges.get(id);
-
     // Both deleted
     if (!l && !r) continue;
     // Only remote has it (added)
-    if (!l && !b && r) { result.push(r); onAuto(); continue; }
+    if (!l && !b && r) {
+      result.push({ ...r, item: mergeItems([], [], r.item ?? [], [r.info.name], id, changes, conflicts, onAuto) });
+      onAuto();
+      continue;
+    }
     // Only local has it (added)
-    if (l && !b && !r) { result.push(l); onAuto(); continue; }
+    if (l && !b && !r) {
+      result.push({ ...l, item: mergeItems([], l.item ?? [], [], [l.info.name], id, changes, conflicts, onAuto) });
+      onAuto();
+      continue;
+    }
     // Remote deleted, local kept
     if (l && b && !r) {
-      if (localChange?.kind === 'modified') {
+      if (!deepEqual(b, l)) {
         // delete-vs-edit: keep local, record conflict
         result.push(l);
         conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', l.info.name, b, l, null));
@@ -202,7 +219,7 @@ function mergeCollections(
     }
     // Local deleted, remote kept
     if (!l && b && r) {
-      if (remoteChange?.kind === 'modified') {
+      if (!deepEqual(b, r)) {
         result.push(r);
         conflicts.push(makeConflict(id, 'collection', 'delete-vs-edit', r.info.name, b, null, r));
       } else {
@@ -221,8 +238,8 @@ function mergeCollections(
       l.item ?? [],
       r.item ?? [],
       [l.info.name],
-      localReqChanges,
-      remoteReqChanges,
+      id,
+      changes,
       conflicts,
       onAuto,
     );
@@ -246,6 +263,46 @@ function mergeCollectionShape(
   return merged;
 }
 
+// ─── Moved items ─────────────────────────────────────────────────────────────
+
+type Placed = Map<string, { item: CollectionItem; parent: string }>;
+interface Moves { base: Placed; local: Placed; remote: Placed }
+interface Changes { local: Map<string, EntityChange<CollectionItem>>; remote: Map<string, EntityChange<CollectionItem>>; moves: Moves | null }
+
+/** Every folder and request by id, with the id of what holds it. An id used twice says nothing: it is left out. */
+function placesOf(collections: AppCollection[]): Placed {
+  const out: Placed = new Map();
+  const twice = new Set<string>();
+  const walk = (items: CollectionItem[], parent: string) => {
+    for (const item of items) {
+      if (item.id) {
+        if (out.has(item.id)) twice.add(item.id);
+        out.set(item.id, { item, parent });
+      }
+      if (item.item) walk(item.item, item.id ?? item.name);
+    }
+  };
+  for (const c of collections) walk(c.item ?? [], c._id);
+  for (const id of twice) out.delete(id);
+  return out;
+}
+
+const findMoves = (base: WorkspaceData, local: WorkspaceData, remote: WorkspaceData): Moves =>
+  ({ base: placesOf(base.collections), local: placesOf(local.collections), remote: placesOf(remote.collections) });
+
+/** Whole entries (database connections, mock collections): the side that changed one wins, and local when both did. */
+function mergeEntries<T>(base: T[] | undefined, local: T[] | undefined, remote: T[] | undefined, idOf: (entry: T) => string): T[] {
+  const [b, l, r] = [base, local, remote].map((list) => new Map((list ?? []).map((e) => [idOf(e), e])));
+  const out: T[] = [];
+  for (const id of new Set([...l.keys(), ...r.keys()])) {
+    const [bv, lv, rv] = [b.get(id), l.get(id), r.get(id)];
+    // a list the other side never sent (older version) deletes nothing
+    const pick = !remote || deepEqual(rv, bv) ? lv : !local || deepEqual(lv, bv) ? rv : lv ?? rv;
+    if (pick) out.push(pick);
+  }
+  return out;
+}
+
 // ─── Items (recursive) ───────────────────────────────────────────────────────
 
 function mergeItems(
@@ -253,8 +310,8 @@ function mergeItems(
   local: CollectionItem[],
   remote: CollectionItem[],
   path: string[],
-  localReqChanges: Map<string, EntityChange<CollectionItem>>,
-  remoteReqChanges: Map<string, EntityChange<CollectionItem>>,
+  parent: string,
+  changes: Changes,
   conflicts: MergeConflictNode[],
   onAuto: () => void,
 ): CollectionItem[] {
@@ -270,16 +327,27 @@ function mergeItems(
     if (seen.has(key)) return;
     seen.add(key);
 
-    const b = baseMap.get(key);
-    const l = localMap.get(key);
-    const r = remoteMap.get(key);
+    let b = baseMap.get(key);
+    let l = localMap.get(key);
+    let r = remoteMap.get(key);
 
     if (!l && !r) return; // both deleted
-    if (l && !b && !r) { ordered.push(l); onAuto(); return; } // local added
-    if (r && !b && !l) { ordered.push(r); onAuto(); return; } // remote added
+    const place = { b: changes.moves?.base.get(key), l: changes.moves?.local.get(key), r: changes.moves?.remote.get(key) };
+    if (place.b && place.l && place.r) {
+      // it exists on every side: one place in the result, the one local chose, or the remote one if local did not move it
+      const home = place.l.parent !== place.b.parent ? place.l.parent : place.r.parent;
+      if (home !== parent) { onAuto(); return; }
+      b = place.b.item; l = place.l.item; r = place.r.item;
+    }
+    if ((l && !b && !r) || (r && !b && !l)) { // added by one side
+      const added = (l ?? r)!;
+      ordered.push(added.item ? { ...added, item: mergeItems([], l?.item ?? [], r?.item ?? [], [...path, added.name], key, changes, conflicts, onAuto) } : added);
+      onAuto();
+      return;
+    }
 
-    const lc = localReqChanges.get(key);
-    const rc = remoteReqChanges.get(key);
+    const lc = changes.local.get(key);
+    const rc = changes.remote.get(key);
 
     // delete-vs-edit
     if (!l && b && r && rc?.kind === 'modified') {
@@ -300,7 +368,7 @@ function mergeItems(
       const at: Place = { id: key, domain: 'request', label: l.name, path, conflicts, onAuto };
       const mergedFolder = mergeFields(b, l, r, ['id', 'item', 'event', 'request'], '', at);
       mergeScripts(b?.event, l.event, r.event, mergedFolder, at);
-      mergedFolder.item = mergeItems(b?.item ?? [], l.item ?? [], r.item ?? [], [...path, l.name], localReqChanges, remoteReqChanges, conflicts, onAuto);
+      mergedFolder.item = mergeItems(b?.item ?? [], l.item ?? [], r.item ?? [], [...path, l.name], key, changes, conflicts, onAuto);
       ordered.push(mergedFolder);
     } else {
       const mergedItem = mergeRequestItem(b ?? null, l, r, path, conflicts, onAuto);
@@ -385,6 +453,8 @@ const same = (key: string, a: unknown, b: unknown) => (key === 'url'
 const NESTED = new Set(['mongodb', 'grpc', 'sql', 'database', 'requestSettings', 'apilix']);
 /** Shown and edited as they are in the conflict window; every other field is JSON. */
 const TEXT_FIELD = /(^|\.)(name|description|method|script)$/;
+/** Nothing works without them: they cannot be emptied. */
+const REQUIRED_FIELD = /(^|\.)(name|method)$/;
 const show = (field: string, value: unknown): string => (value === undefined ? '' : TEXT_FIELD.test(field) && typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 
 function fieldConflict(field: string, b: unknown, l: unknown, r: unknown, at: Place): void {
@@ -517,7 +587,8 @@ export function applyNodeResolution(data: WorkspaceData, conflict: MergeConflict
   const node = list[index] as AppCollection & CollectionItem;
   if (!known) {
     // the whole collection or request: deleted on one side, edited on the other
-    if (value.trim() === '') { if (explicit) list.splice(index, 1); return; }
+    // with contradictory moves the id can be there twice: which one is meant is unknown, so both stay
+    if (value.trim() === '') { if (explicit && (conflict.domain === 'collection' || placesOf(data.collections).has(id) || !node.id)) list.splice(index, 1); return; }
     const parsed = parseJson(value);
     if (isPlain(parsed)) list[index] = parsed as unknown as typeof node;
   } else if (part === 'body') {
@@ -532,12 +603,29 @@ export function applyNodeResolution(data: WorkspaceData, conflict: MergeConflict
       if (!Object.hasOwn(target, key) || !isPlain(target[key])) return;
       target = target[key] as Loose;
     }
-    if (value === '') delete target[last];
+    if (value === '') { if (!REQUIRED_FIELD.test(field)) delete target[last]; }
     else {
       const next = TEXT_FIELD.test(field) ? value : parseJson(value);
       if (next !== undefined) target[last] = next;
     }
   }
+}
+
+/** Why a text typed for a conflict cannot be used, or null. */
+export function resolutionError(conflict: MergeConflictNode, value: string): string | null {
+  const part = conflict.id.includes('#') ? conflict.id.slice(conflict.id.lastIndexOf('#') + 1) : '';
+  const node = conflict.domain === 'request' || conflict.domain === 'collection';
+  if (node && part.startsWith('field:')) {
+    const field = part.slice('field:'.length);
+    if (REQUIRED_FIELD.test(field)) return value.trim() ? null : 'This cannot be empty.';
+    if (TEXT_FIELD.test(field)) return null;
+  } else if (conflict.domain === 'environment' && conflict.kind === 'rename-vs-rename') {
+    return value.trim() ? null : 'This cannot be empty.';
+  } else if (conflict.domain === 'collectionVariables' || (conflict.domain === 'environment' && part) || (node && ['body', 'prerequest', 'test'].includes(part))
+    || (conflict.domain === 'globalVariables' && !conflict.id.startsWith('global-meta#'))) {
+    return null; // plain text
+  }
+  return value === '' || parseJson(value) !== undefined ? null : 'This is not valid JSON.';
 }
 
 function parseJson(text: string): unknown {
@@ -570,17 +658,12 @@ function mergeEnvironments(
   base: AppEnvironment[],
   local: AppEnvironment[],
   remote: AppEnvironment[],
-  localDiff: ReturnType<typeof diffWorkspace>,
-  remoteDiff: ReturnType<typeof diffWorkspace>,
   conflicts: MergeConflictNode[],
   onAuto: () => void,
 ): AppEnvironment[] {
   const baseMap = new Map(base.map(e => [e._id, e]));
   const localMap = new Map(local.map(e => [e._id, e]));
   const remoteMap = new Map(remote.map(e => [e._id, e]));
-
-  const lChanges = indexById(localDiff.environments);
-  const rChanges = indexById(remoteDiff.environments);
 
   const allIds = new Set([...baseMap.keys(), ...localMap.keys(), ...remoteMap.keys()]);
   const result: AppEnvironment[] = [];
@@ -595,14 +678,14 @@ function mergeEnvironments(
     if (l && !b && !r) { result.push(l); onAuto(); continue; }
 
     if (!l && b && r) {
-      if (rChanges.get(id)?.kind === 'modified') {
+      if (!deepEqual(b, r)) {
         result.push(r);
         conflicts.push(makeConflict(id, 'environment', 'delete-vs-edit', r.name, b, null, r));
       } else { onAuto(); }
       continue;
     }
     if (!r && b && l) {
-      if (lChanges.get(id)?.kind === 'modified') {
+      if (!deepEqual(b, l)) {
         result.push(l);
         conflicts.push(makeConflict(id, 'environment', 'delete-vs-edit', l.name, b, l, null));
       } else { onAuto(); }
@@ -613,83 +696,63 @@ function mergeEnvironments(
 
     const mergedEnv: AppEnvironment = { ...l };
 
-    // Name
-    const bName = b?.name ?? l.name;
-    if (l.name !== bName && r.name !== bName && l.name !== r.name) {
-      conflicts.push(makeConflict(id, 'environment', 'rename-vs-rename', l.name, bName, l.name, r.name));
-    } else if (l.name === bName && r.name !== bName) {
-      mergedEnv.name = r.name;
-      onAuto();
+    if (l.name !== r.name && r.name !== b?.name) {
+      if (l.name === b?.name) { mergedEnv.name = r.name; onAuto(); }
+      else conflicts.push(makeConflict(id, 'environment', 'rename-vs-rename', l.name, b?.name, l.name, r.name));
     }
 
-    // Values: merge by key name
-    // Use full row objects so metadata (enabled, secret, type) is preserved.
-    const bRows = Object.fromEntries((b?.values ?? []).map(v => [v.key, v]));
-    const lRows = Object.fromEntries(l.values.map(v => [v.key, v]));
-    const rRows = Object.fromEntries(r.values.map(v => [v.key, v]));
-
-    const bVals = Object.fromEntries((b?.values ?? []).map(v => [v.key, v.value]));
-    const lVals = Object.fromEntries(l.values.map(v => [v.key, v.value]));
-    const rVals = Object.fromEntries(r.values.map(v => [v.key, v.value]));
-
-    const allKeys = new Set([...Object.keys(bVals), ...Object.keys(lVals), ...Object.keys(rVals)]);
-    const mergedValues: AppEnvironment['values'] = [];
-
-    for (const key of allKeys) {
-      const bv = bVals[key];
-      const lv = lVals[key];
-      const rv = rVals[key];
-
-      const lChanged = lv !== bv;
-      const rChanged = rv !== bv;
-
-      // Base row used to carry non-value metadata (enabled, secret, type) when
-      // neither side modified the row, or as a fallback for new rows.
-      const lRow = lRows[key];
-      const rRow = rRows[key];
-      const bRow = bRows[key];
-
-      if (!lChanged && !rChanged) {
-        // the flags (enabled, type...) can change alone; a value secret on one side stays secret
-        if (lRow && rRow) {
-          const row = deepEqual(lRow, bRow) ? rRow : lRow;
-          mergedValues.push(lRow.secret || rRow.secret ? { ...row, secret: true } : row);
-        } else if (lRow) mergedValues.push(lRow);
-      } else if (lChanged && !rChanged) {
-        if (lv !== undefined) mergedValues.push({ ...(bRow ?? lRow!), ...lRow!, value: lv });
-        else { /* deleted by local */ }
-        onAuto();
-      } else if (!lChanged && rChanged) {
-        if (rv !== undefined) mergedValues.push({ ...(bRow ?? lRow ?? rRow!), ...rRow!, value: rv });
-        else { /* deleted by remote */ }
-        onAuto();
-      } else {
-        // Both changed
-        if (lv === rv) {
-          // Values converged — prefer local metadata
-          if (lv !== undefined) mergedValues.push({ ...(bRow ?? lRow!), ...lRow!, value: lv });
-          onAuto();
-        } else {
-          // Conflict — default to local value and metadata
-          mergedValues.push({ ...(bRow ?? lRow!), ...lRow!, value: lv ?? '' });
-          conflicts.push({
-            id: `${id}#${key}`,
-            domain: 'environment',
-            kind: 'field-overlap',
-            label: `${mergedEnv.name} — ${key}`,
-            base: bv ?? null,
-            local: lv ?? '',
-            remote: rv ?? '',
-          });
-        }
-      }
+    const values = mergeRows(id, b?.values, l.values, r.values, mergedEnv.name, conflicts, onAuto);
+    if (values) mergedEnv.values = values;
+    else {
+      // the same variable twice: it cannot be merged by name, so the whole list is one choice
+      conflicts.push(makeConflict(id, 'environment', 'field-overlap', l.name, b, mergedEnv, { ...r, name: mergedEnv.name }));
     }
-
-    mergedEnv.values = mergedValues;
     result.push(mergedEnv);
   }
 
   return result;
+}
+
+type Rows = AppEnvironment['values'];
+
+/** Null when a name appears twice on a side and both sides changed the list. A row secret on one side stays secret. */
+function mergeRows(envId: string, b: Rows | undefined, l: Rows, r: Rows, envName: string, conflicts: MergeConflictNode[], onAuto: () => void): Rows | null {
+  if (deepEqual(l, r) || deepEqual(r, b)) return l;
+  const secretIn = (...rows: Array<Rows[number] | undefined>) => (rows.some((row) => row?.secret) ? { secret: true } : {});
+  const twice = [b ?? [], l, r].some((rows) => new Set(rows.map((v) => v.key)).size !== rows.length);
+  if (twice) {
+    if (!deepEqual(l, b)) return null;
+    onAuto();
+    const hidden = new Set(l.filter((v) => v.secret).map((v) => v.key));
+    return r.map((v) => (hidden.has(v.key) ? { ...v, secret: true } : v));
+  }
+  const [bRows, lRows, rRows] = [b ?? [], l, r].map((rows) => new Map(rows.map((v) => [v.key, v])));
+  const out: Rows = [];
+  for (const key of new Set([...lRows.keys(), ...rRows.keys()])) {
+    const [bRow, lRow, rRow] = [bRows.get(key), lRows.get(key), rRows.get(key)];
+    if (deepEqual(lRow, rRow) || deepEqual(rRow, bRow)) {
+      if (lRow) out.push({ ...lRow, ...secretIn(lRow, rRow) });
+      if (!deepEqual(lRow, rRow)) onAuto();
+    } else if (deepEqual(lRow, bRow)) {
+      if (rRow) out.push({ ...rRow, ...secretIn(lRow, rRow) });
+      onAuto();
+    } else if (!lRow || !rRow) {
+      // deleted on one side, changed on the other: kept until the user decides
+      out.push((lRow ?? rRow)!);
+      conflicts.push({ id: `${envId}#${key}`, domain: 'environment', kind: 'delete-vs-edit', label: `${envName} — ${key}`, base: bRow?.value ?? null, local: lRow?.value ?? '', remote: rRow?.value ?? '' });
+    } else {
+      const row = { ...lRow, ...secretIn(lRow, rRow) };
+      // off on one side only: the side that switched it, or off when nobody knows
+      if (lRow.enabled !== rRow.enabled) row.enabled = bRow ? (lRow.enabled === bRow.enabled ? rRow.enabled : lRow.enabled) : false;
+      if (lRow.value !== rRow.value && rRow.value !== bRow?.value) {
+        if (lRow.value === bRow?.value) row.value = rRow.value;
+        else conflicts.push({ id: `${envId}#${key}`, domain: 'environment', kind: 'field-overlap', label: `${envName} — ${key}`, base: bRow?.value ?? null, local: lRow.value, remote: rRow.value });
+      }
+      out.push(row);
+      onAuto();
+    }
+  }
+  return out;
 }
 
 // ─── Global variables ─────────────────────────────────────────────────────────
@@ -745,9 +808,7 @@ function mergeFlatRecord(
   const allKeys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]);
 
   for (const key of allKeys) {
-    const b = base[key];
-    const l = local[key];
-    const r = remote[key];
+    const [b, l, r] = [base, local, remote].map((record) => (Object.hasOwn(record, key) ? record[key] : undefined));
     const lChanged = l !== b;
     const rChanged = r !== b;
 
@@ -764,11 +825,12 @@ function mergeFlatRecord(
         if (l !== undefined) merged[key] = l; else delete merged[key];
         onAuto();
       } else {
-        if (l !== undefined) merged[key] = l; else delete merged[key];
+        // deleted on one side, changed on the other: kept until the user decides
+        merged[key] = (l ?? r)!;
         conflicts.push({
           id: `${id}#${key}`,
           domain,
-          kind: 'field-overlap',
+          kind: l === undefined || r === undefined ? 'delete-vs-edit' : 'field-overlap',
           label: `${key}`,
           base: b ?? null,
           local: l ?? '',

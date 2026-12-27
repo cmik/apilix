@@ -811,13 +811,14 @@ While a conflict is unresolved the merged result holds the local value. What the
 | Deleted by remote, unmodified by local | Omit | No |
 | **Deleted by local, modified by remote** | Include remote version | Yes — `delete-vs-edit` |
 | **Deleted by remote, modified by local** | Include local version | Yes — `delete-vs-edit` |
+| Moved by one side, modified by the other | One item, in its new place, with the changes | Only if fields overlap |
 | Present on both sides, both modified | Run `mergeRequestItem` | Yes if fields overlap |
 
 Folders recurse: `mergeItems` is called on `item[]` for every folder node, so the same rules apply at any nesting depth.
 
 #### Body — JSON Structural Merge
 
-When both sides changed `request.body.raw` and all three versions (base, local, remote) parse as valid JSON objects or arrays, Apilix performs a **key-level** three-way merge:
+When both sides changed `request.body.raw` and all three versions (base, local, remote) parse as valid JSON objects, Apilix performs a **key-level** three-way merge:
 
 - Keys changed only by local → take local value
 - Keys changed only by remote → take remote value  
@@ -825,7 +826,7 @@ When both sides changed `request.body.raw` and all three versions (base, local, 
 - Keys added only by local or remote → include
 - Keys deleted by one side, unchanged by other → delete
 
-If any version does not parse as JSON, the merge falls back to **line-based LCS diff**. Non-overlapping changed line ranges are auto-resolved. Overlapping ranges produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
+If any version is not a JSON object (a list, or not JSON), the merge falls back to **line-based LCS diff**. Non-overlapping changed line ranges are auto-resolved. Overlapping ranges produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
 
 #### Environments
 
@@ -838,6 +839,9 @@ Merged by environment `_id`. Values are merged by variable key name:
 | Key changed by both, same value | Take either (auto) |
 | Key changed by both, different values | `field-overlap` conflict on `{envName} — {key}` |
 | Key deleted by one side, unchanged by other | Delete |
+| Key deleted by one side, changed by the other | `delete-vs-edit` conflict; the variable is kept until you choose |
+| Only a flag changed (enabled, secret) | Take the side that changed it; a variable secret on either side stays secret |
+| The same key written twice, changed by both | One conflict for the whole environment |
 
 Name renames follow the same rule as request names.
 
@@ -868,7 +872,7 @@ Names stay unique (case-insensitive) after a merge: later duplicates get a "(2)"
 |---|---|---|
 | `cookieJar` | Always keep local | Session-local; cookies are not meaningful across machines |
 | `activeEnvironmentId` | Always keep local | Per-session UI state |
-| `mockCollections` | Always keep local | Rarely edited concurrently |
+| `mockCollections` and database connections | Entry by entry: take the side that changed it, local if both did | Rarely edited concurrently |
 | `mockPort` | Take local if changed from base, else take remote | Simple last-writer-wins |
 
 ### Snapshot Ring Buffer

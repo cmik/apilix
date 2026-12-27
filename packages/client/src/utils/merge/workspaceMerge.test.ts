@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import type { WorkspaceData, AppCollection, AppEnvironment, CollectionItem } from '../../types';
-import { applyNodeResolution, mergeWorkspaces } from './workspaceMerge';
+import { applyNodeResolution, mergeWorkspaces, resolutionError } from './workspaceMerge';
+import { applyResolution } from '../../components/ConflictMergeModal';
 
 // ─── Factories ────────────────────────────────────────────────────────────────
 
@@ -485,5 +487,103 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
     for (const [l, r] of [[false, true], [true, false]]) {
       expect(mergeWorkspaces(env(true), env(l), env(r)).merged.environments[0].values[0].enabled).toBe(false);
     }
+  });
+
+  it('follows a request moved by one side and edited by the other', () => {
+    const move = ({ c, f }: ReturnType<typeof nodes>) => { c.item.push(f.item!.shift()!); };
+    const edit = ({ r }: ReturnType<typeof nodes>) => { r.request!.method = 'PUT'; };
+    for (const [l, r] of [[move, edit], [edit, move]]) {
+      const { conflicts, merged } = run(l, r);
+      expect(conflicts).toEqual([]);
+      const [c] = merged.collections;
+      expect(c.item.map((i) => i.id).sort()).toEqual(['f', 'r']);
+      expect(c.item.find((i) => i.id === 'r')!.request!.method).toBe('PUT');
+      expect(c.item.find((i) => i.id === 'f')!.item!.map((i) => i.id)).toEqual(['m']);
+    }
+  });
+
+  it('follows it into a new folder too, and loses nothing when moves contradict each other', () => {
+    const toNew = ({ c, f }: ReturnType<typeof nodes>) => { c.item.push({ id: 'n', name: 'New', item: [f.item!.shift()!] }); };
+    const { merged } = run(toNew, ({ r }) => { r.request!.method = 'PUT'; });
+    expect(merged.collections[0].item[1].item![0].request!.method).toBe('PUT');
+    const two = () => makeWorkspace({ collections: [makeCollection('c', 'C', [{ id: 'a', name: 'A', item: [] }, { id: 'b', name: 'B', item: [] }])] });
+    const [l, r] = [two(), two()];
+    const put = (ws: WorkspaceData, into: number) => { const items = ws.collections[0].item; const [other] = items.splice(1 - into, 1); items[0].item!.push(other); };
+    put(l, 1); put(r, 0);
+    const text = JSON.stringify(mergeWorkspaces(two(), l, r).merged.collections);
+    expect(text).toContain('"id":"a"');
+    expect(text).toContain('"id":"b"');
+  });
+
+  it('a deleted collection whose requests were edited is a conflict', () => {
+    const edited = start(); nodes(edited).r.request!.method = 'PUT';
+    for (const [l, r] of [[edited, makeWorkspace()], [makeWorkspace(), edited]]) {
+      const { conflicts, merged } = mergeWorkspaces(start(), l, r);
+      expect(conflicts).toMatchObject([{ id: 'c1', kind: 'delete-vs-edit' }]);
+      expect(merged.collections).toEqual(edited.collections);
+    }
+  });
+
+  it('a name cannot be emptied', () => {
+    const { conflicts, merged } = run(({ c }) => { c.info.name = 'A'; }, ({ c }) => { c.info.name = 'B'; });
+    applyNodeResolution(merged, conflicts[0], '');
+    expect(merged.collections[0].info.name).toBe('A');
+    expect(resolutionError(conflicts[0], ' ')).toMatch(/empty/);
+    expect(resolutionError(conflicts[0], 'C')).toBeNull();
+  });
+
+  it('refuses a text that cannot be read, only where JSON is needed', () => {
+    const at = (id: string) => ({ id, domain: 'request', kind: 'field-overlap', label: '', base: null, local: '', remote: '' }) as const;
+    expect(resolutionError(at('r#field:request.header'), '[{},]')).toMatch(/JSON/);
+    expect(resolutionError(at('r#field:request.header'), '[]')).toBeNull();
+    for (const id of ['r#body', 'r#test', 'r#field:description', 'r#field:request.mongodb.script']) expect(resolutionError(at(id), '{ x')).toBeNull();
+  });
+});
+
+describe('mergeWorkspaces: environments, variables and lists', () => {
+  const row = (key: string, value: string, more = {}) => ({ key, value, enabled: true, ...more });
+  const env = (name: string, ...values: AppEnvironment['values']) => makeWorkspace({ environments: [{ _id: 'e', name, values }] });
+
+  it('without a base, asks about a name and keeps a secret secret', () => {
+    const { conflicts, merged } = mergeWorkspaces(makeWorkspace(), env('Staging', row('t', 'abc')), env('Preprod', row('t', 'abc', { secret: true })));
+    expect(conflicts).toMatchObject([{ kind: 'rename-vs-rename' }]);
+    expect(merged.environments[0]).toMatchObject({ name: 'Staging', values: [{ secret: true }] });
+    applyResolution(merged, conflicts[0], conflicts[0].remote);
+    expect(merged.environments[0]).toMatchObject({ name: 'Preprod', values: [{ key: 't' }] });
+  });
+
+  it('a variable deleted on one side and changed on the other is kept until the choice to delete', () => {
+    const base = env('E', row('constructor', '1'), row('b', '1'));
+    const edited = env('E', row('constructor', '2'), row('b', '1'));
+    for (const [l, r] of [[edited, env('E', row('b', '1'))], [env('E', row('b', '1')), edited]]) {
+      const { conflicts, merged } = mergeWorkspaces(base, l, r);
+      expect(conflicts).toMatchObject([{ kind: 'delete-vs-edit' }]);
+      expect(merged.environments[0].values).toHaveLength(2);
+      applyResolution(merged, conflicts[0], '');
+      expect(merged.environments[0].values.map((v) => v.key)).toEqual(['b']);
+    }
+    const flat = mergeWorkspaces(makeWorkspace({ globalVariables: { a: '1' } }), makeWorkspace({ globalVariables: { a: '2' } }), makeWorkspace());
+    expect(flat.merged.globalVariables).toEqual({ a: '2' });
+    applyResolution(flat.merged, flat.conflicts[0], '');
+    expect(flat.merged.globalVariables).toEqual({});
+  });
+
+  it('keeps a variable written twice', () => {
+    const base = env('E', row('u', '1'), row('u', '2', { enabled: false }));
+    expect(mergeWorkspaces(base, base, base).merged.environments).toEqual(base.environments);
+    const more = env('E', ...base.environments[0].values, row('x', '1'));
+    expect(mergeWorkspaces(base, base, more).merged.environments).toEqual(more.environments);
+    expect(mergeWorkspaces(base, env('E', row('u', '3')), more).conflicts).toMatchObject([{ id: 'e', kind: 'field-overlap' }]);
+  });
+
+  it('an environment both renamed and edited is not deleted silently', () => {
+    expect(mergeWorkspaces(env('E', row('a', '1')), env('F', row('a', '2')), makeWorkspace()).conflicts).toMatchObject([{ kind: 'delete-vs-edit' }]);
+  });
+
+  it('merges connections and mock collections entry by entry', () => {
+    const lists = (...ids: string[]) => makeWorkspace({ databases: ids.map((_id) => ({ _id, name: _id })) as never, mockCollections: ids.map((id) => ({ id, name: id, enabled: true, description: '' })) });
+    const idsOf = (ws: WorkspaceData) => [ws.databases!.map((d) => d._id), ws.mockCollections.map((c) => c.id)];
+    expect(idsOf(mergeWorkspaces(makeWorkspace(), lists('a'), lists('b')).merged)).toEqual([['a', 'b'], ['a', 'b']]);
+    expect(idsOf(mergeWorkspaces(lists('a', 'b'), lists('b', 'c'), lists('a', 'b')).merged)).toEqual([['b', 'c'], ['b', 'c']]);
   });
 });
