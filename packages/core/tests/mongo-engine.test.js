@@ -183,7 +183,7 @@ test('two first calls at the same time share one client', async (t) => {
   await mongoEngine.closeConnection(uri);
 });
 
-test('a connection still pending when all are closed is not kept', async (t) => {
+test('a connection still pending when all are closed is dropped, and its caller gets a new one', async (t) => {
   let closed = 0;
   mockMongoClient(t);
   t.mock.method(MongoClient.prototype, 'connect', async function () { await new Promise((r) => setTimeout(r, 10)); return this; });
@@ -193,7 +193,7 @@ test('a connection still pending when all are closed is not kept', async (t) => 
   await mongoEngine.closeAll();
   const before = closed;
   const second = mongoEngine.getClient(uri); // a new attempt, not the abandoned one
-  await assert.rejects(first, /the connection was closed/);
+  assert.equal(await first, await second);
   assert.equal(closed, before + 1);
   assert.equal(await second, await mongoEngine.getClient(uri));
   await mongoEngine.closeConnection(uri);

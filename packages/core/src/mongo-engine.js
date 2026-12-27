@@ -51,7 +51,12 @@ class MongoEngine {
       });
       this.connecting.set(connectionUri, pending);
     }
-    return this.connecting.get(connectionUri);
+    try {
+      return await this.connecting.get(connectionUri);
+    } catch (error) {
+      if (error.abandoned) return this.getClient(connectionUri); // e.g. the trusted certificates changed meanwhile
+      throw error;
+    }
   }
 
   /** `current` tells whether the connection is still wanted: not once closeConnection or closeAll was called. */
@@ -64,13 +69,16 @@ class MongoEngine {
 
     try {
       await client.connect();
-      if (!current()) throw new Error('the connection was closed');
-      this.clients.set(connectionUri, client);
-      return client;
+      if (current()) {
+        this.clients.set(connectionUri, client);
+        return client;
+      }
     } catch (error) {
       await client.close().catch(() => {});
-      throw new Error(`Failed to connect to MongoDB: ${error.message}`);
+      throw Object.assign(new Error(`Failed to connect to MongoDB: ${error.message}`), { abandoned: !current() });
     }
+    await client.close().catch(() => {});
+    throw Object.assign(new Error('The MongoDB connection was closed'), { abandoned: true });
   }
 
   /**
