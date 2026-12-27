@@ -33,10 +33,10 @@ test('a removed variable falls back to the next scope, in the script and in the 
   const code = `apx.environment.unset('token'); const a = apx.variables.get('token');
     apx.collection.unset('token'); const b = apx.variables.get('token');
     apx.globals.unset('token'); const c = apx.variables.get('token');
-    apx.environment.set('said', [a, b, c, apx.variables.has('token')].join());`;
+    apx.environment.set('said', [a, b, c, apx.variables.has('token'), apx.iterationData.get('token')].join());`;
   const run = (js, more) => executeRequest({ name: 'a', event: [event('prerequest', js)], request: { method: 'GET', url: `${url}/{{token}}` } }, { ...scopes(), ...more });
   const r = await run(code, { collVars: [{ key: 'token', value: 'default' }] });
-  assert.equal(r.updatedEnvironment.said, 'coll,glob,default,true');
+  assert.equal(r.updatedEnvironment.said, 'coll,glob,default,true,default');
   await run("apx.environment.unset('token')");
   await run("apx.environment.unset('token'); apx.variables.set('token', 'set')");
   await run("apx.environment.unset('token')", { dataRow: { token: 'row' } });
@@ -47,6 +47,7 @@ test('a secret can be removed by name, not by clear, and is never read', () => w
   const run = (code) => executeRequest({ name: 'a', event: [event('test', code)], request: { method: 'GET', url } }, { ...scopes(), secretKeys: ['token'] });
   assert.deepEqual((await run("apx.environment.unset('token')")).updatedEnvironment, { keep: '1' });
   assert.deepEqual((await run('apx.environment.clear()')).updatedEnvironment, { token: 'env' });
+  assert.deepEqual((await run("apx.environment.set('token', 'x'); apx.environment.clear()")).updatedEnvironment, { token: 'env' });
   const told = await run("apx.collection.unset('token'); apx.environment.set('said', String(apx.variables.get('token')))");
   assert.equal(told.updatedEnvironment.said, 'undefined');
 }));
@@ -60,6 +61,21 @@ test('removals travel between a script and the requests it launches', () => with
   const login = await run("apx.environment.set('token', 'fresh')", "apx.environment.unset('token'); apx.executeRequest('Child', () => apx.environment.set('said', apx.environment.get('token')))");
   assert.deepEqual(login.updatedEnvironment, { token: 'fresh', said: 'fresh' });
   assert.notEqual(seen[3], '/env');
+}));
+
+test('a child that removes a variable: what the caller wrote before goes, what it writes meanwhile stays', () => withServer(async (url) => {
+  const run = (childCode, code, more) => executeRequest({ name: 'a', event: [event('test', code)], request: { method: 'GET', url } },
+    { ...scopes(), ...more, collectionItems: [{ id: 'c', name: 'Child', event: [event('test', childCode)], request: { method: 'GET', url } }] });
+  const said = "apx.globals.set('said', [apx.environment.get('token'), apx.environment.has('token')].join())";
+  const generic = await run("apx.environment.unset('token'); apx.collection.unset('token'); apx.globals.unset('token')", "apx.variables.set('token', 'a'); apx.executeRequest('Child', () => apx.globals.set('said', String(apx.variables.get('token'))))");
+  assert.deepEqual(after(generic), [{ keep: '1' }, { c: '1' }, { g: '1', said: 'undefined' }]);
+  const meanwhile = await run("apx.environment.unset('token')", "apx.executeRequest('Child', () => {}); apx.environment.set('token', 'new')");
+  assert.equal(meanwhile.updatedEnvironment.token, 'new');
+  const secret = await run("apx.environment.unset('token')", `apx.environment.set('token', 'mine'); apx.executeRequest('Child', () => { ${said} })`, { secretKeys: ['token'] });
+  assert.equal(secret.updatedGlobals.said, ',false');
+  assert.deepEqual(secret.updatedEnvironment, { keep: '1' });
+  const refreshed = await run("apx.environment.set('token', 'fresh')", "apx.executeRequest('Child', () => apx.environment.clear())", { secretKeys: ['token'] });
+  assert.deepEqual(refreshed.updatedEnvironment, { token: 'env' });
 }));
 
 test('the next request of a run no longer has the variable', () => withServer(async (url, seen) => {

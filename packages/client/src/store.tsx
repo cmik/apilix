@@ -897,9 +897,10 @@ function reduce(state: AppState, action: AppAction): AppState {
       return { ...state, runnerPreselection: action.payload };
 
     case 'UPDATE_ACTIVE_ENV_VARS': {
-      if (!state.activeEnvironmentId) return state;
+      const environmentId = action.environmentId ?? state.activeEnvironmentId;
+      if (!environmentId) return state;
       const updatedEnvs = state.environments.map(env => {
-        if (env._id !== state.activeEnvironmentId) return env;
+        if (env._id !== environmentId) return env;
         // a row switched off was not sent to the script: it stays
         const gone = new Set(action.removed ?? []);
         const updatedValues = env.values.filter(v => !v.enabled || !gone.has(v.key)).map(v => ({

@@ -649,7 +649,7 @@ All stores support the same interface:
 |---|---|
 | `.get(key)` | Read a value (returns `undefined` if absent) |
 | `.set(key, value)` | Write a value (stored as string) |
-| `.unset(key)` | Remove a key, also from the saved environment, collection variables or globals. `{{key}}` then takes the value of the next scope that has it |
+| `.unset(key)` | Remove a key. On `environment`, `collectionVariables` and `globals` the saved variable is removed too (`apx.variables` only forgets what this script wrote). `{{key}}` then takes the value of the next scope that has it |
 | `.has(key)` | Returns `true` if the key exists |
 | `.clear()` | Remove all keys (namespaced stores only). [Secret variables](#secret-variables) stay: remove one with `.unset()` |
 | `.toObject()` | Snapshot as a plain JS object |

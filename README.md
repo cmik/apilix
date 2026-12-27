@@ -633,7 +633,7 @@ Globals can be read and written from scripts:
 apx.globals.set("api_version", "v2");
 apx.globals.get("api_version");   // → "v2"
 apx.globals.unset("api_version");
-apx.globals.clear();              // remove all globals
+apx.globals.clear();              // remove all globals, except secret ones
 ```
 
 Changes made in scripts are propagated back to the store after the request completes and carry forward to subsequent requests in the Runner.

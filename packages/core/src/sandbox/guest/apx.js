@@ -381,6 +381,8 @@ function createApx(input, io) {
 
   // The names this script removed, by scope: a value written later takes its name out.
   const removed = { environment: new Set(), collectionVariables: new Set(), globals: new Set() };
+  // drops what a store remembers of its own writes, by the set of its removed names
+  const forget = new Map();
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   // from the strongest scope to the weakest, as in buildVariables (request-engine.js)
   const scopes = [
@@ -402,6 +404,7 @@ function createApx(input, io) {
     const isNamespaced = namespaceSrc !== undefined;
     // a hidden name only ever gives back what was written into this very scope by this script
     const ownWrites = new Map();
+    if (deletedKeys) forget.set(deletedKeys, (k) => ownWrites.delete(k));
     const written = (k) => (isNamespaced ? ownWrites : scriptWrites);
     return {
       get(key) {
@@ -459,7 +462,7 @@ function createApx(input, io) {
           Object.keys(namespaceBucket || {}).forEach(k => {
             delete updatedVariables[k];
             delete namespaceBucket[k];
-            deletedKeys.add(k);
+            if (!isHidden(k)) deletedKeys.add(k); // a saved secret is only removed by name
           });
         }
       },
@@ -535,11 +538,11 @@ function createApx(input, io) {
       get(key) {
         const k = String(key);
         if (inDataRow(k)) return dataRow[k];
-        return refused(k.trim()) ? undefined : variables[key];
+        return refused(k.trim()) ? undefined : flatValue(k);
       },
       has(key) {
         const k = String(key);
-        return inDataRow(k) || (!refused(k.trim()) && key in variables);
+        return inDataRow(k) || (!refused(k.trim()) && flatValue(k) !== undefined);
       },
     },
 
@@ -635,6 +638,8 @@ function createApx(input, io) {
 
     executeRequest(requestName, callback) {
       answer((async () => {
+        const buckets = { environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations };
+        const sent = Object.fromEntries(Object.entries({ ...buckets, variables: updatedVariables }).map(([scope, values]) => [scope, { ...values }]));
         const reply = await io.request('child', requestName, {
           variables: updatedVariables, environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations, removed: removedNames(),
         });
@@ -642,13 +647,19 @@ function createApx(input, io) {
         if (reply.error) throw new Error(reply.error);
         // What the child request changed is seen by the rest of this script, and by the request it belongs to.
         const { environment, collectionVariables, globals } = reply.changes;
-        const buckets = { environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations };
+        const before = { ...updatedVariables };
         for (const scope of Object.keys(removed)) {
           for (const key of Object.keys(reply.changes[scope] || {})) removed[scope].delete(key);
           for (const key of (reply.changes.removed || {})[scope] || []) {
+            // written by this script while the child was running: the script has the last word
+            if (buckets[scope][key] !== sent[scope][key] || before[key] !== sent.variables[key]) continue;
             removed[scope].add(key);
-            if (own(buckets[scope], key) && updatedVariables[key] === buckets[scope][key]) delete updatedVariables[key];
             delete buckets[scope][key];
+            forget.get(removed[scope])(key);
+            scriptWrites.delete(key);
+            const holder = scopes.find(([bucket]) => own(bucket, key));
+            if (holder) updatedVariables[key] = holder[0][key];
+            else delete updatedVariables[key];
           }
         }
         Object.assign(updatedEnvMutations, environment);

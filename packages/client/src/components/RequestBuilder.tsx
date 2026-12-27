@@ -5,6 +5,7 @@ import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { allowedDomainsFor } from '../utils/domains';
 import { pendingScripts, enableInEditor, approveItem } from '../utils/scriptQuarantine';
 import { rebaseEdit } from '../utils/editRebase';
+import { scriptVariableActions } from '../utils/scriptVariables';
 import { createPortal } from 'react-dom';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { DeclarativeAssertion, CollectionItem, CollectionRequest, CollectionHeader, CollectionQueryParam, OAuth2Config, CollectionBody, DatabaseRequestConfig, SqlDatabaseType } from '../types';
@@ -484,9 +485,6 @@ function displayUrl(edit: { method: string; url: string; bodyRaw: string }, vars
   }
   return resolveVariables(edit.url, vars);
 }
-
-/** Variables sent with a request and missing from its result: a script removed them. */
-const namesRemoved = (sent: Record<string, string>, back: Record<string, string>) => Object.keys(sent).filter(k => !Object.hasOwn(back, k));
 
 function buildUpdatedRequestItem(item: CollectionItem, edit: EditState): CollectionItem {
   if (edit.method === 'GRPC') {
@@ -1610,6 +1608,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     };
 
     try {
+      const sentVars = { environmentId: state.activeEnvironmentId, collectionId: activeReq.collectionId, environment: envVars, collectionVariables: collVars, globals: state.globalVariables };
       const result = await executeRequest({
         item,
         environment: envVars,
@@ -1705,18 +1704,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       // 3. Test children (ran after main) — dispatch last so they appear above it
       logChildRequestsRecursively(result.testChildRequests);
 
-      if (result.updatedEnvironment) {
-        dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment, removed: namesRemoved(envVars, result.updatedEnvironment) });
-      }
-      if (result.updatedCollectionVariables) {
-        dispatch({
-          type: 'UPDATE_COLLECTION_VARS',
-          payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables, removed: namesRemoved(collVars, result.updatedCollectionVariables) },
-        });
-      }
-      if (result.updatedGlobals) {
-        dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals, removed: namesRemoved(state.globalVariables, result.updatedGlobals) });
-      }
+      scriptVariableActions(result, sentVars).forEach(dispatch);
       if (result.updatedCookies) {
         Object.entries(result.updatedCookies).forEach(([domain, cookies]) => {
           dispatch({ type: 'UPSERT_DOMAIN_COOKIES', payload: { domain, cookies } });
@@ -1829,6 +1817,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     };
 
     try {
+      const sentVars = { environmentId: state.activeEnvironmentId, collectionId: activeReq.collectionId, environment: envVars, collectionVariables: collVars, globals: state.globalVariables };
       const result = await executeRequest({
         item,
         environment: envVars,
@@ -1911,9 +1900,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
           error: result.error,
         },
       });
-      if (result.updatedEnvironment) dispatch({ type: 'UPDATE_ACTIVE_ENV_VARS', payload: result.updatedEnvironment, removed: namesRemoved(envVars, result.updatedEnvironment) });
-      if (result.updatedCollectionVariables) dispatch({ type: 'UPDATE_COLLECTION_VARS', payload: { collectionId: activeReq.collectionId, vars: result.updatedCollectionVariables, removed: namesRemoved(collVars, result.updatedCollectionVariables) } });
-      if (result.updatedGlobals) dispatch({ type: 'UPDATE_GLOBAL_VARS', payload: result.updatedGlobals, removed: namesRemoved(state.globalVariables, result.updatedGlobals) });
+      scriptVariableActions(result, sentVars).forEach(dispatch);
       if (result.updatedCookies) Object.entries(result.updatedCookies).forEach(([domain, cookies]) => dispatch({ type: 'UPSERT_DOMAIN_COOKIES', payload: { domain, cookies } }));
     } catch (err) {
       const errPayload = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: (err as Error).message, size: 0, testResults: [], error: (err as Error).message };

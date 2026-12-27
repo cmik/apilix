@@ -1530,7 +1530,7 @@ export type AppAction =
   | { type: 'UPDATE_GLOBAL_VARS'; payload: Record<string, string>; removed?: string[] }
   | { type: 'SET_GLOBAL_VARS'; payload: Record<string, string> }
   | { type: 'SET_GLOBAL_VARS_WITH_META'; payload: { values: Record<string, string>; meta: Record<string, GlobalVariableMeta> } }
-  | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string>; removed?: string[] }
+  | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string>; removed?: string[]; /** Default: the active one. */ environmentId?: string }
   | { type: 'UPDATE_COLLECTION'; payload: AppCollection }
   | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry }
   | { type: 'CLEAR_CONSOLE_LOGS' }
