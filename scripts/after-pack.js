@@ -37,8 +37,9 @@ const matches = (file, platform, arch) => {
 };
 
 function rebuildSqlite(moduleDir, electronVersion, arch) {
-	// @electron/rebuild also replaces the copy in the repository's node_modules
-	const restore = snapshotNativeModules(path.join(rootDir, 'node_modules'), ['better-sqlite3']);
+	// @electron/rebuild also replaces the copies it finds in the repository, above the app being packed
+	const restores = [rootDir, path.join(rootDir, 'packages', 'server')]
+		.map((dir) => snapshotNativeModules(path.join(dir, 'node_modules'), ['better-sqlite3']));
 	try {
 		cp.execSync(`npx --yes @electron/rebuild -f -w better-sqlite3 -v ${electronVersion} -a ${arch} -m ${JSON.stringify(moduleDir)}`, {
 			stdio: 'inherit',
@@ -46,8 +47,9 @@ function rebuildSqlite(moduleDir, electronVersion, arch) {
 			env: { ...process.env, npm_config_arch: arch },
 		});
 	} finally {
-		const { failures, kept } = restore();
-		if (failures.length) console.error(`[after-pack] Could not put back the repository's better-sqlite3 (${failures.join('; ')}). The saved copy is in ${kept}.`);
+		for (const { failures, kept } of restores.map((restore) => restore())) {
+			if (failures.length) console.error(`[after-pack] Could not put back the repository's better-sqlite3 (${failures.join('; ')}). The saved copy is in ${kept}.`);
+		}
 	}
 }
 
