@@ -159,4 +159,7 @@ describe('overlapping changes', () => {
   it('a JSON list stays a list', () => {
     expect(mergeJson('[1,2]', '[9,2]', '[1,8]')).toBeNull();
   });
+  it('lines added right after a removed part are a conflict', () => {
+    expect(mergeText(lines('ab'), '', lines('abc')).autoMerged).toBe(false);
+  });
 });

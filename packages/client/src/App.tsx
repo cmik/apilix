@@ -1010,7 +1010,7 @@ export default function App() {
         assertUnchangedSince(state.activeWorkspaceId, localData);
         const meta = await persistSyncBase(
           currentCfg,
-          mergedData,
+          pushed ? mergedData : receiveSynced(pkg.remoteData, localData), // not sent: still a local change next time
           pushedState.timestamp,
           pushedState.version,
           pushed
@@ -1051,7 +1051,7 @@ export default function App() {
           assertUnchangedSince(state.activeWorkspaceId, localData);
           const meta = await persistSyncBase(
             currentCfg,
-            mergedData,
+            receiveSynced(pkg.remoteData, localData), // nothing is sent here
             remoteState.timestamp,
             remoteState.version,
             'sync base after quick-sync conflict auto-merge'
@@ -1148,7 +1148,7 @@ export default function App() {
 
       const remoteState = await getRemoteSyncState(currentCfg);
       assertUnchangedSince(state.activeWorkspaceId, preMergeLocal);
-      const meta = await persistSyncBase(currentCfg, mergedData, remoteState.timestamp, remoteState.version, 'sync base after quick-sync merge apply');
+      const meta = await persistSyncBase(currentCfg, currentCfg.readOnly ? receiveSynced(currentPackage.remoteData, preMergeLocal) : mergedData, remoteState.timestamp, remoteState.version, 'sync base after quick-sync merge apply');
       currentCfg = { ...currentCfg, metadata: meta };
       setQuickSyncConfig(currentCfg);
       setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);

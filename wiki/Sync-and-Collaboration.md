@@ -754,7 +754,7 @@ Pull ↓
      conflicts > 0                           → open ConflictMergeModal
   7. On Apply:
      - Write merged result to local workspace (scripts new to this computer are set aside)
-     - Update lastMergeBaseSnapshotId
+     - Update lastMergeBaseSnapshotId (read-only: to the remote version, so local changes still count as such)
      - If readOnly → stop here (remote is not written)
      - Else → push merged result to remote
 ```
@@ -814,6 +814,8 @@ While a conflict is unresolved the merged result holds the local value. What the
 | Moved by one side, modified by the other | One item, in its new place, with the changes | Only if fields overlap |
 | Present on both sides, both modified | Run `mergeRequestItem` | Yes if fields overlap |
 
+The order of requests, collections, environments and mock routes comes from the side that changed it, local if both did. A request moved into a folder that the other side deleted stays where that other side has it.
+
 Folders recurse: `mergeItems` is called on `item[]` for every folder node, so the same rules apply at any nesting depth.
 
 #### Body — JSON Structural Merge
@@ -826,7 +828,7 @@ When both sides changed `request.body.raw` and all three versions (base, local, 
 - Keys added only by local or remote → include
 - Keys deleted by one side, unchanged by other → delete
 
-If any version is not a JSON object (a list, or not JSON), the merge falls back to **line-based LCS diff**. Non-overlapping changed line ranges are auto-resolved. Overlapping ranges produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
+If any version is not a JSON object (a list, or not JSON), the merge falls back to **line-based LCS diff**. Changed line ranges that neither overlap nor touch are auto-resolved. Others produce a `json-parse-fallback` conflict node with hunk-level navigation in the merge modal.
 
 #### Environments
 

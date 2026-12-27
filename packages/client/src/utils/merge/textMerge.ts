@@ -225,7 +225,8 @@ function groupHunks(local: DiffHunkRaw[], remote: DiffHunkRaw[]): HunkGroup[] {
   const groups: HunkGroup[] = [];
   for (const { h, side } of all) {
     let group = groups[groups.length - 1];
-    if (!group || (h.baseStart >= group.end && h.baseStart !== group.start)) {
+    // touching counts, as in git: lines added right after what the other side removed or rewrote rely on it
+    if (!group || h.baseStart > group.end) {
       group = { start: h.baseStart, end: h.baseEnd, local: [], remote: [] };
       groups.push(group);
     }

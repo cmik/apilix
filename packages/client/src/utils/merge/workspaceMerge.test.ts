@@ -470,7 +470,7 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
 
   it('without a base, keeps what only one side has and asks about the rest', () => {
     const { conflicts, merged } = run(({ c, r }) => { c.item.push({ id: 'mine', name: 'Mine' }); r.request!.method = 'PUT'; }, ({ c }) => { c.item.push({ id: 'yours', name: 'Yours' }); }, makeWorkspace());
-    expect(merged.collections[0].item.map((i) => i.id)).toEqual(['f', 'mine', 'yours']);
+    expect(merged.collections[0].item.map((i) => i.id)).toEqual(['f', 'yours', 'mine']);
     expect(conflicts.map((c) => c.id)).toEqual(['r#field:request.method']);
   });
 
@@ -513,6 +513,39 @@ describe('mergeWorkspaces: fields of a collection, a folder and a request', () =
     const text = JSON.stringify(mergeWorkspaces(two(), l, r).merged.collections);
     expect(text).toContain('"id":"a"');
     expect(text).toContain('"id":"b"');
+  });
+
+  it('a request moved into a folder the other side deleted survives the deletion, with its edits', () => {
+    const tree = (r: object, inF: boolean, withF = true) => {
+      const item = { id: 'r', name: 'R', request: { method: 'GET', url: 'u', ...r } } as CollectionItem;
+      return makeWorkspace({ collections: [makeCollection('c', 'C', [...(inF ? [] : [item]), ...(withF ? [{ id: 'f', name: 'F', item: inF ? [item] : [] }] : [])])] });
+    };
+    const check = (result: ReturnType<typeof mergeWorkspaces>) => {
+      expect(result.conflicts).toMatchObject([{ id: 'f', kind: 'delete-vs-edit' }]);
+      applyNodeResolution(result.merged, result.conflicts[0], '');
+      expect(result.merged.collections[0].item).toMatchObject([{ id: 'r', request: { method: 'PUT' } }]);
+    };
+    const moved = tree({}, true); const deleted = tree({ method: 'PUT' }, false, false);
+    check(mergeWorkspaces(tree({}, false), deleted, moved));
+    check(mergeWorkspaces(tree({}, false), moved, deleted));
+    // the other way round: moved out of a folder that is deleted, edited inside it by the other
+    check(mergeWorkspaces(tree({}, true), tree({ method: 'PUT' }, true), tree({}, false, false)));
+  });
+
+  it('without a base, a request in two places is one request', () => {
+    const { merged, conflicts } = run(({ c, f }) => { c.item.push(f.item!.shift()!); }, () => {}, makeWorkspace());
+    expect(conflicts).toEqual([]);
+    expect(JSON.stringify(merged.collections).match(/"id":"r"/g)).toHaveLength(1);
+  });
+
+  it('takes the order of the side that changed it', () => {
+    const list = (...ids: string[]) => makeWorkspace({ collections: [makeCollection('c', 'C', ids.map((id) => ({ id, name: id })))], environments: ids.map((id) => makeEnv(id, id)) });
+    const ids = (...sides: WorkspaceData[]) => { const { merged } = mergeWorkspaces(sides[0], sides[1], sides[2]); return [merged.collections[0].item.map((i) => i.id).join(''), merged.environments.map((e) => e._id).join('')]; };
+    const base = list('a', 'b', 'c');
+    expect(ids(base, list('a', 'b', 'c', 'x'), list('c', 'a', 'b'))).toEqual(['cxab', 'cxab']);
+    expect(ids(base, list('c', 'b', 'a'), base)).toEqual(['cba', 'cba']);
+    expect(ids(base, base, list('a', 'x', 'b', 'c'))).toEqual(['axbc', 'axbc']);
+    expect(ids(base, list('b', 'a', 'c'), list('c', 'b', 'a'))).toEqual(['bac', 'bac']);
   });
 
   it('a deleted collection whose requests were edited is a conflict', () => {
@@ -559,13 +592,31 @@ describe('mergeWorkspaces: environments, variables and lists', () => {
       const { conflicts, merged } = mergeWorkspaces(base, l, r);
       expect(conflicts).toMatchObject([{ kind: 'delete-vs-edit' }]);
       expect(merged.environments[0].values).toHaveLength(2);
-      applyResolution(merged, conflicts[0], '');
+      applyResolution(merged, conflicts[0], [conflicts[0].local, conflicts[0].remote].find((v) => v !== '2')!);
       expect(merged.environments[0].values.map((v) => v.key)).toEqual(['b']);
     }
     const flat = mergeWorkspaces(makeWorkspace({ globalVariables: { a: '1' } }), makeWorkspace({ globalVariables: { a: '2' } }), makeWorkspace());
     expect(flat.merged.globalVariables).toEqual({ a: '2' });
-    applyResolution(flat.merged, flat.conflicts[0], '');
+    applyResolution(flat.merged, flat.conflicts[0], ''); // an empty value is a value
+    expect(flat.merged.globalVariables).toEqual({ a: '' });
+    applyResolution(flat.merged, flat.conflicts[0], flat.conflicts[0].remote);
     expect(flat.merged.globalVariables).toEqual({});
+  });
+
+  it('a global kept after a deletion keeps its secret flag, and removing the last flag works', () => {
+    const ws = (values: Record<string, string>, meta: object) => makeWorkspace({ globalVariables: values, globalVariableMeta: meta as never });
+    const secret = { T: { secret: true } };
+    for (const [l, r] of [[ws({}, {}), ws({ T: '2' }, secret)], [ws({ T: '2' }, secret), ws({}, {})]]) {
+      expect(mergeWorkspaces(ws({ T: '1' }, secret), l, r).merged.globalVariableMeta).toEqual(secret);
+    }
+    expect(mergeWorkspaces(ws({ T: '1' }, secret), ws({ T: '1' }, {}), ws({ T: '1' }, secret)).merged.globalVariableMeta).toEqual({});
+  });
+
+  it('the choice of a name does not touch a list to choose too', () => {
+    const { conflicts, merged } = mergeWorkspaces(makeWorkspace(), env('A', row('u', '1'), row('u', '2')), env('B', row('u', '3')));
+    expect(new Set(conflicts.map((c) => c.id)).size).toBe(2);
+    applyResolution(merged, conflicts.find((c) => c.kind === 'rename-vs-rename')!, '"B"');
+    expect(merged.environments[0]).toMatchObject({ name: 'B', values: [{ key: 'u' }, { key: 'u' }] });
   });
 
   it('keeps a variable written twice', () => {

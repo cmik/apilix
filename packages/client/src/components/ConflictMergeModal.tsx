@@ -16,7 +16,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { ConflictPackage, MergeConflictNode, WorkspaceData, AppCollection, AppEnvironment, CollectionItem, MockRoute } from '../types';
 import ConfirmModal from './ConfirmModal';
-import { applyNodeResolution, applySchemaResolution, resolutionError } from '../utils/merge/workspaceMerge';
+import { applyNodeResolution, applySchemaResolution, DELETED, ENV_NAME, resolutionError } from '../utils/merge/workspaceMerge';
 
 interface ConflictMergeModalProps {
   conflictPackage: ConflictPackage;
@@ -162,7 +162,7 @@ export default function ConflictMergeModal({
       const value = conflict.resolved ?? conflict.local;
       const explicit = resolutions.has(conflict.id);
       // merged already has the local value, except when local deleted what remote edited: it kept the edit
-      if (value === conflict.local && !(explicit && value === '' && conflict.kind === 'delete-vs-edit')) continue;
+      if (value === conflict.local && !(explicit && (value === '' || value === DELETED) && conflict.kind === 'delete-vs-edit')) continue;
       applyResolution(base, conflict, value);
     }
     return base;
@@ -521,7 +521,7 @@ export function applyResolution(
   value: string,
 ): void {
   const parsed = tryParseJson(value);
-  const deleted = value === '' && conflict.kind === 'delete-vs-edit';
+  const deleted = value === DELETED && conflict.kind === 'delete-vs-edit';
 
   switch (conflict.domain) {
     case 'collection':
@@ -529,7 +529,7 @@ export function applyResolution(
       applyNodeResolution(data, conflict, value);
       return;
     case 'environment': {
-      if (conflict.id.includes('#')) {
+      if (conflict.kind !== 'rename-vs-rename' && conflict.id.includes('#')) {
         // Variable key within environment: env_id#varKey
         const [envId, varKey] = splitId(conflict.id);
         const env = data.environments.find(e => e._id === envId);
@@ -540,7 +540,7 @@ export function applyResolution(
           else env.values.push({ key: varKey, value, enabled: true });
         }
       } else if (conflict.kind === 'rename-vs-rename') {
-        const env = data.environments.find(e => e._id === conflict.id);
+        const env = data.environments.find(e => e._id === conflict.id.slice(ENV_NAME.length));
         const name = typeof parsed === 'string' ? parsed : value;
         if (env && name.trim()) env.name = name;
       } else if (value === '') {
