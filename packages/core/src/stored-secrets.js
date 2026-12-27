@@ -15,18 +15,20 @@ const isCredential = (value) => isText(value) && !VARIABLE_ONLY.test(value);
 
 const SECRET_NAME = /token|secret|passw|passphrase|pwd|credential|signature|authmechanismproperties|api_?key|access_?key|^(key|sig|auth)$/i;
 
-/** True when an address carries a password or a token: `user:password@`, `token@`, or a query like `?token=`. */
+/**
+ * True when an address carries a password or a token: `user:password@`, `token@`, or a query like `?token=`.
+ * Without a scheme (Redis accepts `:password@host`), only `user:password@` counts: `git@host` is not a credential.
+ */
 function holdsCredentials(address) {
   if (!isText(address)) return false;
   if (looksEncrypted(address)) return true;
   const scheme = address.indexOf('://');
-  if (scheme < 0) return false;
-  const rest = address.slice(scheme + 3);
+  const rest = scheme < 0 ? address : address.slice(scheme + 3);
   const at = rest.lastIndexOf('@');
   if (at > 0) {
     const user = rest.slice(0, at);
     const colon = user.indexOf(':');
-    if (isCredential(colon < 0 ? user : user.slice(colon + 1))) return true;
+    if (colon < 0 ? scheme >= 0 && isCredential(user) : isCredential(user.slice(colon + 1))) return true;
   }
   const query = rest.indexOf('?');
   return query >= 0 && rest.slice(query + 1).split('&').some((pair) => {

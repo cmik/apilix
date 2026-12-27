@@ -56,9 +56,25 @@ describe('credentials on disk (desktop app)', () => {
     expect((await StorageDriver.readSyncConfig('w'))!.config).toEqual(config);
   });
 
-  it('a keychain that refuses or fails does not lose the save', async () => {
-    useDesktop({ encryptString: async () => { throw new Error('denied'); } });
+  it('a keychain that stops answering never puts plain text back on disk', async () => {
     await StorageDriver.writeWorkspace('w', data());
+    for (const encryptString of [async () => { throw new Error('locked'); }, async () => null]) {
+      useDesktop({ encryptString });
+      await StorageDriver.writeWorkspace('w', { ...data(), mockPort: 4000 });
+      expect(everywhere()).not.toContain('plain-pw');
+      expect((await StorageDriver.readWorkspace('w'))!.mockPort).toBe(4000);
+    }
+    useDesktop({ encryptString: async () => { throw new Error('locked'); } });
+    await expect(StorageDriver.writeWorkspace('w', data([{ ...sql, password: 'typed-now' } as DatabaseConnection]))).rejects.toThrow('locked');
+    expect(everywhere()).not.toContain('typed-now');
+  });
+
+  it('a keychain refused at load and accepted later does not encrypt twice', async () => {
+    await StorageDriver.writeWorkspace('w', data());
+    useDesktop({ decryptString: async () => null });
+    const loaded = (await StorageDriver.readWorkspace('w'))!;
+    useDesktop();
+    await StorageDriver.writeWorkspace('w', loaded);
     expect((await StorageDriver.readWorkspace('w'))!.databases).toEqual([sql, mongo]);
   });
 
@@ -88,6 +104,7 @@ describe('credentials encrypted on another computer', () => {
     expect((await StorageDriver.readWorkspace('w'))!.databases).toEqual(stuck.databases);
     const fetched = vi.spyOn(globalThis, 'fetch');
     await expect(pull({ workspaceId: 'w', provider: 'http', config: { endpoint: 'https://h', token: foreign } } as SyncConfig, stuck)).rejects.toThrow(/cannot be decrypted on this computer/);
+    await expect(pull({ workspaceId: 'w', provider: 'http', config: { endpoint: 'https://h' }, encryptRemote: true, remotePassphrase: foreign, isShared: true } as unknown as SyncConfig, stuck)).rejects.toThrow(/Import the shared workspace again/);
     expect(fetched).not.toHaveBeenCalled();
   });
 
@@ -110,6 +127,8 @@ describe('backups', () => {
 
   it('of an older version, with plain credentials, still open', async () => {
     const { pkg } = await buildBackup([entry], 'w', 'phrase', { iterations: 1 });
+    expect(pkg.apilixBackup).toBe('2');
+    pkg.apilixBackup = '1';
     pkg.workspaces![0].data.databases = [sql, mongo];
     expect((await decryptBackup(parseBackup(pkg), 'phrase')).workspaces[0].data.databases).toEqual([sql, mongo]);
   });

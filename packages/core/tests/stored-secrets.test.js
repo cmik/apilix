@@ -7,8 +7,8 @@ const values = (slots) => slots.map((s) => s.value);
 const BLOB = `djEw${'A'.repeat(24)}`;
 
 test('an address holds credentials when it carries a password or a token', () => {
-  for (const uri of ['mongodb://u:p@h/db', 'mongodb+srv://u:p%40x@h', 'mongodb://a:1:2@h1:1,h2:2/x', 'redis://:pw@h', 'https://ghp_token@github.com/u/r.git', 'https://h/x?token=abc', 'https://h/x?a=1&sig=z', 'mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:z', 'mongodb://u:x{{pw}}@h', BLOB]) assert.ok(holdsCredentials(uri), uri);
-  for (const uri of ['mongodb://h:27017/db?retryWrites=true', 'mongodb://u:{{pw}}@h', '{{mongoUri}}', 'https://h/x?token={{t}}', 'https://github.com/u/r.git', 'git@github.com:u/r.git', '', undefined, 5]) assert.ok(!holdsCredentials(uri), String(uri));
+  for (const uri of ['mongodb://u:p@h/db', 'mongodb+srv://u:p%40x@h', 'mongodb://a:1:2@h1:1,h2:2/x', 'redis://:pw@h', 'https://ghp_token@github.com/u/r.git', 'https://h/x?token=abc', 'https://h/x?a=1&sig=z', 'mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:z', 'mongodb://u:x{{pw}}@h', ':s3cret@cache.local:6379/0', 'u:p@h:1', BLOB]) assert.ok(holdsCredentials(uri), uri);
+  for (const uri of ['mongodb://h:27017/db?retryWrites=true', 'mongodb://u:{{pw}}@h', '{{mongoUri}}', 'https://h/x?token={{t}}', 'https://github.com/u/r.git', 'git@github.com:u/r.git', 'u:{{pw}}@h', 'h:6379', '', undefined, 5]) assert.ok(!holdsCredentials(uri), String(uri));
 });
 
 test('database credentials: every type, never a lone variable', () => {

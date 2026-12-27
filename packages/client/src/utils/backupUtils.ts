@@ -12,7 +12,9 @@ import { deriveKey, encryptField, decryptField } from './syncExportUtils';
 import { parseWorkspaceExportPackage, buildWorkspaceExportPackage } from './workspaceExportUtils';
 import { looksLikeEncryptedBlob } from './storageDriver';
 
-export const BACKUP_VERSION = '1' as const;
+/** '2': the credentials of the databases are encrypted too. An older Apilix refuses it instead of restoring them unreadable. */
+export const BACKUP_VERSION = '2' as const;
+const READABLE_VERSIONS: unknown[] = ['1', BACKUP_VERSION];
 /** Higher than the sync export (200k): a backup is a long-lived file that can be attacked offline. */
 export const BACKUP_PBKDF2_ITERATIONS = 600_000;
 const MAX_ITERATIONS = 5_000_000;
@@ -29,7 +31,7 @@ interface BackupContent {
 }
 
 export interface BackupPackage {
-  apilixBackup: typeof BACKUP_VERSION;
+  apilixBackup: '1' | typeof BACKUP_VERSION;
   exportedAt: string;
   kdf: { name: 'PBKDF2-SHA256'; iterations: number; salt: string };
   /** true: the whole content is one encrypted blob. false: only secret values are encrypted. */
@@ -130,7 +132,7 @@ export async function buildBackup(
 
 export function isBackupPackage(raw: unknown): raw is BackupPackage {
   return !!raw && typeof raw === 'object' && !Array.isArray(raw)
-    && (raw as Record<string, unknown>).apilixBackup === BACKUP_VERSION;
+    && READABLE_VERSIONS.includes((raw as Record<string, unknown>).apilixBackup);
 }
 
 /** Validate the envelope of a parsed JSON file. Throws a user-readable error. */

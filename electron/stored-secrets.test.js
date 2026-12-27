@@ -38,6 +38,16 @@ test('every saved copy is encrypted, once', withData(async ({ write, read, run }
   assert.deepEqual(names.map(read), before);
 }));
 
+test('a file put back later with an old date is converted too', withData(async ({ dataDir, write, read, run }) => {
+  await run();
+  const marker = path.join(dataDir, 'stored-secrets.json');
+  write('workspaces/w1.json', workspace('plain-1'));
+  fs.utimesSync(path.join(dataDir, 'workspaces/w1.json'), new Date(2020, 1), new Date(2020, 1));
+  assert.ok(JSON.parse(fs.readFileSync(marker, 'utf8')).checkedAt > 0);
+  assert.equal((await run()).files, 1);
+  assert.ok(!read('workspaces/w1.json').includes('plain-'));
+}));
+
 test('nothing changes when this computer cannot encrypt, and it is tried again', withData(async ({ write, read, run }) => {
   write('workspaces/w1.json', workspace('plain-1'));
   assert.equal((await run({ encrypt: () => null })).available, false);

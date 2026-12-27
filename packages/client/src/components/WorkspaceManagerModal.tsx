@@ -1724,10 +1724,11 @@ function SyncTab() {
         </div>
       )}
 
+      <UndecryptableSecretsNotice secretValues={[...Object.values(fields), remotePassphrase]} />
+
       {/* Provider-specific fields — hidden for shared workspaces */}
       {!isShared && (
         <div className="space-y-2.5">
-          <UndecryptableSecretsNotice secretValues={[...Object.values(fields), remotePassphrase]} />
           {PROVIDER_FIELDS[provider].map(f => (
             <div key={f.key}>
               <label className="block text-[11px] text-slate-500 mb-1">{f.label}</label>

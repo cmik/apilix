@@ -50,7 +50,7 @@ async function protectStoredSecrets({ dataDir, core, encrypt, pause = () => new 
     try {
       let stat;
       try { stat = fs.lstatSync(file); } catch { continue; }
-      if (!stat.isFile() || stat.mtimeMs < since) continue;
+      if (!stat.isFile() || Math.max(stat.mtimeMs, stat.ctimeMs) < since) continue; // ctime: a file put back from a system backup keeps its old mtime
       const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
       const plain = slots(doc).filter((s) => !core.looksEncrypted(s.value));
       if (plain.length === 0) continue;

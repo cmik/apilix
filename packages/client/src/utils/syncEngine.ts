@@ -474,9 +474,11 @@ export { StaleVersionError };
 // ─── Adapter registry ─────────────────────────────────────────────────────────
 
 /** The adapter of the workspace, once its credentials are known to be readable: an encrypted one is never sent. */
-function adapterFor({ provider, config }: SyncConfig): SyncAdapter {
-  if (Object.values(config ?? {}).some(looksLikeEncryptedBlob)) {
-    throw new Error('The sync credentials saved here cannot be decrypted on this computer (encrypted on another computer or account). Enter them again in the Sync tab.');
+function adapterFor({ provider, config, encryptRemote, remotePassphrase, isShared }: SyncConfig): SyncAdapter {
+  // an unreadable passphrase would encrypt the remote with a key nobody has
+  if ([...Object.values(config ?? {}), encryptRemote ? remotePassphrase : ''].some(looksLikeEncryptedBlob)) {
+    throw new Error('The sync credentials saved here cannot be decrypted on this computer (encrypted on another computer or account). '
+      + (isShared ? 'Import the shared workspace again from its share file.' : 'Enter them again in the Sync tab.'));
   }
   return getAdapter(provider as string);
 }

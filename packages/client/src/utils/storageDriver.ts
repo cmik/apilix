@@ -410,18 +410,29 @@ export function countUndecryptableSecrets(data: WorkspaceData): number {
   return workspaceSlots(data).filter(s => looksEncrypted(s.value)).length;
 }
 
+/** What this session has encrypted or decrypted, used again when the keychain stops answering. Memory only. */
+const knownCiphertext = new Map<string, string>();
+
 export async function encryptValue(value: string): Promise<string> {
+  // Already encrypted: a value this computer could not decrypt when it was loaded. Encrypting it a second time, now or
+  // once the keychain answers again, would make the original unrecoverable.
+  if (looksEncrypted(value)) return value;
   const api = eAPI();
   if (api) {
-    // An encrypted blob this computer cannot decrypt is somebody else's ciphertext:
-    // keep it untouched instead of encrypting it a second time, which would make
-    // the original value unrecoverable even with the right key.
-    if (looksLikeEncryptedBlob(value) && (await api.decryptString(value)) === null) return value;
-    // a keychain that refuses must not make the save itself fail
-    const encrypted = await api.encryptString(value).catch(() => null);
-    if (encrypted) return encrypted;
+    let encrypted: string | null = null;
+    try {
+      encrypted = await api.encryptString(value);
+    } catch (err) {
+      // no plain text instead of a value that is encrypted on disk
+      if (!knownCiphertext.has(value)) throw err;
+    }
+    encrypted ??= knownCiphertext.get(value) ?? null;
+    if (encrypted) {
+      knownCiphertext.set(value, encrypted);
+      return encrypted;
+    }
   }
-  // Browser fallback: store as-is (no encryption available)
+  // Browser, or a system without a keychain: store as-is (no encryption available)
   return value;
 }
 
@@ -429,7 +440,10 @@ export async function decryptValue(encrypted: string): Promise<string> {
   const api = eAPI();
   if (api) {
     const decrypted = await api.decryptString(encrypted);
-    if (decrypted !== null) return decrypted;
+    if (decrypted !== null) {
+      if (looksEncrypted(encrypted)) knownCiphertext.set(decrypted, encrypted);
+      return decrypted;
+    }
     // safeStorage decryption failed — this typically means the encrypted value
     // was written on a different machine, by a different OS user, or after an
     // app reinstall that rotated the keychain key. The raw ciphertext is
