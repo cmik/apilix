@@ -2,7 +2,8 @@
 
 const axios = require('axios');
 const crypto = require('crypto');
-const { redirectingAgents, withOverride } = require('./tls-trust');
+const { withOverride } = require('./tls-trust');
+const { redirectingConnections } = require('./connections');
 const { resolveVariables } = require('./variable-resolver');
 const { isSameSite, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 
@@ -19,22 +20,22 @@ const httpClient = axios.create({
  */
 async function postToken(oauth2Config, tokenUrl, body, headers, { checkUrl, tls = {}, untrustedSink } = {}) {
   const setting = typeof oauth2Config.sslVerification === 'boolean' ? oauth2Config.sslVerification : (allowInsecureTls ? false : undefined);
-  const agents = redirectingAgents(withOverride(tls, setting));
+  const connections = redirectingConnections(withOverride(tls, setting));
   let hopUrl = tokenUrl;
   try {
     return await httpClient.post(tokenUrl, body, {
       headers,
-      httpsAgent: agents.first(tokenUrl),
+      ...connections.first(tokenUrl),
       beforeRedirect: (options, _response, previous) => {
         if (checkUrl) checkUrl(options.href);
         if (!isSameSite(hopUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
         restoreCredentials(options, previous.headers, urlCredentials(tokenUrl));
-        agents.onRedirect(options);
+        connections.onRedirect(options);
         hopUrl = options.href;
       },
     });
   } catch (error) {
-    throw agents.error(error, hopUrl, untrustedSink);
+    throw connections.error(error, untrustedSink);
   }
 }
 

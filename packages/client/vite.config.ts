@@ -26,7 +26,7 @@ export default defineConfig(({ command, mode }) => {
         // Node's own modules are replaced.
         { find: /^\.\/realm(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/realm.ts') },
         { find: /^https$/, replacement: resolve(__dirname, 'src/light/shims/https.ts') },
-        { find: /^\.\/tls-trust(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/tlsTrust.ts') },
+        { find: /^\.\/connections(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/connections.ts') },
         { find: /^crypto$/, replacement: resolve(__dirname, 'src/light/shims/crypto.ts') },
         // ... and the collection runner, which asks for the HTTP engine by relative path
         { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },

@@ -8,6 +8,7 @@ const net = require('node:net');
 const { executeRequest, setExecutorConfig } = require('../src/request-engine');
 const { exchangeAuthorizationCodeForToken } = require('../src/oauth');
 const { shouldVerify, certificateError } = require('../src/tls-trust');
+const { envProxyFor } = require('../src/connections');
 const { KEY, CERT } = require('../../mcp/tests/tls-fixture'); // self-signed, for localhost and 127.0.0.1
 
 const BASE = { sslVerification: true, tlsExceptions: [], customCAs: '', clientCertificates: [], proxyEnabled: false, httpProxy: '', httpsProxy: '', followRedirects: true, requestTimeout: 5000 };
@@ -164,7 +165,8 @@ test('through a proxy the certificate of the server is checked too', async () =>
 /** An https proxy (self-signed): tunnels CONNECT, answers plain http requests itself. */
 async function secureProxy() {
   const seen = [];
-  const proxy = https.createServer({ key: KEY, cert: CERT }, (req, res) => { seen.push(req.url); res.end('{"via":"proxy"}'); });
+  const names = [];
+  const proxy = https.createServer({ key: KEY, cert: CERT, SNICallback: (name, cb) => { names.push(name); cb(null); } }, (req, res) => { seen.push(req.url); res.end('{"via":"proxy"}'); });
   proxy.on('connect', (req, client) => {
     seen.push(`CONNECT ${req.url}`);
     const [host, port] = req.url.split(':');
@@ -173,7 +175,7 @@ async function secureProxy() {
   });
   await new Promise((r) => proxy.listen(0, 'localhost', r));
   const host = `localhost:${proxy.address().port}`;
-  return { host, url: `https://${host}`, seen, close: () => { proxy.closeAllConnections(); proxy.close(); } };
+  return { host, url: `https://${host}`, seen, names, close: () => { proxy.closeAllConnections(); proxy.close(); } };
 }
 
 test('an https proxy is checked under its own name: trusting it or the server says nothing about the other', async () => {
@@ -187,6 +189,7 @@ test('an https proxy is checked under its own name: trusting it or the server sa
         assert.deepEqual(refused(await send(url, [s.host, 'plain.test'])), [proxy.host], `${url}, the server is trusted`);
       }
       assert.deepEqual(proxy.seen, [], 'nothing was sent to a proxy that is not trusted');
+      assert.ok(proxy.names.length === 4 && proxy.names.every((n) => n === 'localhost'), 'the proxy is asked by its name');
       assert.deepEqual(refused(await send(s.url, [proxy.host])), [s.host]);
       for (const [list, more] of [[[proxy.host, s.host]], [[], { customCAs: CERT }], [[], { sslVerification: false }]]) {
         { const r = await send(s.url, list, more); assert.equal(r.status, 200, 'tls ' + JSON.stringify([list, Object.keys(more || {}), r.error])); }
@@ -196,35 +199,94 @@ test('an https proxy is checked under its own name: trusting it or the server sa
   } finally { proxy.close(); }
 });
 
-test('an https proxy of the environment: the server is not offered for a certificate that may be the one of the proxy', async () => {
+const PROXY_VARS = ['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'].flatMap((n) => [n, n.toUpperCase()]);
+/** Runs `fn` with only these proxy variables in the environment. */
+async function withEnv(vars, fn) {
+  const before = Object.fromEntries(PROXY_VARS.map((n) => [n, process.env[n]]));
+  for (const n of PROXY_VARS) delete process.env[n];
+  Object.assign(process.env, vars);
+  try { return await fn(); } finally {
+    for (const n of PROXY_VARS) { if (before[n] === undefined) delete process.env[n]; else process.env[n] = before[n]; }
+  }
+}
+/** What a script gets when it calls `url`: { said: message or status, refused: [hosts] }. */
+async function fromScript(url, config) {
+  setExecutorConfig({ ...BASE, ...config });
+  const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript(`apx.sendRequest('${url}', (e, r) => console.log(e ? e.message : r.code + ' ' + r.text()))`)), {});
+  return { said: JSON.stringify(r.scriptLogs), refused: (r.untrustedHosts || []).map((h) => h.host) };
+}
+
+test('a script behind an https proxy of the environment: each of the two certificates has its own decision', async () => {
   const proxy = await secureProxy();
-  process.env.https_proxy = proxy.url;
   try {
-    setExecutorConfig(BASE);
-    const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript("apx.sendRequest('https://public.test/', (e) => console.log(e && e.message))")), {});
-    assert.match(JSON.stringify(r.scriptLogs), /of public\.test or of the proxy set in the environment/);
-    assert.equal(r.untrustedHosts, undefined);
-  } finally { delete process.env.https_proxy; proxy.close(); }
+    await withServers([undefined], {}, (s) => withEnv({ https_proxy: proxy.url, http_proxy: proxy.url }, async () => {
+      for (const url of [s.url, 'http://plain.test/']) {
+        assert.deepEqual((await fromScript(url)).refused, [proxy.host], url);
+        assert.deepEqual((await fromScript(url, { tlsExceptions: [s.host, 'plain.test'] })).refused, [proxy.host], `${url}, trusted`);
+      }
+      assert.deepEqual(proxy.seen, []);
+      assert.deepEqual((await fromScript(s.url, { tlsExceptions: [proxy.host] })).refused, [s.host]);
+      assert.match((await fromScript(s.url, { customCAs: CERT })).said, /200/);
+      proxy.seen.length = 0;
+      assert.match((await fromScript('http://plain.test:8080/a?b=1', { customCAs: CERT })).said, /via.*proxy/);
+      assert.deepEqual(proxy.seen, ['http://plain.test:8080/a?b=1']);
+      process.env.no_proxy = 'other.test, 127.0.0.1';
+      assert.deepEqual((await fromScript(s.url)).refused, [s.host], 'not through the proxy: the server is the one offered');
+    }));
+  } finally { proxy.close(); }
 });
 
-test('through a proxy of the environment, a redirect to a trusted server says what to do', async () => {
-  const proxy = http.createServer();
+test('through a proxy of the environment, redirects get their own decision, and the password stays with the proxy', async () => {
+  const seen = []; const auth = [];
+  const proxy = http.createServer((req, res) => { seen.push(req.url); auth.push(req.headers['proxy-authorization']); res.writeHead(302, { Location: next }); res.end(); });
+  let next;
   proxy.on('connect', (req, client) => {
+    seen.push(`CONNECT ${req.url}`); auth.push(req.headers['proxy-authorization']);
     const [host, port] = req.url.split(':');
     const up = net.connect(Number(port), host, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.pipe(client); client.pipe(up); });
     up.on('error', () => client.destroy()); client.on('error', () => up.destroy());
   });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-  let next;
+  const got = [];
   try {
-    await withServers([(_req, res) => { res.writeHead(302, { Location: next }); res.end(); }, undefined], (_a, b) => ({ customCAs: CERT, tlsExceptions: [b.host] }), async (a, b) => {
-      next = `${b.url}/ok`;
-      process.env.https_proxy = `http://127.0.0.1:${proxy.address().port}`;
-      const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript(`apx.sendRequest('${a.url}', (e) => console.log(e && e.message))`)), {});
-      assert.match(JSON.stringify(r.scriptLogs), /call the final address directly/);
-      assert.deepEqual([a.seen.length, b.seen.length], [1, 0]);
+    await withServers([(_req, res) => { res.writeHead(302, { Location: got.next }); res.end(); }, (req, res) => { got.push(req.headers['proxy-authorization']); res.end('{}'); }], {}, (a, b) => {
+      const url = `http://u:p%40ss@127.0.0.1:${proxy.address().port}`;
+      return withEnv({ HTTP_PROXY: url, HTTPS_PROXY: url }, async () => {
+        next = a.url; got.next = `${b.url}/ok`; // http (proxy) -> a -> b
+        assert.deepEqual((await fromScript('http://plain.test/', { tlsExceptions: [a.host] })).refused, [b.host]);
+        assert.deepEqual(b.seen, []);
+        assert.match((await fromScript('http://plain.test/', { tlsExceptions: [a.host, b.host] })).said, /200/);
+        assert.deepEqual(seen.slice(-3), ['http://plain.test/', `CONNECT ${a.host}`, `CONNECT ${b.host}`]);
+        assert.ok(auth.every((h) => h === `Basic ${Buffer.from('u:p@ss').toString('base64')}`));
+        assert.deepEqual(got.slice(), [undefined]);
+      });
     });
-  } finally { delete process.env.https_proxy; proxy.closeAllConnections(); proxy.close(); }
+  } finally { proxy.closeAllConnections(); proxy.close(); }
+});
+
+test('NO_PROXY and the scheme choose the proxy', async () => {
+  await withEnv({ HTTPS_PROXY: 'http://p.test:1', no_proxy: '.in.test,*.wild.test one.test:8443,127.0.0.1' }, () => {
+    const via = (url) => envProxyFor(url)?.host;
+    assert.equal(via('https://a.test/'), 'p.test');
+    assert.equal(via('http://a.test/'), undefined);
+    for (const url of ['https://x.in.test/', 'https://x.wild.test/', 'https://one.test:8443/', 'https://localhost/']) assert.equal(via(url), undefined, url);
+    for (const url of ['https://in.test/', 'https://one.test/', 'https://notin.test/']) assert.equal(via(url), 'p.test', url);
+    process.env.no_proxy = '*';
+    assert.equal(via('https://a.test/'), undefined);
+  });
+  await withEnv({ all_proxy: 'socks5://p.test' }, () => assert.throws(() => envProxyFor('https://a.test/'), /not supported/));
+});
+
+test('a custom Host header does not change the name the certificate must hold; without a check it still names the site', async () => {
+  const names = [];
+  const server = https.createServer({ key: KEY, cert: CERT, SNICallback: (name, cb) => { names.push(name); cb(null); } }, (_req, res) => res.end('{}'));
+  await new Promise((r) => server.listen(0, 'localhost', r));
+  try {
+    const send = (config) => { setExecutorConfig({ ...BASE, ...config }); return executeRequest(item(`https://localhost:${server.address().port}/`, { header: [{ key: 'Host', value: 'app.example' }] }), {}); };
+    assert.equal((await send({ customCAs: CERT })).status, 200);
+    assert.equal((await send({ sslVerification: false })).status, 200);
+    assert.deepEqual(names, ['localhost', 'app.example']);
+  } finally { setExecutorConfig(BASE); server.closeAllConnections(); server.close(); }
 });
 
 test('gRPC: refused by default, accepted for a trusted server or with its authority', async () => {

@@ -4,7 +4,7 @@ const { checkDomain } = require('./domain-allowlist');
 const { isSameSite, dropCredentials, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
-const { redirectingAgents } = require('./tls-trust');
+const { redirectingConnections } = require('./connections');
 const { validateWithTimeout } = require('./schema-guard');
 const { createSandbox } = require('./sandbox/host');
 
@@ -100,8 +100,8 @@ async function runScript(code, response, variables, deps) {
     let hopUrl = url;
     let urlAuth = urlCredentials(url);
     const namedHeaders = { ...reqHeaders };
-    const agents = redirectingAgents(deps.tlsConfig);
-    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, httpsAgent: agents.first(url), data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
+    const connections = redirectingConnections(deps.tlsConfig);
+    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, ...connections.first(url), data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
       // Node follows redirects itself: each one is checked (a browser does not let a page do that)
       beforeRedirect: (options, _response, previous) => {
         checkDomain(options.href, allowedDomains, blockedSink);
@@ -114,9 +114,9 @@ async function runScript(code, response, variables, deps) {
           const dropped = dropCredentials(namedHeaders, { keep });
           if (dropped.length) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
         } else restoreCredentials(options, previous.headers, urlAuth);
-        agents.onRedirect(options);
+        connections.onRedirect(options);
         hopUrl = options.href;
-      } }).catch((err) => { throw agents.error(err, hopUrl, untrustedSink); });
+      } }).catch((err) => { throw connections.error(err, untrustedSink); });
     const isText = typeof res.data === 'string';
     return { code: res.status, status: res.statusText, headers: plainHeaders(res.headers), body: isText ? res.data : JSON.stringify(res.data) };
   }

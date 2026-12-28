@@ -2,8 +2,7 @@
 
 const axios = require('axios');
 const http = require('http');
-const net = require('net');
-const { HttpsProxyAgent } = require('https-proxy-agent');
+const https = require('https');
 const FormData = require('form-data');
 const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
@@ -12,7 +11,7 @@ const { isSameSite, dropCredentials } = require('./redirect-credentials');
 const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
-const { makeHttpsAgent } = require('./tls-utils');
+const { httpsAgentFor, parseProxy, secureProxyUrl, proxyAgent, tunnelAgent } = require('./connections');
 const { shouldVerify, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
@@ -800,55 +799,14 @@ function buildAgentExtra(url, cfg = executorConfig, vars = undefined) {
 
 function buildProxyOption(proxyUrl, targetUrl, cfg = executorConfig) {
   if (!proxyUrl) return undefined;
-  try {
-    const parsed = new URL(proxyUrl);
-    // Check noProxy list
-    if (cfg.noProxy) {
-      try {
-        const targetHost = new URL(targetUrl).hostname;
-        const noProxyList = cfg.noProxy.split(',').map(h => h.trim()).filter(Boolean);
-        if (noProxyList.some(h => targetHost === h || targetHost.endsWith('.' + h))) return undefined;
-      } catch { /* ignore */ }
-    }
-    return {
-      protocol: parsed.protocol.replace(':', ''),
-      host: parsed.hostname,
-      port: parseInt(parsed.port, 10) || (parsed.protocol === 'https:' ? 443 : 80),
-      ...(parsed.username ? { auth: { username: decodeURIComponent(parsed.username), password: decodeURIComponent(parsed.password) } } : {}),
-    };
-  } catch { return undefined; }
-}
-
-/** An https proxy as a URL: its certificate is checked like the one of any server, under its own name. */
-const secureProxyUrl = (proxy) => (proxy && proxy.protocol === 'https' ? `https://${proxy.host}:${proxy.port}/` : '');
-
-/** TLS options for one server: what is trusted, and the client certificate chosen for it. */
-const tlsOptionsFor = (url, cfg, vars) => makeHttpsAgent(shouldVerify(url, cfg), buildAgentExtra(url, cfg, vars)).options;
-
-/**
- * The agent for an https server behind a proxy. The two connections (to the proxy, then to the server through it) have
- * their own TLS options; an error of the first one is marked, so that the right server is named.
- */
-function tunnelAgent(proxy, targetUrl, cfg, vars) {
-  const proxyUrl = secureProxyUrl(proxy);
-  const agent = new HttpsProxyAgent({
-    ...(proxyUrl ? { ...tlsOptionsFor(proxyUrl, cfg, vars), ALPNProtocols: ['http/1.1'] } : {}),
-    protocol: `${proxy.protocol}:`,
-    hostname: proxy.host.replace(/^\[|\]$/g, ''),
-    port: proxy.port,
-    auth: proxy.auth ? `${proxy.auth.username}:${proxy.auth.password}` : undefined,
-  });
-  const connect = agent.callback;
-  const targetTls = tlsOptionsFor(targetUrl, cfg, vars);
-  agent.callback = async function tunnel(req, opts) {
+  if (cfg.noProxy) {
     try {
-      return await connect.call(this, req, { ...targetTls, ...opts });
-    } catch (err) {
-      if (proxyUrl) err.tlsUrl = proxyUrl;
-      throw err;
-    }
-  };
-  return agent;
+      const targetHost = new URL(targetUrl).hostname;
+      const noProxyList = cfg.noProxy.split(',').map(h => h.trim()).filter(Boolean);
+      if (noProxyList.some(h => targetHost === h || targetHost.endsWith('.' + h))) return undefined;
+    } catch { /* ignore */ }
+  }
+  return parseProxy(proxyUrl);
 }
 
 // ─── Variable resolution ─────────────────────────────────────────────────────
@@ -1250,7 +1208,7 @@ function serializeCertChain(cert) {
   return chain;
 }
 
-function makeTimingAndCertContext(rejectUnauthorized = true, url = '', cfg = executorConfig, vars = undefined) {
+function makeTimingAndCertContext(url, cfg, vars) {
   const timings = { dns: 0, tcp: 0, tls: 0 };
   const certHolder = { chain: null };
   let captured = false;
@@ -1275,7 +1233,8 @@ function makeTimingAndCertContext(rejectUnauthorized = true, url = '', cfg = exe
     }
   }
 
-  const httpsTimingAgent = makeHttpsAgent(rejectUnauthorized, buildAgentExtra(url || '', cfg, vars));
+  // an http URL has no use for it
+  const httpsTimingAgent = /^https:/i.test(url) && URL.canParse(url) ? httpsAgentFor(url, cfg, buildAgentExtra(url, cfg, vars)) : new https.Agent();
   const _origHttps = httpsTimingAgent.createConnection.bind(httpsTimingAgent);
   httpsTimingAgent.createConnection = function (opts, cb) {
     const sock = _origHttps(opts, cb);
@@ -1536,7 +1495,7 @@ async function executeRequestCore(item, context) {
   if (isGrpc) requestBodyStr = resolveVariables(typeof req.grpc.message === 'string' ? req.grpc.message : JSON.stringify(req.grpc.message ?? {}), vars);
 
   // Per-request agent with timing and TLS capture
-  const _tc = makeTimingAndCertContext(shouldVerify(url, effectiveConfig), url, effectiveConfig, vars);
+  const _tc = makeTimingAndCertContext(url, effectiveConfig, vars);
   const startTime = Date.now();
   let testChildRequests = [];
   let nextRequestSignal = undefined; // set by pm.execution.setNextRequest()
@@ -1792,6 +1751,7 @@ async function executeRequestCore(item, context) {
     let curData = data;
     let curHeaders = { ...headers };
     let axiosResponse;
+    const extraFor = (target) => buildAgentExtra(target, effectiveConfig, vars);
     let leftSite = false; // from then on the cookies are those of the jar for each address
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -1802,13 +1762,13 @@ async function executeRequestCore(item, context) {
       certUrl = _isHopHttps ? curUrl : secureProxyUrl(proxy);
       // `proxy` is always set, so that axios never falls back to the environment (HTTP_PROXY etc.)
       const connection = { proxy: false };
-      if (proxy && _isHopHttps) connection.httpsAgent = tunnelAgent(proxy, curUrl, effectiveConfig, vars);
+      if (proxy && _isHopHttps) connection.httpsAgent = tunnelAgent(proxy, curUrl, effectiveConfig, extraFor);
       else if (proxy) {
         connection.proxy = proxy;
-        if (certUrl) connection.httpsAgent = makeHttpsAgent(shouldVerify(certUrl, effectiveConfig), { ...buildAgentExtra(certUrl, effectiveConfig, vars), servername: net.isIP(proxy.host.replace(/^\[|\]$/g, '')) ? '' : proxy.host }); // else Node expects the name of the target
+        if (certUrl) connection.httpsAgent = proxyAgent(proxy, effectiveConfig, extraFor);
         else if (hop === 0) connection.httpAgent = _tc.httpTimingAgent;
       } else if (hop === 0) Object.assign(connection, _isHopHttps ? { httpsAgent: _tc.httpsTimingAgent } : { httpAgent: _tc.httpTimingAgent }); // only the first hop is timed
-      else if (_isHopHttps) connection.httpsAgent = makeHttpsAgent(shouldVerify(curUrl, effectiveConfig), buildAgentExtra(curUrl, effectiveConfig, vars));
+      else if (_isHopHttps) connection.httpsAgent = httpsAgentFor(curUrl, effectiveConfig, extraFor(curUrl));
       // every hop: a redirect must not lead where the collection may not go
       const toMock = mockBase && originOf(curUrl) === originOf(mockBase);
       if (!isGrpc && !toMock) checkDomain(curUrl, allowedDomains, blockedSink);
