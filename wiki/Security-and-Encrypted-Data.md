@@ -183,6 +183,8 @@ A value that is only a `{{variable}}` is not a credential and stays readable, li
 
 **When the values cannot be read** (data folder copied from another computer, access to the keychain refused), Apilix shows a warning in the Databases and Sync tabs, keeps the values as they are and does not send them to the sync server. Enter them again; for databases and variables, you can also restore a backup made on the other computer; for a shared workspace, import a new share file.
 
+**After an update on macOS**, the system may ask again for access to the Apilix item of your keychain, because each version has a different signature. Click **Always Allow**, or the saved values cannot be read.
+
 **When the system does not encrypt** (access to the keychain refused, some Linux desktops without a keyring), values already encrypted stay so, new ones are saved as they are, and the Environments, Databases and Sync panels say it.
 
 Not covered: what a sync sends to the remote (see [Remote Data Encryption](#remote-data-encryption)), including the local copy of a Git remote in `git-sync`; tokens typed in the authorization of a request (use a secret variable); the proxy address and client certificates in the settings.

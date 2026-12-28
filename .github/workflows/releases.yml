@@ -360,7 +360,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISABLE_DEVTOOLS: '1'
-        run: npm run dist:mac
+        run: npm run dist:mac -- --publish never
 
       # Without a complete signature, macOS calls a downloaded app "damaged" and offers no way to open it.
       - name: Check the signature of the macOS apps

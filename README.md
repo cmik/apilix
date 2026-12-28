@@ -43,7 +43,8 @@ Pre-built installers are available on the [**GitHub Releases page**](https://git
 
 | Platform | File |
 |---|---|
-| macOS | `Apilix-x.x.x.dmg` |
+| macOS, Apple Silicon | `Apilix-x.x.x-arm64.dmg` |
+| macOS, Intel | `Apilix-x.x.x.dmg` |
 | Windows | `Apilix Setup x.x.x.exe` |
 | Linux | `Apilix-x.x.x.AppImage` |
 
@@ -52,7 +53,7 @@ Download the installer for your platform from the [releases page](https://github
 If you want the latest macOS installer from the terminal, use GitHub CLI:
 
 ```bash
-gh release download --repo cmik/apilix --latest --pattern "Apilix*.dmg"
+gh release download --repo cmik/apilix --pattern "Apilix*.dmg"
 ```
 
 Or use curl for a direct download:
@@ -61,6 +62,7 @@ Or use curl for a direct download:
 DMG_URL=$(curl -fsSL https://api.github.com/repos/cmik/apilix/releases/latest \
   | grep browser_download_url \
   | grep -E 'Apilix.*\.dmg' \
+  | grep $([ "$(uname -m)" = arm64 ] || echo -v) 'arm64' \
   | head -n 1 \
   | cut -d '"' -f 4)
 curl -fL -o Apilix.dmg "$DMG_URL"
@@ -320,7 +322,7 @@ Download the binary, make it executable (macOS/Linux: `chmod +x apilix-macos`), 
 If you want to fetch the latest binary from the terminal, GitHub CLI is the easiest option:
 
 ```bash
-gh release download --repo cmik/apilix --latest --pattern "apilix-*"
+gh release download --repo cmik/apilix --pattern "apilix-*"
 ```
 
 Or use curl for a direct download:
