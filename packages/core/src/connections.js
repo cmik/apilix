@@ -10,7 +10,7 @@ const tls = require('tls');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { hostOf } = require('./domain-allowlist');
 const { makeHttpsAgent } = require('./tls-utils');
-const { checksCertificate, certificateError } = require('./tls-trust');
+const { isHttps, checksCertificate, certificateError } = require('./tls-trust');
 
 const bare = (host) => String(host).replace(/^\[|\]$/g, '');
 const inUrl = (host) => (net.isIPv6(host) ? `[${host}]` : host);
@@ -136,7 +136,7 @@ function bypassesProxy(host, port) {
 function envProxyFor(url) {
   const target = hostOf(url);
   if (!target) return undefined;
-  const scheme = /^https:/i.test(url) ? 'https' : 'http';
+  const scheme = isHttps(url) ? 'https' : 'http';
   const address = env(`${scheme}_proxy`) || env('all_proxy');
   if (!address || bypassesProxy(bare(target.host), target.effectivePort)) return undefined;
   const proxy = parseProxy(address.includes('://') ? address : `${scheme}://${address}`);
@@ -154,7 +154,7 @@ function redirectingConnections(cfg = {}) {
   let tlsUrl = '';
   const agents = (url) => {
     const proxy = envProxyFor(url);
-    if (!/^https:/i.test(url)) {
+    if (!isHttps(url)) {
       tlsUrl = secureProxyUrl(proxy);
       return proxy ? { http: forwardAgent(proxy, cfg, extraFor) } : {};
     }

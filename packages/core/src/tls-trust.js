@@ -7,6 +7,9 @@
  */
 const { hostOf, isDomainAllowed } = require('./domain-allowlist');
 
+/** Read as the HTTP client reads it: spaces around a URL do not count. */
+const isHttps = (url) => { try { return new URL(url).protocol === 'https:'; } catch { return false; } };
+
 /** @param {string} url @param {{ sslVerification?: boolean, tlsExceptions?: string[] }} [cfg] */
 function checksCertificate(url, cfg = {}) {
   if (cfg.sslVerification === false) return false;
@@ -24,12 +27,13 @@ const CERT_CODES = new Set([
   'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_DECRYPT_CERT_SIGNATURE', 'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
   'CERT_SIGNATURE_FAILURE', 'CERT_NOT_YET_VALID', 'CERT_HAS_EXPIRED', 'ERROR_IN_CERT_NOT_BEFORE_FIELD', 'ERROR_IN_CERT_NOT_AFTER_FIELD',
   'CERT_CHAIN_TOO_LONG', 'CERT_REVOKED', 'INVALID_CA', 'PATH_LENGTH_EXCEEDED', 'INVALID_PURPOSE', 'CERT_UNTRUSTED', 'CERT_REJECTED',
-  'HOSTNAME_MISMATCH', 'ERR_TLS_CERT_ALTNAME_INVALID',
+  'EE_KEY_TOO_SMALL', 'CA_KEY_TOO_SMALL', 'CA_MD_TOO_WEAK', 'HOSTNAME_MISMATCH', 'ERR_TLS_CERT_ALTNAME_INVALID',
 ]);
 const GRPC_TLS_PREFIX = 'No connection established. Last error: ';
 const CERT_TEXTS = [
   'self-signed certificate', 'self signed certificate', 'unable to verify the first certificate', 'unable to get local issuer certificate',
   'unable to get issuer certificate', 'certificate has expired', 'certificate is not yet valid', 'certificate not trusted', "certificate's altnames",
+  'certificate key too weak', 'md too weak',
 ];
 
 /** The reason as it is shown: Node may add advice about its own command line, which does not apply here. */
@@ -38,7 +42,7 @@ const reasonText = (message) => String(message).split('; if the root CA')[0].sli
 /** Why the certificate was refused, or null when `err` is another error. */
 function certificateProblem(err) {
   for (let e = err, depth = 0; e && depth < 5; e = e.cause, depth += 1) {
-    if (CERT_CODES.has(e.code)) return reasonText(e.message || e.code);
+    if (CERT_CODES.has(e.code) || /certificate (key|md) too weak|\bmd too weak/i.test(e.message || '')) return reasonText(e.message || e.code); // the weak ones have no code of their own
   }
   // gRPC only keeps the text of the TLS error
   const text = String((err && err.message) || '');
@@ -75,4 +79,4 @@ function certificateError(err, url, sink) {
 
 const untrustedList = (sink) => [...sink].map(([host, reason]) => ({ host, reason }));
 
-module.exports = { checksCertificate, withOverride, certificateProblem, certificateError, untrustedList };
+module.exports = { isHttps, checksCertificate, withOverride, certificateProblem, certificateError, untrustedList };

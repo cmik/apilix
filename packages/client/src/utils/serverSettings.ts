@@ -16,6 +16,7 @@ export function keepSettingsSent(settings: unknown): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let receivedBy: string | null = null;
+  let refused = false;
 
   async function tick() {
     try {
@@ -25,10 +26,11 @@ export function keepSettingsSent(settings: unknown): () => void {
       }
       if (receivedBy === null && !stopped) {
         const res = await apiFetch(`${API_BASE}/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+        refused = !res.ok; // for example a token that changed: no hurry
         if (res.ok) receivedBy = await instanceOf(res);
       }
-    } catch { /* not up: asked again below */ }
-    if (!stopped) timer = setTimeout(tick, receivedBy === null ? RETRY_MS : CHECK_MS);
+    } catch { refused = false; /* not up: asked again below */ }
+    if (!stopped) timer = setTimeout(tick, receivedBy === null && !refused ? RETRY_MS : CHECK_MS);
   }
   void tick();
   return () => { stopped = true; clearTimeout(timer); };

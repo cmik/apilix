@@ -242,7 +242,7 @@ async function runTree(ctx, job) {
       const onEvent = (event, data) => {
         if (event === 'result') {
           session.requestsUsed += 1 + descendantsOf(data).length;
-          if (!abandoned) results.push(data.error && data.untrustedHosts ? { ...data, error: `${data.error}. The person who runs this server can start it with --ca-cert <file>, or --insecure-host ${data.untrustedHosts[0].host}` } : data);
+          if (!abandoned) results.push(data.certificateRefused ? { ...data, error: `${data.error}. The person who runs this server can start it with --ca-cert <file>, or --insecure-host ${data.untrustedHosts[0].host}` } : data);
           if (session.requestsUsed >= opts.maxRequests) { state.budgetExceeded = true; runState.stopped = true; }
         } else if (event === 'error' && !abandoned) {
           runErrors.push(String(data && data.error));

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keepSettingsSent } from './serverSettings';
 
 /** A server that may be down, and gets a new instance when it restarts. */
-const server = { up: true, instance: 'a', received: [] as string[] };
-const answer = (o: unknown) => ({ ok: true, json: async () => o });
+const server = { up: true, accepts: true, instance: 'a', received: [] as string[] };
+const answer = (o: unknown) => ({ ok: server.accepts, json: async () => o });
 vi.mock('../api', () => ({ API_BASE: '/api' }));
 vi.mock('./serverAuth', () => ({
   apiFetch: async (url: string, init?: { method?: string; body?: string }) => {
@@ -15,7 +15,7 @@ vi.mock('./serverAuth', () => ({
 }));
 
 let stop = () => {};
-beforeEach(() => { vi.useFakeTimers(); Object.assign(server, { up: true, instance: 'a', received: [] }); });
+beforeEach(() => { vi.useFakeTimers(); Object.assign(server, { up: true, accepts: true, instance: 'a', received: [] }); });
 afterEach(() => { stop(); vi.useRealTimers(); });
 
 describe('keepSettingsSent', () => {
@@ -39,5 +39,12 @@ describe('keepSettingsSent', () => {
     server.instance = 'b';
     await vi.advanceTimersByTimeAsync(10000);
     expect(server.received).toEqual(['a:{"n":1}', 'b:{"n":1}']);
+  });
+
+  it('does not insist with a server that refuses them', async () => {
+    server.accepts = false;
+    stop = keepSettingsSent({ n: 1 });
+    await vi.advanceTimersByTimeAsync(29000);
+    expect(server.received).toHaveLength(3);
   });
 });

@@ -10,7 +10,7 @@ describe('certificate settings', () => {
   });
 
   it('reads a list of servers and leaves out what is not one', () => {
-    expect(parseServerList(' https://Localhost:8443/x \n\n*\nb.test, *.c.test\nb.test')).toEqual(['localhost:8443', 'b.test', '*.c.test']);
+    expect(parseServerList(' https://Localhost:8443/x \n\n*\nb.test  *.c.test\nb.test')).toEqual(['localhost:8443', 'b.test', '*.c.test']);
   });
 
   it('checks every server but the trusted ones', () => {

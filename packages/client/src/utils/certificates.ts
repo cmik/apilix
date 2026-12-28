@@ -13,9 +13,9 @@ export function verifiesCertificate(url: string, settings: TlsSettings | undefin
   return settings?.sslVerification !== false && !isTlsException(url, settings);
 }
 
-/** One server per line, invalid lines left out. */
+/** Servers separated by lines, spaces or commas; what is not one is left out. */
 export function parseServerList(text: string): string[] {
-  return [...new Set(text.split(/[\n,]/).map(normalizePattern).filter((p): p is string => !!p))];
+  return [...new Set(text.split(/[\s,]+/).map(normalizePattern).filter((p): p is string => !!p))];
 }
 
 /**

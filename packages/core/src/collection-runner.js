@@ -203,6 +203,7 @@ function toResultData(item, result, iteration) {
     warnings: result.warnings || [],
     ...(result.blockedHosts ? { blockedHosts: result.blockedHosts } : {}),
     ...(result.untrustedHosts ? { untrustedHosts: result.untrustedHosts } : {}),
+    ...(result.certificateRefused ? { certificateRefused: true } : {}),
     error: result.error,
     retryAttempts: result._retryAttempts || 0,
   };

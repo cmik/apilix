@@ -12,7 +12,7 @@ const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { httpsAgentFor, parseProxy, secureProxyUrl, proxyAgent, tunnelAgent } = require('./connections');
-const { checksCertificate, withOverride, certificateError, untrustedList } = require('./tls-trust');
+const { isHttps, checksCertificate, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -802,11 +802,13 @@ function buildProxyOption(proxyUrl, targetUrl, cfg = executorConfig) {
   if (cfg.noProxy) {
     try {
       const targetHost = new URL(targetUrl).hostname;
-      const noProxyList = cfg.noProxy.split(',').map(h => h.trim()).filter(Boolean);
+      const noProxyList = cfg.noProxy.split(',').map(h => h.trim().replace(/^\*?\./, '')).filter(Boolean); // .corp and *.corp as well as corp
       if (noProxyList.some(h => targetHost === h || targetHost.endsWith('.' + h))) return undefined;
     } catch { /* ignore */ }
   }
-  return parseProxy(proxyUrl);
+  const proxy = parseProxy(proxyUrl);
+  if (!proxy) throw new Error('The proxy address in the settings is not valid: use http://host:port');
+  return proxy;
 }
 
 // ─── Variable resolution ─────────────────────────────────────────────────────
@@ -1234,7 +1236,7 @@ function makeTimingAndCertContext(url, cfg, vars) {
   }
 
   // an http URL has no use for it
-  const httpsTimingAgent = /^https:/i.test(url) && URL.canParse(url) ? httpsAgentFor(url, cfg, buildAgentExtra(url, cfg, vars)) : new https.Agent();
+  const httpsTimingAgent = isHttps(url) ? httpsAgentFor(url, cfg, buildAgentExtra(url, cfg, vars)) : new https.Agent();
   const _origHttps = httpsTimingAgent.createConnection.bind(httpsTimingAgent);
   httpsTimingAgent.createConnection = function (opts, cb) {
     const sock = _origHttps(opts, cb);
@@ -1755,7 +1757,7 @@ async function executeRequestCore(item, context) {
     let leftSite = false; // from then on the cookies are those of the jar for each address
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
+      const _isHopHttps = isHttps(curUrl);
       const proxy = effectiveConfig.proxyEnabled && !isGrpc
         ? buildProxyOption(_isHopHttps ? (effectiveConfig.httpsProxy || effectiveConfig.httpProxy) : effectiveConfig.httpProxy, curUrl, effectiveConfig)
         : undefined;

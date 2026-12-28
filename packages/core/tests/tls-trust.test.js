@@ -305,6 +305,31 @@ test('through a proxy: an Expect header, and an IPv6 address', async () => {
   } finally { proxy.closeAllConnections(); proxy.close(); }
 });
 
+test('spaces around a URL do not change how its server is checked', async () => {
+  await withServers([undefined], {}, async (s) => {
+    assert.deepEqual((await executeRequest(item(` ${s.url}/ `), {})).untrustedHosts.map((h) => h.host), [s.host]);
+    assert.deepEqual((await fromScript(` ${s.url}/`)).refused, [s.host]);
+    assert.match((await fromScript(` ${s.url}/`, { tlsExceptions: [s.host] })).said, /200/);
+    assert.equal((await executeRequest(item(` ${s.url}/`), {})).status, 200);
+  });
+});
+
+test('a key that is too weak is a refused certificate, although Node has no code for it', () => {
+  const sink = new Map();
+  const err = certificateError(Object.assign(new Error('EE certificate key too weak'), { code: 'UNSPECIFIED' }), 'https://old.test/', sink);
+  assert.match(err.message, /certificate of old\.test:443 is not trusted: EE certificate key too weak/);
+  assert.deepEqual([...sink.keys()], ['old.test:443']);
+});
+
+test('the proxy of the settings: .domain entries are left out of it, and a wrong address is said', async () => {
+  const { buildProxyOption } = require('../src/request-engine');
+  for (const entry of ['.in.test', '*.in.test', 'in.test']) assert.equal(buildProxyOption('http://p.test:1', 'https://a.in.test/', { noProxy: entry }), undefined, entry);
+  assert.equal(buildProxyOption('http://p.test:1', 'https://notin.test/', { noProxy: '.in.test' }).host, 'p.test');
+  setExecutorConfig({ ...BASE, proxyEnabled: true, httpProxy: 'http://bad host:8080' });
+  assert.match((await executeRequest(item('https://a.test/'), {})).error, /proxy address in the settings is not valid/);
+  setExecutorConfig(BASE);
+});
+
 test('NO_PROXY and the scheme choose the proxy', async () => {
   await withEnv({ HTTPS_PROXY: 'http://p.test:1', no_proxy: '.in.test,*.wild.test one.test:8443,127.0.0.1' }, () => {
     const via = (url) => envProxyFor(url)?.host;
