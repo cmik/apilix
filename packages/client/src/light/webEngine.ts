@@ -235,7 +235,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
 
   const settings = { ...(req.requestSettings || {}), ...(payload.requestSettings || {}) };
   const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : webSettings.requestTimeout;
-  if (settings.sslVerification === true || settings.proxyEnabled === true) warnings.push('Proxy and certificate settings are not available in the web version: the browser decides.');
+  if (typeof settings.sslVerification === 'boolean' || settings.proxyEnabled === true) warnings.push('Proxy and certificate settings are not available in the web version: the browser decides.');
   if (settings.followRedirects === false) warnings.push('"Follow redirects: off" is not available in the web version: redirects are followed.');
   try { new URL(url); } catch {
     const message = `Invalid URL: "${url}". Check the address and the variables it uses.`;

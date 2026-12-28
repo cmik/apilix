@@ -14,7 +14,7 @@ const {
   refreshOAuth2Token, exchangeAuthorizationCodeForToken,
   executeMongoIntrospect,
   resolveVariables,
-  makeHttpsAgent, buildProxyOption,
+  makeHttpsAgent, buildProxyOption, redirectingConnections,
 } = require('@apilix/core');
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
@@ -41,8 +41,10 @@ const serverConfig = {
   corsAllowedOrigins: '',
   requestTimeout: 30000,
   followRedirects: true,
-  sslVerification: false,
-  /** PEM-encoded CA certificate(s) to add to the trust store. Only honoured when sslVerification is true. */
+  sslVerification: true,
+  /** Servers whose certificate is accepted as it is (host:port, host or *.domain). */
+  tlsExceptions: [],
+  /** PEM-encoded CA certificate(s) to add to the trust store. Only used when the certificate is checked. */
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
@@ -90,8 +92,8 @@ app.use(express.urlencoded({ extended: true }));
 
 /**
  * Transport for AI provider calls. Honours the configured proxy and custom CAs,
- * but ALWAYS verifies TLS: the request carries an API key, so the app-wide
- * "SSL verification off" default must not apply here.
+ * but ALWAYS verifies TLS: the request carries an API key, so neither the app-wide
+ * "SSL verification" setting nor the trusted servers apply here.
  */
 function getAiTransport(targetUrl) {
   const transport = {};
@@ -101,7 +103,8 @@ function getAiTransport(targetUrl) {
   }
   if (serverConfig.proxyEnabled) {
     const proxyUrl = isHttps ? (serverConfig.httpsProxy || serverConfig.httpProxy) : serverConfig.httpProxy;
-    const proxy = buildProxyOption(proxyUrl, targetUrl, serverConfig);
+    let proxy;
+    try { proxy = buildProxyOption(proxyUrl, targetUrl, serverConfig); } catch (e) { throw new (require('@apilix/ai').AiError)('NETWORK', e.message); }
     if (proxy) transport.proxy = proxy;
   }
   return transport;
@@ -113,7 +116,7 @@ app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: proce
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, fieldSize: 50 * 1024 * 1024, fields: 1, files: 1 } }); // `data` holds the whole run: same limit as the JSON routes
 registerLoadRoutes(app, { upload });
-registerGrpcRoutes(app);
+registerGrpcRoutes(app, () => serverConfig);
 
 const MONGO_CONNECTION_ID_RE = /^[a-z0-9_-]{1,64}$/i;
 const MONGO_RESERVED_CONNECTION_IDS = new Set(['__proto__', 'prototype', 'constructor']);
@@ -699,6 +702,9 @@ app.post('/api/mongo/introspect/collections', async (req, res) => {
   }
 });
 
+/** The message of an error, with what to do about a refused certificate. */
+const withTrustAdvice = (err) => (err.untrustedHost ? `${err.message}. To use this server anyway, add ${err.untrustedHost} in Settings > Requests.` : err.message);
+
 // ─── WSDL proxy ────────────────────────────────────────────────────────────────
 
 app.get('/api/wsdl', async (req, res) => {
@@ -713,14 +719,18 @@ app.get('/api/wsdl', async (req, res) => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return res.status(400).json({ error: 'URL must use http or https scheme' });
   }
+  const connections = redirectingConnections(serverConfig);
   try {
-    const response = await axios.get(rawUrl, { responseType: 'text', timeout: 10000 });
+    const response = await axios.get(rawUrl, { responseType: 'text', timeout: 10000, ...connections.first(rawUrl), beforeRedirect: (options) => connections.onRedirect(options) });
     res.set('Content-Type', 'application/xml').send(response.data);
-  } catch (err) {
+  } catch (e) {
+    const err = connections.error(e);
     const status = err.response?.status ?? 502;
-    res.status(status).json({ error: err.message ?? 'Failed to fetch WSDL' });
+    res.status(status).json({ error: withTrustAdvice(err) || 'Failed to fetch WSDL' });
   }
 });
+
+const INSTANCE = crypto.randomUUID();
 
 // ─── App settings ──────────────────────────────────────────────────────────────
 
@@ -745,6 +755,9 @@ app.post('/api/settings', (req, res) => {
     if (typeof requests.sslVerification === 'boolean') {
       serverConfig.sslVerification = requests.sslVerification;
     }
+    if (Array.isArray(requests.tlsExceptions)) {
+      serverConfig.tlsExceptions = requests.tlsExceptions.filter(h => typeof h === 'string').slice(0, 500);
+    }
     if (typeof requests.customCAs === 'string') {
       // Open database connections keep the trust they were created with: drop them so the next use sees the new CAs.
       if (requests.customCAs !== serverConfig.customCAs) {
@@ -763,8 +776,11 @@ app.post('/api/settings', (req, res) => {
     setSchemaValidationTimeoutMs(schemaSettings.validationTimeoutMs);
   }
   setExecutorConfig(serverConfig);
-  res.json({ ok: true });
+  res.json({ ok: true, instance: INSTANCE });
 });
+
+// The settings are kept in memory: the app asks which server it talks to, and sends them again to a new one.
+app.get('/api/settings/instance', (_req, res) => res.json({ instance: INSTANCE }));
 
 // ─── Execute a single request ──────────────────────────────────────────────────
 
@@ -878,7 +894,7 @@ app.post('/api/oauth/refresh', async (req, res) => {
       tokenUrl: resolvedTokenUrl,
     };
     
-    const refreshResult = await refreshOAuth2Token(resolvedConfig, vars);
+    const refreshResult = await refreshOAuth2Token(resolvedConfig, vars, { tls: serverConfig });
 
     return res.json({
       success: true,
@@ -888,7 +904,7 @@ app.post('/api/oauth/refresh', async (req, res) => {
     });
   } catch (err) {
     console.error('OAuth refresh error:', err);
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: withTrustAdvice(err) });
   }
 });
 
@@ -946,7 +962,7 @@ app.post('/api/oauth/exchange-code', async (req, res) => {
     };
 
     const resolvedCodeVerifier = codeVerifier || oauth2Config.codeVerifier;
-    const tokenResult = await exchangeAuthorizationCodeForToken(resolvedConfig, authorizationCode, resolvedCodeVerifier, vars);
+    const tokenResult = await exchangeAuthorizationCodeForToken(resolvedConfig, authorizationCode, resolvedCodeVerifier, vars, { tls: serverConfig });
 
     return res.json({
       success: true,
@@ -956,7 +972,7 @@ app.post('/api/oauth/exchange-code', async (req, res) => {
     });
   } catch (err) {
     console.error('Authorization code exchange error:', err);
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: withTrustAdvice(err) });
   }
 });
 

@@ -49,9 +49,17 @@ test('invalid input is rejected', () => {
 
 test('help mentions every flag', () => {
   const h = helpText();
-  for (const f of ['--workspace', '--allow-write', '--no-run', '--allow-host', '--allow-any-host', '--unsafe-allow-write-and-run', '--include-credentials', '--run-timeout', '--max-requests', '--ssl-verification']) {
+  for (const f of ['--workspace', '--allow-write', '--no-run', '--allow-host', '--allow-any-host', '--unsafe-allow-write-and-run', '--include-credentials', '--run-timeout', '--max-requests', '--no-ssl-verification', '--insecure-host']) {
     assert.ok(h.includes(f), f);
   }
+});
+
+test('certificates are checked unless told otherwise, for all servers or for one', () => {
+  assert.equal(parseMcpArgs([]).sslVerification, true);
+  assert.equal(parseMcpArgs(['--ssl-verification']).sslVerification, true);
+  assert.equal(parseMcpArgs(['--no-ssl-verification']).sslVerification, false);
+  assert.deepEqual(parseMcpArgs(['--insecure-host', 'https://Localhost:8443/x', '--insecure-host=b.test']).insecureHosts, ['localhost:8443', 'b.test']);
+  assert.throws(() => parseMcpArgs(['--insecure-host', '*']), /not a server/);
 });
 
 test('--allow-write with the run tools is refused unless --unsafe-allow-write-and-run is given', () => {

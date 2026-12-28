@@ -199,7 +199,7 @@ Useful flags:
 - `--execute-child-requests` to allow `apx.sendRequest()` inside scripts
 - `--no-conditional-execution` to ignore `setNextRequest()` flow overrides
 - `--timeout 10000` to override the default request timeout
-- `--ssl-verification` to enforce TLS verification in CI
+- `--insecure-host localhost:8443` to accept the self-signed certificate of one server (certificates are checked by default; `--ca-cert` adds an authority)
 - `--no-follow-redirects` to surface redirect responses instead of following them automatically
 - `--no-color` to output plain text without ANSI color sequences
 - `--schema-mode off|warn|strict` (default `warn`) to set the run-level ceiling for [response schema](wiki/Response-Schemas.md) checks: `warn` reports violations without failing, `strict` lets links set to `strict` fail the run, `off` skips all checks

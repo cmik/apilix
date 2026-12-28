@@ -29,6 +29,14 @@
       "require": "./src/oauth.js",
       "default": "./src/oauth.js"
     },
+    "./tls-trust": {
+      "require": "./src/tls-trust.js",
+      "default": "./src/tls-trust.js"
+    },
+    "./connections": {
+      "require": "./src/connections.js",
+      "default": "./src/connections.js"
+    },
     "./tls-utils": {
       "require": "./src/tls-utils.js",
       "default": "./src/tls-utils.js"
@@ -193,6 +201,7 @@
     "axios": "^1.23.0",
     "csv-parse": "^7.0.3",
     "form-data": "^4.0.0",
+    "https-proxy-agent": "^5.0.1",
     "json5": "^2.2.3",
     "mongodb": "^7.10.1",
     "protobufjs": "^7.6.6",

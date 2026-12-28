@@ -3,6 +3,8 @@ import { workspaceDataFromState } from './utils/workspaceDataFromState';
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import apilixLogo from './assets/apilix2.svg';
 import type { AppState, AppAction, AppSettings, AppCollection, AppEnvironment, CollectionItem, RequestTab, CookieJar, Cookie, MockRoute, MockCollection, Workspace, WorkspaceData, HistoryRequest, SavedRunnerRun, MongoQueryTab, AiKeyStatus, ResponseSchema } from './types';
+import { withTlsDefault } from './utils/certificates';
+import { keepSettingsSent } from './utils/serverSettings';
 import * as StorageDriver from './utils/storageDriver';
 import * as SnapshotEngine from './utils/snapshotEngine';
 import { API_BASE, aiPutConfig, aiClearConfig } from './api';
@@ -143,7 +145,7 @@ export const initialState: AppState = {
     requestTimeout: 30000,
     childRequestMaxDepth: 10,
     followRedirects: true,
-    sslVerification: false,
+    sslVerification: true,
     schemaValidationTimeoutMs: DEFAULT_SCHEMA_TIMEOUT_MS,
     proxyEnabled: false,
     httpProxy: '',
@@ -1429,10 +1431,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Load global settings — fall back to legacy apilix_theme key for migration
       const savedSettings = await StorageDriver.readSettings();
       const legacyTheme = localStorage.getItem('apilix_theme');
-      const mergedSettings: AppSettings = {
+      const mergedSettings: AppSettings = withTlsDefault({
         ...initialState.settings,
         ...(savedSettings ?? {}),
-      };
+      });
       if (!mergedSettings.theme && (legacyTheme === 'dark' || legacyTheme === 'light')) {
         mergedSettings.theme = legacyTheme;
       }
@@ -1710,22 +1712,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.storageReady) return;
     const { proxyEnabled, httpProxy, httpsProxy, noProxy, corsAllowedOrigins,
-            requestTimeout, followRedirects, sslVerification, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
+            requestTimeout, followRedirects, sslVerification, tlsExceptions, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
     setWebSettings({ requestTimeout: requestTimeout ?? 30000, childRequestMaxDepth: childRequestMaxDepth ?? 10 }); // the web version has no server to send them to
-    apiFetch(`${API_BASE}/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    if (webOnly) return;
+    return keepSettingsSent({
         proxy: { enabled: proxyEnabled ?? false, httpProxy: httpProxy ?? '', httpsProxy: httpsProxy ?? '', noProxy: noProxy ?? '' },
         cors: { allowedOrigins: corsAllowedOrigins ?? '' },
-        requests: { timeout: requestTimeout ?? 30000, followRedirects: followRedirects !== false, sslVerification: sslVerification ?? false, customCAs: customCAs ?? '', clientCertificates: clientCertificates ?? [], childRequestMaxDepth: childRequestMaxDepth ?? 10 },
+        requests: { timeout: requestTimeout ?? 30000, followRedirects: followRedirects !== false, sslVerification: sslVerification !== false, tlsExceptions: tlsExceptions ?? [], customCAs: customCAs ?? '', clientCertificates: clientCertificates ?? [], childRequestMaxDepth: childRequestMaxDepth ?? 10 },
         schemas: { validationTimeoutMs: clampSchemaTimeoutMs(schemaValidationTimeoutMs) },
-      }),
-    }).catch(() => { /* server may not be up yet; safe to ignore */ });
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.proxyEnabled, state.settings.httpProxy, state.settings.httpsProxy, state.settings.noProxy,
       state.settings.corsAllowedOrigins, state.settings.requestTimeout, state.settings.followRedirects,
-      state.settings.sslVerification, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady,
+      state.settings.sslVerification, state.settings.tlsExceptions, state.settings.customCAs, state.settings.clientCertificates, state.settings.schemaValidationTimeoutMs, state.settings.childRequestMaxDepth, state.storageReady,
       webOnly /* the agent was just chosen or removed: send it the settings */]);
 
   // ── AI configuration ─────────────────────────────────────────────────────

@@ -11,7 +11,8 @@ const { isSameSite, dropCredentials } = require('./redirect-credentials');
 const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
-const { makeHttpsAgent } = require('./tls-utils');
+const { httpsAgentFor, parseProxy, secureProxyUrl, proxyAgent, tunnelAgent } = require('./connections');
+const { isHttps, checksCertificate, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -650,7 +651,6 @@ async function executeDatabaseOperation(databaseCfg, vars, context, reqMethod) {
 }
 
 const httpClient = axios.create({
-  httpsAgent: new https.Agent({ rejectUnauthorized: false }),
   maxRedirects: 10,
   timeout: 30000,
   validateStatus: () => true, // never throw based on status code
@@ -724,12 +724,14 @@ async function executeMongoIntrospect(uri, operation, database) {
 const executorConfig = {
   requestTimeout: 30000,
   followRedirects: true,
-  sslVerification: false,
+  sslVerification: true,
+  /** Servers whose certificate is accepted as it is (host:port, host or *.domain). */
+  tlsExceptions: [],
   proxyEnabled: false,
   httpProxy: '',
   httpsProxy: '',
   noProxy: '',
-  /** PEM-encoded CA certificate(s) to add to the trust store. Only honoured when sslVerification is true. */
+  /** PEM-encoded CA certificate(s) to add to the trust store. Only used when the certificate is checked. */
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
@@ -797,23 +799,16 @@ function buildAgentExtra(url, cfg = executorConfig, vars = undefined) {
 
 function buildProxyOption(proxyUrl, targetUrl, cfg = executorConfig) {
   if (!proxyUrl) return undefined;
-  try {
-    const parsed = new URL(proxyUrl);
-    // Check noProxy list
-    if (cfg.noProxy) {
-      try {
-        const targetHost = new URL(targetUrl).hostname;
-        const noProxyList = cfg.noProxy.split(',').map(h => h.trim()).filter(Boolean);
-        if (noProxyList.some(h => targetHost === h || targetHost.endsWith('.' + h))) return undefined;
-      } catch { /* ignore */ }
-    }
-    return {
-      protocol: parsed.protocol.replace(':', ''),
-      host: parsed.hostname,
-      port: parseInt(parsed.port, 10) || (parsed.protocol === 'https:' ? 443 : 80),
-      ...(parsed.username ? { auth: { username: decodeURIComponent(parsed.username), password: decodeURIComponent(parsed.password) } } : {}),
-    };
-  } catch { return undefined; }
+  if (cfg.noProxy) {
+    try {
+      const targetHost = new URL(targetUrl).hostname;
+      const noProxyList = cfg.noProxy.split(',').map(h => h.trim().replace(/^\*?\./, '')).filter(Boolean); // .corp and *.corp as well as corp
+      if (noProxyList.some(h => targetHost === h || targetHost.endsWith('.' + h))) return undefined;
+    } catch { /* ignore */ }
+  }
+  const proxy = parseProxy(proxyUrl);
+  if (!proxy) throw new Error('The proxy address in the settings is not valid: use http://host:port');
+  return proxy;
 }
 
 // ─── Variable resolution ─────────────────────────────────────────────────────
@@ -901,7 +896,7 @@ function resolveUrl(urlObj, vars) {
 
 // ─── Auth handling ───────────────────────────────────────────────────────────
 
-async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], checkUrl = () => {}) {
+async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], tokenOptions = {}) {
   if (!auth || auth.type === 'noauth') return currentUrl;
 
   switch (auth.type) {
@@ -936,7 +931,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], che
       break;
     }
     case 'oauth2': {
-      await handleOAuth2(auth, headers, vars, checkUrl);
+      await handleOAuth2(auth, headers, vars, tokenOptions);
       break;
     }
     case 'digest': {
@@ -961,7 +956,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], che
  * Handle OAuth 2.0 authentication
  * Check if token is valid; if expired or missing, refresh it
  */
-async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
+async function handleOAuth2(auth, headers, vars, tokenOptions) {
   if (!auth.oauth2) return;
 
   const oauth2 = auth.oauth2;
@@ -984,13 +979,15 @@ async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
         const configForRefresh = hasRefreshToken
           ? { ...oauth2, grantType: 'refresh_token' }
           : oauth2;
-        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { checkUrl });
+        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { tls: executorConfig, ...tokenOptions });
         token = refreshResult.accessToken;
       } catch (error) {
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a
         // visible request error rather than silently dropping the auth header.
         const cause = error.message.replace(/^OAuth 2\.0 token refresh failed:\s*/i, '');
-        throw new Error(`OAuth token refresh failed: ${cause}`);
+        const failed = new Error(`OAuth token refresh failed: ${cause}`);
+        if (error.untrustedHost) failed.untrustedHost = error.untrustedHost;
+        throw failed;
       }
     } else {
       // authorization_code flow — user has not authorized yet; skip the auth header
@@ -1213,7 +1210,7 @@ function serializeCertChain(cert) {
   return chain;
 }
 
-function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = executorConfig, vars = undefined) {
+function makeTimingAndCertContext(url, cfg, vars) {
   const timings = { dns: 0, tcp: 0, tls: 0 };
   const certHolder = { chain: null };
   let captured = false;
@@ -1238,7 +1235,8 @@ function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = ex
     }
   }
 
-  const httpsTimingAgent = makeHttpsAgent(rejectUnauthorized, buildAgentExtra(url || '', cfg, vars));
+  // an http URL has no use for it
+  const httpsTimingAgent = isHttps(url) ? httpsAgentFor(url, cfg, buildAgentExtra(url, cfg, vars)) : new https.Agent();
   const _origHttps = httpsTimingAgent.createConnection.bind(httpsTimingAgent);
   httpsTimingAgent.createConnection = function (opts, cb) {
     const sock = _origHttps(opts, cb);
@@ -1277,7 +1275,10 @@ async function executeRequestCore(item, context) {
     secretKeys: rawSecretKeys,
     allowedDomains = null,
     blockedSink = null,
+    untrustedSink = null,
   } = context;
+  // how certificates are checked for this request, its token call and its scripts
+  const tlsConfig = withOverride(executorConfig, context.requestSettings?.sslVerification ?? item.request?.requestSettings?.sslVerification);
   const secretKeys = Array.isArray(rawSecretKeys) ? rawSecretKeys : [];
   let vars = buildVariables(environment, collectionVariables, globals, dataRow, collVars);
   // Keep original key sets for scope routing — used when splitting script mutations
@@ -1324,6 +1325,8 @@ async function executeRequestCore(item, context) {
         executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
         childDepth: context.childDepth || 0,
         maxChildDepth: executorConfig.maxChildDepth,
@@ -1448,12 +1451,14 @@ async function executeRequestCore(item, context) {
   if (!isMongo && !isDatabase) {
     let tokenBlocked = false;
     try {
-      url = await applyAuth(req.auth, authHeaders, vars, url, authWarnings, (target) => {
-        try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; }
+      url = await applyAuth(req.auth, authHeaders, vars, url, authWarnings, {
+        checkUrl: (target) => { try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; } },
+        tls: tlsConfig,
+        untrustedSink,
       });
     } catch (err) {
-      if (!tokenBlocked) throw err;
-      err.domainBlocked = true;
+      if (!tokenBlocked && !err.untrustedHost) throw err;
+      if (tokenBlocked) err.domainBlocked = true;
       authError = err; // reported below like a request that failed, with what the pre-request script did
     }
     Object.assign(headers, authHeaders);
@@ -1492,13 +1497,14 @@ async function executeRequestCore(item, context) {
   if (isGrpc) requestBodyStr = resolveVariables(typeof req.grpc.message === 'string' ? req.grpc.message : JSON.stringify(req.grpc.message ?? {}), vars);
 
   // Per-request agent with timing and TLS capture
-  const _tc = makeTimingAndCertContext(effectiveConfig.sslVerification === true, url, effectiveConfig, vars);
+  const _tc = makeTimingAndCertContext(url, effectiveConfig, vars);
   const startTime = Date.now();
   let testChildRequests = [];
   let nextRequestSignal = undefined; // set by pm.execution.setNextRequest()
   let nextRequestByIdSignal = undefined; // set by pm.execution.setNextRequestById()
   const redirectChain = [];
   let curUrl = url;
+  let certUrl = ''; // the server whose certificate is checked: the one of the call, or its https proxy for an http URL
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
   try {
@@ -1526,6 +1532,8 @@ async function executeRequestCore(item, context) {
             executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1649,6 +1657,8 @@ async function executeRequestCore(item, context) {
             executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1739,41 +1749,38 @@ async function executeRequestCore(item, context) {
 
     // ─── Redirect chain handling ───────────────────────────────────────────
     const MAX_REDIRECTS = effectiveConfig.followRedirects ? 10 : 0;
-    const rejectUnauthorized = effectiveConfig.sslVerification === true;
     let curMethod = method;
     let curData = data;
     let curHeaders = { ...headers };
     let axiosResponse;
+    const extraFor = (target) => buildAgentExtra(target, effectiveConfig, vars);
     let leftSite = false; // from then on the cookies are those of the jar for each address
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
-      // Per-hop HTTPS agent — only build when used (non-initial HTTPS hops).
-      const hopHttpsAgent = (hop > 0 && _isHopHttps)
-        ? makeHttpsAgent(rejectUnauthorized, buildAgentExtra(curUrl, effectiveConfig, vars))
+      const _isHopHttps = isHttps(curUrl);
+      const proxy = effectiveConfig.proxyEnabled && !isGrpc
+        ? buildProxyOption(_isHopHttps ? (effectiveConfig.httpsProxy || effectiveConfig.httpProxy) : effectiveConfig.httpProxy, curUrl, effectiveConfig)
         : undefined;
-      // Only instrument the timing agent on the first hop (timing agent reuses same TLS setting)
-      const agentOpts = hop === 0
-        ? (_isHopHttps ? { httpsAgent: _tc.httpsTimingAgent } : { httpAgent: _tc.httpTimingAgent })
-        : (_isHopHttps ? { httpsAgent: hopHttpsAgent } : {});
-      // Proxy option — always set `proxy` key so axios never falls back to env vars (HTTP_PROXY etc.)
-      const proxyOpt = (() => {
-        if (!effectiveConfig.proxyEnabled) return { proxy: false };
-        const pUrl = _isHopHttps ? (effectiveConfig.httpsProxy || effectiveConfig.httpProxy) : effectiveConfig.httpProxy;
-        const p = buildProxyOption(pUrl, curUrl, effectiveConfig);
-        return p ? { proxy: p } : { proxy: false };
-      })();
+      certUrl = _isHopHttps ? curUrl : secureProxyUrl(proxy);
+      // `proxy` is always set, so that axios never falls back to the environment (HTTP_PROXY etc.)
+      const connection = { proxy: false };
+      if (proxy && _isHopHttps) connection.httpsAgent = tunnelAgent(proxy, curUrl, effectiveConfig, extraFor);
+      else if (proxy) {
+        connection.proxy = proxy;
+        if (certUrl) connection.httpsAgent = proxyAgent(proxy, effectiveConfig, extraFor);
+        else if (hop === 0) connection.httpAgent = _tc.httpTimingAgent;
+      } else if (hop === 0) Object.assign(connection, _isHopHttps ? { httpsAgent: _tc.httpsTimingAgent } : { httpAgent: _tc.httpTimingAgent }); // only the first hop is timed
+      else if (_isHopHttps) connection.httpsAgent = httpsAgentFor(curUrl, effectiveConfig, extraFor(curUrl));
       // every hop: a redirect must not lead where the collection may not go
       const toMock = mockBase && originOf(curUrl) === originOf(mockBase);
       if (!isGrpc && !toMock) checkDomain(curUrl, allowedDomains, blockedSink);
       const hopStart = Date.now();
-      axiosResponse = isGrpc ? await runGrpcAsResponse(req.grpc, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
+      axiosResponse = isGrpc ? await runGrpcAsResponse({ ...req.grpc, onServer: (u) => { certUrl = u; } }, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
         responseType: 'arraybuffer',
         maxRedirects: 0,
         timeout: effectiveConfig.requestTimeout ?? 30000,
-        ...agentOpts,
-        ...proxyOpt,
+        ...connection,
       });
       const hopTime = Date.now() - hopStart;
 
@@ -1891,6 +1898,8 @@ async function executeRequestCore(item, context) {
           executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
           childDepth: context.childDepth || 0,
           maxChildDepth: executorConfig.maxChildDepth,
@@ -1985,10 +1994,12 @@ async function executeRequestCore(item, context) {
       warnings: allWarnings,
       error: null,
     }, wireText);
-  } catch (err) {
+  } catch (error) {
+    const err = isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),
+      ...(err.untrustedHost ? { certificateRefused: true } : {}),
       protocol: isGrpc ? 'grpc' : isMongo ? 'mongodb' : isDatabase ? getDatabaseProtocol(databaseCfg) : 'http',
       mongoStatus: isMongo ? 'error' : undefined,
       mongoOperation: isMongo ? (req.mongodb?.operation || 'find') : undefined,
@@ -2041,7 +2052,7 @@ function buildGrpcUrl(grpcCfg, vars) {
  * connection of an HTTP request.
  */
 async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageText, warnings) {
-  const { callGrpc, GrpcError, httpStatusFor, statusName } = require('./grpc-engine');
+  const { callGrpc, targetUrl, GrpcError, httpStatusFor, statusName } = require('./grpc-engine');
   const resolve = (v) => resolveVariables(String(v ?? ''), vars);
   let message = {};
   if (messageText.trim() !== '') {
@@ -2050,12 +2061,13 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const target = resolve(grpcCfg.target);
   const tlsCfg = grpcCfg.tls && typeof grpcCfg.tls === 'object' ? grpcCfg.tls : {};
   const mode = ['none', 'tls', 'mtls'].includes(tlsCfg.mode) ? tlsCfg.mode : undefined;
-  const hostForCerts = (() => { try { return new URL(`https://${target.slice(target.indexOf('://') > 0 && target.indexOf('://') <= 12 ? target.indexOf('://') + 3 : 0)}`).hostname; } catch { return ''; } })();
-  const extra = hostForCerts ? buildAgentExtra(`https://${hostForCerts}/`, cfg, vars) : {};
+  const tlsUrl = targetUrl(target);
+  grpcCfg.onServer(tlsUrl);
+  const extra = tlsUrl ? buildAgentExtra(tlsUrl, cfg, vars) : {};
   const tls = {
     mode,
-    rejectUnauthorized: cfg.sslVerification === true,
-    ca: tlsCfg.caCert ? resolve(tlsCfg.caCert) : extra.ca,
+    rejectUnauthorized: checksCertificate(tlsUrl, cfg),
+    ca: [tlsCfg.caCert && resolve(tlsCfg.caCert), extra.ca].filter(Boolean),
     servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
     ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
   };
@@ -2119,8 +2131,10 @@ function withWireText(result, text) {
  */
 async function executeRequest(item, context) {
   const blocked = new Set();
-  const result = await executeRequestCore(item, { ...context, blockedSink: blocked });
+  const untrusted = new Map();
+  const result = await executeRequestCore(item, { ...context, blockedSink: blocked, untrustedSink: untrusted });
   if (result && blocked.size) result.blockedHosts = [...blocked];
+  if (result && untrusted.size) result.untrustedHosts = untrustedList(untrusted);
   const assertions = readAssertions(item);
   if (assertions.length === 0 || !result || result.error || result.skipped) return result;
   // HTTP and gRPC carry a real status; a database result counts as 200 when it succeeded (its own is 2200).

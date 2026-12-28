@@ -126,6 +126,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
     const provider = app ? app.provider : opts.appData
       ? await createAppDataWorkspaces({ dir: opts.appDataDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, only: opts.appDataWorkspaces, activeOnly: opts.appDataActiveOnly })
       : await createWorkspaces({ roots: opts.workspaces, maxFileBytes: opts.maxFileBytes, explicit: opts.workspaceExplicit });
+    if (opts.caCertFile) opts.customCAs = require('@apilix/core').readCaFile(opts.caCertFile);
     if (opts.secretsFile) {
       secrets = loadSecretsFile(opts.secretsFile, { forbiddenRoots: provider.rootPaths });
       for (const w of checkSecrets(secrets, await provider.index())) log(`warning: --secrets-file: ${w}`);

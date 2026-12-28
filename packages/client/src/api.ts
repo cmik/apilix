@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { AiSuggestAssertionsResult, AiSuggestDeclarativeResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
-import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription } from './types';
+import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription, UntrustedHost } from './types';
 import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
@@ -417,17 +417,16 @@ export interface GrpcReflectionInput {
   tls?: { mode?: 'none' | 'tls' | 'mtls'; caCert?: string; clientCert?: string; clientKey?: string; passphrase?: string; servername?: string };
   metadata?: Array<{ key: string; value: string; disabled?: boolean }>;
   timeoutMs?: number;
-  sslVerification?: boolean;
 }
 
 /** Ask a gRPC server for its schema (server reflection): a base64 descriptor to store in the request, and what the editor lists. */
-export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: true; descriptor: string; services: string[]; description: GrpcDescription } | { ok: false; error: string }> {
+export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: true; descriptor: string; services: string[]; description: GrpcDescription } | { ok: false; error: string; untrustedHosts?: UntrustedHost[] }> {
   try {
     const { data } = await api.post('/grpc/reflect', input);
     return { ok: true, descriptor: data.descriptor, services: data.services, description: data.description };
   } catch (e) {
-    const msg = (e as { response?: { data?: { error?: string } }; message?: string });
-    return { ok: false, error: msg.response?.data?.error ?? msg.message ?? 'Reflection failed' };
+    const msg = (e as { response?: { data?: { error?: string; untrustedHosts?: UntrustedHost[] } }; message?: string });
+    return { ok: false, error: msg.response?.data?.error ?? msg.message ?? 'Reflection failed', untrustedHosts: msg.response?.data?.untrustedHosts };
   }
 }
 

@@ -77,13 +77,19 @@ function countRequests(items, depth = 0) {
   return n;
 }
 
+function strictTokenCall(node) {
+  const oauth2 = node.auth && typeof node.auth === 'object' ? node.auth.oauth2 : null;
+  if (oauth2 && typeof oauth2 === 'object' && oauth2.sslVerification !== true) delete oauth2.sslVerification;
+}
+
 /**
  * Clone the collection keeping only the chain of ancestors (their folder-level scripts are merged by
  * the runner) and the full subtree of `targetPos`. With targetPos == null the whole tree is kept.
  * Non-HTTP requests are dropped and reported. Per-request settings may only make a request STRICTER than the
  * session: proxy settings are dropped; `timeout` is kept only when 0 < timeout <= the session per-request
  * timeout (0 means "no timeout" for the engine and is dropped); `followRedirects` only when false;
- * `sslVerification` only when true (a collection can never turn verification off or lengthen a timeout).
+ * `sslVerification` only when true (a collection can never turn verification off or lengthen a timeout), also for the
+ * OAuth token call of the collection, a folder or a request.
  */
 function buildRunTree(collection, targetPos, limits = {}) {
   const maxTimeoutMs = Number.isFinite(limits.maxRequestTimeoutMs) ? limits.maxRequestTimeoutMs : 30000;
@@ -102,11 +108,13 @@ function buildRunTree(collection, targetPos, limits = {}) {
       if (isFolder(node)) {
         const copy = { ...structuredClone({ ...node, item: undefined }), item: [] };
         delete copy.item;
+        strictTokenCall(copy);
         copy.item = clone(node.item, p, here, nowInTarget, depth + 1);
         out.push(copy);
       } else if (node.request) {
         if (isNonHttp(node)) { skipped.push(here.join('/')); return; }
         const copy = structuredClone(node);
+        strictTokenCall(copy.request);
         if (copy.request && copy.request.requestSettings && typeof copy.request.requestSettings === 'object') {
           const rs = copy.request.requestSettings;
           for (const k of ['proxyEnabled', 'httpProxy', 'httpsProxy', 'noProxy']) delete rs[k];
@@ -120,6 +128,7 @@ function buildRunTree(collection, targetPos, limits = {}) {
     return out;
   }
   const tree = { ...structuredClone({ ...collection, item: undefined }) };
+  strictTokenCall(tree);
   tree.item = clone(collection.item, [], [], false, 0);
   return { collection: tree, skippedNonHttp: skipped };
 }

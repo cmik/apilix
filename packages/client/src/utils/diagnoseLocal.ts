@@ -101,7 +101,7 @@ export function diagnoseLocal(input: LocalDiagnosisInput): LocalDiagnosis[] {
   } else if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(error)) {
     out.push({ id: 'dns-failure', title: 'The host name could not be resolved', detail: 'DNS has no answer for the host. Check the spelling of the host, a missing variable in the URL, your network or VPN.', confidence: 'high' });
   } else if (error && TLS_RE.test(error)) {
-    out.push({ id: 'tls-error', title: 'The TLS handshake or certificate check failed', detail: 'The certificate is untrusted, expired or does not match the host, or the server does not speak HTTPS on this port. For a self-signed development server, adjust the request SSL setting.', confidence: 'high' });
+    out.push({ id: 'tls-error', title: 'The TLS handshake or certificate check failed', detail: 'The certificate is untrusted, expired or does not match the host, or the server does not speak HTTPS on this port. For a development server of your own with a self-signed certificate, trust that server (Settings > Requests).', confidence: 'high' });
   }
 
   if (status === 401) {

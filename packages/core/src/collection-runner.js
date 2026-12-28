@@ -202,6 +202,8 @@ function toResultData(item, result, iteration) {
     skipped: result.skipped || false,
     warnings: result.warnings || [],
     ...(result.blockedHosts ? { blockedHosts: result.blockedHosts } : {}),
+    ...(result.untrustedHosts ? { untrustedHosts: result.untrustedHosts } : {}),
+    ...(result.certificateRefused ? { certificateRefused: true } : {}),
     error: result.error,
     retryAttempts: result._retryAttempts || 0,
   };
@@ -362,7 +364,7 @@ async function executePreparedCollectionRun(prepared, options = {}) {
             retryOn === 'errors'   ? hasError :
             retryOn === 'failures' ? hasFailed :
             /* both */               (hasError || hasFailed);
-          if (!shouldRetry || result.domainBlocked) break; // the allowed domains cannot change during the run
+          if (!shouldRetry || result.domainBlocked || result.certificateRefused) break; // what is allowed or trusted does not change during the run
           retryAttempts++;
           const backoffMs = retryBackoff === 'exponential'
             ? Math.min(30000, retryDelay * Math.pow(2, retryAttempts - 1))

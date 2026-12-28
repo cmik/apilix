@@ -20,6 +20,17 @@ export interface WhatsNewRelease {
 
 export const RELEASES: WhatsNewRelease[] = [
   {
+    version: '1.0.0-beta.41',
+    items: [
+      {
+        title: 'Server certificates are checked',
+        text: 'Apilix now refuses a server whose certificate cannot be trusted, in requests, scripts and token calls. For a server of your own with a self-signed certificate, click "Trust this server" in the response. The check is turned on once for everyone, also if you had turned it off. The CLI checks certificates too.',
+        wiki: 'Security-and-Encrypted-Data#tls-and-ssl-verification',
+        behaviorChange: true,
+      },
+    ],
+  },
+  {
     version: '1.0.0-beta.40',
     items: [
       {

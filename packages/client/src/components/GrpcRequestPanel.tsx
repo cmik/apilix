@@ -10,7 +10,8 @@ import { useApp } from '../store';
 import { resolveGrpcConfig } from '../utils/grpcConfig';
 import type { GrpcDescription } from '../api';
 import type { VariableSuggestion } from '../utils/variableAutocomplete';
-import type { GrpcRequestConfig } from '../types';
+import type { GrpcRequestConfig, UntrustedHost } from '../types';
+import UntrustedCertificateNotice from './UntrustedCertificateNotice';
 import { matchImports, parseGrpcConfig, stringifyGrpcConfig } from '../utils/grpcConfig';
 
 type MainTab = 'Message' | 'Metadata' | 'Proto' | 'Settings' | 'Pre-request' | 'Tests' | 'Assertions' | 'Schema' | 'Docs';
@@ -54,6 +55,7 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   const [descError, setDescError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reflecting, setReflecting] = useState(false);
+  const [untrusted, setUntrusted] = useState<UntrustedHost[]>([]);
   const { state } = useApp();
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -112,7 +114,7 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
   }
 
   async function onReflect() {
-    setReflecting(true); setNotice(null); setDescError(null);
+    setReflecting(true); setNotice(null); setDescError(null); setUntrusted([]);
     const resolved = resolveGrpcConfig(cfg, props.resolvedVars ?? {});
     const asked = { target: cfg.target, source: cfg.proto.source };
     // the headers of the call: inherited authorization first, the metadata of the request win
@@ -122,10 +124,9 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
       tls: resolved.tls,
       metadata,
       timeoutMs: Number(resolved.timeoutMs) > 0 ? Number(resolved.timeoutMs) : undefined,
-      sslVerification: state.settings?.sslVerification === true,
     });
     setReflecting(false);
-    if (!r.ok) { setDescError(r.error); return; }
+    if (!r.ok) { setDescError(r.error); setUntrusted(r.untrustedHosts ?? []); return; }
     // edited meanwhile (another target, a .proto typed): this answer is stale
     if (cfgRef.current.target !== asked.target || cfgRef.current.proto.source !== asked.source) { setNotice('The request changed while the server was being asked: the answer was left out.'); return; }
     const stillThere = r.description.services.some(s => s.name === cfgRef.current.service && s.methods.some(m => m.name === cfgRef.current.method));
@@ -217,7 +218,8 @@ export default function GrpcRequestPanel(props: GrpcRequestPanelProps) {
             </div>
             {cfg.proto.name && <p className="text-xs text-slate-400">Main file: <code className="text-orange-400">{cfg.proto.name}</code>{cfg.proto.imports ? ` + ${Object.keys(cfg.proto.imports).length} import(s)` : ''}</p>}
             {notice && <p className="text-xs text-amber-400" role="status">{notice}</p>}
-            {descError && <p className="text-xs text-red-400" role="alert">{descError}</p>}
+            <UntrustedCertificateNotice hosts={untrusted} />
+            {descError && untrusted.length === 0 && <p className="text-xs text-red-400" role="alert">{descError}</p>}
             {cfg.proto.descriptor && !cfg.proto.source.trim() && <p className="text-xs text-slate-400">The schema comes from server reflection and is stored in the request. Typing a .proto below replaces it.</p>}
             <textarea aria-label=".proto source" value={cfg.proto.source} onChange={e => update({ proto: { ...cfg.proto, source: e.target.value, ...(e.target.value.trim() ? { descriptor: undefined } : {}) } })} spellCheck={false}
               placeholder={'syntax = "proto3";\npackage demo;\nservice Greeter { rpc SayHello (HelloRequest) returns (HelloReply); }\n…'}

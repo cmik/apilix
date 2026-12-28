@@ -114,7 +114,8 @@ function usage() {
     '  --retry-on <failures|errors|both>    What triggers a retry (default: both)',
     '  --mongo-uri <uri>            Override MongoDB URI for mongodb requests',
     '  --mongo-db <db>              Override MongoDB database for mongodb requests',
-    '  --ssl-verification           Enable TLS certificate verification',
+    '  --no-ssl-verification        Do not check TLS certificates (checked by default; run, load)',
+    '  --insecure-host <host>       Accept the certificate of this server as it is (repeatable: host:port, host or *.domain; run, load)',
     '  --ca-cert <file>             PEM CA certificate(s) to add to the trust store',
     '  --client-cert <file>         PEM client certificate for mTLS',
     '  --client-key <file>          PEM private key for --client-cert',
@@ -247,12 +248,19 @@ function secretVariableNames(...files) {
   return [...names];
 }
 
-/** --allow-domain values, checked: undefined (no check) when none was given. */
-function parseAllowedDomains(values) {
+/** The servers ([host:port, reason] pairs) whose certificate was refused, and what to do about it. */
+function certificateHint(pairs) {
+  const untrusted = [...pairs];
+  const lines = untrusted.slice(0, 20).map(([host, reason]) => `  ! ${host}: ${reason}\n`);
+  return `\nCertificates not trusted (${untrusted.length}):\n${lines.join('')}Add the authority with --ca-cert or NODE_EXTRA_CA_CERTS, or accept a server as it is with --insecure-host <host:port>.\n\n`;
+}
+
+/** Values of --allow-domain or --insecure-host, checked: undefined when none was given. */
+function parseHostPatterns(values, option) {
   if (!values || values.length === 0) return undefined;
   return values.map((value) => {
     const pattern = normalizePattern(value);
-    if (!pattern) throw new Error(`--allow-domain: "${value}" is not a domain (host, host:port or *.domain)`);
+    if (!pattern) throw new Error(`${option}: "${value}" is not a domain (host, host:port or *.domain)`);
     return pattern;
   });
 }
@@ -604,7 +612,7 @@ function createProgram(io) {
     followRedirects: true,
     conditionalExecution: true,
     executeChildRequests: false,
-    sslVerification: false,
+    sslVerification: true,
     color: true,
     timeout: DEFAULT_REQUEST_TIMEOUT,
     httpProxy: '',
@@ -676,7 +684,9 @@ function createProgram(io) {
     .option('--retry-on <failures|errors|both>', 'What triggers a retry', 'both')
     .option('--mongo-uri <uri>', 'Override MongoDB URI for mongodb requests')
     .option('--mongo-db <db>', 'Override MongoDB database for mongodb requests')
-    .option('--ssl-verification', 'Enable TLS certificate verification')
+    .option('--ssl-verification', 'Check TLS certificates (the default)')
+    .option('--no-ssl-verification', 'Do not check TLS certificates')
+    .option('--insecure-host <host>', 'Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)', (value, list) => [...(list || []), value])
     .option('--ca-cert <file>', 'PEM CA certificate(s) to add to the trust store')
     .option('--client-cert <file>', 'PEM client certificate for mTLS')
     .option('--client-key <file>', 'PEM private key for --client-cert')
@@ -728,7 +738,8 @@ function createProgram(io) {
       parsed.executeChildRequests = opts.executeChildRequests === true;
       parsed.allowScriptSecrets = opts.allowScriptSecrets === true;
       parsed.allowDomains = opts.allowDomain;
-      parsed.sslVerification = opts.sslVerification === true;
+      parsed.sslVerification = opts.sslVerification !== false;
+      parsed.insecureHosts = opts.insecureHost;
       parsed.color = opts.color !== false;
       parsed.caCertPath          = opts.caCert             || null;
       parsed.clientCertPath      = opts.clientCert         || null;
@@ -900,7 +911,10 @@ function createProgram(io) {
     .option('--allow-large', 'Allow more than 50 users or more than 60 s')
     .option('--i-own-this-target', 'Confirm that you own, or may test, a host that is neither local nor on a private network')
     .option('--timeout <ms>', 'Request timeout in milliseconds', String(DEFAULT_REQUEST_TIMEOUT))
-    .option('--ssl-verification', 'Enable TLS certificate verification')
+    .option('--ssl-verification', 'Check TLS certificates (the default)')
+    .option('--no-ssl-verification', 'Do not check TLS certificates')
+    .option('--insecure-host <host>', 'Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)', (value, list) => [...(list || []), value])
+    .option('--ca-cert <file>', 'PEM CA certificate(s) to add to the trust store')
     .option('--http-proxy <url>', 'HTTP proxy URL')
     .option('--https-proxy <url>', 'HTTPS proxy URL')
     .option('--proxy-bypass <hosts>', 'Comma-separated hosts to bypass proxy')
@@ -1474,15 +1488,18 @@ async function runLoadCommand(args, io) {
   if (!selected || selected.length === 0) throw new Error(l.folder !== undefined ? `Folder "${l.folder}" not found or empty` : `Request "${l.request}" not found`);
 
   const rawTimeout = parseInt(l.timeout, 10);
+  if (l.caCert && l.sslVerification === false) io.stderr.write('Warning: --ca-cert has no effect with --no-ssl-verification.\n');
+  const customCAs = l.caCert ? await readTextFile(io, l.caCert, 'CA certificate') : '';
   setExecutorConfig({
     followRedirects: true,
     requestTimeout: Number.isNaN(rawTimeout) ? DEFAULT_REQUEST_TIMEOUT : Math.max(0, rawTimeout),
-    sslVerification: l.sslVerification === true,
+    sslVerification: l.sslVerification !== false,
+    tlsExceptions: parseHostPatterns(l.insecureHost, '--insecure-host') || [],
     proxyEnabled: !!(l.httpProxy || l.httpsProxy),
     httpProxy: l.httpProxy || '',
     httpsProxy: l.httpsProxy || '',
     noProxy: l.proxyBypass || '',
-    customCAs: '',
+    customCAs,
     clientCertificates: [],
   });
 
@@ -1493,7 +1510,7 @@ async function runLoadCommand(args, io) {
     collectionVariables,
     globals,
     secretKeys: l.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
-    allowedDomains: parseAllowedDomains(l.allowDomain),
+    allowedDomains: parseHostPatterns(l.allowDomain, '--allow-domain'),
     cookies: {},
     delay: Math.max(0, parseInt(l.delay, 10) || 0),
     conditionalExecution: true,
@@ -1533,6 +1550,7 @@ async function runLoadCommand(args, io) {
 
   // the table is the output of the table reporter: stdout, so it can be redirected; with a file reporter it stays on stderr
   (reporter === 'table' ? io.stdout : io.stderr).write(`${formatLoadSummary(report)}\n`);
+  if (report.untrustedHosts) io.stderr.write(certificateHint(report.untrustedHosts.map(h => [h.host, h.reason])));
   const json = `${JSON.stringify(report, null, 2)}\n`;
   const html = () => buildLoadReportHtml(report, { theme: l.reportTheme });
   if (reporter === 'json' || reporter === 'html') {
@@ -1791,8 +1809,8 @@ async function runCli(argv, ioOverrides = {}) {
       ? await readTextFile(io, args.clientKeyPath, 'client key')
       : '';
 
-    if (customCAsText && !args.sslVerification) {
-      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests unless --ssl-verification is also set (database connections always trust it).\n');
+    if (customCAsText && args.sslVerification === false) {
+      io.stderr.write('Warning: --ca-cert has no effect on HTTP requests with --no-ssl-verification (database connections always trust it).\n');
     }
 
     const rawTimeout = parseInt(args.timeout, 10);
@@ -1800,7 +1818,8 @@ async function runCli(argv, ioOverrides = {}) {
     setExecutorConfig({
       followRedirects: args.followRedirects !== false,
       requestTimeout: timeout,
-      sslVerification: args.sslVerification === true,
+      sslVerification: args.sslVerification !== false,
+      tlsExceptions: parseHostPatterns(args.insecureHosts, '--insecure-host') || [],
       ...(args.maxChildDepth !== undefined ? { maxChildDepth: parseChildDepth(args.maxChildDepth) } : {}),
       proxyEnabled: !!(args.httpProxy || args.httpsProxy),
       httpProxy: args.httpProxy || '',
@@ -1824,7 +1843,7 @@ async function runCli(argv, ioOverrides = {}) {
       collectionVariables,
       globals,
       secretKeys: args.allowScriptSecrets ? [] : secretVariableNames(environmentJson, globalsJson, collectionVarsJson, collection),
-      allowedDomains: parseAllowedDomains(args.allowDomains),
+      allowedDomains: parseHostPatterns(args.allowDomains, '--allow-domain'),
       cookies: {},
       delay: Math.max(0, parseInt(args.delay, 10) || 0),
       iterations: Math.max(1, parseInt(args.iterations, 10) || 1),
@@ -1909,6 +1928,9 @@ async function runCli(argv, ioOverrides = {}) {
       io.stderr.write('\n');
     }
 
+    const untrusted = new Map((run.iterations || []).flatMap(iter => (iter.results || []).flatMap(r => r.untrustedHosts || [])).map(h => [h.host, h.reason]));
+    if (untrusted.size > 0) io.stderr.write(certificateHint(untrusted));
+
     const jsonReport = buildJsonReport({
       version: pkg.version,
       runId: run.runId,
@@ -1943,7 +1965,8 @@ async function runCli(argv, ioOverrides = {}) {
         schemaMode: payload.schemaMode,
         timeout,
         followRedirects: args.followRedirects !== false,
-        sslVerification: args.sslVerification === true,
+        sslVerification: args.sslVerification !== false,
+        ...(args.insecureHosts?.length ? { insecureHosts: args.insecureHosts } : {}),
         caCertPath:     args.caCertPath     ? path.relative(io.cwd, resolvePath(io, args.caCertPath))     : null,
         clientCertPath: args.clientCertPath ? path.relative(io.cwd, resolvePath(io, args.clientCertPath)) : null,
         clientKeyPath:  args.clientKeyPath  ? path.relative(io.cwd, resolvePath(io, args.clientKeyPath))  : null,

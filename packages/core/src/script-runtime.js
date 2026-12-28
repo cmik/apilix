@@ -4,12 +4,11 @@ const { checkDomain } = require('./domain-allowlist');
 const { isSameSite, dropCredentials, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
-const https = require('https');
+const { redirectingConnections } = require('./connections');
 const { validateWithTimeout } = require('./schema-guard');
 const { createSandbox } = require('./sandbox/host');
 
 const httpClient = axios.create({
-  httpsAgent: new https.Agent({ rejectUnauthorized: false }),
   maxRedirects: 10,
   timeout: 30000,
   validateStatus: null,
@@ -53,7 +52,7 @@ const plainHeaders = (headers) => {
  * function for everything that is not computing: the handlers below are all it can reach.
  *
  * deps = { collectionItems, executeRequestFn, context, requestId, iteration, schemaRegistry, schemaCheck,
- *          allowedDomains, blockedSink, secretKeys, childDepth, maxChildDepth, dbQueryFn, dbMongoQueryFn }
+ *          allowedDomains, blockedSink, tlsConfig, untrustedSink, secretKeys, childDepth, maxChildDepth, dbQueryFn, dbMongoQueryFn }
  */
 async function runScript(code, response, variables, deps) {
   deps = deps || {};
@@ -64,6 +63,7 @@ async function runScript(code, response, variables, deps) {
   const allowedDomains = Array.isArray(deps.allowedDomains) ? deps.allowedDomains : null;
   // the refused domains are collected even when the caller gave no set of its own
   const blockedSink = deps.blockedSink || new Set();
+  const untrustedSink = deps.untrustedSink || new Map(); // host:port -> why its certificate was refused
   const consoleLogs = [];
   const childRequests = [];
 
@@ -100,7 +100,8 @@ async function runScript(code, response, variables, deps) {
     let hopUrl = url;
     let urlAuth = urlCredentials(url);
     const namedHeaders = { ...reqHeaders };
-    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
+    const connections = redirectingConnections(deps.tlsConfig);
+    const res = await httpClient.request({ method: String(method), url, headers: reqHeaders, ...connections.first(url), data: Array.isArray(form) ? new URLSearchParams(form).toString() : body,
       // Node follows redirects itself: each one is checked (a browser does not let a page do that)
       beforeRedirect: (options, _response, previous) => {
         checkDomain(options.href, allowedDomains, blockedSink);
@@ -113,8 +114,9 @@ async function runScript(code, response, variables, deps) {
           const dropped = dropCredentials(namedHeaders, { keep });
           if (dropped.length) consoleLogs.push({ level: 'warn', args: [`sendRequest was redirected to another site: ${dropped.join(', ')} not sent to it.`] });
         } else restoreCredentials(options, previous.headers, urlAuth);
+        connections.onRedirect(options);
         hopUrl = options.href;
-      } });
+      } }).catch((err) => { throw connections.error(err, untrustedSink); });
     const isText = typeof res.data === 'string';
     return { code: res.status, status: res.statusText, headers: plainHeaders(res.headers), body: isText ? res.data : JSON.stringify(res.data) };
   }
@@ -170,6 +172,7 @@ async function runScript(code, response, variables, deps) {
     });
 
     for (const host of (result && result.blockedHosts) || []) blockedSink.add(host);
+    for (const { host, reason } of (result && result.untrustedHosts) || []) untrustedSink.set(host, reason);
 
     // A child request is checked against the schema linked to it, like a request of the run. The violation
     // also counts as a test of the calling request, otherwise a strict mismatch would fail nothing.

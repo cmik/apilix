@@ -199,7 +199,7 @@ test('https to http on the same host: the cookies follow as in a browser, the cr
     await new Promise((r) => plain.listen(0, r));
     secure = https.createServer({ key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }, (req, res) => { seen.push([req.url, req.headers.cookie]); res.writeHead(302, { Location: `http://localhost:${plain.address().port}/login`, 'Set-Cookie': 'fresh=1' }); res.end(); });
     await new Promise((r) => secure.listen(0, r));
-    const result = await executeRequest(item(`https://localhost:${secure.address().port}/s`, { header: [{ key: 'Authorization', value: 't' }] }), { cookies: { localhost: [{ name: 'private', value: '1' }] } });
+    const result = await executeRequest(item(`https://localhost:${secure.address().port}/s`, { requestSettings: { sslVerification: false }, header: [{ key: 'Authorization', value: 't' }] }), { cookies: { localhost: [{ name: 'private', value: '1' }] } });
     assert.deepStrictEqual(seen, [['/s', 'private=1'], ['/login', 'private=1; fresh=1'], ['/home', 'private=1; fresh=1; sid=1']]);
     assert.ok(result.redirectChain[0].droppedHeaders.includes('Authorization'));
   } finally { plain?.close(); secure?.close(); fs.rmSync(dir, { recursive: true, force: true }); }

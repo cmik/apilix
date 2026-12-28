@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
+import UntrustedCertificateNotice from './UntrustedCertificateNotice';
 import { runLoadStream, stopLoad, LoadRefusal } from '../api';
 import { applyInheritedAuth } from '../utils/treeHelpers';
 import ConfirmModal from './ConfirmModal';
@@ -306,6 +307,7 @@ export default function LoadTestPanel({ onRunningChange }: { onRunningChange?: (
 
       {shown && (
         <div className="flex flex-col gap-3" data-testid="load-report">
+          <UntrustedCertificateNotice hosts={shown.untrustedHosts ?? []} />
           {shown.stopReason !== 'completed' && stopReasonText(shown.stopReason) && (
             <p className="text-sm text-red-400">{stopReasonText(shown.stopReason)}</p>
           )}

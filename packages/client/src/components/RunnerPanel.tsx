@@ -1,5 +1,6 @@
 import { RequiresAgent, useWebOnly } from './NeedsAgent';
 import BlockedDomainsNotice from './BlockedDomainsNotice';
+import UntrustedCertificateNotice from './UntrustedCertificateNotice';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { environmentName } from '../utils/activeEnvironment';
 import PendingScriptsNotice from './PendingScriptsNotice';
@@ -2207,6 +2208,9 @@ export default function RunnerPanel() {
       {/* Results */}
       {results !== null && (
         <BlockedDomainsNotice hosts={[...new Set(results.flatMap(it => it.results.flatMap(r => r.blockedHosts ?? [])))]} collectionId={shownRun?.config.collectionId ?? selectedCollection?._id} />
+      )}
+      {results !== null && (
+        <UntrustedCertificateNotice hosts={results.flatMap(it => it.results.flatMap(r => r.untrustedHosts ?? []))} />
       )}
       {results !== null && (
         <div className="flex flex-col gap-3 overflow-y-auto flex-1 min-h-0">

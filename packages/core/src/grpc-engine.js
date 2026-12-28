@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 const protobuf = require('protobufjs');
+const { trustedCAs } = require('./tls-utils');
 require('protobufjs/ext/descriptor'); // Root.fromDescriptor, for the schema a server gives by reflection
 
 const MAX_PROTO_CHARS = 1_000_000;
@@ -329,6 +330,14 @@ function parseTarget(text) {
   return { host, port: port === '' ? null : Number(port), secure };
 }
 
+/** The server of a target as an https URL (certificates and their exceptions are looked up by host and port), or ''. */
+function targetUrl(text) {
+  try {
+    const { host, port } = parseTarget(text);
+    return new URL(`https://${host}${port ? `:${port}` : ''}/`).href;
+  } catch { return ''; }
+}
+
 const FORBIDDEN_METADATA = new Set(['host', 'content-length', 'content-type', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'user-agent', 'accept-encoding', 'content-encoding']);
 
 function buildMetadata(pairs) {
@@ -357,7 +366,9 @@ function metadataToObject(md) {
 function buildCredentials(secure, tls, host) {
   if (!secure) return { creds: grpc.credentials.createInsecure(), options: {} };
   const t = tls || {};
-  const rootCerts = t.ca ? Buffer.from(Array.isArray(t.ca) ? t.ca.join('\n') : String(t.ca)) : undefined;
+  const verify = t.rejectUnauthorized !== false;
+  // the certificates given are added to the usual trust, they do not replace it
+  const rootCerts = verify ? Buffer.from(trustedCAs(t.ca).join('\n')) : undefined;
   let keyText = t.key ? String(t.key) : undefined;
   if (keyText && t.passphrase) {
     try { keyText = crypto.createPrivateKey({ key: keyText, passphrase: String(t.passphrase) }).export({ type: 'pkcs8', format: 'pem' }); }
@@ -366,7 +377,6 @@ function buildCredentials(secure, tls, host) {
   const key = keyText ? Buffer.from(keyText) : undefined;
   const cert = t.cert ? Buffer.from(String(t.cert)) : undefined;
   if (!!key !== !!cert) throw new GrpcError('A client certificate needs both the certificate and the key');
-  const verify = t.rejectUnauthorized === true;
   const creds = grpc.credentials.createSsl(rootCerts, key, cert, verify ? undefined : { rejectUnauthorized: false, checkServerIdentity: () => undefined });
   const options = t.servername ? { 'grpc.ssl_target_name_override': String(t.servername), 'grpc.default_authority': String(t.servername) } : {};
   return { creds, options };
@@ -478,5 +488,5 @@ async function callGrpc(options) {
 
 module.exports = {
   GrpcError, STATUS_NAMES, MAX_PROTO_CHARS, MAX_STREAM_MESSAGES, DEFAULT_TIMEOUT_MS,
-  statusName, httpStatusFor, loadProto, loadDescriptor, loadProtoConfig, describeBundle, buildCredentials, metadataToObject, MAX_DESCRIPTOR_BYTES, listServices, exampleMessage, unknownFields, parseTarget, buildMetadata, callGrpc,
+  statusName, httpStatusFor, loadProto, loadDescriptor, loadProtoConfig, describeBundle, buildCredentials, metadataToObject, MAX_DESCRIPTOR_BYTES, listServices, exampleMessage, unknownFields, parseTarget, targetUrl, buildMetadata, callGrpc,
 };

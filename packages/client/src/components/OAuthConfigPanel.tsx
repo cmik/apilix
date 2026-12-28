@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useApp } from '../store';
 import type { OAuth2Config, OAuth2GrantType } from '../types';
 import { OAUTH2_PRESET_PROVIDERS, PRESET_PROVIDER_LIST, GRANT_TYPE_LIST } from '../constants/oauthProviders';
 import VarInput from './VarInput';
@@ -24,6 +25,8 @@ export default function OAuthConfigPanel({
   variableSuggestions,
 }: OAuthConfigPanelProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const { state } = useApp();
+  const verifies = config.sslVerification ?? state.settings.sslVerification !== false; // not set: as the app does
 
   const handlePresetChange = (presetValue: string | null) => {
     const newConfig: Partial<OAuth2Config> = {
@@ -395,16 +398,16 @@ export default function OAuthConfigPanel({
             <button
               type="button"
               role="switch"
-              aria-checked={config.sslVerification === true}
+              aria-checked={verifies}
               aria-labelledby="ssl-verification-label"
-              onClick={() => onChange({ ...config, sslVerification: config.sslVerification !== true })}
+              onClick={() => onChange({ ...config, sslVerification: !verifies === (state.settings.sslVerification !== false) ? undefined : !verifies })} // same as the app: follow it
               className={`relative inline-flex w-9 h-5 items-center rounded-full transition-colors ${
-                config.sslVerification === true ? 'bg-orange-500' : 'bg-slate-700'
+                verifies ? 'bg-orange-500' : 'bg-slate-700'
               }`}
             >
               <span
                 className={`inline-block w-3.5 h-3.5 bg-white rounded-full shadow transition-transform ${
-                  config.sslVerification === true ? 'translate-x-4' : 'translate-x-1'
+                  verifies ? 'translate-x-4' : 'translate-x-1'
                 }`}
               />
             </button>

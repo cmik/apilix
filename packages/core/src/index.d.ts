@@ -17,6 +17,8 @@ export { applyInheritedAuth } from './inherit-auth';
 export { normalizeBudgets, evaluateBudgets, BudgetError } from './budgets';
 export { generatePKCEVerifier, generatePKCEChallenge, verifyPKCEChallenge, refreshOAuth2Token, exchangeAuthorizationCodeForToken, validateOAuth2Config } from './oauth';
 export { getSystemCAs, makeHttpsAgent } from './tls-utils';
+export { checksCertificate, certificateError } from './tls-trust';
+export { buildAgentExtra } from './request-engine';
 export { summarizeRun, buildJsonReport, buildJUnitReport } from './runner-reporters';
 export { buildHtmlReport, redactReport } from './run-report-html';
 // API documentation export (HTML / Markdown / OpenAPI); see ./docs/index.d.ts for the full signatures.

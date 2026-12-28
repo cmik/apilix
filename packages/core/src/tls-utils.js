@@ -11,7 +11,8 @@ let _systemCAs = null;
 /**
  * Return a deduplicated array of PEM CA certificates combining:
  *   1. Node's built-in Mozilla CA bundle (tls.rootCertificates)
- *   2. On Windows: the Windows certificate store (via win-ca)
+ *   2. The certificates added to the system store (macOS Keychain, Linux files, Windows), when Node can read it (22.15)
+ *   3. On Windows: the Windows certificate store (via win-ca)
  *
  * Using this list as the `ca` option in an https.Agent ensures that certificates
  * issued by enterprise / corporate CAs that are trusted by the OS but absent from
@@ -24,6 +25,12 @@ function getSystemCAs() {
 
   // Start with Node's built-in bundle so no existing trust is removed.
   const cas = new Set(tls.rootCertificates);
+
+  try {
+    if (typeof tls.getCACertificates === 'function') for (const cert of tls.getCACertificates('system')) cas.add(cert);
+  } catch (_) {
+    // the store cannot be read: Node's bundle only
+  }
 
   if (process.platform === 'win32') {
     try {
@@ -39,6 +46,21 @@ function getSystemCAs() {
 
   _systemCAs = Array.from(cas);
   return _systemCAs;
+}
+
+// Reading the whole CA list takes a few milliseconds: done once per set of certificates, not per connection.
+const secureContexts = new Map();
+const MAX_CONTEXTS = 20;
+
+/** undefined when the certificates are not usable: the connection then reports why. */
+function secureContextFor(opts, key) {
+  let context = secureContexts.get(key);
+  if (!context) {
+    try { context = tls.createSecureContext({ ca: opts.ca, cert: opts.cert, key: opts.key, passphrase: opts.passphrase }); } catch (_) { return undefined; }
+    if (secureContexts.size >= MAX_CONTEXTS) secureContexts.delete(secureContexts.keys().next().value);
+    secureContexts.set(key, context);
+  }
+  return context;
 }
 
 /**
@@ -57,14 +79,17 @@ function getSystemCAs() {
 function makeHttpsAgent(rejectUnauthorized, extraOptions = {}) {
   const opts = { ...extraOptions, rejectUnauthorized };
   if (rejectUnauthorized) {
-    const extraCAs = opts.ca;
-    opts.ca = Array.isArray(extraCAs)
-      ? [...getSystemCAs(), ...extraCAs]
-      : extraCAs
-        ? [...getSystemCAs(), extraCAs]
-        : getSystemCAs();
+    const key = JSON.stringify([opts.ca, opts.cert, opts.key, opts.passphrase]); // without the system CAs: they do not change
+    opts.ca = trustedCAs(opts.ca);
+    opts.secureContext = secureContextFor(opts, key);
   }
   return new https.Agent(opts);
+}
+
+/** The system trust (getSystemCAs), NODE_EXTRA_CA_CERTS and `extra` (PEM text or list of them). */
+function trustedCAs(extra) {
+  const env = extraCaFromEnv();
+  return [...getSystemCAs(), ...(env ? [env] : []), ...(Array.isArray(extra) ? extra : extra ? [extra] : [])];
 }
 
 // CA certificates from the app settings (Settings -> Requests), shared by the database connections.
@@ -150,4 +175,4 @@ function mysqlKeyOptions(cfg) {
   return { allowPublicKeyRetrieval: (cfg && cfg.allowPublicKeyRetrieval === true) || LOOPBACK_HOST.test(host) };
 }
 
-module.exports = { getSystemCAs, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions, mysqlKeyOptions };
+module.exports = { getSystemCAs, trustedCAs, readCaFile, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions, mysqlKeyOptions };

@@ -33,6 +33,14 @@ describe('buildMonitorBundle', () => {
     expect(b.exported).toBe(1);
   });
 
+  it('carries the certificate choices of the app: a schedule that passes there passes on the server', () => {
+    const settings = { customCAs: 'PEM', tlsExceptions: ['localhost:8443'], sslVerification: false };
+    const b = buildMonitorBundle([sched()], { ...ctx(), settings });
+    expect(config(b).targets[0]).toMatchObject({ caCert: 'certificates/ca.pem', insecureHosts: ['localhost:8443'], sslVerification: false });
+    expect(file(b, 'certificates/ca.pem')).toBe('PEM');
+    expect(config(buildMonitorBundle([sched()], ctx())).targets[0]).not.toHaveProperty('caCert');
+  });
+
   it('never writes a webhook URL: the file names the environment variable that holds it', () => {
     const url = 'https://hooks.slack.com/services/T000/B000/SECRETSECRET';
     const b = buildMonitorBundle([sched({ webhooks: [{ url, format: 'slack' }, { url: 'https://hooks.example.com/z', format: 'generic' }] })], ctx());

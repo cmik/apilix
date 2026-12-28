@@ -19,7 +19,7 @@ If the server has reflection enabled, the **Reflection (ask the server)** button
 
 - **Message**: JSON, with `{{variables}}`. Field names are those of the `.proto`; `int64` values are strings, `bytes` are base64, enums are their names, `google.protobuf.Timestamp` is `"2020-01-02T03:04:05Z"`, `Duration` is `"1.5s"`. Fields the message type does not have are left out and reported as a warning.
 - **Metadata**: the headers of the call; `-bin` keys take base64. The Authorization tab and the headers of the collection are sent as metadata too. Keys the transport owns (`grpc-*`, pseudo headers, `host`, `content-length`…) are not sent.
-- **Settings**: None / TLS / mutual TLS (CA, client certificate and key, passphrase, server name override) and the deadline in ms. Certificate checking follows the *SSL verification* setting of the app; a client certificate configured for the host in Settings is used for mutual TLS when none is given. The proxy settings do not apply to gRPC.
+- **Settings**: None / TLS / mutual TLS (CA, client certificate and key, passphrase, server name override) and the deadline in ms. Certificates are checked as for HTTP requests (*SSL certificate verification* and *Trusted servers* in Settings); a CA given here is added to the usual ones; a client certificate configured for the host in Settings is used for mutual TLS when none is given. The proxy settings do not apply to gRPC.
 
 ## The response
 

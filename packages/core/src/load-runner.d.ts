@@ -30,6 +30,8 @@ export interface LoadReport {
   byRequest: Array<{ name: string; method: string; count: number; errors: number; latency: LatencySummary }>;
   series: LoadSeriesPoint[];
   warnings: string[];
+  /** Servers whose certificate was refused. */
+  untrustedHosts?: Array<{ host: string; reason: string }>;
   thresholds?: LoadThresholds & { breached: Array<{ metric: string; limit: number; value: number; message: string }>; passed: boolean };
 }
 export type HostKind = 'local' | 'private' | 'public' | 'unknown';

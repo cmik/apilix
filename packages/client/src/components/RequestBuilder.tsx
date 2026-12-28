@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { scriptSecretKeys } from '../utils/scriptSecrets';
 import { allowedDomainsFor } from '../utils/domains';
+import { verifiesCertificate } from '../utils/certificates';
 import { pendingScripts, enableInEditor, approveItem } from '../utils/scriptQuarantine';
 import { rebaseEdit } from '../utils/editRebase';
 import { scriptVariableActions } from '../utils/scriptVariables';
@@ -3161,11 +3162,11 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
                 <input
                   type="checkbox"
                   checked={edit.reqSslVerification !== undefined}
-                  onChange={e => setEdit(x => x ? { ...x, reqSslVerification: e.target.checked ? (x.reqSslVerification ?? (state.settings.sslVerification === true)) : undefined } : x)}
+                  onChange={e => setEdit(x => x ? { ...x, reqSslVerification: e.target.checked ? (x.reqSslVerification ?? (state.settings.sslVerification !== false)) : undefined } : x)}
                   className="accent-orange-500"
                 />
               </div>
-              <p className="text-xs text-slate-500">App default: {state.settings.sslVerification === true ? 'On' : 'Off'}</p>
+              <p className="text-xs text-slate-500">App default: {state.settings.sslVerification !== false ? 'On' : 'Off'}. Servers you chose to trust (Settings) are accepted in any case.</p>
               {edit.reqSslVerification !== undefined && (
                 <label className="flex items-center gap-2 text-sm text-slate-200">
                   <input
@@ -3680,7 +3681,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         <Suspense fallback={null}>
           <GrpcurlModal
             command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars), {
-              verifyCertificates: state.settings.sslVerification === true,
+              verifyCertificates: verifiesCertificate(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).target.replace(/^[a-z]+:\/\//i, 'https://').replace(/^(?!https:)/, 'https://'), { ...state.settings, sslVerification: edit.reqSslVerification ?? state.settings.sslVerification }),
               defaultTimeoutMs: state.settings.requestTimeout ?? 30000,
               extraHeaders: authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars),
             })}

@@ -250,6 +250,7 @@ The tab has two panes. The **list of schedules is on the left** (state badge, na
 - **Webhook URLs stay on this computer**, in this app's storage for the workspace: they are not in the collection, its exports, snapshots or sync. The server never sends a URL back to the app, only its host. Alerts carry what the CLI's carry: failed requests with the query string removed and credentials masked.
 - **Export for a server**: the button downloads `apilix-monitor.tar`, the schedules of the workspace as a folder for `apilix monitor`, so they run around the clock without the app. Unpack it (`tar -xf apilix-monitor.tar`) on a machine with the Apilix CLI, copy `.env.example` to `.env`, fill in the webhook URLs, and start `set -a; . ./.env; set +a; apilix monitor monitor.json`. Under systemd, run that command as the service and put the variables in `EnvironmentFile=`; the CLI stops cleanly on SIGTERM.
   - The folder holds `monitor.json` (one target per schedule, with its own alert rules), the collections (with their run presets) and the environments, globals and collection variables the schedules use. **Webhook URLs are not exported**: `monitor.json` only names the variable that holds each one (`APILIX_WEBHOOK_<SCHEDULE>_<n>`), which `.env.example` lists.
+  - The certificate choices of the app go with it, per target: `insecureHosts` (the trusted servers), `caCert` (a PEM file with the custom CA certificates) and `sslVerification: false` when the check is off. A server certificate is checked otherwise.
   - **The environments are written with their secrets**, as the schedules need them to run: keep the folder private. Paused schedules and those whose collection, preset or environment is gone are left out, and the message says how many. Response schemas used by a collection travel inside its file (with the schema mode of the app), so a strict schema still fails the run; database connections are not part of the folder.
 - A request counts as failed when it errors or one of its tests or assertions fails. A response with a bad status code and no assertion on it passes, as in a normal run: give the requests of a scheduled collection a **status** assertion (Assertions tab).
 
@@ -396,18 +397,16 @@ Adjust network behavior for CI:
 npm run cli -- run \
   ./collection.json \
   --timeout 10000 \
-  --ssl-verification \
   --no-follow-redirects \
   --reporter json
 ```
 
-Trust a private CA and verify TLS:
+Trust a private CA:
 
 ```bash
 npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
-  --ssl-verification \
   --ca-cert ./certs/internal-ca.pem \
   --reporter json
 ```
@@ -418,7 +417,6 @@ Present a client certificate for mTLS against all hosts:
 npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
-  --ssl-verification \
   --ca-cert ./certs/internal-ca.pem \
   --client-cert ./certs/client.pem \
   --client-key ./certs/client.key \
@@ -431,7 +429,6 @@ Scope the client certificate to a specific host pattern:
 npm run cli -- run \
   ./collection.json \
   -e ./environment.json \
-  --ssl-verification \
   --client-cert ./certs/client.pem \
   --client-key ./certs/client.key \
   --client-cert-host '*.internal.corp' \
@@ -548,8 +545,9 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--bail` | | Stop the run on the first test failure or request error |
 | `--schema-mode <mode>` | | Run-level ceiling for [response schema](Response-Schemas) checks: `off`, `warn` (default), or `strict`. `warn` downgrades `strict` links to warnings; `strict` lets each link's own mode apply (a link set to `off` stays off) |
 | `--schema-timeout <ms>` | | Time limit for one schema validation, `100`–`10000` (default: `2000`; also `APILIX_SCHEMA_TIMEOUT_MS`). Out of range exits with code `2` |
-| `--ssl-verification` | | Enforce TLS certificate verification (disabled by default) |
-| `--ca-cert <path>` | | PEM CA certificate(s) to add to the trust store (requires `--ssl-verification`) |
+| `--no-ssl-verification` | | Do not check TLS certificates. They are checked by default since 1.0.0-beta.41; `--ssl-verification` is still accepted |
+| `--insecure-host <host>` | | Accept the certificate of this server as it is (repeatable: `host:port`, `host` or `*.domain`) |
+| `--ca-cert <path>` | | PEM CA certificate(s) to add to the trust store |
 | `--client-cert <path>` | | PEM client certificate for mTLS (must be paired with `--client-key`) |
 | `--client-key <path>` | | PEM private key for `--client-cert` (must be paired with `--client-cert`) |
 | `--client-key-passphrase <pass>` | | Passphrase for an encrypted `--client-key` |
@@ -752,12 +750,11 @@ The CLI supports three levels of TLS credential configuration.
 Use `--ca-cert <file>` to inject one or more PEM-encoded CA certificates into the trust store. The custom CA is merged with the operating system's system CAs, not replacing them.
 
 - Accepts a single PEM file. To trust multiple CAs, concatenate them into one file.
-- Has **no effect** unless `--ssl-verification` is also passed (the CLI emits a warning if you forget).
+- Has **no effect** on HTTP requests with `--no-ssl-verification` (the CLI emits a warning).
 - Equivalent to the **Custom CA Certificate** field in the Settings modal.
 
 ```bash
 npm run cli -- run ./collection.json \
-  --ssl-verification \
   --ca-cert ./certs/internal-ca.pem
 ```
 
@@ -779,7 +776,7 @@ Use `--client-cert` and `--client-key` together to present a client certificate 
 | `*.example.com` | Any subdomain of `example.com` |
 | `*` (default) | Every request in the run |
 
-> `--ssl-verification` is not required for client certificates — mTLS can be used against servers with self-signed certificates. If you also need the server certificate validated against a custom CA, combine `--ssl-verification` with `--ca-cert`.
+> The certificate of the server is checked too. If it is signed by a private authority, add `--ca-cert`; if it is self-signed, use `--insecure-host`.
 
 ### Exit Codes
 

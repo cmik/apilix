@@ -155,3 +155,15 @@ test('redactAuth: __proto__ / constructor keys become plain own properties and n
   const rows = redactAuth({ type: 'basic', basic: [{ key: '__proto__', value: 'a' }, { key: 'constructor', value: 'b' }] }, red);
   assert.deepEqual(Object.keys(rows.fields).sort(), ['__proto__', 'constructor']);
 });
+
+test('buildRunTree: a collection cannot turn off the certificate check of its token call, at any level', () => {
+  const auth = (sslVerification) => ({ type: 'oauth2', oauth2: { tokenUrl: 'https://t.test', sslVerification } });
+  const c = { info: { name: 'c' }, auth: auth(false), item: [{ name: 'f', auth: auth(false), item: [
+    { name: 'off', request: { method: 'GET', url: 'https://a.test', auth: auth(false) } },
+    { name: 'on', request: { method: 'GET', url: 'https://a.test', auth: auth(true) } },
+  ] }] };
+  const { collection } = buildRunTree(c, null);
+  const [folder] = collection.item;
+  assert.deepEqual([collection, folder, folder.item[0].request, folder.item[1].request].map((n) => n.auth.oauth2.sslVerification), [undefined, undefined, undefined, true]);
+  assert.equal(c.auth.oauth2.sslVerification, false, 'the source is not changed');
+});

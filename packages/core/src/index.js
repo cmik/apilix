@@ -12,6 +12,7 @@ const scriptRuntime = require('./script-runtime');
 const collectionRunner = require('./collection-runner');
 const oauth = require('./oauth');
 const tlsUtils = require('./tls-utils');
+const tlsTrust = require('./tls-trust');
 const runnerReporters = require('./runner-reporters');
 const variableResolver = require('./variable-resolver');
 const domainAllowlist = require('./domain-allowlist');
@@ -48,6 +49,13 @@ const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
 
 module.exports = {
+  // certificate checks
+  checksCertificate: tlsTrust.checksCertificate,
+  certificateError: tlsTrust.certificateError,
+  buildAgentExtra: requestEngine.buildAgentExtra,
+  redirectingConnections: require('./connections').redirectingConnections,
+  readCaFile: tlsUtils.readCaFile,
+
   // request engine
   executeRequest: requestEngine.executeRequest,
   flattenItems: requestEngine.flattenItems,

@@ -2,46 +2,48 @@
 
 const axios = require('axios');
 const crypto = require('crypto');
-const { makeHttpsAgent } = require('./tls-utils');
+const { withOverride } = require('./tls-trust');
+const { redirectingConnections } = require('./connections');
 const { resolveVariables } = require('./variable-resolver');
 const { isSameSite, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 
 const allowInsecureTls = process.env.OAUTH_ALLOW_INSECURE_TLS === 'true';
 
-// Pre-created agents for both SSL modes — reused across requests to preserve connection pooling.
-// agentVerify includes the system CA store (Windows cert store + Mozilla bundle) so that
-// enterprise / corporate CAs trusted by the OS are also honoured.
-const agentVerify   = makeHttpsAgent(true);
-const agentInsecure = makeHttpsAgent(false);
-
 const httpClient = axios.create({
-  httpsAgent: allowInsecureTls ? agentInsecure : agentVerify,
   timeout: 30000,
   validateStatus: () => true, // never throw based on status code
 });
 
-/** The token request holds the client secret: it does not follow a redirect to another site. */
-function stayOnSite(tokenUrl, checkUrl) {
+/**
+ * POST to the token URL. The request holds the client secret: it does not follow a redirect to another site.
+ * The certificate is checked as `sslVerification` of the OAuth settings says, else as the app does (`tls`).
+ */
+async function postToken(oauth2Config, tokenUrl, body, headers, { checkUrl, tls = {}, untrustedSink } = {}) {
+  const setting = typeof oauth2Config.sslVerification === 'boolean' ? oauth2Config.sslVerification : (allowInsecureTls ? false : undefined);
+  const connections = redirectingConnections(withOverride(tls, setting));
   let hopUrl = tokenUrl;
-  return {
-    beforeRedirect: (options, _response, previous) => {
-      if (checkUrl) checkUrl(options.href);
-      if (!isSameSite(hopUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
-      restoreCredentials(options, previous.headers, urlCredentials(tokenUrl));
-      hopUrl = options.href;
-    },
-  };
+  try {
+    return await httpClient.post(tokenUrl, body, {
+      headers,
+      ...connections.first(tokenUrl),
+      beforeRedirect: (options, _response, previous) => {
+        if (checkUrl) checkUrl(options.href);
+        if (!isSameSite(hopUrl, options.href)) throw new Error('the token URL redirects to another site; use the final address as the token URL');
+        restoreCredentials(options, previous.headers, urlCredentials(tokenUrl));
+        connections.onRedirect(options);
+        hopUrl = options.href;
+      },
+    });
+  } catch (error) {
+    throw connections.error(error, untrustedSink);
+  }
 }
 
-/**
- * Build an axios config object that respects the oauth2Config sslVerification setting.
- * Undefined is treated as false (verification disabled). Always returns an explicit
- * cached Agent to preserve connection pooling.
- */
-function buildRequestConfig(oauth2Config) {
-  return {
-    httpsAgent: oauth2Config.sslVerification === true ? agentVerify : agentInsecure,
-  };
+/** The same error with what was being done in front, keeping the server whose certificate was refused. */
+function wrapError(prefix, error) {
+  const out = new Error(`${prefix}: ${error.message}`);
+  if (error.untrustedHost) out.untrustedHost = error.untrustedHost;
+  return out;
 }
 
 // ─── PKCE Helper Functions ────────────────────────────────────────────────────
@@ -93,7 +95,8 @@ function base64URLEncode(buffer) {
  * @param {Object} vars - Variables for resolving {{}} placeholders
  * @returns {Promise<{accessToken, refreshToken, expiresAt}>}
  */
-async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
+async function refreshOAuth2Token(oauth2Config, vars = {}, options = {}) {
+  const { checkUrl } = options;
   if (!oauth2Config) {
     throw new Error('OAuth 2.0 config is required');
   }
@@ -169,7 +172,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
     }
 
     if (checkUrl) checkUrl(tokenUrl);
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl, checkUrl) });
+    const response = await postToken(oauth2Config, tokenUrl, tokenBody, headers, options);
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);
@@ -189,7 +192,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
       expiresAt,
     };
   } catch (error) {
-    throw new Error(`OAuth 2.0 token refresh failed: ${error.message}`);
+    throw wrapError('OAuth 2.0 token refresh failed', error);
   }
 }
 
@@ -199,9 +202,10 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, { checkUrl } = {}) {
  * @param {string} authorizationCode - Authorization code from provider
  * @param {string} codeVerifier - PKCE verifier (if PKCE was used)
  * @param {Object} vars - Variables for resolving placeholders
+ * @param {{ tls?: object, untrustedSink?: Map<string, string> }} options - Certificate settings of the app
  * @returns {Promise<{accessToken, refreshToken, expiresAt}>}
  */
-async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode, codeVerifier, vars = {}) {
+async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode, codeVerifier, vars = {}, options = {}) {
   if (!oauth2Config) {
     throw new Error('OAuth 2.0 config is required');
   }
@@ -243,7 +247,7 @@ async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode
   };
 
   try {
-    const response = await httpClient.post(tokenUrl, tokenBody, { headers, ...buildRequestConfig(oauth2Config), ...stayOnSite(tokenUrl) });
+    const response = await postToken(oauth2Config, tokenUrl, tokenBody, headers, options);
 
     if (response.status >= 400) {
       throw new Error(`Token endpoint returned ${response.status}: ${JSON.stringify(response.data)}`);
@@ -263,7 +267,7 @@ async function exchangeAuthorizationCodeForToken(oauth2Config, authorizationCode
       expiresAt,
     };
   } catch (error) {
-    throw new Error(`Authorization code exchange failed: ${error.message}`);
+    throw wrapError('Authorization code exchange failed', error);
   }
 }
 
