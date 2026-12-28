@@ -6,6 +6,7 @@
  */
 const http = require('http');
 const net = require('net');
+const tls = require('tls');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { hostOf } = require('./domain-allowlist');
 const { makeHttpsAgent } = require('./tls-utils');
@@ -24,17 +25,19 @@ function httpsAgentFor(url, cfg, extra = {}) {
   return makeHttpsAgent(verify, verify ? { ...extra, servername: tlsName(new URL(url).hostname) } : extra);
 }
 
-/** { protocol, host, port, auth? } of a proxy address, or undefined when it is not one. */
+const decode = (text) => { try { return decodeURIComponent(text); } catch { return text; } }; // a bare % in a password
+
+/** { protocol, host, port, auth? } of a proxy address (http when it names no scheme), undefined when it is not one. */
 function parseProxy(text) {
-  try {
-    const u = new URL(text);
-    return {
-      protocol: u.protocol.replace(':', ''),
-      host: u.hostname,
-      port: parseInt(u.port, 10) || (u.protocol === 'https:' ? 443 : 80),
-      ...(u.username ? { auth: { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) } } : {}),
-    };
-  } catch { return undefined; }
+  let u;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`); } catch { return undefined; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`This proxy is not supported (${u.protocol}//): use an http or https one`);
+  return {
+    protocol: u.protocol.replace(':', ''),
+    host: u.hostname,
+    port: parseInt(u.port, 10) || (u.protocol === 'https:' ? 443 : 80),
+    ...(u.username ? { auth: { username: decode(u.username), password: decode(u.password) } } : {}),
+  };
 }
 
 /** An https proxy as a URL, '' for another one. */
@@ -57,14 +60,20 @@ function tunnelAgent(proxy, url, cfg, extraFor) {
     auth: proxy.auth ? `${proxy.auth.username}:${proxy.auth.password}` : undefined,
   });
   const { options: target } = httpsAgentFor(url, cfg, extraFor(url));
+  const { hostname } = new URL(url);
   const connect = agent.callback;
   agent.callback = async function tunnel(req, opts) {
+    let socket;
     try {
-      return await connect.call(this, req, { ...target, ...opts, ...('servername' in target ? { servername: target.servername } : {}) });
+      socket = await connect.call(this, req, { ...opts, secureEndpoint: false }); // the tunnel only
     } catch (err) {
       if (proxyUrl) err.tlsUrl = proxyUrl;
       throw err;
     }
+    if (!socket.writable) return socket; // the proxy refused: this socket replays its answer
+    // TLS with the server: no server name for an IP address, which the library sends and Node 26 refuses
+    const servername = tlsName('servername' in target ? hostname : opts.servername || hostname);
+    return tls.connect({ ...target, servername: servername || undefined, host: bare(hostname), socket });
   };
   return agent;
 }
@@ -86,17 +95,33 @@ function forwardAgent(proxy, cfg, extraFor) {
 }
 
 const env = (name) => process.env[name.toLowerCase()] || process.env[name.toUpperCase()] || '';
-const isLoopback = (host) => host === 'localhost' || host === '::1' || (net.isIPv4(host) && host.startsWith('127.'));
+const isLoopback = (host) => ['localhost', '0.0.0.0', '::1', '::'].includes(host) || (net.isIPv4(host) && host.startsWith('127.'));
+/** An address as a URL writes it: 127.1, 0x7f.0.0.1 and 0:0::1 have one spelling there. */
+const canonical = (host) => { try { return bare(new URL(`http://${net.isIPv6(host) ? `[${host}]` : host}/`).hostname); } catch { return host; } };
 
-/** Does NO_PROXY hold this server? `*`, host, .domain or *.domain, each with an optional port. */
+function inRange(host, range) {
+  const [address, bits] = range.split('/');
+  const type = net.isIPv6(bare(address)) ? 'ipv6' : 'ipv4';
+  if (net.isIP(host) !== (type === 'ipv6' ? 6 : 4)) return false;
+  try {
+    const list = new net.BlockList();
+    list.addSubnet(bare(address), Number(bits), type);
+    return list.check(host, type);
+  } catch { return false; } // not a range
+}
+
+/** Does NO_PROXY hold this server? `*`, host, .domain, *.domain or *text, each with an optional port, or a range of addresses. */
 function bypassesProxy(host, port) {
   for (const raw of env('no_proxy').toLowerCase().split(/[\s,]+/)) {
     if (!raw) continue;
     if (raw === '*') return true;
+    if (raw.includes('/')) { if (inRange(host, raw)) return true; continue; }
     const m = net.isIPv6(raw) ? [raw, raw, undefined] : /^(.*?)(?::(\d+))?$/.exec(raw);
     if (m[2] && m[2] !== port) continue;
-    const entry = bare(m[1]).replace(/^\*(?=\.)/, '');
-    if (entry.startsWith('.') ? host.endsWith(entry) : (host === entry || (isLoopback(host) && isLoopback(entry)))) return true;
+    const entry = m[1].startsWith('*') ? m[1].slice(1) : m[1];
+    if (entry.startsWith('.') || m[1].startsWith('*')) { if (host.endsWith(entry)) return true; continue; }
+    const name = canonical(bare(entry));
+    if (host === name || (isLoopback(host) && isLoopback(name))) return true;
   }
   return false;
 }
@@ -109,7 +134,7 @@ function envProxyFor(url) {
   const address = env(`${scheme}_proxy`) || env('all_proxy');
   if (!address || bypassesProxy(bare(target.host), target.effectivePort)) return undefined;
   const proxy = parseProxy(address.includes('://') ? address : `${scheme}://${address}`);
-  if (proxy && !['http', 'https'].includes(proxy.protocol)) throw new Error(`The proxy set in the environment is not supported (${proxy.protocol}): use an http or https one`);
+  if (!proxy) throw new Error('The proxy set in the environment (HTTP_PROXY, HTTPS_PROXY or ALL_PROXY) is not a valid address');
   return proxy;
 }
 

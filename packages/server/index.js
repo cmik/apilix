@@ -14,7 +14,7 @@ const {
   refreshOAuth2Token, exchangeAuthorizationCodeForToken,
   executeMongoIntrospect,
   resolveVariables,
-  makeHttpsAgent, buildProxyOption,
+  makeHttpsAgent, buildProxyOption, redirectingConnections,
 } = require('@apilix/core');
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
@@ -701,6 +701,9 @@ app.post('/api/mongo/introspect/collections', async (req, res) => {
   }
 });
 
+/** The message of an error, with what to do about a refused certificate. */
+const withTrustAdvice = (err) => (err.untrustedHost ? `${err.message}. To use this server anyway, add ${err.untrustedHost} in Settings > Requests.` : err.message);
+
 // ─── WSDL proxy ────────────────────────────────────────────────────────────────
 
 app.get('/api/wsdl', async (req, res) => {
@@ -715,12 +718,14 @@ app.get('/api/wsdl', async (req, res) => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return res.status(400).json({ error: 'URL must use http or https scheme' });
   }
+  const connections = redirectingConnections(serverConfig);
   try {
-    const response = await axios.get(rawUrl, { responseType: 'text', timeout: 10000 });
+    const response = await axios.get(rawUrl, { responseType: 'text', timeout: 10000, ...connections.first(rawUrl), beforeRedirect: (options) => connections.onRedirect(options) });
     res.set('Content-Type', 'application/xml').send(response.data);
-  } catch (err) {
+  } catch (e) {
+    const err = connections.error(e);
     const status = err.response?.status ?? 502;
-    res.status(status).json({ error: err.message ?? 'Failed to fetch WSDL' });
+    res.status(status).json({ error: withTrustAdvice(err) || 'Failed to fetch WSDL' });
   }
 });
 
@@ -860,8 +865,6 @@ app.get('/oauth/callback', (req, res) => {
 
 // ─── OAuth 2.0 endpoints ───────────────────────────────────────────────────────
 
-const tokenErrorText = (err) => (err.untrustedHost ? `${err.message}. To use this server anyway, add ${err.untrustedHost} in Settings > Requests.` : err.message);
-
 app.post('/api/oauth/refresh', async (req, res) => {
   try {
     const { oauth2Config, environment } = req.body;
@@ -895,7 +898,7 @@ app.post('/api/oauth/refresh', async (req, res) => {
     });
   } catch (err) {
     console.error('OAuth refresh error:', err);
-    return res.status(400).json({ error: tokenErrorText(err) });
+    return res.status(400).json({ error: withTrustAdvice(err) });
   }
 });
 
@@ -963,7 +966,7 @@ app.post('/api/oauth/exchange-code', async (req, res) => {
     });
   } catch (err) {
     console.error('Authorization code exchange error:', err);
-    return res.status(400).json({ error: tokenErrorText(err) });
+    return res.status(400).json({ error: withTrustAdvice(err) });
   }
 });
 

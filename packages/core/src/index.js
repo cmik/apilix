@@ -53,6 +53,8 @@ module.exports = {
   checksCertificate: tlsTrust.checksCertificate,
   certificateError: tlsTrust.certificateError,
   buildAgentExtra: requestEngine.buildAgentExtra,
+  redirectingConnections: require('./connections').redirectingConnections,
+  readCaFile: tlsUtils.readCaFile,
 
   // request engine
   executeRequest: requestEngine.executeRequest,

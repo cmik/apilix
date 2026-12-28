@@ -1997,6 +1997,7 @@ async function executeRequestCore(item, context) {
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),
+      ...(err.untrustedHost ? { certificateRefused: true } : {}),
       protocol: isGrpc ? 'grpc' : isMongo ? 'mongodb' : isDatabase ? getDatabaseProtocol(databaseCfg) : 'http',
       mongoStatus: isMongo ? 'error' : undefined,
       mongoOperation: isMongo ? (req.mongodb?.operation || 'find') : undefined,

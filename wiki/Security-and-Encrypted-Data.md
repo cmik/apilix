@@ -239,7 +239,7 @@ A trusted server is not checked at all: someone on the network could take its pl
 
 ### Command line
 
-`apilix run` and `apilix load` check certificates too: use `--ca-cert` or `NODE_EXTRA_CA_CERTS` to add an authority, `--insecure-host <host:port>` to accept one server, or `--no-ssl-verification`. The [MCP server](MCP-Server) has the last two options.
+`apilix run` and `apilix load` check certificates too: use `--ca-cert` or `NODE_EXTRA_CA_CERTS` to add an authority, `--insecure-host <host:port>` to accept one server, or `--no-ssl-verification`. The [MCP server](MCP-Server) has the same options.
 
 ---
 

@@ -175,4 +175,4 @@ function mysqlKeyOptions(cfg) {
   return { allowPublicKeyRetrieval: (cfg && cfg.allowPublicKeyRetrieval === true) || LOOPBACK_HOST.test(host) };
 }
 
-module.exports = { getSystemCAs, trustedCAs, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions, mysqlKeyOptions };
+module.exports = { getSystemCAs, trustedCAs, readCaFile, makeHttpsAgent, setAppCAs, getAppCAs, caOption, dbTlsOptions, mysqlKeyOptions };

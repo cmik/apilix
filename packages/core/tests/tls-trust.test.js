@@ -264,6 +264,28 @@ test('through a proxy of the environment, redirects get their own decision, and 
   } finally { proxy.closeAllConnections(); proxy.close(); }
 });
 
+test('a proxy typed without a scheme is an http one, and its refusal is what the request reports', async () => {
+  const proxy = http.createServer();
+  proxy.on('connect', (_req, client) => client.end('HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n'));
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  try {
+    setExecutorConfig({ ...BASE, proxyEnabled: true, httpProxy: `127.0.0.1:${proxy.address().port}` });
+    assert.equal((await executeRequest(item('https://public.test/'), {})).status, 407);
+    setExecutorConfig({ httpProxy: 'socks5://127.0.0.1:1' });
+    assert.match((await executeRequest(item('https://public.test/'), {})).error, /proxy is not supported/);
+  } finally { setExecutorConfig(BASE); proxy.closeAllConnections(); proxy.close(); }
+});
+
+test('a refused certificate is not tried again: trust does not change during a run', async () => {
+  const { prepareCollectionRun, executePreparedCollectionRun } = require('../src/collection-runner');
+  await withServers([undefined], {}, async (s) => {
+    const started = Date.now();
+    const run = await executePreparedCollectionRun(prepareCollectionRun({ collection: { info: { name: 'c' }, item: [item(s.url)] }, maxRetries: 3, retryDelay: 2000 }, {}));
+    assert.deepEqual(run.iterations[0].results[0].untrustedHosts.map((h) => h.host), [s.host]);
+    assert.ok(Date.now() - started < 1500);
+  });
+});
+
 test('NO_PROXY and the scheme choose the proxy', async () => {
   await withEnv({ HTTPS_PROXY: 'http://p.test:1', no_proxy: '.in.test,*.wild.test one.test:8443,127.0.0.1' }, () => {
     const via = (url) => envProxyFor(url)?.host;
@@ -274,6 +296,11 @@ test('NO_PROXY and the scheme choose the proxy', async () => {
     process.env.no_proxy = '*';
     assert.equal(via('https://a.test/'), undefined);
   });
+  const bypass = (list, url) => withEnv({ https_proxy: 'http://p.test:1', no_proxy: list }, () => envProxyFor(url) === undefined);
+  for (const [list, url] of [['10.0.0.0/8', 'https://10.1.2.3/'], ['fd00::/8', 'https://[fd12::1]/'], ['*ample.test', 'https://example.test/'], ['0.0.0.0', 'https://localhost/'], ['127.1', 'https://127.0.0.1/'], ['[::1]:8443', 'https://[::1]:8443/']]) assert.equal(await bypass(list, url), true, `${list} ${url}`);
+  for (const [list, url] of [['10.0.0.0/8', 'https://11.1.2.3/'], ['10.0.0.0/8', 'https://a.test/'], ['10.0.0.0/99', 'https://10.0.0.1/'], ['[::1]:8443', 'https://[::1]/']]) assert.equal(await bypass(list, url), false, `${list} ${url}`);
+  await withEnv({ https_proxy: 'http://u:p%ss@p.test:1' }, () => assert.deepEqual(envProxyFor('https://a.test/').auth, { username: 'u', password: 'p%ss' }));
+  await withEnv({ https_proxy: 'http://p.test:notaport' }, () => assert.throws(() => envProxyFor('https://a.test/'), /not a valid address/));
   await withEnv({ all_proxy: 'socks5://p.test' }, () => assert.throws(() => envProxyFor('https://a.test/'), /not supported/));
 });
 
@@ -294,7 +321,7 @@ test('gRPC: refused by default, accepted for a trusted server or with its author
   const { startServer, PROTO } = require('./grpc-helpers');
   const s = await startServer({ credentials: grpc.ServerCredentials.createSsl(null, [{ private_key: Buffer.from(KEY), cert_chain: Buffer.from(CERT) }]) });
   try {
-    const host = `127.0.0.1:${s.port}`;
+    const host = `localhost:${s.port}`; // by name: the gRPC library cannot use TLS with an IP address on Node 26
     const call = (tls = {}) => executeRequest({ id: 'g', name: 'G', request: { requestType: 'grpc', grpc: { target: host, tls: { mode: 'tls', ...tls }, proto: { source: PROTO }, service: 'demo.Greeter', method: 'SayHello', message: '{}' } } }, {});
     setExecutorConfig(BASE);
     const refused = await call();

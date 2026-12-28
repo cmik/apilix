@@ -73,6 +73,7 @@ function helpText() {
     '',
     '  --no-ssl-verification    Do not check the TLS certificates of outgoing requests (they are checked by default)',
     '  --insecure-host <host>   Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)',
+    '  --ca-cert <file>         PEM file with the authorities of your own servers, trusted in addition to the usual ones',
     '  --include-credentials    Do NOT redact credentials in what is returned to the agent (secret-flagged env values stay hidden)',
     '',
     'Limits:',
@@ -149,6 +150,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     allowHosts: [],
     sslVerification: true,
     insecureHosts: [],
+    caCertFile: null,
     includeCredentials: false,
     maxFileBytes: DEFAULTS.maxFileBytes,
     maxOutputChars: DEFAULTS.maxOutputChars,
@@ -218,6 +220,7 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
       }
       case '--ssl-verification': o.sslVerification = true; break;
       case '--no-ssl-verification': o.sslVerification = false; break;
+      case '--ca-cert': o.caCertFile = path.resolve(cwd, value(i)); break;
       case '--insecure-host': {
         const v = value(i);
         const pattern = normalizePattern(v);

@@ -289,6 +289,7 @@ With `--app` the rights can be set in the app instead of on the command line: **
 | `--allow-write` | enable `import_collection` (default: read-only). **Refused (exit 2) together with an enabled run mode** unless `--unsafe-allow-write-and-run` is also given |
 | `--unsafe-allow-write-and-run` | accept write + run (arbitrary code execution with your rights); a warning is printed at every start, and also when it has no effect (no `--allow-write`, or no run mode). Enables nothing by itself |
 | `--no-ssl-verification` | do not check the TLS certificates of outgoing requests (they are checked by default). A collection can never turn the check off; it may turn it on for one request |
+| `--ca-cert <file>` | PEM file with the authorities of your own servers, trusted in addition to the usual ones |
 | `--insecure-host <host>` | accept the certificate of this server as it is (repeatable: `host:port`, `host` or `*.domain`) |
 | `--include-credentials` | do not redact credentials in what is returned (prints a warning on stderr). Values flagged `secret` (environment values and collection variables of type `secret`) are still never returned |
 | `--run-timeout`, `--request-timeout`, `--max-requests`, `--max-run-seconds`, `--max-output`, `--max-file-size`, `--max-line-bytes` | limits above |

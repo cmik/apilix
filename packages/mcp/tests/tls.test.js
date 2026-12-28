@@ -19,7 +19,9 @@ async function setup(flags, requestSettings) {
 }
 
 test('certificates are checked by default; --no-ssl-verification and --insecure-host turn it off', async () => {
-  for (const flags of [['--no-ssl-verification'], ['--insecure-host', '127.0.0.1']]) {
+  const ca = require('node:path').join(makeTmp(), 'ca.pem');
+  require('node:fs').writeFileSync(ca, CERT);
+  for (const flags of [['--no-ssl-verification'], ['--insecure-host', '127.0.0.1'], ['--ca-cert', ca]]) {
     const off = await setup(flags);
     try {
       const r = await off.s.call('run_request', { collection: 'c.json', request: 'Get' });
@@ -32,6 +34,7 @@ test('certificates are checked by default; --no-ssl-verification and --insecure-
     const r = await on.s.call('run_request', { collection: 'c.json', request: 'Get' });
     assert.ok(r.data.result.error, 'the self-signed certificate is rejected');
     assert.match(r.data.result.error, /self.signed|certificate|SSL|CERT/i);
+    assert.match(r.data.result.error, /--ca-cert <file>, or --insecure-host 127\.0\.0\.1:\d+/);
     assert.equal(on.hits(), 0, 'no request reached the handler');
   } finally { await on.done(); }
 });
