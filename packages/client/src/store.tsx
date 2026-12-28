@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useMemo, useReducer, useRe
 import apilixLogo from './assets/apilix2.svg';
 import type { AppState, AppAction, AppSettings, AppCollection, AppEnvironment, CollectionItem, RequestTab, CookieJar, Cookie, MockRoute, MockCollection, Workspace, WorkspaceData, HistoryRequest, SavedRunnerRun, MongoQueryTab, AiKeyStatus, ResponseSchema } from './types';
 import { withTlsDefault } from './utils/certificates';
+import { keepSettingsSent } from './utils/serverSettings';
 import * as StorageDriver from './utils/storageDriver';
 import * as SnapshotEngine from './utils/snapshotEngine';
 import { API_BASE, aiPutConfig, aiClearConfig } from './api';
@@ -1713,16 +1714,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { proxyEnabled, httpProxy, httpsProxy, noProxy, corsAllowedOrigins,
             requestTimeout, followRedirects, sslVerification, tlsExceptions, customCAs, clientCertificates, schemaValidationTimeoutMs, childRequestMaxDepth } = state.settings;
     setWebSettings({ requestTimeout: requestTimeout ?? 30000, childRequestMaxDepth: childRequestMaxDepth ?? 10 }); // the web version has no server to send them to
-    apiFetch(`${API_BASE}/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    if (webOnly) return;
+    return keepSettingsSent({
         proxy: { enabled: proxyEnabled ?? false, httpProxy: httpProxy ?? '', httpsProxy: httpsProxy ?? '', noProxy: noProxy ?? '' },
         cors: { allowedOrigins: corsAllowedOrigins ?? '' },
         requests: { timeout: requestTimeout ?? 30000, followRedirects: followRedirects !== false, sslVerification: sslVerification !== false, tlsExceptions: tlsExceptions ?? [], customCAs: customCAs ?? '', clientCertificates: clientCertificates ?? [], childRequestMaxDepth: childRequestMaxDepth ?? 10 },
         schemas: { validationTimeoutMs: clampSchemaTimeoutMs(schemaValidationTimeoutMs) },
-      }),
-    }).catch(() => { /* server may not be up yet; safe to ignore */ });
+    });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.settings.proxyEnabled, state.settings.httpProxy, state.settings.httpsProxy, state.settings.noProxy,
       state.settings.corsAllowedOrigins, state.settings.requestTimeout, state.settings.followRedirects,

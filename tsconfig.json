@@ -9,6 +9,8 @@
       "@apilix/core/sandbox": ["./packages/core/src/sandbox/host.js"],
       "@apilix/core/collection-runner": ["./packages/core/src/collection-runner.js"],
       "@apilix/core/oauth": ["./packages/core/src/oauth.js"],
+      "@apilix/core/tls-trust": ["./packages/core/src/tls-trust.js"],
+      "@apilix/core/connections": ["./packages/core/src/connections.js"],
       "@apilix/core/tls-utils": ["./packages/core/src/tls-utils.js"],
       "@apilix/core/runner-reporters": ["./packages/core/src/runner-reporters.js"],
       "@apilix/core/variable-resolver": ["./packages/core/src/variable-resolver.js"],

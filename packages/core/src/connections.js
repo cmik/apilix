@@ -13,6 +13,7 @@ const { makeHttpsAgent } = require('./tls-utils');
 const { checksCertificate, certificateError } = require('./tls-trust');
 
 const bare = (host) => String(host).replace(/^\[|\]$/g, '');
+const inUrl = (host) => (net.isIPv6(host) ? `[${host}]` : host);
 /** The name a certificate must hold, '' for an IP address (Node then compares the address). */
 const tlsName = (host) => (net.isIP(bare(host)) ? '' : bare(host));
 
@@ -65,7 +66,7 @@ function tunnelAgent(proxy, url, cfg, extraFor) {
   agent.callback = async function tunnel(req, opts) {
     let socket;
     try {
-      socket = await connect.call(this, req, { ...opts, secureEndpoint: false }); // the tunnel only
+      socket = await connect.call(this, req, { ...opts, host: inUrl(opts.host), secureEndpoint: false }); // the tunnel only
     } catch (err) {
       if (proxyUrl) err.tlsUrl = proxyUrl;
       throw err;
@@ -82,13 +83,18 @@ function tunnelAgent(proxy, url, cfg, extraFor) {
 function forwardAgent(proxy, cfg, extraFor) {
   const secure = secureProxyUrl(proxy);
   const agent = secure ? proxyAgent(proxy, cfg, extraFor) : new http.Agent();
-  agent.protocol = 'http:'; // of the requests it accepts
+  // of the requests it accepts
+  agent.protocol = 'http:';
+  agent.defaultPort = 80;
   const { addRequest } = agent;
   agent.addRequest = function forward(req, options) {
     const port = Number(options.port) || 80;
     const host = String(options.hostname || options.host);
-    req.path = `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}${port === 80 ? '' : `:${port}`}${req.path}`;
+    const written = Boolean(req._header); // with an Expect header Node has written the head already: write it again
+    if (written) { req._header = null; req._headerSent = false; req.outputData = []; req.outputSize = 0; }
+    req.path = `http://${inUrl(host)}${port === 80 ? '' : `:${port}`}${req.path}`;
     if (proxy.auth) req.setHeader('Proxy-Authorization', `Basic ${Buffer.from(`${proxy.auth.username}:${proxy.auth.password}`).toString('base64')}`);
+    if (written) req._implicitHeader();
     return addRequest.call(this, req, { ...options, host: bare(proxy.host), hostname: bare(proxy.host), port: proxy.port, path: null });
   };
   return agent;

@@ -103,7 +103,8 @@ function getAiTransport(targetUrl) {
   }
   if (serverConfig.proxyEnabled) {
     const proxyUrl = isHttps ? (serverConfig.httpsProxy || serverConfig.httpProxy) : serverConfig.httpProxy;
-    const proxy = buildProxyOption(proxyUrl, targetUrl, serverConfig);
+    let proxy;
+    try { proxy = buildProxyOption(proxyUrl, targetUrl, serverConfig); } catch (e) { throw new (require('@apilix/ai').AiError)('NETWORK', e.message); }
     if (proxy) transport.proxy = proxy;
   }
   return transport;
@@ -729,6 +730,8 @@ app.get('/api/wsdl', async (req, res) => {
   }
 });
 
+const INSTANCE = crypto.randomUUID();
+
 // ─── App settings ──────────────────────────────────────────────────────────────
 
 app.post('/api/settings', (req, res) => {
@@ -773,8 +776,11 @@ app.post('/api/settings', (req, res) => {
     setSchemaValidationTimeoutMs(schemaSettings.validationTimeoutMs);
   }
   setExecutorConfig(serverConfig);
-  res.json({ ok: true });
+  res.json({ ok: true, instance: INSTANCE });
 });
+
+// The settings are kept in memory: the app asks which server it talks to, and sends them again to a new one.
+app.get('/api/settings/instance', (_req, res) => res.json({ instance: INSTANCE }));
 
 // ─── Execute a single request ──────────────────────────────────────────────────
 

@@ -3681,7 +3681,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         <Suspense fallback={null}>
           <GrpcurlModal
             command={buildGrpcurl(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars), {
-              verifyCertificates: verifiesCertificate(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).target.replace(/^[a-z]+:\/\//i, 'https://').replace(/^(?!https:)/, 'https://'), state.settings),
+              verifyCertificates: verifiesCertificate(resolveGrpcConfig(parseGrpcConfig(edit.bodyRaw), allVars).target.replace(/^[a-z]+:\/\//i, 'https://').replace(/^(?!https:)/, 'https://'), { ...state.settings, sslVerification: edit.reqSslVerification ?? state.settings.sslVerification }),
               defaultTimeoutMs: state.settings.requestTimeout ?? 30000,
               extraHeaders: authToMetadata(resolveInheritedAuth(col?.item ?? [], activeReq?.item.id ?? '', col?.auth), allVars),
             })}

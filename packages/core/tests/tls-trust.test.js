@@ -229,7 +229,8 @@ test('a script behind an https proxy of the environment: each of the two certifi
       assert.match((await fromScript(s.url, { customCAs: CERT })).said, /200/);
       proxy.seen.length = 0;
       assert.match((await fromScript('http://plain.test:8080/a?b=1', { customCAs: CERT })).said, /via.*proxy/);
-      assert.deepEqual(proxy.seen, ['http://plain.test:8080/a?b=1']);
+      assert.match((await fromScript('http://plain.test/a', { customCAs: CERT })).said, /via.*proxy/);
+      assert.deepEqual(proxy.seen, ['http://plain.test:8080/a?b=1', 'http://plain.test/a']);
       process.env.no_proxy = 'other.test, 127.0.0.1';
       assert.deepEqual((await fromScript(s.url)).refused, [s.host], 'not through the proxy: the server is the one offered');
     }));
@@ -284,6 +285,24 @@ test('a refused certificate is not tried again: trust does not change during a r
     assert.deepEqual(run.iterations[0].results[0].untrustedHosts.map((h) => h.host), [s.host]);
     assert.ok(Date.now() - started < 1500);
   });
+});
+
+test('through a proxy: an Expect header, and an IPv6 address', async () => {
+  const seen = [];
+  const proxy = http.createServer((req, res) => { let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => { seen.push([req.method, req.url, req.headers['proxy-authorization'], body]); res.end('{}'); }); });
+  proxy.on('connect', (req, client) => { seen.push(req.url); client.end('HTTP/1.1 502 no\r\nContent-Length: 0\r\n\r\n'); });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  const address = `http://u:p@127.0.0.1:${proxy.address().port}`;
+  try {
+    await withEnv({ http_proxy: address, https_proxy: address }, async () => {
+      setExecutorConfig(BASE);
+      const code = "apx.sendRequest({ url: 'http://plain.test/x', method: 'POST', header: [{ key: 'Expect', value: '100-continue' }], body: 'hello' }, (e, r) => console.log(e ? e.message : r.code))";
+      const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript(code)), {});
+      assert.match(JSON.stringify(r.scriptLogs), /200/);
+      await fromScript('https://[::1]:9/');
+    });
+    assert.deepEqual(seen, [['POST', 'http://plain.test/x', `Basic ${Buffer.from('u:p').toString('base64')}`, 'hello'], '[::1]:9']);
+  } finally { proxy.closeAllConnections(); proxy.close(); }
 });
 
 test('NO_PROXY and the scheme choose the proxy', async () => {
