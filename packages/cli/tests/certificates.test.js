@@ -44,9 +44,10 @@ test('certificates are checked by default: run, load and monitor, with a way out
     assert.equal(slow.hits, 0);
     assert.match(slow.err, /Certificates not trusted/);
     assert.ok((await run(...load, '--insecure-host', host)).hits > 0);
+    assert.ok((await run(...load, '--ca-cert', 'ca.pem')).hits > 0);
 
     const monitor = (more) => fs.writeFile(path.join(dir, 'monitor.json'), JSON.stringify({ outDir: 'out', targets: [{ name: 't', collection: 'c.json', ...more }] }));
-    for (const [more, code] of [[{}, 1], [{ insecureHosts: [host] }, 0], [{ sslVerification: false }, 0]]) {
+    for (const [more, code] of [[{}, 1], [{ insecureHosts: [host] }, 0], [{ sslVerification: false }, 0], [{ caCert: 'ca.pem' }, 0]]) {
       await monitor(more);
       assert.equal((await run('monitor', 'monitor.json', '--once')).code, code, JSON.stringify(more));
     }

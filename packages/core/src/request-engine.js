@@ -2,6 +2,8 @@
 
 const axios = require('axios');
 const http = require('http');
+const net = require('net');
+const tls = require('tls');
 const FormData = require('form-data');
 const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
@@ -11,7 +13,7 @@ const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
-const { shouldVerify, withOverride, certificateError, untrustedList } = require('./tls-trust');
+const { shouldVerify, withOverride, certificateError, certificateProblem, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -817,6 +819,23 @@ function buildProxyOption(proxyUrl, targetUrl, cfg = executorConfig) {
   } catch { return undefined; }
 }
 
+/**
+ * The connection to an https proxy uses the same options as the one to the server, and the error does not say which of
+ * the two failed: ask the proxy again. Its reason when its own certificate is refused, else null.
+ */
+function proxyCertificateProblem(proxy, targetUrl, cfg, vars) {
+  if (proxy.protocol !== 'https') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const { options } = makeHttpsAgent(shouldVerify(targetUrl, cfg), buildAgentExtra(targetUrl, cfg, vars));
+    const host = proxy.host.replace(/^\[|\]$/g, '');
+    const socket = tls.connect({ ...options, path: undefined, host, port: proxy.port, ...(net.isIP(host) ? {} : { servername: host }) });
+    const done = (reason) => { socket.destroy(); resolve(reason); };
+    socket.setTimeout(5000, () => done(null));
+    socket.once('secureConnect', () => done(null));
+    socket.once('error', (err) => done(certificateProblem(err)));
+  });
+}
+
 // ─── Variable resolution ─────────────────────────────────────────────────────
 
 const { resolveVariables } = require('./variable-resolver');
@@ -1509,6 +1528,8 @@ async function executeRequestCore(item, context) {
   let nextRequestByIdSignal = undefined; // set by pm.execution.setNextRequestById()
   const redirectChain = [];
   let curUrl = url;
+  let certUrl = ''; // gRPC: the server of the call, whose certificate may be refused
+  let usedProxy = null;
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
   try {
@@ -1779,8 +1800,9 @@ async function executeRequestCore(item, context) {
       // every hop: a redirect must not lead where the collection may not go
       const toMock = mockBase && originOf(curUrl) === originOf(mockBase);
       if (!isGrpc && !toMock) checkDomain(curUrl, allowedDomains, blockedSink);
+      usedProxy = isGrpc ? null : proxyOpt.proxy || null; // gRPC does not go through it
       const hopStart = Date.now();
-      axiosResponse = isGrpc ? await runGrpcAsResponse(req.grpc, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
+      axiosResponse = isGrpc ? await runGrpcAsResponse({ ...req.grpc, onServer: (u) => { certUrl = u; } }, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
         responseType: 'arraybuffer',
         maxRedirects: 0,
@@ -2001,7 +2023,10 @@ async function executeRequestCore(item, context) {
       error: null,
     }, wireText);
   } catch (error) {
-    const err = isMongo || isDatabase ? error : certificateError(error, isGrpc ? require('./grpc-engine').targetUrl(resolveVariables(String(req.grpc.target ?? ''), vars)) : curUrl, untrustedSink);
+    const proxyProblem = usedProxy && certificateProblem(error) ? await proxyCertificateProblem(usedProxy, curUrl, effectiveConfig, vars) : null;
+    const err = proxyProblem
+      ? new Error(`The certificate of the proxy ${usedProxy.host}:${usedProxy.port} is not trusted: ${proxyProblem}. Add its authority to the custom CA certificates.`)
+      : isMongo || isDatabase ? error : certificateError(error, isGrpc ? certUrl : curUrl, untrustedSink);
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),
@@ -2067,11 +2092,12 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const tlsCfg = grpcCfg.tls && typeof grpcCfg.tls === 'object' ? grpcCfg.tls : {};
   const mode = ['none', 'tls', 'mtls'].includes(tlsCfg.mode) ? tlsCfg.mode : undefined;
   const tlsUrl = targetUrl(target);
+  grpcCfg.onServer(tlsUrl);
   const extra = tlsUrl ? buildAgentExtra(tlsUrl, cfg, vars) : {};
   const tls = {
     mode,
     rejectUnauthorized: shouldVerify(tlsUrl, cfg),
-    ca: tlsCfg.caCert ? resolve(tlsCfg.caCert) : extra.ca,
+    ca: [tlsCfg.caCert && resolve(tlsCfg.caCert), extra.ca].filter(Boolean),
     servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
     ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
   };

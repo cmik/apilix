@@ -161,6 +161,21 @@ test('through a proxy the certificate of the server is checked too', async () =>
   } finally { proxy.closeAllConnections(); proxy.close(); }
 });
 
+test('an https proxy whose certificate is refused is named, and the server is not offered instead', async () => {
+  const proxy = https.createServer({ key: KEY, cert: CERT });
+  proxy.on('connect', (_req, client) => { client.end('HTTP/1.1 502 no\r\n\r\n'); });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  const at = `127.0.0.1:${proxy.address().port}`;
+  try {
+    setExecutorConfig({ ...BASE, proxyEnabled: true, httpProxy: `https://${at}` });
+    const r = await executeRequest(item('https://public.test/'), {});
+    assert.match(r.error, new RegExp(`certificate of the proxy ${at} is not trusted: self.signed certificate`));
+    assert.equal(r.untrustedHosts, undefined);
+    setExecutorConfig({ customCAs: CERT });
+    assert.doesNotMatch(String((await executeRequest(item('https://public.test/'), {})).error), /certificate/);
+  } finally { setExecutorConfig(BASE); proxy.closeAllConnections(); proxy.close(); }
+});
+
 test('gRPC: refused by default, accepted for a trusted server or with its authority', async () => {
   const grpc = require('@grpc/grpc-js');
   const { startServer, PROTO } = require('./grpc-helpers');
@@ -173,7 +188,9 @@ test('gRPC: refused by default, accepted for a trusted server or with its author
     assert.match(refused.error, new RegExp(`certificate of ${host} is not trusted: self.signed certificate$`));
     assert.deepEqual(refused.untrustedHosts.map((h) => h.host), [host]);
     assert.equal((await call({ caCert: CERT })).status, 200);
-    setExecutorConfig({ tlsExceptions: [host] });
+    setExecutorConfig({ customCAs: CERT });
+    assert.equal((await call({ caCert: require('node:tls').rootCertificates[0] })).status, 200, 'the CA of the request is added to those of the settings');
+    setExecutorConfig({ customCAs: '', tlsExceptions: [host] });
     assert.equal((await call()).status, 200);
   } finally { setExecutorConfig(BASE); s.forceStop(); }
 });

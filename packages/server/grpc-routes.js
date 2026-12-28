@@ -41,8 +41,9 @@ function registerGrpcRoutes(app, config = () => ({})) {
     const mode = ['none', 'tls', 'mtls'].includes(tls.mode) ? tls.mode : undefined;
     const controller = new AbortController();
     res.on('close', () => { if (!res.writableEnded) controller.abort(); }); // the editor went away: stop asking
-    const tlsUrl = engine().targetUrl(b.target);
+    let tlsUrl = '';
     try {
+      tlsUrl = engine().targetUrl(b.target);
       const result = await reflection().reflect({
         target: b.target,
         tls: {

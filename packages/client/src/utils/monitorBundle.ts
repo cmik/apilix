@@ -56,6 +56,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
   const varsFiles = new Map<string, string>();
   const varsFileNames = new Set<string>();
   let globalsFile: string | undefined;
+  let caFile: string | undefined;
 
   // what the app would not run (no request, a deleted collection...) is not exported either
   const notRunnable = buildServerSchedules(schedules, ctx).skipped;
@@ -122,6 +123,10 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     if (ctx.settings?.protectScriptSecrets === false || ctx.settings?.scriptSecretsAllowed?.includes(collection._id)) target.allowScriptSecrets = true;
     const domains = allowedDomainsFor(ctx.settings, collection._id);
     if (domains) target.allowDomains = domains;
+    if (ctx.settings?.customCAs?.trim()) {
+      if (!caFile) { caFile = 'certificates/ca.pem'; add(caFile, ctx.settings.customCAs); }
+      target.caCert = caFile;
+    }
     if (ctx.settings?.sslVerification === false) target.sslVerification = false;
     if (ctx.settings?.tlsExceptions?.length) target.insecureHosts = ctx.settings.tlsExceptions;
     target.alerts = {

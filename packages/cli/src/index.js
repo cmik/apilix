@@ -914,6 +914,7 @@ function createProgram(io) {
     .option('--ssl-verification', 'Check TLS certificates (the default)')
     .option('--no-ssl-verification', 'Do not check TLS certificates')
     .option('--insecure-host <host>', 'Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)', (value, list) => [...(list || []), value])
+    .option('--ca-cert <file>', 'PEM CA certificate(s) to add to the trust store')
     .option('--http-proxy <url>', 'HTTP proxy URL')
     .option('--https-proxy <url>', 'HTTPS proxy URL')
     .option('--proxy-bypass <hosts>', 'Comma-separated hosts to bypass proxy')
@@ -1487,6 +1488,8 @@ async function runLoadCommand(args, io) {
   if (!selected || selected.length === 0) throw new Error(l.folder !== undefined ? `Folder "${l.folder}" not found or empty` : `Request "${l.request}" not found`);
 
   const rawTimeout = parseInt(l.timeout, 10);
+  if (l.caCert && l.sslVerification === false) io.stderr.write('Warning: --ca-cert has no effect with --no-ssl-verification.\n');
+  const customCAs = l.caCert ? await readTextFile(io, l.caCert, 'CA certificate') : '';
   setExecutorConfig({
     followRedirects: true,
     requestTimeout: Number.isNaN(rawTimeout) ? DEFAULT_REQUEST_TIMEOUT : Math.max(0, rawTimeout),
@@ -1496,7 +1499,7 @@ async function runLoadCommand(args, io) {
     httpProxy: l.httpProxy || '',
     httpsProxy: l.httpsProxy || '',
     noProxy: l.proxyBypass || '',
-    customCAs: '',
+    customCAs,
     clientCertificates: [],
   });
 

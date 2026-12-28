@@ -182,7 +182,7 @@ apilix load <collection> [options]
 | `--abort-error-rate <pct>` | [Circuit breaker](#circuit-breaker) (default 50, 0 = off) |
 | `--allow-large` | Allow more than 50 users or 60 s |
 | `--i-own-this-target` | Confirm a host that is not local or private |
-| `--timeout <ms>`, `--no-ssl-verification`, `--insecure-host <host>`, `--http-proxy`, `--https-proxy`, `--proxy-bypass` | As for `apilix run` |
+| `--timeout <ms>`, `--no-ssl-verification`, `--insecure-host <host>`, `--ca-cert <file>`, `--http-proxy`, `--https-proxy`, `--proxy-bypass` | As for `apilix run` |
 | `--reporter <table\|json\|html\|all>` | Report (default `table`: the text summary on stdout). `all` writes `load-report.json` and `load-report.html` to `--out-dir` |
 | `--out <file>`, `--out-dir <dir>`, `--report-theme <dark\|light\|auto>` | Where the report goes |
 | `--no-progress` | No progress line |

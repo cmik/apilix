@@ -389,9 +389,8 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           <Label>Trusted servers: certificate not checked (host:port, one per line)</Label>
           <textarea
             aria-label="Trusted servers"
-            key={(s.tlsExceptions ?? []).join('\n')}
             defaultValue={(s.tlsExceptions ?? []).join('\n')}
-            onBlur={e => u({ tlsExceptions: parseServerList(e.target.value) })}
+            onBlur={e => { const list = parseServerList(e.target.value); e.target.value = list.join('\n'); u({ tlsExceptions: list }); }} // what is not a server is dropped
             placeholder="localhost:8443"
             rows={3}
             spellCheck={false}

@@ -109,6 +109,7 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       allowScriptSecrets: t.allowScriptSecrets === true,
       allowDomains: domainList(t.allowDomains, at, 'allowDomains'),
       sslVerification: t.sslVerification !== false,
+      caCert: file('caCert'),
       insecureHosts: domainList(t.insecureHosts, at, 'insecureHosts'),
       schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
@@ -185,6 +186,7 @@ async function monitorTarget(config, target, state, deps) {
   // an empty list allows nothing: the reserved name below is no domain anyone can call
   if (target.allowDomains) for (const domain of (target.allowDomains.length ? target.allowDomains : ['nothing.invalid'])) argv.push('--allow-domain', domain);
   if (target.sslVerification === false) argv.push('--no-ssl-verification');
+  if (target.caCert) argv.push('--ca-cert', target.caCert);
   for (const host of target.insecureHosts || []) argv.push('--insecure-host', host);
   if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
