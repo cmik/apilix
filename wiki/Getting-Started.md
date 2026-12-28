@@ -68,7 +68,12 @@ DMG_URL=$(curl -fsSL https://api.github.com/repos/cmik/apilix/releases/latest \
 curl -fL -o Apilix.dmg "$DMG_URL"
 ```
 
-> **macOS Gatekeeper:** If macOS blocks the app on first launch, go to **System Settings → Privacy & Security** and click **Open Anyway**.
+> **macOS Gatekeeper:** Apilix is not notarized by Apple, so macOS blocks it on first launch. Move the app to **Applications**, try to open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+>
+> Up to 1.0.0-beta.39, macOS may instead say that Apilix is damaged and only offer to move it to the Trash. If you downloaded it from the [releases page](https://github.com/cmik/apilix/releases), remove the download mark in a terminal, then open it:
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/Apilix.app
+> ```
 
 > **Linux AppImage:** Make the file executable before running:
 > ```bash

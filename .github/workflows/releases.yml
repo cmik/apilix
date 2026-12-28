@@ -362,6 +362,13 @@ jobs:
           DISABLE_DEVTOOLS: '1'
         run: npm run dist:mac
 
+      # Without a complete signature, macOS calls a downloaded app "damaged" and offers no way to open it.
+      - name: Check the signature of the macOS apps
+        run: |
+          for app in dist/mac/Apilix.app dist/mac-arm64/Apilix.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
+
       - name: Upload DMG to Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
