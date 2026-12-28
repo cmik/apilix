@@ -13,7 +13,7 @@ export default function UntrustedCertificateNotice({ hosts }: { hosts: Untrusted
     <div role="alert" className="shrink-0 border-b border-amber-800 bg-amber-900/20 px-3 py-2 text-xs text-amber-200">
       {pending.length === 0 ? <span>The certificate of this server is no longer checked: send or run again.</span> : (
         <>
-          <p>Not sent: the certificate cannot be trusted. Usual for a server of your own with a self-signed certificate; on another network or site, someone may be intercepting the connection.</p>
+          <p>A call to {pending.length === 1 ? 'this server' : 'these servers'} was not sent: the certificate cannot be trusted. Usual for a server of your own with a self-signed certificate; on another network or site, someone may be intercepting the connection.</p>
           <ul className="mt-1 space-y-1">
             {pending.map(h => (
               <li key={h.host} className="flex flex-wrap items-center gap-2">

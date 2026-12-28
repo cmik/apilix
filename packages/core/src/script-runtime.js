@@ -4,7 +4,7 @@ const { checkDomain } = require('./domain-allowlist');
 const { isSameSite, dropCredentials, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 const { nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult } = require('./script-secrets');
 const axios = require('axios');
-const { certificateError, redirectingAgents } = require('./tls-trust');
+const { redirectingAgents } = require('./tls-trust');
 const { validateWithTimeout } = require('./schema-guard');
 const { createSandbox } = require('./sandbox/host');
 
@@ -116,7 +116,7 @@ async function runScript(code, response, variables, deps) {
         } else restoreCredentials(options, previous.headers, urlAuth);
         agents.onRedirect(options);
         hopUrl = options.href;
-      } }).catch((err) => { throw certificateError(err, hopUrl, untrustedSink); });
+      } }).catch((err) => { throw agents.error(err, hopUrl, untrustedSink); });
     const isText = typeof res.data === 'string';
     return { code: res.status, status: res.statusText, headers: plainHeaders(res.headers), body: isText ? res.data : JSON.stringify(res.data) };
   }

@@ -400,7 +400,7 @@ export default function OAuthConfigPanel({
               role="switch"
               aria-checked={verifies}
               aria-labelledby="ssl-verification-label"
-              onClick={() => onChange({ ...config, sslVerification: !verifies })}
+              onClick={() => onChange({ ...config, sslVerification: !verifies === (state.settings.sslVerification !== false) ? undefined : !verifies })} // same as the app: follow it
               className={`relative inline-flex w-9 h-5 items-center rounded-full transition-colors ${
                 verifies ? 'bg-orange-500' : 'bg-slate-700'
               }`}

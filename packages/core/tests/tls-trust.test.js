@@ -161,19 +161,70 @@ test('through a proxy the certificate of the server is checked too', async () =>
   } finally { proxy.closeAllConnections(); proxy.close(); }
 });
 
-test('an https proxy whose certificate is refused is named, and the server is not offered instead', async () => {
-  const proxy = https.createServer({ key: KEY, cert: CERT });
-  proxy.on('connect', (_req, client) => { client.end('HTTP/1.1 502 no\r\n\r\n'); });
-  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-  const at = `127.0.0.1:${proxy.address().port}`;
+/** An https proxy (self-signed): tunnels CONNECT, answers plain http requests itself. */
+async function secureProxy() {
+  const seen = [];
+  const proxy = https.createServer({ key: KEY, cert: CERT }, (req, res) => { seen.push(req.url); res.end('{"via":"proxy"}'); });
+  proxy.on('connect', (req, client) => {
+    seen.push(`CONNECT ${req.url}`);
+    const [host, port] = req.url.split(':');
+    const up = net.connect(Number(port), host, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.pipe(client); client.pipe(up); });
+    up.on('error', () => client.destroy()); client.on('error', () => up.destroy());
+  });
+  await new Promise((r) => proxy.listen(0, 'localhost', r));
+  const host = `localhost:${proxy.address().port}`;
+  return { host, url: `https://${host}`, seen, close: () => { proxy.closeAllConnections(); proxy.close(); } };
+}
+
+test('an https proxy is checked under its own name: trusting it or the server says nothing about the other', async () => {
+  const proxy = await secureProxy();
   try {
-    setExecutorConfig({ ...BASE, proxyEnabled: true, httpProxy: `https://${at}` });
-    const r = await executeRequest(item('https://public.test/'), {});
-    assert.match(r.error, new RegExp(`certificate of the proxy ${at} is not trusted: self.signed certificate`));
+    await withServers([undefined], { proxyEnabled: true, httpProxy: proxy.url }, async (s) => {
+      const send = async (url, tlsExceptions, more = {}) => { setExecutorConfig({ customCAs: '', sslVerification: true, tlsExceptions, ...more }); return executeRequest(item(url), {}); };
+      const refused = (r) => (r.untrustedHosts || []).map((h) => h.host);
+      for (const url of [s.url, 'http://plain.test/']) {
+        assert.deepEqual(refused(await send(url, [])), [proxy.host], url);
+        assert.deepEqual(refused(await send(url, [s.host, 'plain.test'])), [proxy.host], `${url}, the server is trusted`);
+      }
+      assert.deepEqual(proxy.seen, [], 'nothing was sent to a proxy that is not trusted');
+      assert.deepEqual(refused(await send(s.url, [proxy.host])), [s.host]);
+      for (const [list, more] of [[[proxy.host, s.host]], [[], { customCAs: CERT }], [[], { sslVerification: false }]]) {
+        { const r = await send(s.url, list, more); assert.equal(r.status, 200, 'tls ' + JSON.stringify([list, Object.keys(more || {}), r.error])); }
+        { const r = await send('http://plain.test/x', list, more); assert.equal(r.status, 200, 'plain ' + JSON.stringify([list, Object.keys(more || {}), r.error])); }
+      }
+    });
+  } finally { proxy.close(); }
+});
+
+test('an https proxy of the environment: the server is not offered for a certificate that may be the one of the proxy', async () => {
+  const proxy = await secureProxy();
+  process.env.https_proxy = proxy.url;
+  try {
+    setExecutorConfig(BASE);
+    const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript("apx.sendRequest('https://public.test/', (e) => console.log(e && e.message))")), {});
+    assert.match(JSON.stringify(r.scriptLogs), /of public\.test or of the proxy set in the environment/);
     assert.equal(r.untrustedHosts, undefined);
-    setExecutorConfig({ customCAs: CERT });
-    assert.doesNotMatch(String((await executeRequest(item('https://public.test/'), {})).error), /certificate/);
-  } finally { setExecutorConfig(BASE); proxy.closeAllConnections(); proxy.close(); }
+  } finally { delete process.env.https_proxy; proxy.close(); }
+});
+
+test('through a proxy of the environment, a redirect to a trusted server says what to do', async () => {
+  const proxy = http.createServer();
+  proxy.on('connect', (req, client) => {
+    const [host, port] = req.url.split(':');
+    const up = net.connect(Number(port), host, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.pipe(client); client.pipe(up); });
+    up.on('error', () => client.destroy()); client.on('error', () => up.destroy());
+  });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  let next;
+  try {
+    await withServers([(_req, res) => { res.writeHead(302, { Location: next }); res.end(); }, undefined], (_a, b) => ({ customCAs: CERT, tlsExceptions: [b.host] }), async (a, b) => {
+      next = `${b.url}/ok`;
+      process.env.https_proxy = `http://127.0.0.1:${proxy.address().port}`;
+      const r = await executeRequest(item('http://127.0.0.1:9', {}, preScript(`apx.sendRequest('${a.url}', (e) => console.log(e && e.message))`)), {});
+      assert.match(JSON.stringify(r.scriptLogs), /call the final address directly/);
+      assert.deepEqual([a.seen.length, b.seen.length], [1, 0]);
+    });
+  } finally { delete process.env.https_proxy; proxy.closeAllConnections(); proxy.close(); }
 });
 
 test('gRPC: refused by default, accepted for a trusted server or with its authority', async () => {

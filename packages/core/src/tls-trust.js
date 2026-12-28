@@ -51,6 +51,15 @@ function certificateProblem(err) {
   return reasonText(colon < 0 ? detail : detail.slice(colon + 2));
 }
 
+/** The address of the connection that failed, when the agent knows better than the URL of the request (a proxy). */
+function tlsUrlOf(err) {
+  for (let e = err, depth = 0; e && depth < 5; e = e.cause, depth += 1) if (e.tlsUrl) return e.tlsUrl;
+  return '';
+}
+
+/** With an https proxy in the environment, axios does not say which of the two certificates was refused. */
+const secureEnvProxy = () => ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'].some((name) => /^https:/i.test(process.env[name] || ''));
+
 /**
  * The error to report when `err` is a refused certificate, else `err` itself. The server is recorded in `sink`
  * (Map: host:port -> reason) so that the app can offer to trust it.
@@ -58,7 +67,7 @@ function certificateProblem(err) {
 function certificateError(err, url, sink) {
   if (!err || err.untrustedHost) return err;
   const reason = certificateProblem(err);
-  const target = reason && hostOf(url);
+  const target = reason && hostOf(tlsUrlOf(err) || url);
   if (!target) return err;
   const name = `${target.host}:${target.effectivePort}`;
   if (sink) sink.set(name, reason);
@@ -70,7 +79,8 @@ function certificateError(err, url, sink) {
 
 /**
  * Agents for a client that follows redirects itself: each server gets its own decision.
- * `first(url)` gives the agent of the first request, `onRedirect(options)` goes in axios' beforeRedirect.
+ * `first(url)` gives the agent of the first request, `onRedirect(options)` goes in axios' beforeRedirect and
+ * `error(err, url, sink)` is certificateError for these calls, which may go through a proxy of the environment.
  */
 function redirectingAgents(cfg = {}) {
   const extra = cfg.customCAs ? { ca: cfg.customCAs } : {};
@@ -79,13 +89,16 @@ function redirectingAgents(cfg = {}) {
   const use = (url) => { verified = shouldVerify(url, cfg); agent = makeHttpsAgent(verified, extra); return agent; };
   return {
     first: use,
+    error(err, url, sink) {
+      const reason = secureEnvProxy() ? certificateProblem(err) : null;
+      return reason ? new Error(`A certificate is not trusted, of ${hostOf(url)?.host} or of the proxy set in the environment: ${reason}`, { cause: err }) : certificateError(err, url, sink);
+    },
     onRedirect(options) {
       const verify = shouldVerify(options.href, cfg);
       if (verify === verified || !options.agents) return;
       // a proxy of the environment: axios installed its own agent, made from the options of the first server
       if (options.agents.https !== agent) {
-        if (verify) throw new Error('Redirected, through a proxy, from a server whose certificate is not checked: call the final address directly');
-        return;
+        throw new Error(`Redirected, through a proxy, ${verify ? 'from a server whose certificate is not checked to one that is checked' : 'to a server you trust from one that is checked'}: call the final address directly (${options.href.split('?')[0].slice(0, 300)})`);
       }
       options.agents = { ...options.agents, https: use(options.href) };
     },

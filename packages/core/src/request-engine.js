@@ -3,7 +3,7 @@
 const axios = require('axios');
 const http = require('http');
 const net = require('net');
-const tls = require('tls');
+const { HttpsProxyAgent } = require('https-proxy-agent');
 const FormData = require('form-data');
 const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
@@ -13,7 +13,7 @@ const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
-const { shouldVerify, withOverride, certificateError, certificateProblem, untrustedList } = require('./tls-trust');
+const { shouldVerify, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -819,21 +819,36 @@ function buildProxyOption(proxyUrl, targetUrl, cfg = executorConfig) {
   } catch { return undefined; }
 }
 
+/** An https proxy as a URL: its certificate is checked like the one of any server, under its own name. */
+const secureProxyUrl = (proxy) => (proxy && proxy.protocol === 'https' ? `https://${proxy.host}:${proxy.port}/` : '');
+
+/** TLS options for one server: what is trusted, and the client certificate chosen for it. */
+const tlsOptionsFor = (url, cfg, vars) => makeHttpsAgent(shouldVerify(url, cfg), buildAgentExtra(url, cfg, vars)).options;
+
 /**
- * The connection to an https proxy uses the same options as the one to the server, and the error does not say which of
- * the two failed: ask the proxy again. Its reason when its own certificate is refused, else null.
+ * The agent for an https server behind a proxy. The two connections (to the proxy, then to the server through it) have
+ * their own TLS options; an error of the first one is marked, so that the right server is named.
  */
-function proxyCertificateProblem(proxy, targetUrl, cfg, vars) {
-  if (proxy.protocol !== 'https') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const { options } = makeHttpsAgent(shouldVerify(targetUrl, cfg), buildAgentExtra(targetUrl, cfg, vars));
-    const host = proxy.host.replace(/^\[|\]$/g, '');
-    const socket = tls.connect({ ...options, path: undefined, host, port: proxy.port, ...(net.isIP(host) ? {} : { servername: host }) });
-    const done = (reason) => { socket.destroy(); resolve(reason); };
-    socket.setTimeout(5000, () => done(null));
-    socket.once('secureConnect', () => done(null));
-    socket.once('error', (err) => done(certificateProblem(err)));
+function tunnelAgent(proxy, targetUrl, cfg, vars) {
+  const proxyUrl = secureProxyUrl(proxy);
+  const agent = new HttpsProxyAgent({
+    ...(proxyUrl ? { ...tlsOptionsFor(proxyUrl, cfg, vars), ALPNProtocols: ['http/1.1'] } : {}),
+    protocol: `${proxy.protocol}:`,
+    hostname: proxy.host.replace(/^\[|\]$/g, ''),
+    port: proxy.port,
+    auth: proxy.auth ? `${proxy.auth.username}:${proxy.auth.password}` : undefined,
   });
+  const connect = agent.callback;
+  const targetTls = tlsOptionsFor(targetUrl, cfg, vars);
+  agent.callback = async function tunnel(req, opts) {
+    try {
+      return await connect.call(this, req, { ...targetTls, ...opts });
+    } catch (err) {
+      if (proxyUrl) err.tlsUrl = proxyUrl;
+      throw err;
+    }
+  };
+  return agent;
 }
 
 // ─── Variable resolution ─────────────────────────────────────────────────────
@@ -1528,8 +1543,7 @@ async function executeRequestCore(item, context) {
   let nextRequestByIdSignal = undefined; // set by pm.execution.setNextRequestById()
   const redirectChain = [];
   let curUrl = url;
-  let certUrl = ''; // gRPC: the server of the call, whose certificate may be refused
-  let usedProxy = null;
+  let certUrl = ''; // the server whose certificate is checked: the one of the call, or its https proxy for an http URL
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
   try {
@@ -1782,33 +1796,29 @@ async function executeRequestCore(item, context) {
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
-      // Per-hop HTTPS agent — only build when used (non-initial HTTPS hops).
-      const hopHttpsAgent = (hop > 0 && _isHopHttps)
-        ? makeHttpsAgent(shouldVerify(curUrl, effectiveConfig), buildAgentExtra(curUrl, effectiveConfig, vars))
+      const proxy = effectiveConfig.proxyEnabled && !isGrpc
+        ? buildProxyOption(_isHopHttps ? (effectiveConfig.httpsProxy || effectiveConfig.httpProxy) : effectiveConfig.httpProxy, curUrl, effectiveConfig)
         : undefined;
-      // Only instrument the timing agent on the first hop (timing agent reuses same TLS setting)
-      const agentOpts = hop === 0
-        ? (_isHopHttps ? { httpsAgent: _tc.httpsTimingAgent } : { httpAgent: _tc.httpTimingAgent })
-        : (_isHopHttps ? { httpsAgent: hopHttpsAgent } : {});
-      // Proxy option — always set `proxy` key so axios never falls back to env vars (HTTP_PROXY etc.)
-      const proxyOpt = (() => {
-        if (!effectiveConfig.proxyEnabled) return { proxy: false };
-        const pUrl = _isHopHttps ? (effectiveConfig.httpsProxy || effectiveConfig.httpProxy) : effectiveConfig.httpProxy;
-        const p = buildProxyOption(pUrl, curUrl, effectiveConfig);
-        return p ? { proxy: p } : { proxy: false };
-      })();
+      certUrl = _isHopHttps ? curUrl : secureProxyUrl(proxy);
+      // `proxy` is always set, so that axios never falls back to the environment (HTTP_PROXY etc.)
+      const connection = { proxy: false };
+      if (proxy && _isHopHttps) connection.httpsAgent = tunnelAgent(proxy, curUrl, effectiveConfig, vars);
+      else if (proxy) {
+        connection.proxy = proxy;
+        if (certUrl) connection.httpsAgent = makeHttpsAgent(shouldVerify(certUrl, effectiveConfig), { ...buildAgentExtra(certUrl, effectiveConfig, vars), servername: net.isIP(proxy.host.replace(/^\[|\]$/g, '')) ? '' : proxy.host }); // else Node expects the name of the target
+        else if (hop === 0) connection.httpAgent = _tc.httpTimingAgent;
+      } else if (hop === 0) Object.assign(connection, _isHopHttps ? { httpsAgent: _tc.httpsTimingAgent } : { httpAgent: _tc.httpTimingAgent }); // only the first hop is timed
+      else if (_isHopHttps) connection.httpsAgent = makeHttpsAgent(shouldVerify(curUrl, effectiveConfig), buildAgentExtra(curUrl, effectiveConfig, vars));
       // every hop: a redirect must not lead where the collection may not go
       const toMock = mockBase && originOf(curUrl) === originOf(mockBase);
       if (!isGrpc && !toMock) checkDomain(curUrl, allowedDomains, blockedSink);
-      usedProxy = isGrpc ? null : proxyOpt.proxy || null; // gRPC does not go through it
       const hopStart = Date.now();
       axiosResponse = isGrpc ? await runGrpcAsResponse({ ...req.grpc, onServer: (u) => { certUrl = u; } }, vars, headers, effectiveConfig, requestBodyStr, allWarnings) : await httpClient.request({
         method: curMethod, url: curUrl, headers: curHeaders, data: curData,
         responseType: 'arraybuffer',
         maxRedirects: 0,
         timeout: effectiveConfig.requestTimeout ?? 30000,
-        ...agentOpts,
-        ...proxyOpt,
+        ...connection,
       });
       const hopTime = Date.now() - hopStart;
 
@@ -2023,10 +2033,7 @@ async function executeRequestCore(item, context) {
       error: null,
     }, wireText);
   } catch (error) {
-    const proxyProblem = usedProxy && certificateProblem(error) ? await proxyCertificateProblem(usedProxy, curUrl, effectiveConfig, vars) : null;
-    const err = proxyProblem
-      ? new Error(`The certificate of the proxy ${usedProxy.host}:${usedProxy.port} is not trusted: ${proxyProblem}. Add its authority to the custom CA certificates.`)
-      : isMongo || isDatabase ? error : certificateError(error, isGrpc ? certUrl : curUrl, untrustedSink);
+    const err = isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),

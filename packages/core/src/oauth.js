@@ -2,7 +2,7 @@
 
 const axios = require('axios');
 const crypto = require('crypto');
-const { certificateError, redirectingAgents, withOverride } = require('./tls-trust');
+const { redirectingAgents, withOverride } = require('./tls-trust');
 const { resolveVariables } = require('./variable-resolver');
 const { isSameSite, restoreCredentials, urlCredentials } = require('./redirect-credentials');
 
@@ -34,7 +34,7 @@ async function postToken(oauth2Config, tokenUrl, body, headers, { checkUrl, tls 
       },
     });
   } catch (error) {
-    throw certificateError(error, hopUrl, untrustedSink);
+    throw agents.error(error, hopUrl, untrustedSink);
   }
 }
 

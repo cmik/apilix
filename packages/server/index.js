@@ -92,8 +92,8 @@ app.use(express.urlencoded({ extended: true }));
 
 /**
  * Transport for AI provider calls. Honours the configured proxy and custom CAs,
- * but ALWAYS verifies TLS: the request carries an API key, so the app-wide
- * "SSL verification off" default must not apply here.
+ * but ALWAYS verifies TLS: the request carries an API key, so neither the app-wide
+ * "SSL verification" setting nor the trusted servers apply here.
  */
 function getAiTransport(targetUrl) {
   const transport = {};
