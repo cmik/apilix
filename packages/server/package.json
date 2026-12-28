@@ -26,6 +26,7 @@
     "csv-parse": "7.0.3",
     "express": "^4.22.1",
     "form-data": "^4.0.0",
+    "https-proxy-agent": "^5.0.1",
     "ioredis": "^5.8.2",
     "json5": "^2.2.3",
     "mongodb": "^7.10.1",

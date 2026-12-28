@@ -139,7 +139,7 @@ function pruneNodeModules(root) {
 // The pure JavaScript dependencies must still load once pruned (native add-ons are checked by after-pack.js).
 // Resolution is restricted to packages/server/node_modules, as in the installed app.
 function assertServerModulesLoad(nodeModules) {
-	const names = ['express', 'cors', 'multer', 'ws', 'axios', 'mongodb', '@grpc/grpc-js', '@grpc/proto-loader', 'protobufjs', 'ajv', 'ajv-formats', 'xpath', '@xmldom/xmldom', 'simple-git', 'mysql2', 'pg', 'mssql', 'ioredis', 'cassandra-driver', 'csv-parse', 'json5', 'form-data', '@aws-sdk/client-s3', '@aws-sdk/client-dynamodb', '@aws-sdk/s3-request-presigner', '@apilix/core', '@apilix/ai'];
+	const names = ['express', 'cors', 'multer', 'ws', 'axios', 'mongodb', '@grpc/grpc-js', '@grpc/proto-loader', 'protobufjs', 'ajv', 'ajv-formats', 'xpath', '@xmldom/xmldom', 'simple-git', 'mysql2', 'pg', 'mssql', 'ioredis', 'cassandra-driver', 'csv-parse', 'json5', 'form-data', 'https-proxy-agent', '@aws-sdk/client-s3', '@aws-sdk/client-dynamodb', '@aws-sdk/s3-request-presigner', '@apilix/core', '@apilix/ai'];
 	const script = `
 const fs = require('fs'); const path = require('path'); const Module = require('module');
 const root = fs.realpathSync(process.env.NODE_PATH);
