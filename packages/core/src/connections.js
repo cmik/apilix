@@ -6,10 +6,10 @@
  */
 const http = require('http');
 const net = require('net');
-const { HttpsProxyAgent } = require('https-proxy-agent'); // the version axios uses: it then leaves the agent as it is
+const { HttpsProxyAgent } = require('https-proxy-agent');
 const { hostOf } = require('./domain-allowlist');
 const { makeHttpsAgent } = require('./tls-utils');
-const { shouldVerify, certificateError } = require('./tls-trust');
+const { checksCertificate, certificateError } = require('./tls-trust');
 
 const bare = (host) => String(host).replace(/^\[|\]$/g, '');
 /** The name a certificate must hold, '' for an IP address (Node then compares the address). */
@@ -20,7 +20,7 @@ const tlsName = (host) => (net.isIP(bare(host)) ? '' : bare(host));
  * name of a custom Host header. Without a check that header still names the site, which helps to test an ingress.
  */
 function httpsAgentFor(url, cfg, extra = {}) {
-  const verify = shouldVerify(url, cfg);
+  const verify = checksCertificate(url, cfg);
   return makeHttpsAgent(verify, verify ? { ...extra, servername: tlsName(new URL(url).hostname) } : extra);
 }
 
@@ -43,7 +43,7 @@ const secureProxyUrl = (proxy) => (proxy && proxy.protocol === 'https' ? `https:
 /** The agent of the connection to an https proxy itself. */
 const proxyAgent = (proxy, cfg, extraFor) => {
   const url = secureProxyUrl(proxy);
-  return makeHttpsAgent(shouldVerify(url, cfg), { ...extraFor(url), servername: tlsName(proxy.host) });
+  return makeHttpsAgent(checksCertificate(url, cfg), { ...extraFor(url), servername: tlsName(proxy.host) });
 };
 
 /** The agent for an https URL behind a proxy. A failure of the connection to the proxy is marked, so that the right one is named. */

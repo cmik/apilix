@@ -10,7 +10,7 @@
 // Loaded on first use: the gRPC and protobuf libraries are only needed once a gRPC request is edited or sent.
 const engine = () => require('@apilix/core/grpc-engine');
 const reflection = () => require('@apilix/core/grpc-reflection');
-const { shouldVerify, certificateError } = require('@apilix/core');
+const { checksCertificate, certificateError } = require('@apilix/core');
 
 // Error handlers must never throw: if the gRPC library cannot be loaded, answer with a plain 500.
 function isGrpcError(e) {
@@ -48,7 +48,7 @@ function registerGrpcRoutes(app, config = () => ({})) {
         target: b.target,
         tls: {
           mode,
-          rejectUnauthorized: shouldVerify(tlsUrl, config()),
+          rejectUnauthorized: checksCertificate(tlsUrl, config()),
           ca: [tls.caCert, config().customCAs].filter(pem => typeof pem === 'string' && pem),
           cert: mode === 'mtls' && typeof tls.clientCert === 'string' ? tls.clientCert : undefined,
           key: mode === 'mtls' && typeof tls.clientKey === 'string' ? tls.clientKey : undefined,

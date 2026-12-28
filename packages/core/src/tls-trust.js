@@ -8,7 +8,7 @@
 const { hostOf, isDomainAllowed } = require('./domain-allowlist');
 
 /** @param {string} url @param {{ sslVerification?: boolean, tlsExceptions?: string[] }} [cfg] */
-function shouldVerify(url, cfg = {}) {
+function checksCertificate(url, cfg = {}) {
   if (cfg.sslVerification === false) return false;
   return !(Array.isArray(cfg.tlsExceptions) && cfg.tlsExceptions.length > 0 && isDomainAllowed(url, cfg.tlsExceptions));
 }
@@ -75,4 +75,4 @@ function certificateError(err, url, sink) {
 
 const untrustedList = (sink) => [...sink].map(([host, reason]) => ({ host, reason }));
 
-module.exports = { shouldVerify, withOverride, certificateProblem, certificateError, untrustedList };
+module.exports = { checksCertificate, withOverride, certificateProblem, certificateError, untrustedList };

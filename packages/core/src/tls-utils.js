@@ -3,7 +3,6 @@
 const fs = require('fs');
 const https = require('https');
 const tls = require('tls');
-const crypto = require('crypto');
 
 // Cached merged CA array: Node's built-in Mozilla bundle + OS certificate store.
 // Using null as sentinel so an empty result is also cached correctly.
@@ -54,8 +53,7 @@ const secureContexts = new Map();
 const MAX_CONTEXTS = 20;
 
 /** undefined when the certificates are not usable: the connection then reports why. */
-function secureContextFor(opts) {
-  const key = crypto.createHash('sha256').update(JSON.stringify([opts.ca, opts.cert, opts.key, opts.passphrase])).digest('hex');
+function secureContextFor(opts, key) {
   let context = secureContexts.get(key);
   if (!context) {
     try { context = tls.createSecureContext({ ca: opts.ca, cert: opts.cert, key: opts.key, passphrase: opts.passphrase }); } catch (_) { return undefined; }
@@ -81,8 +79,9 @@ function secureContextFor(opts) {
 function makeHttpsAgent(rejectUnauthorized, extraOptions = {}) {
   const opts = { ...extraOptions, rejectUnauthorized };
   if (rejectUnauthorized) {
+    const key = JSON.stringify([opts.ca, opts.cert, opts.key, opts.passphrase]); // without the system CAs: they do not change
     opts.ca = trustedCAs(opts.ca);
-    opts.secureContext = secureContextFor(opts);
+    opts.secureContext = secureContextFor(opts, key);
   }
   return new https.Agent(opts);
 }

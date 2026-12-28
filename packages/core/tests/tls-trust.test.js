@@ -7,7 +7,7 @@ const https = require('node:https');
 const net = require('node:net');
 const { executeRequest, setExecutorConfig } = require('../src/request-engine');
 const { exchangeAuthorizationCodeForToken } = require('../src/oauth');
-const { shouldVerify, certificateError } = require('../src/tls-trust');
+const { checksCertificate, certificateError } = require('../src/tls-trust');
 const { envProxyFor } = require('../src/connections');
 const { KEY, CERT } = require('../../mcp/tests/tls-fixture'); // self-signed, for localhost and 127.0.0.1
 
@@ -37,15 +37,15 @@ async function withServers(answers, config, fn) {
 const item = (url, extra = {}, event) => ({ id: 'r', name: 'R', request: { method: 'GET', url, ...extra }, ...(event ? { event } : {}) });
 const preScript = (code) => [{ listen: 'prerequest', script: { exec: code } }];
 
-test('shouldVerify: on unless turned off, or a trusted server (exact port, every port, subdomains)', () => {
-  assert.equal(shouldVerify('https://a.test/'), true);
-  assert.equal(shouldVerify('https://a.test/', { sslVerification: false }), false);
+test('checksCertificate: on unless turned off, or a trusted server (exact port, every port, subdomains)', () => {
+  assert.equal(checksCertificate('https://a.test/'), true);
+  assert.equal(checksCertificate('https://a.test/', { sslVerification: false }), false);
   const cfg = { sslVerification: true, tlsExceptions: ['a.test:443', 'b.test', '*.c.test'] };
-  assert.equal(shouldVerify('https://a.test/x', cfg), false);
-  assert.equal(shouldVerify('https://a.test:8443/x', cfg), true);
-  assert.equal(shouldVerify('https://b.test:8443/x', cfg), false);
-  assert.equal(shouldVerify('https://x.c.test/', cfg), false);
-  assert.equal(shouldVerify('https://a.test.evil.test/', cfg), true);
+  assert.equal(checksCertificate('https://a.test/x', cfg), false);
+  assert.equal(checksCertificate('https://a.test:8443/x', cfg), true);
+  assert.equal(checksCertificate('https://b.test:8443/x', cfg), false);
+  assert.equal(checksCertificate('https://x.c.test/', cfg), false);
+  assert.equal(checksCertificate('https://a.test.evil.test/', cfg), true);
 });
 
 test('certificateError leaves the other errors as they are', () => {

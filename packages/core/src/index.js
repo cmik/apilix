@@ -50,7 +50,7 @@ const inheritAuth = require('./inherit-auth');
 
 module.exports = {
   // certificate checks
-  shouldVerify: tlsTrust.shouldVerify,
+  checksCertificate: tlsTrust.checksCertificate,
   certificateError: tlsTrust.certificateError,
   buildAgentExtra: requestEngine.buildAgentExtra,
 

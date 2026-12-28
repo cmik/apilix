@@ -12,7 +12,7 @@ const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { httpsAgentFor, parseProxy, secureProxyUrl, proxyAgent, tunnelAgent } = require('./connections');
-const { shouldVerify, withOverride, certificateError, untrustedList } = require('./tls-trust');
+const { checksCertificate, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -2063,7 +2063,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const extra = tlsUrl ? buildAgentExtra(tlsUrl, cfg, vars) : {};
   const tls = {
     mode,
-    rejectUnauthorized: shouldVerify(tlsUrl, cfg),
+    rejectUnauthorized: checksCertificate(tlsUrl, cfg),
     ca: [tlsCfg.caCert && resolve(tlsCfg.caCert), extra.ca].filter(Boolean),
     servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
     ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
