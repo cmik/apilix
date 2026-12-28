@@ -216,22 +216,30 @@ When sharing a workspace with team members via a share link or team sync, the re
 
 ### SSL verification setting
 
-By default, SSL certificate verification is **disabled** to allow testing against local development servers and self-signed certificates. You can enable it globally in **Settings → Requests → SSL certificate verification**.
+Apilix checks the certificate of every HTTPS and gRPC server it calls: requests, redirects, `apx.sendRequest()` in scripts and OAuth 2.0 token calls. When a certificate cannot be trusted, nothing is sent, and the response shows the server and the reason.
 
-When verification is enabled, Apilix merges:
+> Up to 1.0.0-beta.40 certificates were **not** checked by default. The first start of a newer version turns the check on, also when it was off: older versions saved "off" for everyone, so it cannot be told from a choice. If you turn it off afterwards, it stays off.
 
-1. **Node's built-in Mozilla CA bundle** (`tls.rootCertificates`)
-2. **OS certificate store** (Windows only — via `win-ca`, which pulls from the Windows Certificate Store)
+The trusted authorities are:
 
-This means enterprise or corporate root CAs that are trusted by your OS are also honoured — HTTPS requests to internal services with corporate-issued certificates work without needing to import extra CA files manually.
+1. **Node's built-in Mozilla CA bundle**
+2. **The authorities added to your system** (macOS Keychain, Windows store, Linux files), for example the one of your company or of `mkcert`
+3. The file named by `NODE_EXTRA_CA_CERTS`
+4. Your [custom CA certificates](Settings-and-Configuration#custom-ca-certificate)
 
-### Per-request SSL control (OAuth token endpoints)
+### Servers with a self-signed certificate
 
-OAuth 2.0 token requests respect the **sslVerification** field on the OAuth2 configuration object. When `sslVerification` is `true`, the same merged CA list is used. When `false`, verification is skipped entirely for that token endpoint.
+Click **Trust this server** in the notice of the response, the Runner or the load test. Only this server and port are concerned; a redirect to another server is still checked. The list is in **Settings → Requests → Trusted servers**. It is kept on this computer, never in a collection.
 
-### HTTPS agents
+A trusted server is not checked at all: someone on the network could take its place. For a server that you do not reach locally, add its authority to the custom CA certificates instead.
 
-Apilix reuses pre-created `https.Agent` instances (one for verify, one for insecure) to preserve TCP connection pooling. The agent for verified connections includes the full merged CA list.
+### Turning the check off
+
+**Settings → Requests → SSL certificate verification** turns it off for every server. The settings of a request and of an OAuth 2.0 configuration can turn it on or off for themselves; a collection that you import can hold such a setting. Trusted servers are accepted in any case.
+
+### Command line
+
+`apilix run` and `apilix load` check certificates too: use `--ca-cert` or `NODE_EXTRA_CA_CERTS` to add an authority, `--insecure-host <host:port>` to accept one server, or `--no-ssl-verification`. The [MCP server](MCP-Server) has the last two options.
 
 ---
 
@@ -332,7 +340,7 @@ Apilix supports routing all outgoing requests through an HTTP/HTTPS proxy (**Set
 - Corporate proxy servers that require authentication.
 - Security research tools such as Burp Suite or OWASP ZAP for inspecting traffic.
 
-When using an intercepting proxy for security testing, combine it with **SSL verification disabled** (Settings → Requests) so that the proxy's certificate is accepted. Do not use this combination against production systems.
+When using an intercepting proxy for security testing, add the authority of the proxy to the [custom CA certificates](Settings-and-Configuration#custom-ca-certificate), or turn **SSL certificate verification** off (Settings → Requests). Do not use this combination against production systems.
 
 The `noProxy` list lets you exclude specific hostnames (e.g., `localhost, .internal.corp`) from proxy routing so that local services are not accidentally routed through the proxy.
 
@@ -395,6 +403,6 @@ Named MongoDB connections are stored via the same server-side API in both Electr
 | Mark all tokens and passwords held in variables as **secret** | Encrypts them on disk via the OS keychain |
 | Enable **Encrypt remote data** when syncing to shared storage | Protects your workspace if the remote store is compromised |
 | Store a **passphrase backup** in a password manager | Remote encrypted data is unrecoverable without the passphrase |
-| Enable **SSL verification** when testing production APIs | Protects against MITM attacks on real traffic |
+| Keep **SSL certificate verification** on, and trust only your own local servers | Protects against someone intercepting real traffic |
 | Keep secret values in **environment variables** rather than hardcoded in requests | Prevents accidental exposure in shared collections or exports |
 | Rotate secrets stored in environments after sharing a collection export | Exports may include environment values depending on export options |

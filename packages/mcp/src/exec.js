@@ -205,7 +205,8 @@ async function runTree(ctx, job) {
       core.setExecutorConfig({
         followRedirects: true,
         requestTimeout: Math.min(opts.requestTimeoutMs, timeoutMs),
-        sslVerification: opts.sslVerification === true,
+        sslVerification: opts.sslVerification !== false,
+        tlsExceptions: opts.insecureHosts || [],
         proxyEnabled: false,
         httpProxy: '',
         httpsProxy: '',

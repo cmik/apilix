@@ -64,7 +64,8 @@ Controls applied to every request Apilix sends through its local proxy server.
 |---|---|---|
 | **Request timeout (ms)** | `30000` | Maximum time (milliseconds) to wait for a response. Set to `0` to disable the timeout entirely and wait indefinitely. |
 | **Follow redirects** | On | When enabled, Apilix automatically follows HTTP 3xx redirects. Disable to inspect the raw redirect response. |
-| **SSL certificate verification** | Off | When enabled, the server validates the SSL certificate of the target host. Disable for self-signed certificates in development environments. |
+| **SSL certificate verification** | On | Checks the certificate of every server. For a server with a self-signed certificate, trust that server below rather than turning this off. See [TLS and SSL Verification](Security-and-Encrypted-Data#tls-and-ssl-verification). |
+| **Trusted servers** | none | Servers whose certificate is not checked, one per line: `localhost:8443`, `host` (every port) or `*.domain`. **Trust this server** in a response adds one. |
 | **Mask secret variable values in console, logs, and history** | On | Redacts known secret values (from enabled secret rows in the active environment) in Console and Request History UI surfaces. |
 | **Schema validation time limit (ms)** | `2000` | Maximum time for one [response schema](Response-Schemas#validation-time-limit) check, from `100` to `10000`. Values outside the range are clamped. Stops a check that never finishes, for example a `pattern` regular expression that backtracks forever. |
 
@@ -123,7 +124,7 @@ Route all outgoing requests through an HTTP/HTTPS proxy (e.g. a corporate proxy,
 | **HTTPS Proxy URL** | Proxy URL for `https://` requests. Can be the same as the HTTP proxy. Example: `http://proxy.example.com:8080` |
 | **No proxy** | Comma-separated list of hostnames or domains that bypass the proxy. Example: `localhost, 127.0.0.1, .internal.example.com` |
 
-> **Tip:** To intercept traffic with a local proxy tool like Burp Suite, set both proxy URLs to `http://127.0.0.1:8080` and disable SSL verification in the **Requests** tab.
+> **Tip:** To intercept traffic with a local proxy tool like Burp Suite, set both proxy URLs to `http://127.0.0.1:8080` and add the authority of that tool as a custom CA certificate (or turn SSL certificate verification off in the **Requests** tab).
 
 ---
 
@@ -201,7 +202,8 @@ On macOS, closing the window leaves Apilix in the Dock with its server running, 
 | `theme` | `'dark' \| 'light' \| 'system'` | `'dark'` | Appearance tab |
 | `requestTimeout` | `number` (ms) | `30000` | Requests tab; applied by the executor for every request |
 | `followRedirects` | `boolean` | `true` | Requests tab; executor redirect behaviour |
-| `sslVerification` | `boolean` | `false` | Requests tab; executor TLS check |
+| `sslVerification` | `boolean` | `true` | Requests tab; executor TLS check |
+| `tlsExceptions` | `string[]` | `[]` | Requests tab; servers whose certificate is not checked |
 | `maskSecrets` | `boolean` | `true` | Requests tab; redacts known secret values in Console and Request History |
 | `schemaValidationTimeoutMs` | `number` (ms) | `2000` | Requests tab; time limit for one response schema validation (100 to 10000, clamped) |
 | `proxyEnabled` | `boolean` | `false` | Proxy tab; whether proxy settings are applied |

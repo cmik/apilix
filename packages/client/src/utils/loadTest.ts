@@ -43,6 +43,7 @@ export interface LoadReport {
   byRequest: Array<{ name: string; method: string; count: number; errors: number; latency: LatencySummary }>;
   series: LoadSeriesPoint[];
   warnings: string[];
+  untrustedHosts?: Array<{ host: string; reason: string }>;
   thresholds?: { breached: Array<{ metric: string; message: string }>; passed: boolean };
 }
 

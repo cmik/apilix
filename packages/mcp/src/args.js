@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { parseGrant, PolicyError } = require('./policy');
+const { normalizePattern } = require('@apilix/core/domain-allowlist');
 
 const DEFAULTS = {
   maxFileBytes: 8 * 1024 * 1024,
@@ -70,7 +71,8 @@ function helpText() {
     '                           working on files there is no window, so sensitive changes are refused unless this flag is given).',
     '  --approval-timeout <sec> How long the approval window waits before refusing (default 120).',
     '',
-    '  --ssl-verification       Verify TLS certificates for outgoing requests (default: off, like the CLI)',
+    '  --no-ssl-verification    Do not check the TLS certificates of outgoing requests (they are checked by default)',
+    '  --insecure-host <host>   Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)',
     '  --include-credentials    Do NOT redact credentials in what is returned to the agent (secret-flagged env values stay hidden)',
     '',
     'Limits:',
@@ -145,7 +147,8 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
     allowAnyHost: false,
     allowScriptSecrets: false,
     allowHosts: [],
-    sslVerification: false,
+    sslVerification: true,
+    insecureHosts: [],
     includeCredentials: false,
     maxFileBytes: DEFAULTS.maxFileBytes,
     maxOutputChars: DEFAULTS.maxOutputChars,
@@ -214,6 +217,14 @@ function parseMcpArgs(argv, cwd = process.cwd()) {
         break;
       }
       case '--ssl-verification': o.sslVerification = true; break;
+      case '--no-ssl-verification': o.sslVerification = false; break;
+      case '--insecure-host': {
+        const v = value(i);
+        const pattern = normalizePattern(v);
+        if (!pattern) throw new Error(`--insecure-host: "${v}" is not a server (host:port, host or *.domain)`);
+        o.insecureHosts.push(pattern);
+        break;
+      }
       case '--include-credentials': o.includeCredentials = true; break;
       case '--max-file-size': o.maxFileBytes = intFlag(a, value(i), { min: 1024, max: 256 * 1024 * 1024 }); break;
       case '--max-output': o.maxOutputChars = intFlag(a, value(i), { min: 1000, max: 2000000 }); break;

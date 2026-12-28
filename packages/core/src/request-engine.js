@@ -2,7 +2,6 @@
 
 const axios = require('axios');
 const http = require('http');
-const https = require('https');
 const FormData = require('form-data');
 const { omit, secretValues: secretValueForms } = require('./script-secrets');
 const { checkDomain } = require('./domain-allowlist');
@@ -12,6 +11,7 @@ const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
 const { makeHttpsAgent } = require('./tls-utils');
+const { shouldVerify, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
 const { readAssertions, evaluateAssertions } = require('./assertions');
 const { schemaStatus, isTruncatedDatabaseResult } = require('./schema-link');
@@ -650,7 +650,6 @@ async function executeDatabaseOperation(databaseCfg, vars, context, reqMethod) {
 }
 
 const httpClient = axios.create({
-  httpsAgent: new https.Agent({ rejectUnauthorized: false }),
   maxRedirects: 10,
   timeout: 30000,
   validateStatus: () => true, // never throw based on status code
@@ -724,12 +723,14 @@ async function executeMongoIntrospect(uri, operation, database) {
 const executorConfig = {
   requestTimeout: 30000,
   followRedirects: true,
-  sslVerification: false,
+  sslVerification: true,
+  /** Servers whose certificate is accepted as it is (host:port, host or *.domain). */
+  tlsExceptions: [],
   proxyEnabled: false,
   httpProxy: '',
   httpsProxy: '',
   noProxy: '',
-  /** PEM-encoded CA certificate(s) to add to the trust store. Only honoured when sslVerification is true. */
+  /** PEM-encoded CA certificate(s) to add to the trust store. Only used when the certificate is checked. */
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
@@ -901,7 +902,7 @@ function resolveUrl(urlObj, vars) {
 
 // ─── Auth handling ───────────────────────────────────────────────────────────
 
-async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], checkUrl = () => {}) {
+async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], tokenOptions = {}) {
   if (!auth || auth.type === 'noauth') return currentUrl;
 
   switch (auth.type) {
@@ -936,7 +937,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], che
       break;
     }
     case 'oauth2': {
-      await handleOAuth2(auth, headers, vars, checkUrl);
+      await handleOAuth2(auth, headers, vars, tokenOptions);
       break;
     }
     case 'digest': {
@@ -961,7 +962,7 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], che
  * Handle OAuth 2.0 authentication
  * Check if token is valid; if expired or missing, refresh it
  */
-async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
+async function handleOAuth2(auth, headers, vars, tokenOptions) {
   if (!auth.oauth2) return;
 
   const oauth2 = auth.oauth2;
@@ -984,13 +985,15 @@ async function handleOAuth2(auth, headers, vars, checkUrl = () => {}) {
         const configForRefresh = hasRefreshToken
           ? { ...oauth2, grantType: 'refresh_token' }
           : oauth2;
-        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { checkUrl });
+        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { tls: executorConfig, ...tokenOptions });
         token = refreshResult.accessToken;
       } catch (error) {
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a
         // visible request error rather than silently dropping the auth header.
         const cause = error.message.replace(/^OAuth 2\.0 token refresh failed:\s*/i, '');
-        throw new Error(`OAuth token refresh failed: ${cause}`);
+        const failed = new Error(`OAuth token refresh failed: ${cause}`);
+        if (error.untrustedHost) failed.untrustedHost = error.untrustedHost;
+        throw failed;
       }
     } else {
       // authorization_code flow — user has not authorized yet; skip the auth header
@@ -1213,7 +1216,7 @@ function serializeCertChain(cert) {
   return chain;
 }
 
-function makeTimingAndCertContext(rejectUnauthorized = false, url = '', cfg = executorConfig, vars = undefined) {
+function makeTimingAndCertContext(rejectUnauthorized = true, url = '', cfg = executorConfig, vars = undefined) {
   const timings = { dns: 0, tcp: 0, tls: 0 };
   const certHolder = { chain: null };
   let captured = false;
@@ -1277,7 +1280,10 @@ async function executeRequestCore(item, context) {
     secretKeys: rawSecretKeys,
     allowedDomains = null,
     blockedSink = null,
+    untrustedSink = null,
   } = context;
+  // how certificates are checked for this request, its token call and its scripts
+  const tlsConfig = withOverride(executorConfig, context.requestSettings?.sslVerification ?? item.request?.requestSettings?.sslVerification);
   const secretKeys = Array.isArray(rawSecretKeys) ? rawSecretKeys : [];
   let vars = buildVariables(environment, collectionVariables, globals, dataRow, collVars);
   // Keep original key sets for scope routing — used when splitting script mutations
@@ -1324,6 +1330,8 @@ async function executeRequestCore(item, context) {
         executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
         childDepth: context.childDepth || 0,
         maxChildDepth: executorConfig.maxChildDepth,
@@ -1448,12 +1456,14 @@ async function executeRequestCore(item, context) {
   if (!isMongo && !isDatabase) {
     let tokenBlocked = false;
     try {
-      url = await applyAuth(req.auth, authHeaders, vars, url, authWarnings, (target) => {
-        try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; }
+      url = await applyAuth(req.auth, authHeaders, vars, url, authWarnings, {
+        checkUrl: (target) => { try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; } },
+        tls: tlsConfig,
+        untrustedSink,
       });
     } catch (err) {
-      if (!tokenBlocked) throw err;
-      err.domainBlocked = true;
+      if (!tokenBlocked && !err.untrustedHost) throw err;
+      if (tokenBlocked) err.domainBlocked = true;
       authError = err; // reported below like a request that failed, with what the pre-request script did
     }
     Object.assign(headers, authHeaders);
@@ -1492,7 +1502,7 @@ async function executeRequestCore(item, context) {
   if (isGrpc) requestBodyStr = resolveVariables(typeof req.grpc.message === 'string' ? req.grpc.message : JSON.stringify(req.grpc.message ?? {}), vars);
 
   // Per-request agent with timing and TLS capture
-  const _tc = makeTimingAndCertContext(effectiveConfig.sslVerification === true, url, effectiveConfig, vars);
+  const _tc = makeTimingAndCertContext(shouldVerify(url, effectiveConfig), url, effectiveConfig, vars);
   const startTime = Date.now();
   let testChildRequests = [];
   let nextRequestSignal = undefined; // set by pm.execution.setNextRequest()
@@ -1526,6 +1536,8 @@ async function executeRequestCore(item, context) {
             executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1649,6 +1661,8 @@ async function executeRequestCore(item, context) {
             executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
             childDepth: context.childDepth || 0,
             maxChildDepth: executorConfig.maxChildDepth,
@@ -1739,7 +1753,6 @@ async function executeRequestCore(item, context) {
 
     // ─── Redirect chain handling ───────────────────────────────────────────
     const MAX_REDIRECTS = effectiveConfig.followRedirects ? 10 : 0;
-    const rejectUnauthorized = effectiveConfig.sslVerification === true;
     let curMethod = method;
     let curData = data;
     let curHeaders = { ...headers };
@@ -1750,7 +1763,7 @@ async function executeRequestCore(item, context) {
       const _isHopHttps = curUrl.toLowerCase().startsWith('https://');
       // Per-hop HTTPS agent — only build when used (non-initial HTTPS hops).
       const hopHttpsAgent = (hop > 0 && _isHopHttps)
-        ? makeHttpsAgent(rejectUnauthorized, buildAgentExtra(curUrl, effectiveConfig, vars))
+        ? makeHttpsAgent(shouldVerify(curUrl, effectiveConfig), buildAgentExtra(curUrl, effectiveConfig, vars))
         : undefined;
       // Only instrument the timing agent on the first hop (timing agent reuses same TLS setting)
       const agentOpts = hop === 0
@@ -1891,6 +1904,8 @@ async function executeRequestCore(item, context) {
           executeRequestFn: executeRequest,
         allowedDomains,
         blockedSink,
+        untrustedSink,
+        tlsConfig,
         secretKeys,
           childDepth: context.childDepth || 0,
           maxChildDepth: executorConfig.maxChildDepth,
@@ -1985,7 +2000,8 @@ async function executeRequestCore(item, context) {
       warnings: allWarnings,
       error: null,
     }, wireText);
-  } catch (err) {
+  } catch (error) {
+    const err = isMongo || isDatabase ? error : certificateError(error, isGrpc ? require('./grpc-engine').targetUrl(resolveVariables(String(req.grpc.target ?? ''), vars)) : curUrl, untrustedSink);
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),
@@ -2041,7 +2057,7 @@ function buildGrpcUrl(grpcCfg, vars) {
  * connection of an HTTP request.
  */
 async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageText, warnings) {
-  const { callGrpc, GrpcError, httpStatusFor, statusName } = require('./grpc-engine');
+  const { callGrpc, targetUrl, GrpcError, httpStatusFor, statusName } = require('./grpc-engine');
   const resolve = (v) => resolveVariables(String(v ?? ''), vars);
   let message = {};
   if (messageText.trim() !== '') {
@@ -2050,11 +2066,11 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
   const target = resolve(grpcCfg.target);
   const tlsCfg = grpcCfg.tls && typeof grpcCfg.tls === 'object' ? grpcCfg.tls : {};
   const mode = ['none', 'tls', 'mtls'].includes(tlsCfg.mode) ? tlsCfg.mode : undefined;
-  const hostForCerts = (() => { try { return new URL(`https://${target.slice(target.indexOf('://') > 0 && target.indexOf('://') <= 12 ? target.indexOf('://') + 3 : 0)}`).hostname; } catch { return ''; } })();
-  const extra = hostForCerts ? buildAgentExtra(`https://${hostForCerts}/`, cfg, vars) : {};
+  const tlsUrl = targetUrl(target);
+  const extra = tlsUrl ? buildAgentExtra(tlsUrl, cfg, vars) : {};
   const tls = {
     mode,
-    rejectUnauthorized: cfg.sslVerification === true,
+    rejectUnauthorized: shouldVerify(tlsUrl, cfg),
     ca: tlsCfg.caCert ? resolve(tlsCfg.caCert) : extra.ca,
     servername: tlsCfg.servername ? resolve(tlsCfg.servername) : undefined,
     ...(mode === 'mtls' ? { cert: tlsCfg.clientCert ? resolve(tlsCfg.clientCert) : extra.cert, key: tlsCfg.clientKey ? resolve(tlsCfg.clientKey) : extra.key, passphrase: tlsCfg.clientKey ? (tlsCfg.passphrase ? resolve(tlsCfg.passphrase) : undefined) : extra.passphrase } : {}),
@@ -2119,8 +2135,10 @@ function withWireText(result, text) {
  */
 async function executeRequest(item, context) {
   const blocked = new Set();
-  const result = await executeRequestCore(item, { ...context, blockedSink: blocked });
+  const untrusted = new Map();
+  const result = await executeRequestCore(item, { ...context, blockedSink: blocked, untrustedSink: untrusted });
   if (result && blocked.size) result.blockedHosts = [...blocked];
+  if (result && untrusted.size) result.untrustedHosts = untrustedList(untrusted);
   const assertions = readAssertions(item);
   if (assertions.length === 0 || !result || result.error || result.skipped) return result;
   // HTTP and gRPC carry a real status; a database result counts as 200 when it succeeded (its own is 2200).

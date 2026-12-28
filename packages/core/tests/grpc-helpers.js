@@ -57,7 +57,7 @@ async function startServer({ credentials, onCall } = {}) {
 module.exports = { startServer, PROTO };
 
 /** The same server with reflection on (the official server-side implementation). */
-async function startReflectionServer(version = 'v1') {
+async function startReflectionServer(version = 'v1', credentials) {
   const grpcLib = require('@grpc/grpc-js');
   const { ReflectionService } = require('@grpc/reflection');
   const { loadProto: load } = require('../src/grpc-engine');
@@ -69,7 +69,7 @@ async function startReflectionServer(version = 'v1') {
   for (const name of Object.keys(handlers)) impl[name] = (call, cb) => cb(null, { message: 'hi' });
   server.addService(handlers, impl);
   new ReflectionService(bundle.definition).addToServer(server);
-  const port = await new Promise((resolve, reject) => server.bindAsync('127.0.0.1:0', grpcLib.ServerCredentials.createInsecure(), (err, p) => err ? reject(err) : resolve(p)));
+  const port = await new Promise((resolve, reject) => server.bindAsync('127.0.0.1:0', credentials || grpcLib.ServerCredentials.createInsecure(), (err, p) => err ? reject(err) : resolve(p)));
   return { port, forceStop: () => server.forceShutdown() };
 }
 module.exports.startReflectionServer = startReflectionServer;

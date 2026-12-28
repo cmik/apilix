@@ -525,11 +525,20 @@ export interface RequestResponse {
   redirectChain?: RedirectHop[];
   /** Domains a request or a script of this execution was refused by the allow list. */
   blockedHosts?: string[];
+  /** Servers whose certificate was refused during this execution. */
+  untrustedHosts?: UntrustedHost[];
   error: string | null;
+}
+
+/** A server whose certificate was refused: `host:port`, and why. */
+export interface UntrustedHost {
+  host: string;
+  reason: string;
 }
 
 export interface RunnerIterationResult {
   blockedHosts?: string[];
+  untrustedHosts?: UntrustedHost[];
   /** Id of the request that produced this result. Absent in runs recorded before it existed. */
   requestId?: string;
   name: string;
@@ -689,7 +698,12 @@ export interface AppSettings {
   // Requests
   requestTimeout?: number;
   followRedirects?: boolean;
+  /** Check the certificates of the servers. Default true. */
   sslVerification?: boolean;
+  /** Servers whose certificate is accepted as it is (host:port, host or *.domain). Kept here, never in a collection. */
+  tlsExceptions?: string[];
+  /** Set once `sslVerification` holds a choice of the user: before, `false` was written for everyone as the default. */
+  tlsChoiceKnown?: boolean;
   /** How many levels deep requests launched by requests (`apx.executeRequest`) may go, 0 = no limit. Default 10. */
   childRequestMaxDepth?: number;
   /** Variables flagged secret are hidden from scripts. Default true; `false` turns the protection off for every collection. */

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { getHello, setHello, subscribeHello } from '../utils/agentSupport';
 import VarInput from './VarInput';
 import { useApp } from '../store';
+import { parseServerList } from '../utils/certificates';
 import type { AppSettings, ClientCertificate } from '../types';
 import apilixLogo from '../assets/apilix1.svg';
 import { fetchLatestGitHubVersion, isVersionGreater } from '../utils/versionUtils';
@@ -381,8 +382,22 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           <Toggle checked={s.followRedirects !== false} onChange={v => u({ followRedirects: v })} />
         </Row>
         <Row label="SSL certificate verification">
-          <Toggle checked={s.sslVerification === true} onChange={v => u({ sslVerification: v })} />
+          <Toggle checked={s.sslVerification !== false} onChange={v => u({ sslVerification: v })} />
         </Row>
+        <p className="text-xs text-slate-500">Off: anyone on the network path can read and change what you send. To reach one server with a self-signed certificate, trust that server below instead, or add its authority under Custom CA Certificates.</p>
+        <div>
+          <Label>Trusted servers: certificate not checked (host:port, one per line)</Label>
+          <textarea
+            aria-label="Trusted servers"
+            key={(s.tlsExceptions ?? []).join('\n')}
+            defaultValue={(s.tlsExceptions ?? []).join('\n')}
+            onBlur={e => u({ tlsExceptions: parseServerList(e.target.value) })}
+            placeholder="localhost:8443"
+            rows={3}
+            spellCheck={false}
+            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-orange-500 transition-colors resize-y"
+          />
+        </div>
         </>)}
         {webOnly && <p className="text-xs text-slate-500 leading-relaxed">In the web version the browser follows redirects and checks certificates itself. Redirect control, SSL verification, custom CA certificates, client certificates (mTLS) and the schema check time limit need the local agent.</p>}
       </Section>
@@ -428,7 +443,7 @@ function RequestsTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) =>
           {(s.customCAs ?? '').trim() && (
             <p className="mt-1 text-[10px] text-green-400">
               {(s.customCAs!.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length} certificate(s) loaded
-              {!s.sslVerification && <span className="text-yellow-400"> — enable SSL verification for these CAs to take effect</span>}
+              {s.sslVerification === false && <span className="text-yellow-400"> — enable SSL verification for these CAs to take effect</span>}
             </p>
           )}
           {/* Hidden file input for browser mode */}

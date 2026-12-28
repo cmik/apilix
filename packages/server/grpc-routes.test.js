@@ -7,10 +7,10 @@ const { registerGrpcRoutes } = require('./grpc-routes');
 
 const PROTO = 'syntax = "proto3"; package demo; message Req { string name = 1; } message Res { string msg = 1; } service Greeter { rpc Hi (Req) returns (Res); rpc Many (Req) returns (stream Res); }';
 
-async function post(body, path = '/api/grpc/describe') {
+async function post(body, path = '/api/grpc/describe', config) {
   const app = express();
   app.use(express.json());
-  registerGrpcRoutes(app);
+  registerGrpcRoutes(app, config);
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -66,4 +66,19 @@ test('reflect: refuses bad input and says why a server cannot be asked', async (
   const down = await post({ target: '127.0.0.1:1', timeoutMs: 2000 }, '/api/grpc/reflect');
   assert.equal(down.status, 400);
   assert.match(down.json.error, /Could not reach/);
+});
+
+test('reflect: a certificate that is not trusted is reported with its server, and the app settings apply', async () => {
+  const grpc = require('@grpc/grpc-js');
+  const { startReflectionServer } = require('../core/tests/grpc-helpers');
+  const { KEY, CERT } = require('../mcp/tests/tls-fixture');
+  const s = await startReflectionServer('v1', grpc.ServerCredentials.createSsl(null, [{ private_key: Buffer.from(KEY), cert_chain: Buffer.from(CERT) }]));
+  try {
+    const target = `127.0.0.1:${s.port}`;
+    const ask = (config) => post({ target, tls: { mode: 'tls' } }, '/api/grpc/reflect', () => config);
+    const refused = await ask({ sslVerification: true });
+    assert.equal(refused.status, 502);
+    assert.deepEqual(refused.json.untrustedHosts.map(h => h.host), [target]);
+    for (const config of [{ tlsExceptions: [target] }, { customCAs: CERT }, { sslVerification: false }]) assert.equal((await ask(config)).status, 200, JSON.stringify(Object.keys(config)));
+  } finally { s.forceStop(); }
 });

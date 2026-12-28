@@ -64,7 +64,7 @@ async function loadVariables(ctx, id, collectionEntry) {
 }
 
 /** What a collection's own request settings may never exceed (see buildRunTree). */
-const runLimits = (ctx) => ({ maxRequestTimeoutMs: ctx.opts.requestTimeoutMs, sslVerification: ctx.opts.sslVerification === true });
+const runLimits = (ctx) => ({ maxRequestTimeoutMs: ctx.opts.requestTimeoutMs });
 
 function commonJob(ctx, args, extra) {
   return {

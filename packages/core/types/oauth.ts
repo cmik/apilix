@@ -25,7 +25,7 @@ export interface OAuth2Config {
   presetProvider?: OAuth2PresetProvider;
   customHeaders?: OAuth2CustomHeader[]; // for token endpoint
   authorizationParams?: Array<{ key: string; value: string; disabled?: boolean }>; // extra query params appended to authorization URL
-  sslVerification?: boolean; // whether to verify SSL certificates on token endpoint requests
+  sslVerification?: boolean; // check the certificate of the token endpoint; absent: as the app does
 }
 
 export interface OAuth2TokenResponse {

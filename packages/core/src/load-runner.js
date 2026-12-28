@@ -434,10 +434,12 @@ async function runLoad(payload, options = {}) {
   const warnings = skippedRequests.length ? [`Left out, not an HTTP request: ${skippedRequests.join(', ')}`] : [];
   if (payload.noScripts) warnings.push('Scripts, assertions and schema checks were off');
 
+  const untrusted = new Map(); // servers whose certificate was refused: every request to them failed
   let finished = false; // a request that answers after the report was built is not counted
   const onEvent = (event, data) => {
     if (finished || event !== 'result' || !data || data.skipped) return;
     const tMs = elapsed();
+    for (const { host, reason } of data.untrustedHosts || []) if (untrusted.size < 20) untrusted.set(host, reason);
     const status = data.status;
     const noResponse = !!data.error || typeof status !== 'number';
     const failedTest = (data.testResults || []).some(t => t && t.passed === false && !t.budget);
@@ -518,6 +520,7 @@ async function runLoad(payload, options = {}) {
     byRequest: [...metrics.byRequest.values()].map(e => ({ name: e.name, method: e.method, count: e.count, errors: e.errors, latency: e.hist.summary() })),
     series: metrics.series.slice(),
     warnings,
+    ...(untrusted.size ? { untrustedHosts: [...untrusted].map(([host, reason]) => ({ host, reason })) } : {}),
   };
   report.totals.errorRatePct = errorRatePct(report);
   if (thresholds) report.thresholds = evaluateLoadThresholds(report, thresholds);

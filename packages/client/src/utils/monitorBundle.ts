@@ -122,6 +122,8 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     if (ctx.settings?.protectScriptSecrets === false || ctx.settings?.scriptSecretsAllowed?.includes(collection._id)) target.allowScriptSecrets = true;
     const domains = allowedDomainsFor(ctx.settings, collection._id);
     if (domains) target.allowDomains = domains;
+    if (ctx.settings?.sslVerification === false) target.sslVerification = false;
+    if (ctx.settings?.tlsExceptions?.length) target.insecureHosts = ctx.settings.tlsExceptions;
     target.alerts = {
       webhooks,
       alertAfter: s.alertAfter,

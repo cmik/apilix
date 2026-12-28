@@ -63,10 +63,10 @@ function normalizeAlerts(raw, at, env) {
   };
 }
 
-/** A target's "allowDomains": absent (no check) or a list of text. */
-function domainList(value, at) {
+/** A target's "allowDomains" (absent: no check) or "insecureHosts": a list of text. */
+function domainList(value, at, name) {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || !value.every(x => typeof x === 'string')) throw new Error(`${at}.allowDomains must be a list of text`);
+  if (!Array.isArray(value) || !value.every(x => typeof x === 'string')) throw new Error(`${at}.${name} must be a list of text`);
   return value;
 }
 
@@ -107,7 +107,9 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
       allowScriptSecrets: t.allowScriptSecrets === true,
-      allowDomains: domainList(t.allowDomains, at),
+      allowDomains: domainList(t.allowDomains, at, 'allowDomains'),
+      sslVerification: t.sslVerification !== false,
+      insecureHosts: domainList(t.insecureHosts, at, 'insecureHosts'),
       schemaMode: schemaModeOf(t.schemaMode, `${at}.schemaMode`),
       tags,
       everyMs: parseInterval(t.every === undefined ? '15m' : t.every, `${at}.every`),
@@ -182,6 +184,8 @@ async function monitorTarget(config, target, state, deps) {
   if (target.allowScriptSecrets) argv.push('--allow-script-secrets');
   // an empty list allows nothing: the reserved name below is no domain anyone can call
   if (target.allowDomains) for (const domain of (target.allowDomains.length ? target.allowDomains : ['nothing.invalid'])) argv.push('--allow-domain', domain);
+  if (target.sslVerification === false) argv.push('--no-ssl-verification');
+  for (const host of target.insecureHosts || []) argv.push('--insecure-host', host);
   if (target.schemaMode) argv.push('--schema-mode', target.schemaMode);
   if (target.tags && target.tags.length) argv.push('--tag', target.tags.join(','));
 

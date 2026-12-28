@@ -18,14 +18,16 @@ async function setup(flags, requestSettings) {
   return { s, hits: () => hits, done: async () => { await s.close(); server.closeAllConnections(); server.close(); } };
 }
 
-test('TLS verification is off by default (like the CLI) and on with --ssl-verification', async () => {
-  const off = await setup([]);
-  try {
-    const r = await off.s.call('run_request', { collection: 'c.json', request: 'Get' });
-    assert.equal(r.data.result.status, 200, r.text);
-    assert.equal(off.hits(), 1);
-  } finally { await off.done(); }
-  const on = await setup(['--ssl-verification']);
+test('certificates are checked by default; --no-ssl-verification and --insecure-host turn it off', async () => {
+  for (const flags of [['--no-ssl-verification'], ['--insecure-host', '127.0.0.1']]) {
+    const off = await setup(flags);
+    try {
+      const r = await off.s.call('run_request', { collection: 'c.json', request: 'Get' });
+      assert.equal(r.data.result.status, 200, r.text);
+      assert.equal(off.hits(), 1);
+    } finally { await off.done(); }
+  }
+  const on = await setup([]);
   try {
     const r = await on.s.call('run_request', { collection: 'c.json', request: 'Get' });
     assert.ok(r.data.result.error, 'the self-signed certificate is rejected');
@@ -35,13 +37,13 @@ test('TLS verification is off by default (like the CLI) and on with --ssl-verifi
 });
 
 test('a collection cannot turn verification off (sslVerification:false is ignored) but may turn it on', async () => {
-  const forcedOff = await setup(['--ssl-verification'], { sslVerification: false });
+  const forcedOff = await setup([], { sslVerification: false });
   try {
     const r = await forcedOff.s.call('run_request', { collection: 'c.json', request: 'Get' });
     assert.ok(r.data.result.error, 'still verified');
     assert.equal(forcedOff.hits(), 0);
   } finally { await forcedOff.done(); }
-  const stricter = await setup([], { sslVerification: true });
+  const stricter = await setup(['--no-ssl-verification'], { sslVerification: true });
   try {
     const r = await stricter.s.call('run_request', { collection: 'c.json', request: 'Get' });
     assert.ok(r.data.result.error, 'a stricter per-request setting is honoured');

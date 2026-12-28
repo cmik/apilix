@@ -202,6 +202,7 @@ function toResultData(item, result, iteration) {
     skipped: result.skipped || false,
     warnings: result.warnings || [],
     ...(result.blockedHosts ? { blockedHosts: result.blockedHosts } : {}),
+    ...(result.untrustedHosts ? { untrustedHosts: result.untrustedHosts } : {}),
     error: result.error,
     retryAttempts: result._retryAttempts || 0,
   };

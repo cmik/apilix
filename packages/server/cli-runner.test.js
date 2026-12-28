@@ -1339,7 +1339,7 @@ test('runCli exits 2 when --client-key given without --client-cert', async () =>
   });
 });
 
-test('runCli emits warning when --ca-cert used without --ssl-verification', async () => {
+test('runCli emits warning when --ca-cert used with --no-ssl-verification', async () => {
   await withServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
@@ -1354,7 +1354,7 @@ test('runCli emits warning when --ca-cert used without --ssl-verification', asyn
       await fs.writeFile(path.join(dir, 'col.json'), JSON.stringify(collection));
 
       const io = makeIo(dir);
-      const exitCode = await runCli(['run', 'col.json', '--ca-cert', caPath], io);
+      const exitCode = await runCli(['run', 'col.json', '--ca-cert', caPath, '--no-ssl-verification'], io);
       assert.equal(exitCode, 0);
       assert.match(io.readStderr(), /--ca-cert has no effect/i);
     });

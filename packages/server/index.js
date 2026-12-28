@@ -41,8 +41,10 @@ const serverConfig = {
   corsAllowedOrigins: '',
   requestTimeout: 30000,
   followRedirects: true,
-  sslVerification: false,
-  /** PEM-encoded CA certificate(s) to add to the trust store. Only honoured when sslVerification is true. */
+  sslVerification: true,
+  /** Servers whose certificate is accepted as it is (host:port, host or *.domain). */
+  tlsExceptions: [],
+  /** PEM-encoded CA certificate(s) to add to the trust store. Only used when the certificate is checked. */
   customCAs: '',
   /** Per-host client certificates for mutual TLS (mTLS). */
   clientCertificates: [],
@@ -113,7 +115,7 @@ app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: proce
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, fieldSize: 50 * 1024 * 1024, fields: 1, files: 1 } }); // `data` holds the whole run: same limit as the JSON routes
 registerLoadRoutes(app, { upload });
-registerGrpcRoutes(app);
+registerGrpcRoutes(app, () => serverConfig);
 
 const MONGO_CONNECTION_ID_RE = /^[a-z0-9_-]{1,64}$/i;
 const MONGO_RESERVED_CONNECTION_IDS = new Set(['__proto__', 'prototype', 'constructor']);
@@ -745,6 +747,9 @@ app.post('/api/settings', (req, res) => {
     if (typeof requests.sslVerification === 'boolean') {
       serverConfig.sslVerification = requests.sslVerification;
     }
+    if (Array.isArray(requests.tlsExceptions)) {
+      serverConfig.tlsExceptions = requests.tlsExceptions.filter(h => typeof h === 'string').slice(0, 500);
+    }
     if (typeof requests.customCAs === 'string') {
       // Open database connections keep the trust they were created with: drop them so the next use sees the new CAs.
       if (requests.customCAs !== serverConfig.customCAs) {
@@ -855,6 +860,8 @@ app.get('/oauth/callback', (req, res) => {
 
 // ─── OAuth 2.0 endpoints ───────────────────────────────────────────────────────
 
+const tokenErrorText = (err) => (err.untrustedHost ? `${err.message}. To use this server anyway, add ${err.untrustedHost} in Settings > Requests.` : err.message);
+
 app.post('/api/oauth/refresh', async (req, res) => {
   try {
     const { oauth2Config, environment } = req.body;
@@ -878,7 +885,7 @@ app.post('/api/oauth/refresh', async (req, res) => {
       tokenUrl: resolvedTokenUrl,
     };
     
-    const refreshResult = await refreshOAuth2Token(resolvedConfig, vars);
+    const refreshResult = await refreshOAuth2Token(resolvedConfig, vars, { tls: serverConfig });
 
     return res.json({
       success: true,
@@ -888,7 +895,7 @@ app.post('/api/oauth/refresh', async (req, res) => {
     });
   } catch (err) {
     console.error('OAuth refresh error:', err);
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: tokenErrorText(err) });
   }
 });
 
@@ -946,7 +953,7 @@ app.post('/api/oauth/exchange-code', async (req, res) => {
     };
 
     const resolvedCodeVerifier = codeVerifier || oauth2Config.codeVerifier;
-    const tokenResult = await exchangeAuthorizationCodeForToken(resolvedConfig, authorizationCode, resolvedCodeVerifier, vars);
+    const tokenResult = await exchangeAuthorizationCodeForToken(resolvedConfig, authorizationCode, resolvedCodeVerifier, vars, { tls: serverConfig });
 
     return res.json({
       success: true,
@@ -956,7 +963,7 @@ app.post('/api/oauth/exchange-code', async (req, res) => {
     });
   } catch (err) {
     console.error('Authorization code exchange error:', err);
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: tokenErrorText(err) });
   }
 });
 
