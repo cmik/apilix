@@ -78,6 +78,23 @@ describe('flow editing', () => {
     expect(arrange(g).nodes).toEqual(g.nodes);
   });
 
+  it('a Parallel block takes the rows its outputs need', () => {
+    const height = (b: { type: string; data: Record<string, unknown> }) => 50 + 32 * (b.type === 'parallel' ? 2 + Number(b.data.branches) : 2);
+    const apart = (nodes: FlowGraph['nodes']) => nodes.every(a => nodes.every(b => a === b || Math.abs(a.x - b.x) >= 208 || a.y + height(a) <= b.y || b.y + height(b) <= a.y));
+    for (const branches of [2, 4, 8]) {
+      let g: FlowGraph = { nodes: [n('s', 'start'), n('c', 'condition'), { ...n('p', 'parallel'), data: { branches } }, n('r', 'request'), { ...n('loose', 'parallel'), data: { branches } }, n('loose2', 'delay')], edges: [] };
+      for (const [from, out, to] of [['s', 'next', 'c'], ['c', 'true', 'p'], ['c', 'false', 'r']]) g = connect(g, from, out, to);
+      g = arrange(g);
+      expect(apart(g.nodes)).toBe(true);
+      // added one by one too: after the condition, and under everything
+      for (const id of ['c', null, 'c', null]) {
+        const added = newNode('parallel', { x: 0, y: 0 }, { branches });
+        g = { ...g, nodes: [...g.nodes, { ...added, ...placeAfter(g, id, added) }] };
+      }
+      expect(apart(g.nodes)).toBe(true);
+    }
+  });
+
   it('an imported flow with broken entries can be drawn', () => {
     const nodes = drawable([null, 3, { id: 'a', type: 'delay' }, { id: 'a', type: 'end' }, { type: 'end' }, { id: 'z', type: 'later', x: 'no', y: 4, data: [] }]);
     expect(nodes).toEqual([{ id: 'a', type: 'delay', x: 0, y: 0, data: {} }, { id: 'z', type: 'later', x: 0, y: 4, data: {} }]);

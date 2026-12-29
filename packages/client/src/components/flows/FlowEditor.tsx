@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
+import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { checkFlow, MAX_NODES, nodeLabel, subFlows } from '@apilix/core/flow-model';
+import { checkFlow, MAX_NODES, nodeLabel, outputsOf, subFlows } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
@@ -19,10 +19,10 @@ import { useIsMobile } from '../../utils/useIsMobile';
 import PendingScriptsNotice from '../PendingScriptsNotice';
 import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
-import FlowBlock, { type BlockNode } from './FlowBlock';
+import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
 import FlowRunPanel from './FlowRunPanel';
 import RequestPicker from './RequestPicker';
-import { BLOCKS, BlockIcon, buttonClass, ICON, primaryClass, Svg } from './flowUi';
+import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
 const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
@@ -37,7 +37,7 @@ interface AddMenu { screen: Point; at: Point; after: { id: string; out: string }
 function Editor({ flow, onBack, onOpenFlow }: Props) {
   const { state, dispatch } = useApp();
   const toast = useToast();
-  const readOnly = useIsMobile();
+  const phone = useIsMobile();
   const { screenToFlowPosition, fitView, setCenter, getZoom } = useReactFlow<BlockNode>();
   const box = useRef<HTMLDivElement>(null);
   const runKey = flowRunKey(state.activeWorkspaceId, flow.id);
@@ -54,11 +54,17 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [showProblems, setShowProblems] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
+  // phone: what the sheet under the canvas shows, the output being linked, the block to bring into view
+  const [sheet, setSheet] = useState<'settings' | 'run' | null>(null);
+  const [linking, setLinking] = useState<{ id: string; out: string } | null>(null);
+  const [toShow, setToShow] = useState<string | null>(null);
 
   const nodes = useMemo(() => drawable(flow.nodes), [flow.nodes]);
   const edges = useMemo(() => drawableEdges(flow.edges, nodes), [flow.edges, nodes]);
   // what an undo or a sync took away is no longer selected
   const selected = useMemo<ReadonlySet<string>>(() => new Set(nodes.filter(n => chosenNodes.has(n.id)).map(n => n.id)), [nodes, chosenNodes]);
+  // and a link is not made from an output that is gone
+  if (linking && !nodes.some(n => n.id === linking.id && outputsOf(n).includes(linking.out))) setLinking(null);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
   const webOnly = useWebOnly();
   const issues = useMemo(() => [
@@ -76,8 +82,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : n.type === 'script' ? state.collections.find(c => c._id === n.data.collectionId)?.info.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
     const old = was?.data;
     const sameData = old && old.node === n && old.runKey === runKey && old.detail === data.detail && old.warning === data.warning && old.problems.join('\n') === data.problems.join('\n');
-    return { ...was, id: n.id, type: 'block', position: was?.dragging ? was.position : { x: n.x, y: n.y }, data: sameData ? old : data, selected: selected.has(n.id), ariaLabel: `${BLOCKS[n.type]?.label ?? 'Block'}: ${nodeLabel(n)}` };
-  }, [issues, requests, runKey, selected, state.flows, state.collections]);
+    return { ...was, id: n.id, type: 'block', position: was?.dragging ? was.position : { x: n.x, y: n.y }, data: sameData ? old : data, selected: selected.has(n.id), ...(phone ? { draggable: selected.has(n.id) } : { draggable: undefined }), ariaLabel: `${BLOCKS[n.type]?.label ?? 'Block'}: ${nodeLabel(n)}` };
+  }, [issues, phone, requests, runKey, selected, state.flows, state.collections]);
   const [canvasNodes, setCanvasNodes] = useState<BlockNode[]>(() => nodes.map(n => toCanvas(n)));
   useEffect(() => { setCanvasNodes(prev => { const byId = new Map(prev.map(n => [n.id, n])); return nodes.map(n => toCanvas(n, byId.get(n.id))); }); }, [nodes, toCanvas]);
 
@@ -97,9 +103,9 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       if (c.type === 'position' && !c.dragging && c.position) moved.set(c.id, c.position);
       if (c.type === 'select') chosen.set(c.id, c.selected);
     }
-    if (moved.size > 0 && !readOnly) change(g => moveBlocks(g, moved), `move ${[...moved.keys()].join()}`);
+    if (moved.size > 0) change(g => moveBlocks(g, moved), `move ${[...moved.keys()].join()}`);
     if (chosen.size > 0) setSelected(prev => { const next = new Set(prev); for (const [id, on] of chosen) if (on) next.add(id); else next.delete(id); return next; });
-  }, [change, readOnly]);
+  }, [change]);
   const onEdgesChange = useCallback((changes: EdgeChangeset) => {
     const chosen = [...changes].flatMap(c => (c.type === 'select' ? [c] : []));
     if (chosen.length > 0) setSelectedEdges(prev => { const next = new Set(prev); for (const c of chosen) if (c.selected) next.add(c.id); else next.delete(c.id); return next; });
@@ -112,12 +118,13 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       // without a place: to the right of the chosen block, linked to its free output
       const only = !at && selected.size === 1 ? [...selected][0] : null;
       const from = after ?? (only && freeOutput(g, only) ? { id: only, out: freeOutput(g, only)! } : null);
-      const place = at ?? placeAfter(g, from?.id ?? only);
+      const place = at ?? placeAfter(g, from?.id ?? only, node);
       return addBlock(g, { ...node, x: Math.round(place.x), y: Math.round(place.y) }, from);
     });
     pick([node.id]);
     setMenu(null);
-  }, [change, flow.nodes.length, pick, selected, toast]);
+    if (phone) { setToShow(node.id); setSheet(['request', 'parallel', 'end'].includes(type) ? null : 'settings'); }
+  }, [change, flow.nodes.length, phone, pick, selected, toast]);
 
   const remove = useCallback(() => {
     change(g => removeFrom(g, selected, selectedEdges));
@@ -137,7 +144,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   function onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
-    if (readOnly || target.closest('input, textarea, select, [contenteditable="true"], [data-add-menu]')) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [data-add-menu]')) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) remove();
@@ -153,7 +160,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   function onDrop(e: DragEvent) {
     const request = e.dataTransfer.getData(REQUEST_DRAG_TYPE);
     const block = e.dataTransfer.getData(BLOCK_DRAG_TYPE) as FlowNodeType;
-    if (readOnly || (!request && !ADDABLE.includes(block))) return;
+    if (!request && !ADDABLE.includes(block)) return;
     e.preventDefault();
     const p = screenToFlowPosition({ x: e.clientX, y: e.clientY });
     const at = { x: p.x - 104, y: p.y - 20 };
@@ -166,7 +173,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const onConnectEnd: OnConnectEnd = (event, link) => {
     // a link let go on the empty canvas: offer the block to put there
-    if (link.isValid || !link.fromHandle || link.fromHandle.type !== 'source' || link.toNode || readOnly) return;
+    if (link.isValid || !link.fromHandle || link.fromHandle.type !== 'source' || link.toNode) return;
     const p = 'changedTouches' in event ? event.changedTouches[0] : event;
     // where the pointer is, not the target of the event: that one can be the output the link comes from
     const under = document.elementFromPoint(p.clientX, p.clientY);
@@ -185,7 +192,10 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const collections = flowCollections(flow, state.collections, state.flows);
     const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
+    setLinking(null);
+    setMenu(null);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
+    setSheet('run');
     await startFlowRun(runKey, buildFlowPayload(flow, state), entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }));
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
@@ -232,21 +242,120 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   }
 
   const environment = flowEnvironment(flow, state);
+  const settings = only && (
+    <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
+      onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />
+  );
+  const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
+  const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse);
+
+  // ---- phone ----
+  const askNext = (after: { id: string; out: string } | null) => { setLinking(null); setMenu({ screen: { x: 0, y: 0 }, at: { x: NaN, y: NaN }, after, requests: false }); };
+  const taken = useMemo(() => new Set(edges.map(e => `${e.out} ${e.from}`)), [edges]);
+  function linkTo(id: string) {
+    if (!linking) return;
+    if (!canConnect(flow, linking.id, linking.out, id)) { toast.info('This block cannot come next: tap another one.'); return; }
+    change(g => connect(g, linking.id, linking.out, id));
+    setLinking(null);
+  }
+  const [small, setSmall] = useState(false);
+  useOnViewportChange({ onChange: v => setSmall(v.zoom < TOUCH_ZOOM) });
+  const touch = useMemo<TouchOutputs | null>(() => (phone ? {
+    taken,
+    small,
+    linking: linking && `${linking.out} ${linking.id}`,
+    // while a link is being made, anywhere on another block is that block
+    onAdd: (id, out) => { if (linking && linking.id !== id) linkTo(id); else askNext({ id, out }); },
+    onLink: (id, out) => { setMenu(null); if (linking && linking.id !== id) { linkTo(id); return; } setLinking(was => (was?.id === id && was.out === out ? null : { id, out })); },
+  } : null), [phone, taken, small, linking, flow]); // eslint-disable-line react-hooks/exhaustive-deps
+  function onBlockTap(_e: unknown, node: BlockNode) {
+    if (!phone) return;
+    setMenu(null);
+    if (linking) linkTo(node.id);
+    else if (getZoom() < TOUCH_ZOOM) setToShow(node.id);
+    else if (only?.id === node.id) setSheet('settings');
+  }
+  const phoneSheet = menu ? 'add' : sheet === 'settings' && settings ? 'settings' : sheet === 'run' && run ? 'run' : null;
+  // what the sheet is about stays in view above it
+  const inView = toShow ?? (phone && phoneSheet === 'settings' ? only?.id ?? null : null);
+  const drawn = canvasNodes.some(n => n.id === inView);
+  useEffect(() => {
+    if (!inView || !drawn) return undefined;
+    const timer = setTimeout(() => {
+      const node = nodes.find(n => n.id === inView);
+      if (node) setCenter(node.x + 91, node.y + 60, { zoom: Math.max(0.9, getZoom()), duration: 200 });
+      setToShow(null);
+    }, 60); // once the canvas has its new height
+    return () => clearTimeout(timer);
+  }, [inView, drawn, phoneSheet]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the whole flow above its results
+  useEffect(() => {
+    if (!phone || phoneSheet !== 'run') return undefined;
+    const timer = setTimeout(() => void fitView({ maxZoom: 1, padding: 0.1, duration: 200 }), 60);
+    return () => clearTimeout(timer);
+  }, [phone, phoneSheet, fitView]);
+  const [phoneStart] = useState(() => { const s = phone ? nodes.find(n => n.type === 'start') : undefined; return s ? { x: 24 - s.x, y: 140 - s.y, zoom: 1 } : undefined; });
+  const linkingFrom = linking && nodes.find(n => n.id === linking.id);
+  const barButton = (label: string, icon: string, onClick: () => void, disabled = false, pressed?: boolean) => (
+    <button key={label} type="button" aria-label={label} title={label} aria-pressed={pressed} disabled={disabled} onClick={onClick} className={`flex h-11 min-w-0 flex-1 items-center justify-center disabled:opacity-30 ${pressed ? 'text-orange-400' : 'text-slate-300'}`}><Svg d={icon} className="h-5 w-5" /></button>
+  );
+  const phoneControls = (
+    <>
+      {linkingFrom && (
+        <div className="flex items-center gap-2 border-t border-orange-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200" role="status">
+          <span className="min-w-0 flex-1">Tap the block that comes after <strong>{nodeLabel(linkingFrom)}</strong>{OUTPUT_LABEL[linking!.out] ? ` (${OUTPUT_LABEL[linking!.out]})` : ''}</span>
+          {taken.has(`${linking!.out} ${linking!.id}`) && <button type="button" className={`${buttonClass} min-h-9`} onClick={() => { change(g => ({ ...g, edges: g.edges.filter(e => !(e.from === linking!.id && e.out === linking!.out)) })); setLinking(null); }}>Unlink</button>}
+          <button type="button" className={`${buttonClass} min-h-9`} onClick={() => setLinking(null)}>Cancel</button>
+        </div>
+      )}
+      {phoneSheet && (
+        <section className="flex h-[48dvh] shrink-0 flex-col border-t border-slate-600 bg-slate-900" aria-label={phoneSheet === 'add' ? 'Add a block' : phoneSheet === 'run' ? 'Results' : 'Settings of the block'} data-testid="flow-sheet">
+          {phoneSheet === 'run' && <FlowRunPanel run={run!} height="100%" phone focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => { clearFlowRun(runKey); setSheet(null); }} onOpenRequest={openStep} />}
+          {phoneSheet !== 'run' && (
+            <>
+              <div className="flex items-center border-b border-slate-700 pl-3 text-xs font-semibold text-slate-200">
+                <span className="min-w-0 flex-1 truncate">{phoneSheet === 'add' ? 'Add a block' : nodeLabel(only!)}</span>
+                <button type="button" aria-label="Close" className="flex h-10 w-11 items-center justify-center text-slate-400" onClick={() => { if (menu) setMenu(null); else setSheet(null); }}><Svg d={ICON.close} className="h-4 w-4" /></button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {phoneSheet === 'settings' && settings}
+                {phoneSheet === 'add' && (menu!.requests ? <div className="p-2">{requestPicker}</div> : (
+                  <div className="grid grid-cols-2 gap-2 p-3">
+                    {ADDABLE.map(type => <button key={type} type="button" className="flex min-h-11 items-center gap-2 rounded border border-slate-700 bg-slate-800 px-3 text-left text-xs text-slate-200" onClick={() => (type === 'request' ? setMenu({ ...menu!, requests: true }) : add(type, null, menu!.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}</button>)}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+      <div className="flex shrink-0 items-stretch border-t border-slate-700 bg-slate-900" role="toolbar" aria-label="Edit the flow">
+        {barButton('Add a block', ICON.plus, () => (menu ? setMenu(null) : askNext(null)), false, !!menu)}
+        {barButton('Settings of the block', ICON.pencil, () => { setMenu(null); setSheet(s => (s === 'settings' && !menu ? null : 'settings')); }, !only, phoneSheet === 'settings')}
+        {barButton('Undo', ICON.undo, history.undo, !history.canUndo)}
+        {barButton('Redo', ICON.redo, history.redo, !history.canRedo)}
+        {barButton('Duplicate', ICON.copy, duplicate, selected.size === 0 || only?.type === 'start')}
+        {barButton('Delete', ICON.trash, remove, selected.size + selectedEdges.size === 0 || only?.type === 'start')}
+        {barButton('Arrange', ICON.arrange, () => { change(arrange); requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ maxZoom: 1, duration: 200 }))); })}
+        {run && barButton('Results', ICON.play, () => { setMenu(null); setSheet(s => (s === 'run' && !menu ? null : 'run')); }, false, phoneSheet === 'run')}
+      </div>
+    </>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-900 px-3 py-2">
         <button type="button" className={buttonClass} onClick={onBack}><Svg d={ICON.back} className="h-3.5 w-3.5" />Flows</button>
-        <input aria-label="Name of the flow" readOnly={readOnly} className="min-w-[8rem] max-w-xs flex-1 rounded border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-slate-100 hover:border-slate-600 focus:border-orange-500 focus:outline-none" value={name ?? flow.name} maxLength={200}
+        <input aria-label="Name of the flow" className="min-w-[8rem] max-w-xs flex-1 rounded border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-slate-100 hover:border-slate-600 focus:border-orange-500 focus:outline-none" value={name ?? flow.name} maxLength={200}
           onChange={e => setName(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setName(null); }}
           onBlur={() => { if (name !== null && name.trim() && name.trim() !== flow.name) dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { name: name.trim(), updatedAt: new Date().toISOString() } } }); setName(null); }} />
-        <span className="truncate text-[11px] text-slate-500" title="The environment of this flow: change it in the Start block">{environment ? environment.name : 'No environment'}</span>
+        <span className="hidden truncate text-[11px] text-slate-500 md:inline" title="The environment of this flow: change it in the Start block">{environment ? environment.name : 'No environment'}</span>
         <div className="ml-auto flex items-center gap-1.5">
           {issues.length > 0 && (
             <div className="relative">
               <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} note${issues.length > 1 ? 's' : ''}`}</button>
               {showProblems && (
-                <ul className="absolute right-0 top-full z-30 mt-1 max-h-80 w-80 overflow-y-auto rounded border border-slate-600 bg-slate-800 py-1 text-xs shadow-xl" aria-label="Problems">
+                <ul className="fixed inset-x-2 z-30 mt-1 max-h-80 overflow-y-auto md:absolute md:inset-x-auto md:right-0 md:top-full md:w-80 rounded border border-slate-600 bg-slate-800 py-1 text-xs shadow-xl" aria-label="Problems">
                   {issues.map((i, n) => <li key={n}><button type="button" disabled={!i.nodeId} className={`w-full px-3 py-1.5 text-left hover:bg-slate-700 ${i.level === 'error' ? 'text-amber-300' : 'text-slate-400'}`} onClick={() => { show(i.nodeId!); setShowProblems(false); }}>{i.message}</button></li>)}
                 </ul>
               )}
@@ -261,7 +370,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       </div>
       {flowCollections(flow, state.collections, state.flows).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
       <PendingScriptsNotice name={flow.name} scripts={pendingFlowScripts(withInner)} onEnable={() => dispatch({ type: 'APPROVE_FLOW_SCRIPTS', payload: withInner.map(f => f.id) })} />
-      {!readOnly && (
+      {!phone && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-700 bg-slate-900 px-3 py-1.5" role="toolbar" aria-label="Blocks">
           {ADDABLE.map(type => (
             <button key={type} type="button" draggable className={`${buttonClass} cursor-grab`} title={`${BLOCKS[type].help}. Click to add, or drag onto the canvas.`}
@@ -280,8 +389,9 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       )}
       <div className="flex min-h-0 flex-1">
         <div ref={box} tabIndex={-1} className="relative min-w-0 flex-1 outline-none" onKeyDown={onKeyDown} onDrop={onDrop} data-testid="flow-canvas"
-          onDragOver={e => { if (!readOnly && [REQUEST_DRAG_TYPE, BLOCK_DRAG_TYPE].some(t => e.dataTransfer.types.includes(t))) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
-          onPointerDownCapture={e => { setShowProblems(false); if (!(e.target as HTMLElement).closest('[data-add-menu]')) { setMenu(null); if (!(e.target as HTMLElement).closest('input, select, textarea, button')) box.current?.focus({ preventScroll: true }); } }}>
+          onDragOver={e => { if ([REQUEST_DRAG_TYPE, BLOCK_DRAG_TYPE].some(t => e.dataTransfer.types.includes(t))) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+          onPointerDownCapture={e => { setShowProblems(false); if (!(e.target as HTMLElement).closest('[data-add-menu]')) { setMenu(null); if (!phone && !(e.target as HTMLElement).closest('input, select, textarea, button')) box.current?.focus({ preventScroll: true }); } }}>
+          <TouchContext.Provider value={touch}>
           <ReactFlow<BlockNode>
             nodes={canvasNodes}
             edges={canvasEdges}
@@ -292,35 +402,35 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             onConnectEnd={onConnectEnd}
             onReconnect={(old, c) => change(g => (canConnect(g, c.source, c.sourceHandle ?? 'next', c.target) ? connect(removeFrom(g, NONE, new Set([old.id])), c.source, c.sourceHandle ?? 'next', c.target) : g))}
             isValidConnection={c => canConnect(flow, c.source, c.sourceHandle ?? 'next', c.target)}
-            nodesDraggable={!readOnly}
-            nodesConnectable={!readOnly}
-            edgesReconnectable={!readOnly}
+            nodesConnectable={!phone}
+            edgesReconnectable={!phone}
+            onNodeClick={onBlockTap}
+            onPaneClick={() => setLinking(null)}
             deleteKeyCode={null}
             multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
             selectionKeyCode="Shift"
             minZoom={0.1}
             maxZoom={2}
-            fitView
+            fitView={!phone}
+            defaultViewport={phoneStart}
             fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
           >
             <Background gap={20} />
             <Controls showInteractive={false} />
           </ReactFlow>
-          {nodes.length <= 1 && edges.length === 0 && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-xs text-slate-500">Drag from the dot of the Start block, or click a block above.</p>}
-          {menu && (
+          </TouchContext.Provider>
+          {nodes.length <= 1 && edges.length === 0 && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-xs text-slate-500">{phone ? 'Tap the + of the Start block to add what comes next.' : 'Drag from the dot of the Start block, or click a block above.'}</p>}
+          {menu && !phone && (
             <div data-add-menu className="absolute z-20 w-64 rounded border border-slate-600 bg-slate-800 p-1.5 shadow-xl" style={{ left: menu.screen.x, top: menu.screen.y }} onKeyDown={e => { if (e.key === 'Escape') { setMenu(null); box.current?.focus(); } }} aria-label="Add a block" role="dialog">
               {menu.requests
-                ? <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />
+                ? requestPicker
                 : ADDABLE.map((type, i) => <button key={type} type="button" autoFocus={i === 0} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-700" onClick={() => (type === 'request' ? setMenu({ ...menu, requests: true }) : add(type, menu.at, menu.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}{type === 'request' && '…'}</button>)}
             </div>
           )}
         </div>
-        {!readOnly && (only || selected.size + selectedEdges.size > 0) && (
+        {!phone && (only || selected.size + selectedEdges.size > 0) && (
           <aside className={`${only?.type === 'script' ? 'w-[30rem] max-w-[60%]' : 'w-72'} shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900`} aria-label="Selection">
-            {only ? (
-              <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
-                onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />
-            ) : <p className="p-3 text-xs text-slate-400">{[selected.size > 0 && `${selected.size} block${selected.size > 1 ? 's' : ''}`, selectedEdges.size > 0 && `${selectedEdges.size} link${selectedEdges.size > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} selected</p>}
+            {only ? settings : <p className="p-3 text-xs text-slate-400">{[selected.size > 0 && `${selected.size} block${selected.size > 1 ? 's' : ''}`, selectedEdges.size > 0 && `${selectedEdges.size} link${selectedEdges.size > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} selected</p>}
             {only?.type !== 'start' && (
               <div className="flex gap-1.5 border-t border-slate-700 p-3">
                 {selected.size > 0 && <button type="button" className={buttonClass} onClick={duplicate}><Svg d={ICON.copy} className="h-3.5 w-3.5" />Duplicate</button>}
@@ -330,11 +440,12 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           </aside>
         )}
       </div>
-      {run && (
+      {phone && phoneControls}
+      {run && !phone && (
         <>
           <div role="separator" aria-orientation="horizontal" title="Drag to resize" className="h-0.5 shrink-0 cursor-row-resize bg-slate-700 transition-colors hover:bg-orange-500" onMouseDown={resizeRun} />
           <FlowRunPanel run={run} height={runHeight} focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => clearFlowRun(runKey)}
-            onOpenRequest={(collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse)} />
+            onOpenRequest={openStep} />
         </>
       )}
     </div>

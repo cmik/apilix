@@ -6,6 +6,11 @@ const { outputsOf } = require('./flow-model');
 
 const COLUMN = 260;
 const ROW = 120;
+/** Height of a block without its outputs, and of one output: as on a phone, where they are the tallest. A flow arranged on a computer is opened there too. */
+const HEAD = 50;
+const OUTPUT = 32;
+/** How many rows a block takes: a Parallel block with its branches is taller than one. */
+const rowsOf = (node) => Math.max(1, Math.ceil((HEAD + OUTPUT * outputsOf(node).length) / ROW));
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The blocks that can be drawn: an imported flow may hold entries without an id, or the same one twice. */
@@ -39,12 +44,14 @@ function drawableEdges(edges, nodes) {
 
 const nodeOf = (g, id) => g.nodes.find((n) => isObject(n) && n.id === id);
 
-/** A free place next to a block (to its right), or under everything when there is none to follow. */
-function placeAfter(g, id) {
+/** A free place for a new block next to another one (to its right), or under everything when there is none to follow. */
+function placeAfter(g, id, added) {
   const at = id ? nodeOf(g, id) : undefined;
   const nodes = drawable(g.nodes);
-  const start = at ? { x: at.x + COLUMN, y: at.y } : { x: 0, y: nodes.reduce((y, n) => Math.max(y, n.y + ROW), 0) };
-  while (nodes.some((n) => Math.abs(n.x - start.x) < COLUMN * 0.8 && Math.abs(n.y - start.y) < ROW * 0.8)) start.y += ROW;
+  const start = at ? { x: at.x + COLUMN, y: at.y } : { x: 0, y: nodes.reduce((y, n) => Math.max(y, n.y + rowsOf(n) * ROW), 0) };
+  const rows = rowsOf(added);
+  const covers = (n) => Math.abs(n.x - start.x) < COLUMN * 0.8 && n.y - start.y < (rows - 0.2) * ROW && start.y - n.y < (rowsOf(n) - 0.2) * ROW;
+  while (nodes.some(covers)) start.y += ROW;
   return start;
 }
 
@@ -93,12 +100,13 @@ function arrange(g) {
   const rows = new Map();
   const at = new Map();
   // in the order of a walk from the start, so that a branch keeps its side
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const walk = new Set(roots.map((n) => n.id).slice(0, 1));
   for (const id of walk) for (const to of next.get(id)) walk.add(to);
   const place = (id, from) => {
     const c = column.get(id);
     const row = Math.max(rows.get(c) ?? 0, from);
-    rows.set(c, row + 1);
+    rows.set(c, row + rowsOf(byId.get(id)));
     at.set(id, { x: c * COLUMN, y: row * ROW });
   };
   for (const id of walk) if (linked.has(id)) place(id, 0);

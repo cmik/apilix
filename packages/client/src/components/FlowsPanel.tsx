@@ -7,7 +7,6 @@ import { flowRunKey, getFlowRun, isActive, subscribeFlowRuns } from '../utils/fl
 import { listRequests } from '../utils/flowRequests';
 import { flowsUsing, getAskedRequest, searchFlows, showFlowsUsing, subscribeAskedRequest, withCallers } from '../utils/flowUse';
 import { getScheduleSnapshot } from '../utils/scheduleStore';
-import { useIsMobile } from '../utils/useIsMobile';
 import ConfirmModal from './ConfirmModal';
 import { buttonClass, ICON, primaryClass, Svg } from './flows/flowUi';
 
@@ -24,7 +23,6 @@ function RunState({ runKey }: { runKey: string }) {
 
 export default function FlowsPanel() {
   const { state, dispatch } = useApp();
-  const mobile = useIsMobile();
   const workspaceId = state.activeWorkspaceId;
   const [, refresh] = useState(0);
   const [deleting, setDeleting] = useState<ApilixFlow | null>(null);
@@ -61,9 +59,9 @@ export default function FlowsPanel() {
             <h2 className="text-sm font-semibold text-slate-100">Flows</h2>
             <p className="mt-1 text-xs text-slate-400">Chain requests on a canvas: use a value of one response in the next, choose a path with a condition, repeat for each item of a list.</p>
           </div>
-          {!mobile && <button type="button" className={primaryClass} disabled={full} title={full ? `A workspace holds ${MAX_FLOWS} flows at most` : undefined} onClick={create}><Svg d={ICON.plus} className="h-3.5 w-3.5" />New flow</button>}
+          <button type="button" className={primaryClass} disabled={full} title={full ? `A workspace holds ${MAX_FLOWS} flows at most` : undefined} onClick={create}><Svg d={ICON.plus} className="h-3.5 w-3.5" />New flow</button>
         </div>
-        {state.flows.length === 0 && <p className="rounded border border-dashed border-slate-700 p-6 text-center text-xs text-slate-500">No flow in this workspace yet.{mobile && ' Create one on a larger screen.'}</p>}
+        {state.flows.length === 0 && <p className="rounded border border-dashed border-slate-700 p-6 text-center text-xs text-slate-500">No flow in this workspace yet.</p>}
         {searchable && <input type="search" aria-label="Search flows" placeholder="Search by name, or by a request they send" className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-orange-500 focus:outline-none" value={query} onChange={e => setQuery(e.target.value)} />}
         {asked && <p className="flex items-center gap-2 text-xs text-slate-300"><span className="min-w-0 truncate">Flows that use <strong className="text-slate-100">{asked.name}</strong></span><button type="button" className={buttonClass} onClick={() => { setQuery(''); open(null); }}>Show all</button></p>}
         {state.flows.length > 0 && shown.length === 0 && <p className="text-xs text-slate-500">No flow found.</p>}

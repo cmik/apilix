@@ -1,11 +1,17 @@
-import { memo, useSyncExternalStore } from 'react';
+import { createContext, memo, useContext, useSyncExternalStore } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
 import { getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
-import { BLOCKS, BlockIcon, blockSummary, OUTPUT_LABEL } from './flowUi';
+import { BLOCKS, BlockIcon, blockSummary, ICON, OUTPUT_LABEL, Svg } from './flowUi';
 
 export type BlockNode = Node<{ node: FlowNode; runKey: string; /** Method and collection of a request block. */ detail?: string; problems: string[]; warning: boolean }, 'block'>;
+
+/** On a phone a link is not drawn with the finger: an output has a button that adds the next block, and one that asks for it. */
+export interface TouchOutputs { taken: ReadonlySet<string>; linking: string | null; /** seen from too far to tap one output */ small: boolean; onAdd: (id: string, out: string) => void; onLink: (id: string, out: string) => void }
+/** Under this zoom the outputs are too small for a finger: a tap is for the whole block. */
+export const TOUCH_ZOOM = 0.6;
+export const TouchContext = createContext<TouchOutputs | null>(null);
 
 const OUTPUT_TONE: Record<string, string> = { success: 'text-emerald-400', true: 'text-emerald-400', failure: 'text-red-400', false: 'text-red-400' };
 const HANDLE = '!h-3 !w-3 !rounded-full !border-2 !border-slate-900 !bg-slate-400 hover:!bg-orange-500';
@@ -14,6 +20,7 @@ const HANDLE = '!h-3 !w-3 !rounded-full !border-2 !border-slate-900 !bg-slate-40
 function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) {
   const { node, runKey, detail, problems, warning } = data;
   const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey)?.nodes.get(id));
+  const touch = useContext(TouchContext);
   const kind = BLOCKS[node.type];
   const name = nodeLabel(node);
   const summary = detail ?? blockSummary(node);
@@ -30,7 +37,18 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
         <span className="min-w-0 flex-1 truncate" title={summary}>{name === kind?.label ? summary : `${kind?.label ?? 'Unknown block'}${summary ? ` · ${summary}` : ''}`}</span>
         {run && run.count > 0 && <span className={`shrink-0 tabular-nums ${run.state === 'failed' ? 'text-red-400' : 'text-slate-400'}`}>{run.status !== undefined ? `${run.status} · ` : ''}{run.ms} ms{run.count > 1 ? ` · ×${run.count}` : ''}</span>}
       </div>
-      {outputsOf(node).map(out => (
+      {touch && outputsOf(node).map(out => {
+        const label = OUTPUT_LABEL[out] || 'next';
+        const linking = touch.linking === `${out} ${id}`;
+        return (
+          <div key={out} className={`relative flex h-8 items-stretch justify-end border-t border-slate-700/60 pr-2 text-[11px] ${touch.small ? 'pointer-events-none' : ''} ${OUTPUT_TONE[out] ?? 'text-slate-400'}`}>
+            <button type="button" aria-pressed={linking} aria-label={`Link ${label} of ${name}`} className={`nodrag min-w-0 flex-1 truncate px-3 text-right ${linking ? 'bg-orange-600 text-white' : ''}`} onClick={e => { e.stopPropagation(); touch.onLink(id, out); }}>{label}</button>
+            {!touch.taken.has(`${out} ${id}`) && <button type="button" aria-label={`Add after ${label} of ${name}`} className="nodrag flex w-10 items-center justify-center text-orange-400" onClick={e => { e.stopPropagation(); touch.onAdd(id, out); }}><Svg d={ICON.plus} className="h-4 w-4" /></button>}
+            <Handle type="source" id={out} position={Position.Right} isConnectable={false} className={HANDLE} />
+          </div>
+        );
+      })}
+      {!touch && outputsOf(node).map(out => (
         <div key={out} className={`relative h-5 pr-3 text-right text-[10px] leading-5 ${OUTPUT_TONE[out] ?? 'text-slate-400'} ${OUTPUT_LABEL[out] ? 'border-t border-slate-700/60' : '-mt-5'}`}>
           {OUTPUT_LABEL[out]}
           <Handle type="source" id={out} position={Position.Right} isConnectable={isConnectable} className={HANDLE} aria-label={`Output ${OUTPUT_LABEL[out] || out}`} />
