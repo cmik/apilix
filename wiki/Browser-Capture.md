@@ -4,6 +4,8 @@ Browser Capture intercepts live network traffic from Google Chrome by connecting
 
 > **Security note:** The CDP endpoints in Apilix are restricted to loopback addresses (`127.0.0.1` / `::1`) only. They cannot be reached from external network interfaces.
 
+> **Desktop app only:** the **Capture** tab is not shown in the web version.
+
 > **Session note:** Captured traffic is held in memory for the current session only. It is not saved to your workspace and is lost when you reload the app or switch workspaces.
 
 ---
@@ -16,8 +18,7 @@ Browser Capture intercepts live network traffic from Google Chrome by connecting
   - [Prerequisites](#prerequisites)
   - [Connecting — Desktop (Electron)](#connecting--desktop-electron)
     - [Steps](#steps)
-  - [Connecting — Web Mode](#connecting--web-mode)
-    - [Steps](#steps-1)
+  - [Connecting — Chrome Already Running](#connecting--chrome-already-running)
   - [The Traffic Table](#the-traffic-table)
   - [Filtering Traffic](#filtering-traffic)
   - [Sorting Columns](#sorting-columns)
@@ -71,7 +72,7 @@ Apilix Browser Capture Panel
 | Requirement | Notes |
 |---|---|
 | Google Chrome | Any recent version. Chromium also works. |
-| Permission (desktop app) | Apilix starts Chrome, Chromium, Edge or Brave from their usual place. For another program it asks once, in a native window, and remembers your answer |
+| Permission | Apilix starts Chrome, Chromium, Edge or Brave from their usual place. For another program it asks once, in a native window, and remembers your answer |
 | Remote debugging port | Chrome must be started with `--remote-debugging-port=9222` (or your chosen port) |
 | Loopback access | Both Apilix server and Chrome must run on the same machine |
 
@@ -98,7 +99,7 @@ google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug
 
 ## Connecting — Desktop (Electron)
 
-In the Electron desktop app, Apilix can launch Chrome for you automatically.
+Apilix can launch Chrome for you automatically.
 
 ![Browser Capture toolbar — Electron mode](images/browser-capture-toolbar-electron.png)
 
@@ -118,21 +119,15 @@ In the Electron desktop app, Apilix can launch Chrome for you automatically.
 
 ---
 
-## Connecting — Web Mode
+## Connecting — Chrome Already Running
 
-When running Apilix in a browser (not Electron), you must start Chrome manually with remote debugging enabled, then connect Apilix to it.
-
-![Browser Capture toolbar — web mode](images/browser-capture-toolbar-web.png)
-
-### Steps
+You can also start Chrome yourself, for example with your own options, and connect to it.
 
 1. Start Chrome with `--remote-debugging-port=9222` (see [Prerequisites](#prerequisites)).
 2. Open the **Browser Capture** panel.
 3. Set the **Port** to match the port you used when starting Chrome.
 4. Click **Connect**.
 5. If successful, the **Capturing** indicator appears. If an error message appears (e.g. "No debuggable page target found"), make sure at least one tab is open in Chrome.
-
-> **Tip:** The "Launch Chrome" button is hidden in web mode because web-based Apilix cannot spawn processes on your machine.
 
 ---
 

@@ -427,7 +427,7 @@ In browser mode, each file is downloaded individually using the browser's native
 
 In the desktop app, clicking **Export** opens a **folder picker** dialog. All selected files are written directly to the chosen folder in a single operation — no individual save dialogs.
 
-![Export modal — desktop folder picker](images/export-modal-desktop.png)
+![Export modal in the desktop app](images/export-modal-desktop.png)
 
 This is particularly useful for batch exports: select 10 collections, pick an output folder, and all 10 files are written at once.
 

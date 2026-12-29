@@ -448,18 +448,18 @@ Routes are matched in order — the first enabled route whose method and path ma
 
 ## Browser Capture (Chrome CDP)
 
-The **📡 Capture** tab lets you attach Apilix to a Chrome instance exposing the Chrome DevTools Protocol (CDP) and inspect live browser network traffic.
+The **📡 Capture** tab of the desktop app (it is not shown in the web version) lets you attach Apilix to a Chrome instance exposing the Chrome DevTools Protocol (CDP) and inspect live browser network traffic.
 
 ### Connecting
 
-In the **Electron desktop app**:
+To let Apilix start Chrome:
 
 1. Open the **📡 Capture** tab in the sidebar.
 2. Leave the default Chrome path or point it at a custom Chrome/Chromium executable.
 3. Keep the default debug port `9222` unless you launched Chrome on a different port.
 4. Click **Launch Chrome** to start Chrome with remote debugging enabled, then connect automatically.
 
-In **web mode** or if Chrome is already running:
+To connect to a Chrome you start yourself:
 
 1. Start Chrome manually with remote debugging enabled:
 
@@ -500,7 +500,7 @@ The table headers are sortable for method, domain, URL, type, status, duration, 
 ### Capture Notes
 
 - **Clear** removes the current capture session without affecting collections already imported.
-- The Electron-only **Launch Chrome** button is a convenience wrapper around Chrome's `--remote-debugging-port` startup flag.
+- The **Launch Chrome** button is a convenience wrapper around Chrome's `--remote-debugging-port` startup flag.
 - Binary response bodies are not fully displayed in the panel; they are shown as binary placeholders where applicable.
 
 ---
