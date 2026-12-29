@@ -1,0 +1,296 @@
+'use strict';
+
+// Flows: requests of the workspace chained on a canvas, with conditions, loops and variables. A flow is stored in the
+// workspace (`workspace.flows`), next to the collections, and points to requests by id: it never holds a copy of them.
+//
+//   { id, name, description?, version: 1, nodes: [{ id, type, x, y, label?, data }], edges: [{ id, from, out, to }] }
+//
+// An edge leaves a named output of a block (`out`, see OUTPUTS). An output leads to one block at most: blocks run one
+// after the other. Flows come from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps
+// the sizes. Pure functions, no Node API: the client shares them.
+
+const { sanitizeAssertion, parsePath, OPS } = require('./assertions');
+
+const FLOW_VERSION = 1;
+const MAX_FLOWS = 200;
+const MAX_NODES = 200;
+const MAX_EDGES = 600;
+const MAX_NAME = 120;
+const MAX_TEXT = 2000;
+const MAX_VALUE = 20000;
+const MAX_INPUTS = 50;
+const MAX_RULES = 20;
+const MAX_RETRIES = 10;
+const MAX_WAIT_MS = 5 * 60 * 1000;
+const MAX_LOOP = 1000;
+const DEFAULT_LOOP = 100;
+const MAX_POSITION = 1e6;
+
+const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'variable', 'delay', 'end'];
+/** The outputs of each kind of block, in the order they are drawn. */
+const OUTPUTS = {
+  start: ['next'],
+  request: ['success', 'failure'],
+  condition: ['true', 'false'],
+  loop: ['each', 'done'],
+  variable: ['next'],
+  delay: ['next'],
+  end: [],
+};
+/** Where a value is read in a response. */
+const PICKS = ['json', 'header', 'status', 'body'];
+const VALUELESS = new Set(['exists', 'not-exists']);
+/** Names that would reach the prototype of an object used as a dictionary. */
+const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const id = (v) => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : null);
+const text = (v, max = MAX_TEXT) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+const coordinate = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-MAX_POSITION, Math.min(MAX_POSITION, v)) : 0);
+
+function whole(v, min, max, fallback) {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+}
+
+/** Why a text cannot name a variable, or null. */
+function variableNameError(name) {
+  if (typeof name !== 'string' || !name.trim()) return 'needs a variable name';
+  if (name.length > 200 || /[{}\u0000-\u001f]/.test(name) || name.trim().startsWith('$')) return 'has a variable name that cannot be used';
+  return FORBIDDEN_NAMES.has(name.trim()) ? 'has a variable name that cannot be used' : null;
+}
+
+/**
+ * The flows of a workspace, as they are stored. Entries that are not a flow at all are dropped; the content of the others
+ * is left alone, so that a flow made by a newer version survives a round trip. `checkFlow` cleans what is used.
+ */
+function readFlows(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const f of raw) {
+    if (!isObject(f) || !id(f.id) || seen.has(f.id) || typeof f.name !== 'string' || !Array.isArray(f.nodes) || !Array.isArray(f.edges)) continue;
+    seen.add(f.id);
+    out.push(f);
+  }
+  return out;
+}
+
+/** Every request of the collections, `collectionId → requestId → name`. */
+function indexRequests(collections) {
+  const byCollection = new Map();
+  for (const col of Array.isArray(collections) ? collections : []) {
+    if (!col || typeof col._id !== 'string') continue;
+    const names = new Map();
+    const stack = Array.isArray(col.item) ? [...col.item] : [];
+    while (stack.length > 0) {
+      const item = stack.pop();
+      if (!isObject(item)) continue;
+      if (Array.isArray(item.item)) stack.push(...item.item);
+      else if (typeof item.id === 'string') names.set(item.id, typeof item.name === 'string' ? item.name : '');
+    }
+    byCollection.set(col._id, names);
+  }
+  return byCollection;
+}
+
+/** What to read, and in the response of which block (`from`: a request block, or empty for the last response). */
+function cleanSource(d, say) {
+  const pick = PICKS.includes(d.pick) ? d.pick : 'json';
+  const out = { from: id(d.from) || '', pick };
+  if (pick === 'json') {
+    out.path = text(d.path, 300).trim() || '$';
+    if (parsePath(out.path) === null) say(`has a JSON path that cannot be read: ${out.path.slice(0, 60)}`);
+  }
+  if (pick === 'header') {
+    out.header = text(d.header, 200).trim();
+    if (!out.header) say('needs a header name');
+  }
+  return out;
+}
+
+function cleanRule(raw, say, n) {
+  const r = isObject(raw) ? raw : {};
+  if (r.on === 'variable') {
+    const nameError = variableNameError(r.name);
+    if (nameError) { say(`rule ${n} ${nameError}`); return null; }
+    if (!OPS.json.includes(r.op)) { say(`rule ${n} has no comparison`); return null; }
+    if (!VALUELESS.has(r.op) && typeof r.value !== 'string' && typeof r.value !== 'number') { say(`rule ${n} has no value to compare with`); return null; }
+    const path = text(r.path, 300).trim();
+    if (path && parsePath(path) === null) { say(`rule ${n} has a JSON path that cannot be read`); return null; }
+    return { on: 'variable', name: r.name.trim(), ...(path ? { path } : {}), op: r.op, ...(VALUELESS.has(r.op) ? {} : { value: text(r.value) }) };
+  }
+  const assertion = sanitizeAssertion(r.assertion);
+  if (!assertion) { say(`rule ${n} is not complete`); return null; }
+  delete assertion.enabled;
+  return { on: 'response', from: id(r.from) || '', assertion };
+}
+
+const CLEAN = {
+  start(d, say) {
+    const inputs = [];
+    const names = new Set();
+    for (const raw of (Array.isArray(d.inputs) ? d.inputs : []).slice(0, MAX_INPUTS)) {
+      if (!isObject(raw) || (!raw.name && !raw.value)) continue; // the empty line of a form
+      const nameError = variableNameError(raw.name);
+      if (nameError) { say(`an input ${nameError}`); continue; }
+      const name = raw.name.trim();
+      if (names.has(name)) { say(`the input "${name}" is there twice`); continue; }
+      names.add(name);
+      inputs.push({ name, value: text(raw.value, MAX_VALUE) });
+    }
+    return { inputs, environmentId: id(d.environmentId) || '' };
+  },
+  request(d, say, ctx) {
+    const collectionId = id(d.collectionId) || '';
+    const requestId = id(d.requestId) || '';
+    if (!requestId || !collectionId) say('has no request');
+    else if (ctx.requests && !(ctx.requests.get(collectionId) && ctx.requests.get(collectionId).has(requestId))) {
+      say(`uses a request that no longer exists${typeof d.name === 'string' && d.name ? ` ("${d.name.slice(0, 80)}")` : ''}`);
+    }
+    return { collectionId, requestId, name: text(d.name, 200), retries: whole(d.retries, 0, MAX_RETRIES, 0), retryDelay: whole(d.retryDelay, 0, MAX_WAIT_MS, 1000) };
+  },
+  condition(d, say) {
+    const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
+    if (list.length === 0) say('has no rule');
+    return { match: d.match === 'any' ? 'any' : 'all', rules: list.map((r, i) => cleanRule(r, say, i + 1)).filter(Boolean) };
+  },
+  loop(d, say) {
+    const out = { mode: ['count', 'variable'].includes(d.mode) ? d.mode : 'list', max: whole(d.max, 1, MAX_LOOP, DEFAULT_LOOP) };
+    for (const [key, fallback] of [['itemVar', 'item'], ['indexVar', 'index']]) {
+      const name = typeof d[key] === 'string' && d[key].trim() ? d[key] : fallback;
+      const nameError = variableNameError(name);
+      if (nameError) say(nameError);
+      out[key] = name.trim();
+    }
+    if (out.itemVar === out.indexVar) say('uses the same name for the item and its position');
+    if (out.mode === 'count') out.count = text(d.count === undefined ? '1' : d.count, 200).trim();
+    else if (out.mode === 'variable') {
+      const nameError = variableNameError(d.variable);
+      if (nameError) say(nameError);
+      out.variable = text(d.variable, 200).trim();
+    } else Object.assign(out, cleanSource({ ...d, pick: 'json' }, say));
+    if (out.mode === 'count' && !out.count) say('has no number of turns');
+    return out;
+  },
+  variable(d, say) {
+    const nameError = variableNameError(d.name);
+    if (nameError) say(nameError);
+    const name = text(d.name, 200).trim();
+    return d.mode === 'response' ? { name, mode: 'response', ...cleanSource(d, say) } : { name, mode: 'value', value: text(d.value, MAX_VALUE) };
+  },
+  delay(d) {
+    return { ms: whole(d.ms, 0, MAX_WAIT_MS, 1000) };
+  },
+  end(d) {
+    return { status: d.status === 'failure' ? 'failure' : 'success', message: text(d.message, 500) };
+  },
+};
+
+const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', variable: 'Variable', delay: 'Delay', end: 'End' };
+
+/** The name a block goes by: its label, the name of its request, or its kind. */
+function nodeLabel(node) {
+  const own = typeof node.label === 'string' ? node.label.trim() : '';
+  const request = node.type === 'request' && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
+  return own || request || TYPE_LABEL[node.type] || 'Block';
+}
+
+/**
+ * A flow rebuilt from trusted pieces, and what keeps it from running.
+ * @param {unknown} raw
+ * @param {{ collections?: object[], environments?: object[] }} [context] when given, the requests and the environment must exist in it
+ * @returns {{ flow: object|null, issues: Array<{ level: 'error'|'warning', nodeId?: string, message: string }> }}
+ *   `flow` is null when the value is not a flow this version can read. A flow with an `error` must not be run.
+ */
+function checkFlow(raw, context = {}) {
+  const issues = [];
+  const problem = (message, nodeId, level = 'error') => issues.push({ level, ...(nodeId ? { nodeId } : {}), message });
+  if (!isObject(raw) || !id(raw.id) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
+    problem('This is not a flow');
+    return { flow: null, issues };
+  }
+  if (raw.version !== undefined && raw.version !== FLOW_VERSION) {
+    problem('This flow was made with a newer version of Apilix');
+    return { flow: null, issues };
+  }
+  if (raw.nodes.length > MAX_NODES) problem(`A flow holds ${MAX_NODES} blocks at most`);
+  if (raw.edges.length > MAX_EDGES) problem(`A flow holds ${MAX_EDGES} links at most`);
+
+  const ctx = { requests: context.collections ? indexRequests(context.collections) : null };
+  const nodes = [];
+  const byId = new Map();
+  for (const n of raw.nodes.slice(0, MAX_NODES)) {
+    if (!isObject(n) || !id(n.id)) { problem('A block has no id'); continue; }
+    if (byId.has(n.id)) { problem('Two blocks have the same id', n.id); continue; }
+    if (!NODE_TYPES.includes(n.type)) { problem('A block is of an unknown kind', n.id); continue; }
+    const node = { id: n.id, type: n.type, x: coordinate(n.x), y: coordinate(n.y) };
+    if (typeof n.label === 'string' && n.label.trim()) node.label = n.label.trim().slice(0, MAX_NAME);
+    const found = [];
+    node.data = CLEAN[n.type](isObject(n.data) ? n.data : {}, (m) => found.push(m), ctx);
+    byId.set(node.id, node);
+    nodes.push(node);
+    for (const m of found) problem(`"${nodeLabel(node)}" ${m}`, node.id);
+  }
+
+  const edges = [];
+  const taken = new Set();
+  for (const e of raw.edges.slice(0, MAX_EDGES)) {
+    const from = isObject(e) ? byId.get(e.from) : undefined;
+    const to = isObject(e) ? byId.get(e.to) : undefined;
+    if (!from || !to || !OUTPUTS[from.type].includes(e.out) || to.type === 'start') { problem('A link does not join two blocks', from && from.id); continue; }
+    const key = `${e.out} ${from.id}`;
+    if (taken.has(key)) { problem(`"${nodeLabel(from)}" has two links on the same output`, from.id); continue; }
+    taken.add(key);
+    edges.push({ id: id(e.id) || key, from: from.id, out: e.out, to: to.id });
+  }
+
+  const starts = nodes.filter((n) => n.type === 'start');
+  if (starts.length !== 1) problem(starts.length === 0 ? 'The flow has no Start block' : 'The flow has more than one Start block', starts[1] && starts[1].id);
+  for (const n of nodes) {
+    // a value can only be read in the response of a request block of this flow
+    const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
+    if (sources.some((s) => s && (!byId.get(s) || byId.get(s).type !== 'request'))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
+  }
+  if (starts.length === 1) {
+    const environmentId = starts[0].data.environmentId;
+    if (environmentId && Array.isArray(context.environments) && !context.environments.some((e) => e && e._id === environmentId)) {
+      problem(`"${nodeLabel(starts[0])}" uses an environment that no longer exists`, starts[0].id);
+    }
+    const reached = new Set([starts[0].id]);
+    const next = new Map();
+    for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
+    for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
+    for (const n of nodes) if (!reached.has(n.id)) problem(`"${nodeLabel(n)}" is not linked to the start: it will not run`, n.id, 'warning');
+    if (reached.size === 1) problem('Nothing is linked to the Start block', starts[0].id, 'warning');
+  }
+
+  const flow = { id: raw.id, name: text(raw.name, MAX_NAME).trim() || 'Untitled flow', version: FLOW_VERSION, nodes, edges };
+  if (typeof raw.description === 'string' && raw.description.trim()) flow.description = raw.description.slice(0, MAX_TEXT);
+  return { flow, issues };
+}
+
+/** The flow a user names, by id or by name. Two flows of the same name must be told apart by id. */
+function findFlow(flows, wanted) {
+  const list = readFlows(flows);
+  const byIdFound = list.find((f) => f.id === wanted);
+  if (byIdFound) return { flow: byIdFound };
+  const named = list.filter((f) => f.name === wanted);
+  const alike = named.length > 0 ? named : list.filter((f) => f.name.trim().toLowerCase() === String(wanted).trim().toLowerCase());
+  if (alike.length === 1) return { flow: alike[0] };
+  return { flow: null, error: alike.length > 1 ? `Several flows are named "${wanted}": use the id (${alike.map((f) => f.id).join(', ')})` : `No flow named "${wanted}"` };
+}
+
+/** What counts as a change of a flow when two copies are compared: not where the blocks stand, nor the date. */
+function flowContent(flow) {
+  if (!isObject(flow)) return flow;
+  const { updatedAt: _at, nodes, ...rest } = flow;
+  void _at;
+  return { ...rest, nodes: Array.isArray(nodes) ? nodes.map((n) => { if (!isObject(n)) return n; const { x: _x, y: _y, ...node } = n; void [_x, _y]; return node; }) : nodes };
+}
+
+module.exports = {
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_RETRIES, MAX_WAIT_MS,
+  NODE_TYPES, OUTPUTS, PICKS, TYPE_LABEL,
+  readFlows, checkFlow, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
+};

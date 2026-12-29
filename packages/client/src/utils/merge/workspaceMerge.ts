@@ -20,6 +20,7 @@
 import type {
   WorkspaceData,
   ResponseSchema,
+  ApilixFlow,
   AppCollection,
   AppEnvironment,
   CollectionItem,
@@ -31,6 +32,7 @@ import type {
   ConflictDomain,
   ConflictKind,
 } from '../../types';
+import { flowContent, readFlows } from '@apilix/core/flow-model';
 import { diffWorkspace, deepEqual, type EntityChange } from './workspaceDiffer';
 import { mergeJson, mergeText } from './textMerge';
 
@@ -85,6 +87,9 @@ export function mergeWorkspaces(
     mockPort: local.mockPort !== base.mockPort ? local.mockPort : remote.mockPort,
     ...(base.responseSchemas || local.responseSchemas || remote.responseSchemas
       ? { responseSchemas: mergeResponseSchemas(base.responseSchemas ?? [], local.responseSchemas ?? [], remote.responseSchemas ?? base.responseSchemas ?? [], conflicts, () => autoMergedCount++) }
+      : {}),
+    ...(base.flows || local.flows || remote.flows
+      ? { flows: mergeFlows(base.flows ?? [], local.flows ?? base.flows ?? [], remote.flows ?? base.flows ?? [], conflicts, () => autoMergedCount++) }
       : {}),
     ...(local.databases || remote.databases ? { databases: mergeEntries(base.databases, local.databases, remote.databases, (d) => d._id, untested) } : {}),
     ...(local.activeDatabaseId !== undefined ? { activeDatabaseId: local.activeDatabaseId } : {}),
@@ -142,29 +147,56 @@ function mergeResponseSchemas(
 ): ResponseSchema[] {
   // Only user-visible content counts as a change; updatedAt/version/history differ on every save.
   const key = (s: ResponseSchema | undefined) => (s ? JSON.stringify([s.name, s.description ?? '', s.schema]) : undefined);
+  return dedupeSchemaNames(mergeById('responseSchema', base, local, remote, (x, y) => key(x) === key(y), conflicts, onAuto));
+}
+
+/** The same for flows. Where the blocks stand on the canvas is not a change worth a conflict. */
+function mergeFlows(base: ApilixFlow[], local: ApilixFlow[], remote: ApilixFlow[], conflicts: MergeConflictNode[], onAuto: () => void): ApilixFlow[] {
+  return mergeById('flow', readFlows(base), readFlows(local), readFlows(remote), (x, y) => deepEqual(x && flowContent(x), y && flowContent(y)), conflicts, onAuto);
+}
+
+/** Apply the choice made for a flow (its JSON, or '' for "deleted"). A text that is not a flow changes nothing. */
+export function applyFlowResolution(data: WorkspaceData, flowId: string, value: string): void {
+  const list = data.flows ?? [];
+  if (value.trim() === '') { data.flows = list.filter(f => f.id !== flowId); return; }
+  const [next] = readFlows([parseJson(value)]);
+  if (!next) return;
+  const flow = { ...next, id: flowId };
+  data.flows = list.some(f => f.id === flowId) ? list.map(f => (f.id === flowId ? flow : f)) : [...list, flow];
+}
+
+function mergeById<T extends { id: string; name: string }>(
+  domain: ConflictDomain,
+  base: T[],
+  local: T[],
+  remote: T[],
+  same: (a: T | undefined, b: T | undefined) => boolean,
+  conflicts: MergeConflictNode[],
+  onAuto: () => void,
+): T[] {
   const baseMap = new Map(base.map(s => [s.id, s]));
   const localMap = new Map(local.map(s => [s.id, s]));
   const remoteMap = new Map(remote.map(s => [s.id, s]));
   const ids = [...new Set([...local.map(s => s.id), ...remote.map(s => s.id), ...base.map(s => s.id)])];
-  const out: ResponseSchema[] = [];
+  const out: T[] = [];
   for (const id of ids) {
     const b = baseMap.get(id); const l = localMap.get(id); const r = remoteMap.get(id);
-    const lChanged = key(l) !== key(b);
-    const rChanged = key(r) !== key(b);
-    let pick: ResponseSchema | undefined;
+    const lChanged = !same(l, b);
+    const rChanged = !same(r, b);
+    let pick: T | undefined;
     if (!lChanged && !rChanged) pick = deepEqual(l, b) ? r : l;
     else if (lChanged && !rChanged) { pick = l; onAuto(); }
     else if (!lChanged && rChanged) { pick = r; onAuto(); }
-    else if (key(l) === key(r)) pick = l;
+    else if (same(l, r)) pick = l;
     else {
       // Both sides changed it differently (edit/edit, add/add with the same id, or delete-vs-edit).
       pick = l;
       const kind: ConflictKind = !l || !r ? 'delete-vs-edit' : 'field-overlap';
-      conflicts.push(makeConflict(id, 'responseSchema', kind, (l ?? r)!.name, b, l, r));
+      conflicts.push(makeConflict(id, domain, kind, (l ?? r)!.name, b, l, r));
     }
     if (pick) out.push(pick);
   }
-  return dedupeSchemaNames(out);
+  return out;
 }
 
 // ─── Collections ──────────────────────────────────────────────────────────────

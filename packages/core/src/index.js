@@ -44,6 +44,7 @@ const openapiDiff = require('./openapi-diff');
 const openapiConformance = require('./openapi-conformance');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
+const flowModel = require('./flow-model');
 const runTags = require('./run-tags');
 const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
@@ -81,6 +82,9 @@ module.exports = {
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
   analyzeFlakiness: runFlaky.analyzeFlakiness,
+  checkFlow: flowModel.checkFlow,
+  findFlow: flowModel.findFlow,
+  readFlows: flowModel.readFlows,
   evaluateAssertions: assertions.evaluateAssertions,
   sanitizeAssertions: assertions.sanitizeAssertions,
   convertScript: assertionConvert.convertScript,

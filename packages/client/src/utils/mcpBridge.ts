@@ -291,6 +291,7 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('mockCollections', (c) => c.id, (c) => `Mock collection "${c.name}"`);
   gone('mockRoutes', (r) => r.id, (r) => `Mock route ${r.method} ${r.path}`);
   gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
+  gone('flows', (f) => f.id, (f) => `Flow "${f.name}"`);
 
   // saved examples of requests that stay: an example replaced by another one is gone too
   const examplesOf = (doc: Record<string, any>) => {
