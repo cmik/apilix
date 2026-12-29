@@ -67,6 +67,11 @@ function restoreFlowTexts(next: any, handed: any, real: any): any {
     // a block by its id, another row by its content: the agent can add, remove or move some before it
     const used = new Set<number>();
     const texts = handed.map((x) => JSON.stringify(x));
+    for (const x of next) {
+      // rows that look the same once masked: which one went away cannot be told
+      const alike = typeof x?.id === 'string' || !JSON.stringify(x)?.includes(PLACEHOLDER) ? [] : texts.flatMap((t, i) => (t === JSON.stringify(x) ? [JSON.stringify(real[i])] : []));
+      if (new Set(alike).size > 1 && next.filter(y => JSON.stringify(y) === JSON.stringify(x)).length !== alike.length) throw Object.assign(new Error('Rows of a flow look the same because their values are secret: one of them can only be removed or added in the app.'), { code: 'EREFUSED' });
+    }
     const found = next.map((x) => {
       const text = typeof x?.id === 'string' ? undefined : JSON.stringify(x);
       const at = handed.findIndex((h, i) => !used.has(i) && (text === undefined ? h?.id === x.id : texts[i] === text));
@@ -191,14 +196,17 @@ const isScript = (n: any): boolean => n?.type === 'script' && !!n.data && typeof
 /** A flow as text: a line for each block and each link, with everything they hold but the scripts and the ids of the links. */
 function flowText(flow: unknown): string {
   const { id: _id, name, nodes, edges, ...rest } = flowContent(flow) as Record<string, any>;
-  const lines = [`name: ${name}`, ...Object.entries(rest).filter(([k]) => k !== 'version').map(([k, v]) => `${k}: ${text(v)}`)];
+  // on one line each, and after what the flow does: a text must not pass for a block
+  const texts = Object.entries(rest).filter(([k]) => k !== 'version').map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+  const lines = [`name: ${JSON.stringify(name)}`];
   for (const n of nodes) {
     if (!n || typeof n !== 'object') { lines.push(JSON.stringify(n)); continue; }
     const { id, type, data, ...more } = n;
     const shown = isScript(n) ? { ...data, script: undefined } : data;
     lines.push(`[${id}] ${type}: ${JSON.stringify(shown)}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
   }
-  return [...lines, ...edges.map((e: any) => (e && typeof e === 'object' ? `${e.from} (${e.out}) → ${e.to}` : JSON.stringify(e)))].join('\n');
+  for (const e of edges) lines.push(e && typeof e === 'object' ? `${e.from} (${e.out}) → ${e.to}` : JSON.stringify(e));
+  return [...lines, ...texts].join('\n');
 }
 
 export function sensitiveChanges(

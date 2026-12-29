@@ -176,7 +176,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       description: `Create a flow (name and blocks, no \`flow\`), or give one (\`flow\`: id or name) a new name, description or whole set of blocks. ${FLOW_HELP} With \`blocks\` on an existing flow, blocks that are not listed are removed: use patch_flow to change a few.${FLOW_NOTE}`,
       inputSchema: {
         type: 'object', additionalProperties: false, required: ['workspace', 'revision'],
-        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000 }, blocks: FLOW_BLOCKS, arrange: ARRANGE, dryRun: DRY_RUN },
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, arrange: ARRANGE, dryRun: DRY_RUN },
       },
       annotations: WRITE,
       async handler(args, ctx) { return changeFlow(ctx, args, 'upsert_flow', flowEdit.upsertFlow); },
@@ -187,7 +187,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       description: `Add, change or remove some blocks of a flow; the others stay. In \`blocks\`, an id that exists changes that block (only the settings and outputs given; an output set to null is unlinked), another id adds one. \`remove\` takes blocks away with their links. ${FLOW_HELP}${FLOW_NOTE}`,
       inputSchema: {
         type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'flow'],
-        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000 }, blocks: FLOW_BLOCKS, remove: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 200 } }, arrange: ARRANGE, dryRun: DRY_RUN },
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, remove: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 200 } }, arrange: ARRANGE, dryRun: DRY_RUN },
       },
       annotations: WRITE,
       async handler(args, ctx) { return changeFlow(ctx, args, 'patch_flow', flowEdit.patchFlow); },

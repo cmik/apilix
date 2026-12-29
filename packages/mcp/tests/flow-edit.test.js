@@ -120,3 +120,75 @@ test('flows that run a flow: named when a change or a deletion breaks them, and 
   const r = deleteFlow(doc, { flow: 'In' });
   assert.deepEqual([r.doc.flows.map((f) => f.name), r.breaks, r.changes], [['Out'], [{ flow: outer.id, name: 'Out' }], ['- flow "In"']]);
 });
+
+const stored = (nodes, more = {}) => ({ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [], environmentId: '' } }, ...nodes.map((n) => ({ x: 1, y: 1, ...n }))], edges: [], ...more });
+const dataOf = (r, id) => r.doc.flows[0].nodes.find((n) => n.id === id).data;
+
+test('what the agent does not touch stays, even when it cannot be read', () => {
+  const rules = [{ on: 'variable', name: 'a', op: 'exists' }, { on: 'variable', name: 'role', op: 'equals', value: '' }, { on: 'variable', name: 'paid', op: 'contains', value: '' }];
+  const doc = workspace([stored([{ id: 'c', type: 'condition', data: { match: 'all', rules } }, { id: 'x', type: 'script', data: { collectionId: 'c1', script: 'mine()', apilixPendingScript: 'theirs()', apilixPendingSync: true } }])]);
+  const r = patch(doc, { flow: 'f', blocks: [{ id: 'c', label: 'Check', settings: { match: 'any' } }, { id: 'x', label: 'New' }] });
+  assert.deepEqual(dataOf(r, 'c'), { match: 'any', rules });
+  assert.ok(r.problems.some((p) => /rule 3 has no value/.test(p.message)));
+  assert.deepEqual(dataOf(r, 'x'), doc.flows[0].nodes[2].data);
+  // a new list takes its place, and it is told
+  const fixed = patch(doc, { flow: 'f', blocks: [{ id: 'c', settings: { rules: [rules[0]] } }] });
+  assert.deepEqual([dataOf(fixed, 'c').rules, fixed.ignored], [[rules[0]], ['c.rules: 1 that could not be read before is gone']]);
+  refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'c', settings: { rules: [rules[0], { on: 'variable', name: 'z', op: 'nope' }] } }] }), /rule 2 has no comparison/);
+});
+
+test('a setting that would become another value is refused', () => {
+  const one = (type, settings) => () => create(workspace(), { name: 'F', blocks: [start({}), { id: 'b', type, settings }] });
+  refused(one('end', { status: 'error' }), /"status" cannot be "error" \(it would become "success"\)/);
+  refused(one('delay', { ms: 600000 }), /"ms" cannot be 600000 \(it would become 300000\)/);
+  refused(one('delay', { ms: '10s' }), /"ms" cannot be/);
+  refused(one('parallel', { onFailure: 'continue' }), /"onFailure"/);
+  refused(one('condition', { match: 'or', rules: [{ on: 'variable', name: 'x', op: 'exists' }] }), /"match"/);
+  refused(one('end', { message: 'x'.repeat(600) }), /"message"/);
+  for (const [type, settings] of [['delay', { ms: '10' }], ['end', { message: ' done ', values: [{ name: ' a ', value: 1 }, { name: '', value: '' }] }], ['condition', { rules: [{ on: 'response', assertion: { type: 'status', op: 'in', value: '200, 201' } }] }], ['loop', { mode: 'count', count: 3 }]]) {
+    assert.deepEqual(one(type, settings)().ignored, [], type);
+  }
+});
+
+test('what is gone can be taken away with null', () => {
+  const doc = workspace([stored([{ id: 'x', type: 'script', data: { collectionId: 'gone', script: 'a()' } }])]);
+  doc.flows[0].nodes[0].data.environmentId = 'gone';
+  assert.equal(patch(doc, { flow: 'f', blocks: [{ id: 's', label: 'Go' }] }).doc.flows[0].nodes[0].data.environmentId, 'gone');
+  const r = patch(doc, { flow: 'f', blocks: [{ id: 's', environment: null }, { id: 'x', collection: null }] });
+  assert.deepEqual([dataOf(r, 's').environmentId, dataOf(r, 'x').collectionId, r.problems.filter((p) => p.level === 'error')], ['', '', []]);
+});
+
+test('masked rows that look the same are not mixed up', () => {
+  const rule = (value) => ({ on: 'variable', name: 'token', op: 'not-equals', value });
+  const doc = workspace([stored([{ id: 'c', type: 'condition', data: { match: 'all', rules: [rule('firstSecretAA1'), rule('secondSecretBB2')] } }])]);
+  const shown = show(doc, 'f').blocks[1].settings.rules;
+  refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'c', settings: { rules: [shown[1]] } }] }), /look the same/);
+  const more = { on: 'variable', name: 'x', op: 'exists' };
+  assert.deepEqual(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'c', settings: { rules: [more, ...shown] } }] }), 'c').rules, [more, ...doc.flows[0].nodes[1].data.rules]);
+});
+
+test('a literal credential is refused wherever it is', () => {
+  const doc = create(workspace(), { name: 'F', blocks: [start({ next: 'e' }), { id: 'e', type: 'end' }] }).doc;
+  const add = (type, settings, more = {}) => () => patch(doc, { flow: 'F', blocks: [{ id: 'n', type, settings, ...more }] });
+  const rules = (r) => ({ rules: [r] });
+  refused(add('condition', rules({ on: 'variable', name: 'password', op: 'equals', value: 'hunter2-hunter2' })), /literal credential/);
+  refused(add('condition', rules({ on: 'response', assertion: { type: 'header', name: 'Authorization', op: 'equals', value: 'Bearer abcdef123456' } })), /literal credential/);
+  refused(add('end', { message: 'https://bob:pass1234@h/' }), /literal credential/);
+  refused(add('variable', { name: 'payload', mode: 'value', value: '{"password":"hunter2-hunter2"}' }), /literal credential/);
+  refused(add('delay', { ms: 1 }, { label: 'https://bob:pass1234@h/' }), /literal credential/);
+  refused(() => patch(doc, { flow: 'F', description: 'see https://bob:pass1234@h/' }), /literal credential/);
+  // what a condition compares every day
+  for (const r of [{ on: 'variable', name: 'password', op: 'equals', value: '{{pw}}' }, { on: 'response', assertion: { type: 'json', path: '$.error.code', op: 'equals', value: 'CARD_DECLINED' } }, { on: 'response', assertion: { type: 'json', path: 'tokens', op: 'gt', value: '3' } }]) {
+    assert.equal(add('condition', rules(r))().doc.flows[0].nodes.length, 3);
+  }
+});
+
+test('long texts: a description is not cut without a word, and several long scripts fit in an answer', () => {
+  const doc = workspace([stored(Array.from({ length: 6 }, (_, i) => ({ id: `x${i}`, type: 'script', data: { collectionId: '', script: 'a();\n'.repeat(4300) } })), { description: `${'d'.repeat(2500)}TAIL` })]);
+  const shown = show(doc, 'f');
+  assert.match(shown.description, /TAIL$/);
+  refused(() => patch(doc, { flow: 'f', description: `${shown.description}!` }), /2000 characters at most/);
+  assert.equal(patch(doc, { flow: 'f', description: shown.description, name: 'G' }).doc.flows[0].description, doc.flows[0].description);
+  assert.ok(JSON.stringify(shown).length < 90000, String(JSON.stringify(shown).length));
+  assert.ok(shown.blocks.slice(1).every((b) => b.settings.script.includes('...[truncated')));
+});

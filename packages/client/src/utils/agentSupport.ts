@@ -135,7 +135,7 @@ export async function backupManifest(manifest: unknown): Promise<void> {
 }
 
 // ── what the connected MCP server told us about its rights ────────────────────────────────────────────────────
-export interface AgentHello { at: number; rights: string[]; readOnly?: boolean; /** the rights the server runs with, as a policy document: prefills the Rights grid */ policy?: Record<string, unknown> }
+export interface AgentHello { at: number; rights: string[]; readOnly?: boolean; /** the rights the server runs with, as a policy document: prefills the Rights grid */ policy?: Record<string, unknown>; /** the features it has rights for; older servers do not say */ features?: string[] }
 let hello: AgentHello | null = null;
 const listeners = new Set<() => void>();
 export const setHello = (h: AgentHello | null) => { hello = h; listeners.forEach((l) => l()); };
@@ -146,7 +146,8 @@ export const subscribeHello = (l: () => void) => { listeners.add(l); return () =
 export function parseHello(p: Record<string, unknown>): AgentHello {
   const rights = Array.isArray(p.rights) ? p.rights.filter((x): x is string => typeof x === 'string').slice(0, 40).map((x) => x.slice(0, 400)) : [];
   const policy = p.policy && typeof p.policy === 'object' && !Array.isArray(p.policy) && JSON.stringify(p.policy).length < 20000 ? JSON.parse(JSON.stringify(p.policy)) as Record<string, unknown> : undefined;
-  return { at: Date.now(), rights, ...(policy ? { policy } : {}) };
+  const features = Array.isArray(p.features) ? p.features.filter((x): x is string => typeof x === 'string').slice(0, 40) : undefined;
+  return { at: Date.now(), rights, ...(policy ? { policy } : {}), ...(features ? { features } : {}) };
 }
 
 // ── what an agent run shows in the console (--app) ─────────────────────────────────────────────────────────────

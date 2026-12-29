@@ -8,6 +8,8 @@ const { WorkspaceError } = require('./workspace');
 const MAX_TEXT_SHOWN = 4000;
 /** A script is edited as a whole: a longer part of it is shown. */
 const MAX_SCRIPT_SHOWN = 20000;
+/** For all the scripts of a flow: an answer holds 100000 characters. */
+const MAX_SCRIPTS_SHOWN = 50000;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
 const CUT_NAME = /(uses a (?:request|flow) that no longer exists) \("[\s\S]*$/;
 /** Same for the other names a message quotes: what looks like a URL goes, as its password could have lost the "@" that tells it. */
@@ -66,15 +68,16 @@ function publicFlow(doc, file, wanted) {
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
     return { id: n.id, type: n.type, label: nodeLabel(n), ...(refs ? refs() : {}), settings, outputs };
   });
-  return { id: flow.id, name: flow.name, ...(flow.description ? { description: flow.description } : {}), blocks, problems };
+  // as it is stored: a longer one is cut where it is seen (cleanTexts)
+  return { id: flow.id, name: flow.name, ...(flow.description ? { description: raw.description } : {}), blocks, problems };
 }
 
 /** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
-function cleanTexts(v, redactor, depth = 0, max = MAX_TEXT_SHOWN) {
+function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, max = MAX_TEXT_SHOWN) {
   if (typeof v === 'string') return redactor.scrub(redactor.text(v, max));
   if (!v || typeof v !== 'object' || depth > 60) return v;
-  if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, depth + 1));
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, depth + 1, k === 'script' ? MAX_SCRIPT_SHOWN : MAX_TEXT_SHOWN)]));
+  if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, scriptMax, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script' ? scriptMax : MAX_TEXT_SHOWN)]));
 }
 
 /**
@@ -100,7 +103,9 @@ function maskFlow(flow, redactor) {
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor);
+  const scripts = flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [b.settings.script.length] : []));
+  const scriptMax = scripts.reduce((n, l) => n + Math.min(l, MAX_SCRIPT_SHOWN), 0) <= MAX_SCRIPTS_SHOWN ? MAX_SCRIPT_SHOWN : Math.floor(MAX_SCRIPTS_SHOWN / scripts.length);
+  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor, scriptMax);
 }
 
 /** The same for a list. */

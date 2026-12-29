@@ -21,6 +21,8 @@ const { begin, fail, isPlain, cleanName, newId, PLACEHOLDER } = internals;
 const { checkFlow, readFlows, findFlow, subFlows, flowContent, outputsOf, nodeLabel } = model;
 
 const TRUNCATED = '...[truncated ';
+/** What the app reads of a description. */
+const MAX_DESCRIPTION = 2000;
 const BLOCK_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PENDING = ['apilixPendingScript', 'apilixPendingSync', 'apilixPendingImport'];
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -54,6 +56,13 @@ function restore(given, shown, real, where) {
     if (!Array.isArray(rows)) continue;
     const before = list(isPlain(shown) ? shown[key] : undefined);
     const used = new Set();
+    for (const row of rows) {
+      // rows that look the same once masked: which one went away cannot be told
+      const alike = hidden(row) ? before.flatMap((x, i) => (same(x, row) ? [real[key][i]] : [])) : [];
+      if (alike.length > 1 && rows.filter((x) => same(x, row)).length !== alike.length && alike.some((x) => hidden(x) || !same(x, alike[0]))) {
+        fail(`${where}: several "${key}" look the same because their values are masked, so one of them cannot be removed or added here: the user does it in the app`);
+      }
+    }
     out[key] = rows.map((row) => {
       const i = before.findIndex((x, at) => !used.has(at) && same(x, row));
       if (i >= 0) { used.add(i); return structuredClone(real[key][i]); }
@@ -64,15 +73,49 @@ function restore(given, shown, real, where) {
   return out;
 }
 
+/** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
+const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|credential|cookie|private[-_]?key/i;
+const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
+
+/** Would this text be masked when read: a password in a URL or in a JSON body, a known secret? */
+function holdsCredential(value, redactor, body) {
+  if (typeof value !== 'string' || !value || value.includes(PLACEHOLDER)) return false;
+  return [redactor.text(value, 1e6), redactor.scrub(value), body ? redactor.body(value) : ''].some((v) => String(v).includes(PLACEHOLDER));
+}
+
 /** A literal password or token is typed by the user in the app, never by an agent. `before`: what was there already. */
-function noCredential(data, before, where) {
-  const rows = [...['inputs', 'values'].flatMap((k) => list(data[k]).filter((r) => !list(before && before[k]).some((b) => same(b, r)))), ...(data.mode === 'value' && !same(data, before) ? [data] : [])];
-  for (const { name, value } of rows) {
-    if (typeof value !== 'string' || !value) continue;
-    if (coreRedact.redactByName(String(name), value, false) !== value || coreRedact.redactUrlsInText(value, false) !== value) {
-      fail(`${where}: "${String(name).slice(0, 80)}" would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
-    }
+function noCredential(data, before, redactor, where) {
+  const refuse = (name) => fail(`${where}: ${name} would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
+  const byName = (name, value) => typeof value === 'string' && value !== '' && coreRedact.redactByName(String(name), value, false) !== value;
+  const fresh = (key) => list(data[key]).filter((r) => !list(before && before[key]).some((b) => same(b, r)));
+  for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !same(data, before) ? [data] : [])]) {
+    if (byName(name, value) || holdsCredential(value, redactor, true)) refuse(`"${String(name).slice(0, 80)}"`);
   }
+  for (const r of fresh('rules')) {
+    const check = isPlain(r.assertion) ? r.assertion : r;
+    const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string' && CREDENTIAL_NAME.test(n));
+    if ((!ORDER.test(check.op) && names.some((n) => byName(CREDENTIAL_NAME.exec(n)[0], check.value))) || holdsCredential(check.value, redactor, true)) refuse('a rule');
+  }
+  for (const key of ['message', 'script', 'count']) if (!(before && before[key] === data[key]) && holdsCredential(data[key], redactor, false)) refuse(`"${key}"`);
+}
+
+/** The settings that would not be stored as they were given: what the agent wrote, what it would become. */
+function altered(given, stored, path = '') {
+  const flat = (v) => (Array.isArray(v) ? v.join(',') : String(v)).replace(/\s+/g, '');
+  const out = { changed: [], ignored: [] };
+  for (const [key, value] of Object.entries(given)) {
+    const at = `${path}${key}`;
+    if (value === undefined) continue;
+    if (!has(stored, key)) { out.ignored.push(at); continue; }
+    let inner = [];
+    if (isPlain(value) && isPlain(stored[key])) inner = [altered(value, stored[key], `${at}.`)];
+    else if (Array.isArray(value) && value.some(isPlain)) {
+      // the empty line of a form is left out; what cannot be read is refused elsewhere
+      if (Array.isArray(stored[key]) && value.length === stored[key].length) inner = value.map((v, i) => (isPlain(v) ? altered(v, stored[key][i], `${at}[${i}].`) : { changed: [], ignored: [] }));
+    } else if (flat(value) !== flat(stored[key])) out.changed.push(`"${at}" cannot be ${JSON.stringify(value).slice(0, 80)} (it would become ${JSON.stringify(stored[key]).slice(0, 80)})`);
+    for (const i of inner) { out.changed.push(...i.changed); out.ignored.push(...i.ignored); }
+  }
+  return out;
 }
 
 /** Id of a collection of this workspace, from the id list_collections gives. */
@@ -89,6 +132,8 @@ function links(doc, file, block, old, shown, where) {
   const text = (key) => { if (block[key] === undefined || block[key] === null) return null; if (typeof block[key] !== 'string') fail(`${where}: "${key}" must be a text`); return block[key]; };
   /** Not given, or given as get_flow showed it (even when it is gone since). */
   const unchanged = (...keys) => !!old && keys.every((k) => block[k] === undefined || block[k] === shown[k]);
+  /** One that is gone is shown as null: null then takes it away. */
+  const kept = (key, stored) => unchanged(key) && !(block[key] === null && stored);
   switch (block.type) {
     case 'request': {
       if (unchanged('collection', 'request')) return { collectionId: before.collectionId, requestId: before.requestId, name: before.name };
@@ -101,7 +146,7 @@ function links(doc, file, block, old, shown, where) {
       return { collectionId: collection._id, requestId: hit.node.id, name: String(hit.node.name || '').slice(0, 200) };
     }
     case 'script':
-      if (unchanged('collection')) return { collectionId: before.collectionId || '' };
+      if (kept('collection', before.collectionId)) return { collectionId: before.collectionId || '' };
       return { collectionId: text('collection') ? collectionOf(doc, file, block.collection, where)._id : '' };
     case 'flow': {
       if (unchanged('flow')) return { flowId: before.flowId, name: before.name };
@@ -111,7 +156,7 @@ function links(doc, file, block, old, shown, where) {
       return { flowId: flow.id, name: flow.name.slice(0, 200) };
     }
     case 'start': {
-      if (unchanged('environment')) return { environmentId: before.environmentId || '' };
+      if (kept('environment', before.environmentId)) return { environmentId: before.environmentId || '' };
       if (!text('environment')) return { environmentId: '' };
       const m = /^(.*\.json)#(\d{1,6})$/.exec(block.environment);
       const environment = m && m[1] === file ? list(doc.environments)[Number(m[2])] : undefined;
@@ -128,7 +173,7 @@ const KEYS = {
 const ID_SETTINGS = new Set(['collectionId', 'requestId', 'flowId', 'environmentId', ...PENDING]);
 
 /** A block of the flow, from what the agent wrote. `merge`: what is not given stays. */
-function buildBlock(doc, file, block, old, shown, merge, ignored) {
+function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const where = `block "${block.id}"`;
   const type = block.type === undefined && old ? old.type : block.type;
   if (!model.NODE_TYPES.includes(type)) fail(`${where}: "type" must be one of ${model.NODE_TYPES.join(', ')}`);
@@ -146,24 +191,43 @@ function buildBlock(doc, file, block, old, shown, merge, ignored) {
   let label = own;
   if (block.label !== undefined && !(old && block.label === shown.label)) {
     if (typeof block.label !== 'string' || hidden(block.label)) fail(`${where}: "label" must be a text, not a masked one`);
+    if (holdsCredential(block.label, redactor, false)) fail(`${where}: "label" would hold a literal credential`);
     label = block.label.trim().slice(0, model.MAX_NAME);
   }
   if (label && label !== nodeLabel({ type, data: node.data })) node.label = label;
 
-  const { data, errors } = cleanBlock(node);
-  if (errors.length > knownErrors.length) fail(`${where}: ${errors.map(cleanMessage).join('; ')}. Nothing was changed`);
-  noCredential(data, cleaned, where);
-  for (const key of Object.keys(given)) if (!has(data, key)) ignored.push(`${block.id}.${key}`);
+  const raw = old && isPlain(old.data) ? old.data : {};
+  /** What the agent did not touch stays as it is stored, even when it cannot be read: a rule must not go away without a word. */
+  const touched = (key) => !old || (has(given, key) ? !same(given[key], shown.settings[key]) : !merge && has(shown.settings, key));
+  const asStored = Object.keys(settings).filter((key) => has(raw, key) && !touched(key));
+  for (const key of asStored) node.data[key] = raw[key];
+  const { data } = cleanBlock(node);
+  for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
-  if (type === 'script' && old && isPlain(old.data) && !String(data.script || '').trim()) for (const key of PENDING) if (old.data[key] !== undefined) data[key] = old.data[key];
-  if (old && same(data, { ...cleaned, ...Object.fromEntries(PENDING.filter((k) => has(data, k)).map((k) => [k, data[k]])) }) && node.label === own) return old;
+  if (type === 'script' && old && String(data.script || '') === String(raw.script || '')) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
+  const left = knownErrors.slice();
+  const errors = cleanBlock(node).errors.filter((e) => { const i = left.indexOf(e); if (i >= 0) left.splice(i, 1); return i < 0; });
+  if (errors.length > 0) fail(`${where}: ${errors.map(cleanMessage).join('; ')}. Nothing was changed`);
+  const mine = Object.fromEntries(Object.entries(settings).filter(([key]) => has(given, key) && touched(key)));
+  const lost = altered(mine, data);
+  if (lost.changed.length > 0) fail(`${where}: ${lost.changed.slice(0, 5).join('; ')}. Nothing was changed`);
+  ignored.push(...lost.ignored.map((key) => `${block.id}.${key}`));
+  for (const key of ['rules', 'inputs', 'values']) {
+    const gone = Array.isArray(raw[key]) && touched(key) ? raw[key].length - list(cleaned[key]).length : 0;
+    if (gone > 0) ignored.push(`${block.id}.${key}: ${gone} that could not be read before ${gone === 1 ? 'is' : 'are'} gone`);
+  }
+  noCredential(data, cleaned, redactor, where);
+  if (old && node.label === own && same(data, Object.fromEntries(Object.keys(data).map((k) => [k, has(raw, k) ? raw[k] : cleaned[k]])))) return old;
   return { ...node, data };
 }
+
+/** What is wrong, without the name of the block: that can change. */
+const bare = (message, node) => (node && message.startsWith(`"${nodeLabel(node)}" `) ? message.slice(nodeLabel(node).length + 3) : message);
 
 /** The settings of one block as the app reads them, and what is wrong in them. */
 function cleanBlock(node) {
   const { flow, issues } = checkFlow({ id: 'x', nodes: [{ ...node, id: 'x' }], edges: [] });
-  const errors = issues.filter((i) => i.level === 'error' && i.nodeId && !/ reads the response of a block that is not there$/.test(i.message)).map((i) => i.message);
+  const errors = issues.filter((i) => i.level === 'error' && i.nodeId && !/ reads the response of a block that is not there$/.test(i.message)).map((i) => bare(i.message, node));
   return { data: flow && flow.nodes[0] ? flow.nodes[0].data : {}, errors };
 }
 
@@ -198,11 +262,12 @@ const subFlowIds = (flow, doc) => new Set(subFlows(flow, doc.flows).flows.map((f
 function finish(workspace, doc, next, old, changes, ignored) {
   const at = old ? doc.flows.findIndex((f) => isPlain(f) && f.id === old.id) : doc.flows.length;
   doc.flows[at] = next;
-  const count = (issues) => issues.reduce((m, i) => { const key = i.nodeId || i.message; return m.set(key, (m.get(key) || 0) + 1); }, new Map());
-  const before = count(old ? errorsOf(old, workspace) : []);
+  const keyOf = (i, flow) => `${i.nodeId || ''} ${bare(i.message, flow.nodes.find((n) => isPlain(n) && n.id === i.nodeId))}`;
+  const before = new Map();
+  for (const i of old ? errorsOf(old, workspace) : []) before.set(keyOf(i, old), (before.get(keyOf(i, old)) || 0) + 1);
   const { issues } = checkFlow(next, context(doc));
   const left = new Map(before);
-  const added = issues.filter((i) => { if (i.level !== 'error') return false; const key = i.nodeId || i.message; const n = left.get(key) || 0; if (n > 0) left.set(key, n - 1); return n === 0; });
+  const added = issues.filter((i) => { if (i.level !== 'error') return false; const key = keyOf(i, next); const n = left.get(key) || 0; if (n > 0) left.set(key, n - 1); return n === 0; });
   if (added.length > 0) fail(`The flow could not run, so nothing was changed: ${added.slice(0, 10).map((i) => `${i.nodeId ? `[${i.nodeId}] ` : ''}${cleanMessage(i.message)}`).join('; ')}`);
   const sensitive = !old || !same(flowContent(old), flowContent(next));
   if (sensitive || !same(old, next)) next.updatedAt = new Date().toISOString();
@@ -246,7 +311,8 @@ function openFlow(workspace, file, wanted, redactor) {
   return { flow, shown, blocks: new Map(shown.blocks.map((b) => [b.id, b])) };
 }
 
-function texts(next, args, old, shown, changes) {
+function texts(next, args, old, shown, changes, redactor) {
+  for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor, false)) fail(`${key}: a literal credential cannot be written`);
   if (args.name !== undefined && !(old && args.name === shown.name)) {
     if (hidden(args.name)) fail('name: a masked text cannot be written');
     const name = cleanName(args.name, 'name').slice(0, model.MAX_NAME);
@@ -255,7 +321,8 @@ function texts(next, args, old, shown, changes) {
   }
   if (args.description !== undefined && !(old && args.description === (shown.description || ''))) {
     if (hidden(args.description)) fail('description: a masked text cannot be written');
-    if (args.description) next.description = String(args.description).slice(0, 5000); else delete next.description;
+    if (args.description.length > MAX_DESCRIPTION) fail(`description: ${MAX_DESCRIPTION} characters at most`);
+    if (args.description) next.description = args.description; else delete next.description;
     changes.push('description');
   }
 }
@@ -273,9 +340,9 @@ function upsertFlow(workspace, args, { file, redactor }) {
   }
   const what = [];
   let next = old ? structuredClone(old) : { id: newId(), name: '', version: model.FLOW_VERSION, nodes: [], edges: [] };
-  texts(next, args, old, opened && opened.shown, what);
+  texts(next, args, old, opened && opened.shown, what, redactor);
   const ignored = [];
-  if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, remove: [], arrangeAll: args.arrange === true }, what, ignored);
+  if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, redactor, remove: [], arrangeAll: args.arrange === true }, what, ignored);
   const changes = old ? [`~ flow "${old.name}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
   return finish(workspace, doc, next, old, changes, ignored);
 }
@@ -288,17 +355,17 @@ function patchFlow(workspace, args, { file, redactor }) {
   const opened = openFlow(workspace, file, args.flow, redactor);
   const what = [];
   let next = structuredClone(opened.flow);
-  texts(next, args, opened.flow, opened.shown, what);
+  texts(next, args, opened.flow, opened.shown, what, redactor);
   const ignored = [];
   const remove = list(args.remove);
   if (args.blocks !== undefined || remove.length > 0 || args.arrange === true) {
-    next = graph(workspace, file, next, args.blocks === undefined ? [] : readBlocks(args.blocks), opened, { merge: true, remove, arrangeAll: args.arrange === true }, what, ignored);
+    next = graph(workspace, file, next, args.blocks === undefined ? [] : readBlocks(args.blocks), opened, { merge: true, redactor, remove, arrangeAll: args.arrange === true }, what, ignored);
   }
   return finish(workspace, doc, next, opened.flow, [`~ flow "${opened.flow.name}": ${what.join(', ') || 'no change'}`], ignored);
 }
 
 /** The flow with the blocks that were given. `merge`: over those it has; otherwise in their place. */
-function graph(workspace, file, flow, given, opened, { merge, remove, arrangeAll }, what, ignored) {
+function graph(workspace, file, flow, given, opened, { merge, redactor, remove, arrangeAll }, what, ignored) {
   const before = new Map(flow.nodes.map((n) => [n.id, n]));
   for (const id of remove) {
     if (!before.has(id)) fail(`There is no block "${String(id).slice(0, 80)}" to remove`);
@@ -309,7 +376,7 @@ function graph(workspace, file, flow, given, opened, { merge, remove, arrangeAll
   const written = new Map(given.map((b) => {
     const old = before.get(b.id);
     if (!old) { if (!BLOCK_ID.test(b.id)) fail(`"${b.id.slice(0, 80)}" cannot be the id of a new block: use letters, digits, "-" and "_"`); fresh.add(b.id); }
-    const node = buildBlock(workspace, file, b, old, opened ? opened.blocks.get(b.id) : undefined, merge, ignored);
+    const node = buildBlock(workspace, file, b, old, opened ? opened.blocks.get(b.id) : undefined, merge, ignored, redactor);
     if (!old) what.push(`+ ${node.type} "${b.id}"`); else if (node !== old) what.push(`~ ${node.type} "${b.id}"`);
     return [b.id, node];
   }));

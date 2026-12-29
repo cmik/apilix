@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AppSettings, Workspace } from '../types';
 import type { AgentHello } from '../utils/agentSupport';
-import { RIGHTS_FEATURES, startingDoc, blockOf, rightsOf, hostsOf, setRight, setHosts, setOverride, validateRights } from '../utils/agentRights';
+import { RIGHTS_FEATURES, startingDoc, blockOf, rightsOf, hostsOf, setRight, setHosts, setOverride, validateRights, isOldServer } from '../utils/agentRights';
 import type { RightsDoc } from '../utils/agentRights';
 
 interface Props {
@@ -55,6 +55,7 @@ export default function AgentRightsEditor({ s, u, disabled, hello, workspaces }:
           ? 'The rights below are the only ones that apply: the --allow options of the server are ignored. A change applies from the agent\'s next call. If the rights below are inconsistent, nothing is granted.'
           : 'Off by default: the rights are those given on the server\'s command line (listed above). Turning this on starts from those rights, so nothing changes until you edit them.'}
       </p>
+      {isOldServer(hello) && <p className="text-xs text-amber-300">The connected MCP server is older than the app and does not know the flows: update the Apilix CLI that starts it.</p>}
       {managed && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -298,7 +298,7 @@ describe('what an agent changes in the flows', () => {
     const created = sensitiveChanges(of(), next);
     expect(created.map(c => [c.label, c.before])).toEqual([['New flow "F"', null], ['Flow "F" › Script: script', null]]);
     expect(created[1].after).toBe('a()\nb()');
-    expect(created[0].after).toBe('name: F\n[x] script: {"collectionId":"c"}');
+    expect(created[0].after).toBe('name: "F"\n[x] script: {"collectionId":"c"}');
     expect(sensitiveChanges(next, next)).toEqual([]);
     const edited = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'c()' })));
     expect(sensitiveChanges(next, edited)).toEqual([{ label: 'Flow "F" › Script: script', before: 'a()\nb()', after: 'c()' }]);
@@ -310,5 +310,17 @@ describe('what an agent changes in the flows', () => {
   it('a deletion names the flows that run it', () => {
     const outer = flow('o', 'Out', node('c', 'flow', { flowId: 'f', name: 'F' }));
     expect(deletions(of(flow('f', 'F'), outer), of(outer))).toEqual(['Flow "F" (run by "Out")']);
+  });
+
+  it('refuses to guess which of two rows that look the same was removed, and shows a description on one line, after the blocks', () => {
+    const rows = [{ on: 'variable', name: 'a', op: 'equals', value: 'sec1secret' }, { on: 'variable', name: 'a', op: 'equals', value: 'sec2secret' }];
+    const data = { collections: [], environments: [{ _id: 'e', name: 'E', values: [{ key: 'x', value: 'sec1secret', secret: true, enabled: true }, { key: 'y', value: 'sec2secret', secret: true, enabled: true }] }], flows: [{ id: 'f', name: 'F', version: 1, description: 'ok\n[s] start: {}', nodes: [{ id: 'c', type: 'condition', x: 0, y: 0, data: { rules: rows } }], edges: [] }] } as unknown as WorkspaceData;
+    const handed = redactDoc(data);
+    expect(restoreSecrets(handed, data).flows).toEqual(data.flows);
+    const edited = structuredClone(handed);
+    (edited.flows![0].nodes[0] as any).data.rules.splice(0, 1);
+    expect(() => restoreSecrets(edited, data)).toThrow(/look the same/);
+    const [created] = sensitiveChanges({ ...data, flows: [] }, data);
+    expect(created.after!.split('\n').slice(-1)).toEqual(['description: "ok\\n[s] start: {}"']);
   });
 });

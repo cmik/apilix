@@ -119,7 +119,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   try {
     if (opts.app) {
       // the mirror tells the app which rights this server runs with, for its Settings > Agent screen (best effort)
-      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), policy: policyLib.toDoc(policy), pid: process.pid } });
+      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), policy: policyLib.toDoc(policy), features: Object.keys(policyLib.FEATURES), pid: process.pid } });
       await app.refresh();
       await syncRights();
     }

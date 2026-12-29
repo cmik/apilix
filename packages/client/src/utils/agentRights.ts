@@ -67,6 +67,20 @@ export function startingDoc(fromServer?: RightsDoc): RightsDoc {
   return doc;
 }
 
+/** Is the connected server one that does not know the flows? It would refuse the whole document, and grant nothing. */
+export const isOldServer = (hello: { features?: string[] } | null): boolean => !!hello && !hello.features?.includes('flows');
+/** The document without the feature an old server does not know. */
+export function forOldServer(doc: RightsDoc): RightsDoc {
+  const { flows: _flows, ...global } = doc.global ?? {};
+  const less = (b: Record<string, unknown>) => Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'flows'));
+  return {
+    ...doc,
+    ...(doc.global ? { global } : {}),
+    ...(doc.workspaces ? { workspaces: Object.fromEntries(Object.entries(doc.workspaces).map(([id, b]) => [id, less(b)])) } : {}),
+    ...(doc.created ? { created: less(doc.created) } : {}),
+  };
+}
+
 /** What a file saved before a feature existed does not list, the server grants by default. */
 const globalOf = (doc: RightsDoc): Record<string, unknown> => ({ ...DEFAULT_GRANTED, ...doc.global });
 
