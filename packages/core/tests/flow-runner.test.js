@@ -42,7 +42,7 @@ const collections = () => [
 const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
 const r = (id, requestId, more = {}, collectionId = 'c1') => n(id, 'request', { collectionId, requestId, name: requestId, ...more });
 /** "a>b" is the first output of a, "a.failure>b" a named one. */
-const FIRST = { flow: 'success', parallel: 'done', start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
+const FIRST = { flow: 'success', script: 'success', parallel: 'done', start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
 const flow = (nodes, text) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), ...nodes], edges: text.split(' ').filter(Boolean).map((l) => {
   const [left, to] = l.split('>'); const [from, out] = left.split('.');
   return { id: l, from, out: out || FIRST[[n('s', 'start'), ...nodes].find((x) => x.id === from).type], to };
@@ -522,4 +522,109 @@ test('sub-flow: a stop reaches it, and its steps count in the limit of the run',
   const stopped = await run(flow([f_('a', 'w')], 's>a'), { flows: [slow] }, { runState });
   assert.equal(stopped.status, 'stopped');
   assert.throws(() => prepareFlowRun({ flow: flow([f_('a', 'none')], 's>a'), collections: [] }), /uses a flow that no longer exists \("Sub none"\)/);
+});
+
+const code = (id, script, collectionId = '', more = {}) => n(id, 'script', { collectionId, script, ...more });
+const resultOf = (out, id) => out.steps.findLast((x) => x.nodeId === id);
+const passes = (out) => assert.equal(out.status, 'passed', `${out.message} ${JSON.stringify(out.steps.flatMap((x) => x.result?.testResults || []))}`);
+
+test('script: reads and writes the variables of the flow, reads the responses', async () => {
+  const f = flow([n('v', 'variable', { name: 'n', mode: 'value', value: '2' }), r('a', 'login'), r('m', 'missing'), code('x', `
+    apx.test('sees', () => {
+      apx.expect(apx.flow.get('n')).to.equal('2');
+      apx.expect(apx.response.code).to.equal(404);
+      apx.expect(apx.flow.response('login').json().token).to.equal('t0k');
+      apx.expect(apx.flow.response('login').json().id).to.equal('12345678901234567890');
+      apx.expect(apx.flow.response('a').headers.get('X-Next')).to.equal('page2');
+      apx.expect(apx.flow.response('nope')).to.equal(null);
+      apx.expect(apx.flow.has('gone')).to.equal(false);
+    });
+    apx.flow.set('sum', Number(apx.flow.get('n')) + 3);
+    apx.flow.set('list', [{ id: 1 }, { id: 2 }]);
+    apx.variables.set('loose', 'L');
+    apx.environment.set('e', 'E');
+    apx.variables.set('known', 'new');
+    apx.flow.unset('n');
+    apx.test('its own writes', () => apx.expect([apx.flow.get('sum'), apx.variables.get('sum'), apx.flow.get('loose'), apx.flow.get('n'), apx.variables.get('n')]).to.eql(['5', '5', 'L', undefined, undefined]));
+    console.log('hello', { a: 1 });
+  `), n('l', 'loop', { mode: 'variable', variable: 'list' }), n('w', 'variable', { name: 'ids', mode: 'value', value: '{{ids}}{{item.id}}' }), n('e', 'end', { message: '{{sum}} {{loose}} {{e}} {{known}} {{n}} {{ids}}' })],
+  's>v v>a a>m m.failure>x x>l l>w l.done>e');
+  f.nodes[0].data = { inputs: [{ name: 'ids', value: '' }] };
+  const out = await run(f, { environment: { known: 'old' } });
+  passes(out);
+  assert.equal(out.message, '5 L E new {{n}} 12');
+  const { result, durationMs } = resultOf(out, 'x');
+  assert.deepEqual([result.method, result.testResults.length, result.scriptLogs], ['SCRIPT', 2, [{ level: 'log', args: ['hello', '{"a":1}'] }]]);
+  assert.ok(durationMs >= 0);
+});
+
+test('script: a failed test or an error takes the failure output, or ends the flow', async () => {
+  const bad = await run(flow([code('x', 'apx.flow.set("kept", "1"); apx.test("no", () => apx.expect(1).to.equal(2)); apx.test("yes", () => {});'), n('e', 'end', { message: 'kept {{kept}}' })], 's>x x.failure>e'));
+  passes(bad);
+  assert.equal(bad.message, 'kept 1');
+  const thrown = await run(flow([code('x', 'throw new Error("oops")')], 's>x'));
+  assert.deepEqual([thrown.status, thrown.message, thrown.failedStep], ['failed', '"Script" failed: oops', 2]);
+  const endless = await run(flow([code('x', 'await new Promise(() => {});')], 's>x'));
+  assert.match(endless.message, /never happens/);
+  const jump = await run(flow([code('x', 'apx.execution.setNextRequest("a"); apx.flow.set("a{b", "1");')], 's>x'));
+  assert.equal(jump.status, 'failed');
+  assert.match(resultOf(jump, 'x').notes[0], /no effect in a flow/);
+});
+
+test('script: without a collection it cannot reach the network, a database or a secret', async () => {
+  let asked = 0;
+  const payload = { environment: { apiKey: 'sup3rs3cret' }, secretKeys: { c1: ['apiKey'], c2: [] }, dbQueryFn: async () => { asked++; return { rows: [] }; }, databases: [{ _id: 'd' }] };
+  const attempts = `
+    const out = [];
+    const ends = (start) => new Promise((resolve) => start((e) => resolve(e ? e.message : 'done')));
+    out.push(await ends((cb) => apx.sendRequest('${base}/direct', cb)), await ends((cb) => apx.executeRequest('login', cb)));
+    out.push((await apx.db.query('d', 'select 1')).success, String(apx.environment.get('apiKey')));
+    apx.flow.set('out', out);`;
+  const out = await run(flow([code('x', attempts), n('e', 'end', { message: '{{out}}' })], 's>x x>e'), payload);
+  passes(out);
+  const [sent, ran, db, key] = JSON.parse(out.message);
+  assert.match(sent, /Blocked/);
+  assert.match(ran, /not found/);
+  assert.deepEqual([db, key, asked, calls], [false, 'undefined', 0, []]);
+  assert.match(resultOf(out, 'x').notes.join(), /without a collection cannot send requests/);
+});
+
+test('script: with a collection, its requests, variables, domains and secrets', async () => {
+  const text = `
+    apx.flow.set('fromFlow', 'F');
+    const ends = (start) => new Promise((resolve, reject) => start((e, r) => (e ? reject(e) : resolve(r))));
+    await ends((cb) => apx.executeRequest('sets', cb));
+    await ends((cb) => apx.executeRequest('reads', cb));
+    apx.collection.set('mine', apx.collection.get('fromColl') + '!');
+    await ends((cb) => apx.sendRequest('${base}/direct', cb));`;
+  const out = await run(flow([code('x', text, 'c1'), n('e', 'end', { message: '{{fromFlow}} {{fromEnv}}' })], 's>x x>e'), { allowedDomains: { c1: null, c2: [] } });
+  passes(out);
+  assert.equal(out.message, 'F E');
+  assert.deepEqual(calls.map((c) => c.split(' ')[1]), ['/sets', '/reads?e=E&c=C1', '/direct']);
+  assert.equal(resultOf(out, 'x').result.preChildRequests.length, 2);
+  calls.length = 0;
+  const blocked = await run(flow([code('x', `apx.sendRequest('${base}/direct', (e) => { if (e) throw e; });`, 'c1')], 's>x'), { allowedDomains: { c1: ['example.com'] } });
+  assert.equal(blocked.status, 'failed');
+  assert.deepEqual([calls, resultOf(blocked, 'x').result.blockedHosts.length], [[], 1]);
+});
+
+test('script: a protected value cannot be read, and one it writes is known as such', async () => {
+  const f = flow([n('v', 'variable', { name: 'copy', mode: 'value', value: '{{apiKey}}' }), code('x', 'apx.flow.set("seen", String(apx.flow.get("copy")) + JSON.stringify(apx.flow.toObject())); apx.environment.set("copy", "other");', 'c1'), n('e', 'end', { message: '{{seen}} {{copy}}' })], 's>v v>x x>e');
+  const payload = { environment: { apiKey: 'sup3rs3cret' }, secretKeys: { c1: ['apiKey'] } };
+  const out = await run(f, payload);
+  passes(out);
+  assert.ok(!JSON.stringify(resultOf(out, 'x')).includes('sup3rs3cret'));
+  assert.equal(out.message, '{{seen}} {{copy}}'); // the message holds the copy: shown as it is written
+  const open = await run(flow([code('x', 'apx.flow.set("t", "k=" + apx.environment.get("apiKey"));', 'c1'), n('v', 'variable', { name: 'again', mode: 'value', value: '{{t}}' })], 's>x x>v'), { ...payload, secretKeys: { c1: [], c2: ['apiKey'] } });
+  assert.equal(resultOf(open, 'v').value.text, '••••••');
+});
+
+test('script: a turn of a loop has its own variables; a waiting script keeps the flow from running', async () => {
+  const f = flow([n('l', 'loop', { mode: 'count', count: '4', together: 4 }), code('x', 'apx.flow.set("last", apx.flow.get("item") + ":" + apx.info.iteration);'), n('e', 'end', { message: '{{last}}' })], 's>l l>x l.done>e');
+  const out = await run(f);
+  passes(out);
+  assert.equal(out.message, '4:4');
+  assert.throws(() => prepareFlowRun({ flow: flow([code('x', '1', '', { apilixPendingScript: 'bad()' })], 's>x'), collections: [] }), /waits for your review/);
+  assert.throws(() => prepareFlowRun({ flow: flow([code('x', '1', 'nope')], 's>x'), collections: collections() }), /collection that no longer exists/);
+  assert.throws(() => prepareFlowRun({ flow: flow([code('x', ' ')], 's>x'), collections: [] }), /has no script/);
 });

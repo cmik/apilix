@@ -161,3 +161,13 @@ test('flow run: a flow that runs another one of the workspace', () => setup(asyn
   doc.flows = doc.flows.filter((f) => f.id !== 'f1');
   assert.match((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'main'])).err, /uses a flow that no longer exists/);
 }));
+
+test('flow run: a script without a collection reads no secret, even when every collection may', () => setup(async ({ base, dir }) => {
+  const doc = workspace(base, { flows: [{ id: 'f', name: 'S', version: 1, nodes: [n('s', 'start'), n('x', 'script', { script: 'apx.test("sees " + apx.environment.get("apiKey"), () => {});' })], edges: [e('s', 'next', 'x')] }] });
+  doc.environments[0].values.push({ key: 'apiKey', value: 'k3y', enabled: true, secret: true });
+  const seen = async (...args) => { const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--reporter', 'json', ...args]); assert.equal(r.code, 0, r.err); return JSON.parse(r.out).steps[1].result.testResults[0].name; };
+  assert.equal(await seen('--allow-script-secrets-of', 'c'), 'sees undefined');
+  assert.equal(await seen('--allow-script-secrets'), 'sees k3y');
+  const junit = await cli(dir, doc, ['flow', 'run', 'w.json', '--reporter', 'junit']);
+  assert.match(junit.out, /\[script\] Script/);
+}));

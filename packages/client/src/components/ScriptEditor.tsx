@@ -111,6 +111,16 @@ const INFO: Completion[] = [
   { label: 'eventName',  insert: 'eventName',  detail: 'string' },
 ];
 
+/** apx.flow: in the Script blocks of a flow only. */
+const FLOW: Completion[] = [
+  { label: 'get(name)', insert: "get('", detail: 'string' },
+  { label: 'set(name, value)', insert: "set('", detail: 'void' },
+  { label: 'unset(name)', insert: "unset('", detail: 'void' },
+  { label: 'has(name)', insert: "has('", detail: 'boolean' },
+  { label: 'toObject()', insert: 'toObject()', detail: 'object' },
+  { label: 'response(block?)', insert: "response('", detail: 'response | null' },
+];
+
 const TEST_FN: Completion[] = [
   { label: 'skip(name)', insert: 'skip(', detail: 'record skipped test' },
 ];
@@ -360,8 +370,20 @@ const ROOT: Completion[] = [
 
 // ─── Context detection ────────────────────────────────────────────────────────
 
-export function getContext(textBefore: string, requestNames: string[], requestItems?: Array<{ id: string; name: string }>, databases: Array<{ id: string; name: string; type: string }> = []): { completions: Completion[]; prefix: string } | null {
+export function getContext(textBefore: string, requestNames: string[], requestItems?: Array<{ id: string; name: string }>, databases: Array<{ id: string; name: string; type: string }> = [], flowBlocks?: string[]): { completions: Completion[]; prefix: string } | null {
   let m: RegExpMatchArray | null;
+
+  if (flowBlocks) {
+    m = textBefore.match(/(?:apx|pm)\.flow\.(\w*)$/);
+    if (m) return { completions: FLOW, prefix: m[1] };
+    // the name of a request block inside apx.flow.response('
+    m = textBefore.match(/(?:apx|pm)\.flow\.response\(['"]([^'"]*)$/);
+    if (m) {
+      const prefix = m[1];
+      const completions = flowBlocks.filter(n => n.toLowerCase().startsWith(prefix.toLowerCase())).map(n => ({ label: n, insert: n, detail: 'request block' }));
+      if (completions.length > 0) return { completions, prefix };
+    }
+  }
 
   // Most specific patterns first
   m = textBefore.match(/(?:apx|pm)\.response\.to\.have\.(\w*)$/);
@@ -455,7 +477,7 @@ export function getContext(textBefore: string, requestNames: string[], requestIt
 
   // Root: trigger on "apx." or "pm." (empty prefix, or partial word prefix)
   m = textBefore.match(/(?:apx|pm)\.(\w*)$/);
-  if (m) return { completions: ROOT, prefix: m[1] };
+  if (m) return { completions: flowBlocks ? [{ label: 'flow', insert: 'flow', detail: 'object' }, ...ROOT] : ROOT, prefix: m[1] };
 
   return null;
 }
@@ -524,6 +546,8 @@ export interface ScriptEditorProps {
   requestNames?: string[];
   /** Request id+name pairs for setNextRequestById() autocomplete */
   requestItems?: Array<{ id: string; name: string }>;
+  /** Names of the request blocks, for the script of a flow: it has apx.flow */
+  flowBlocks?: string[];
   /** 'mock' uses the req/respond context; default uses the apx/pm context */
   variant?: 'default' | 'mock';
 }
@@ -554,6 +578,7 @@ export default function ScriptEditor({
   textareaRef,
   requestNames,
   requestItems,
+  flowBlocks,
   variant = 'default',
 }: ScriptEditorProps) {
   const databases = useDatabases();
@@ -581,7 +606,7 @@ export default function ScriptEditor({
     const textBefore = el.value.substring(0, pos);
     const ctx = variant === 'mock'
       ? getMockContext(textBefore)
-      : getContext(textBefore, requestNames ?? [], requestItems, databases);
+      : getContext(textBefore, requestNames ?? [], requestItems, databases, flowBlocks);
     if (!ctx) { setAc(null); return; }
 
     const filtered = ctx.completions

@@ -14,6 +14,7 @@ export const DEFAULT_LOOP: number;
 export const MAX_TOGETHER: number;
 export const MAX_BRANCHES: number;
 export const MAX_FLOW_LEVELS: number;
+export const MAX_SCRIPT: number;
 export const MAX_RETRIES: number;
 export const MAX_WAIT_MS: number;
 export const NODE_TYPES: FlowNodeType[];
@@ -25,6 +26,8 @@ export function readFlows(raw: unknown): ApilixFlow[];
 export function checkFlow(raw: unknown, context?: { collections?: unknown[]; environments?: unknown[]; flows?: unknown[]; checked?: Map<string, FlowIssue | null> }): { flow: ApilixFlow | null; issues: FlowIssue[] };
 /** The flows a flow runs, and those they run, without the flow itself. `via`: the block of the flow that leads to each. */
 export function subFlows(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): { flows: ApilixFlow[]; via: Map<string, string>; problems: Array<{ nodeId: string; message: string }> };
+/** Does this flow, or one it runs, have a script that goes by no collection? */
+export function hasLooseScript(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): boolean;
 export function findFlow(flows: unknown, wanted: string): { flow: ApilixFlow | null; error?: string };
 export function flowContent(flow: unknown): unknown;
 export function nodeLabel(node: Pick<FlowNode, 'type' | 'label' | 'data'>): string;

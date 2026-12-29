@@ -242,7 +242,7 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
 }
 
 /**
- * JUnit report of a flow: one case per request sent, and one for the flow itself. A failed request the flow has a path
+ * JUnit report of a flow: one case per request sent or script run, and one for the flow itself. A failed request the flow has a path
  * for is not a failure of the flow: only the block it stopped on is, and what it was is told in the output of the case.
  */
 function buildFlowJUnitReport({ flowName, run }) {
@@ -252,7 +252,7 @@ function buildFlowJUnitReport({ flowName, run }) {
     // the limits of a flow can stop it after a request that went well
     const fatal = run.status === 'failed' && step.step === run.failedStep;
     return {
-      name: `[request] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? l.flow ?? `branch ${l.branch}`).join('.')})` : ''}`,
+      name: `[${step.type}] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? l.flow ?? `branch ${l.branch}`).join('.')})` : ''}`,
       classname: `flow.${flowName}`,
       timeMs: step.durationMs,
       failureMessage: fatal ? (step.message || 'Failed') : '',

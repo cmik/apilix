@@ -15,7 +15,7 @@ export function consoleEntries(data: RunnerIterationResult): ConsoleEntry[] {
       requestBody: r.requestBody,
       scriptLogs: r.scriptLogs ?? [],
       response: {
-        status: r.status as number,
+        status: (method === 'SCRIPT' ? 0 : r.status) as number, // the script of a flow has none
         statusText: r.statusText ?? '',
         responseTime: r.responseTime ?? 0,
         headers: r.headers ?? {},
@@ -28,7 +28,7 @@ export function consoleEntries(data: RunnerIterationResult): ConsoleEntry[] {
   };
   const order = inRunOrder(data);
   for (const child of order.before) add(child.method, child.result.resolvedUrl ?? child.name, child.result as Partial<RunnerIterationResult>);
-  add(data.method, data.resolvedUrl ?? data.url, data);
+  add(data.method, data.method === 'SCRIPT' ? data.name : data.resolvedUrl ?? data.url, data);
   for (const child of order.after) add(child.method, child.result.resolvedUrl ?? child.name, child.result as Partial<RunnerIterationResult>);
   return out;
 }

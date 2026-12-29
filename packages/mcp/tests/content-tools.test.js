@@ -112,6 +112,7 @@ test('flows: listed, found by the request they use, read without credentials', a
     { id: 'f2', name: 'Lost', version: 1, nodes: [n('s', 'start'), n('a', 'request', { collectionId: 'c1', requestId: 'gone', name: 'Old' })], edges: [{ id: '1', from: 's', out: 'next', to: 'a' }] },
     { id: 'f3', name: 'Later', version: 9, nodes: [], edges: [] },
     { id: 'f4', name: 'Calls', version: 1, nodes: [n('s', 'start'), n('x', 'flow', { flowId: 'f1', name: 'Checkout', inputs: [{ name: 'password', value: 'Inn3rGiven' }] }), n('y', 'flow', { flowId: 'f2', name: 'Lost' }), n('e', 'end', { values: [{ name: 'apiKey', value: 'Out9iven' }] })], edges: [{ id: '1', from: 's', out: 'next', to: 'x' }, { id: '2', from: 'x', out: 'success', to: 'y' }, { id: '3', from: 'y', out: 'success', to: 'e' }] },
+    { id: 'f5', name: 'Scripted', version: 1, nodes: [n('s', 'start'), n('x', 'script', { collectionId: 'c1', script: "const at = 'https://bob:Scr1ptPass99@db.example.com'; send('prodSecret_5f4e3d2c'); apx.flow.set('total', 1);" }), n('w', 'script', { apilixPendingScript: 'apx.flow.set("held", 1)' })], edges: [{ id: '1', from: 's', out: 'next', to: 'x' }, { id: '2', from: 'x', out: 'success', to: 'w' }] },
     null,
   ];
   const { s, done } = await setup(['--allow', 'workspaces:read', '--allow', 'requests:read'], doc);
@@ -122,7 +123,7 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.ok(!schemas.text.includes('prodSecret'));
     assert.equal(ok(schemas).schemas[0].schema.minLength, 1000);
     const all = ok(listed).flows;
-    assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false], ['Calls', false]]);
+    assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false], ['Calls', false], ['Scripted', false]]);
     assert.deepEqual(all[0].requests, [{ block: 'a', collection: C, request: 'r1', name: 'Get it' }]);
     assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request: 'Old name' })).flows, []);
     for (const request of ['r1', 'get it']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => [f.id, f.through]), [['f1', undefined], ['f4', ['f1']]]);
@@ -135,6 +136,14 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.deepEqual([ok(calls).flow.blocks[1].settings.flowId, ok(calls).flow.problems.map((p) => p.block)], ['f1', ['y']]);
     assert.match(ok(calls).flow.problems[0].message, /The flow "Lost" cannot run/);
     for (const secret of ['Inn3rGiven', 'Out9iven']) assert.ok(!calls.text.includes(secret), secret);
+    const scripted = await s.call('get_flow', { workspace: FILE, flow: 'f5' });
+    const [, script, waiting] = ok(scripted).flow.blocks;
+    assert.equal(script.collection, C);
+    assert.match(script.settings.script, /apx\.flow\.set\('total', 1\)/);
+    assert.equal(waiting.collection, null);
+    assert.ok(ok(scripted).flow.problems.some((p) => p.block === 'w' && /waits for your review/.test(p.message)));
+    // as in the scripts of a request: known secrets and the passwords of URLs
+    for (const secret of ['prodSecret', 'Scr1ptPass99']) assert.ok(!scripted.text.includes(secret), secret);
     const { maskFlow, maskList, publicFlow } = require('../src/flow-ops');
     const { createRedactor } = require('../src/redact');
     const gone = { collections: [], flows: [{ id: 'g', name: 'G', version: 1, edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: `https://bob:Cut0ff${'x'.repeat(90)}@h/` } }] }] };

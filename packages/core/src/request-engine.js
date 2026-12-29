@@ -2173,4 +2173,7 @@ async function executeRequest(item, context) {
   return typeof wire === 'string' ? withWireText(checked, wire) : checked; // spreading left it behind
 }
 
-module.exports = { executeRequest, WIRE_TEXT, buildVariables, mergeCookies, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };
+/** The settings of the app that also hold for a script run on its own. */
+const scriptLimits = () => ({ tlsConfig: executorConfig, maxChildDepth: executorConfig.maxChildDepth });
+
+module.exports = { executeRequest, scriptLimits, WIRE_TEXT, buildVariables, mergeCookies, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };

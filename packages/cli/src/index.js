@@ -44,6 +44,7 @@ const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
+const { hasLooseScript } = require('@apilix/core/flow-model');
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
@@ -1537,6 +1538,8 @@ async function runFlowCommand(args, io) {
   const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
   // those of a collection are for its own requests, as with "apilix run"
   const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, (f.allowScriptSecretsOf || []).includes(c._id) ? [] : [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
+  // a script that goes by no collection: kept from every secret, even those the collections may read
+  if (!f.allowScriptSecrets && hasLooseScript(flow, flows)) secretKeys[''] = [...new Set([...secretVariableNames(environmentJson, globalsJson, {}), ...secretGlobals])];
   // each query brings the variables of the moment
   const sqlApi = createCliDbQueryFn(databases);
   const mongoApi = createCliMongoQueryFn(databases);

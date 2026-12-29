@@ -13,10 +13,10 @@ const cleanMessage = (message) => message.replace(CUT_NAME, '$1').split(' ').map
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
+const collectionOf = (doc, file, node) => { const index = list(doc.collections).findIndex((c) => isObject(c) && c._id === node.data.collectionId); return index < 0 ? null : `${file}#${index}`; };
 /** How a request block names its request: the collection as in list_collections, the request by its id and the name it has now (the one it had when it is gone). */
 function requestOf(doc, file, names, node) {
-  const index = list(doc.collections).findIndex((c) => isObject(c) && c._id === node.data.collectionId);
-  return { collection: index < 0 ? null : `${file}#${index}`, request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
+  return { collection: collectionOf(doc, file, node), request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
 }
 
 const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments), flows: list(doc.flows), checked: new Map() });
@@ -52,7 +52,7 @@ function publicFlow(doc, file, wanted) {
   const blocks = flow.nodes.map((n) => {
     const { collectionId: _c, requestId: _r, name: _n, ...settings } = n.data;
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
-    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, names, n), settings } : { settings: n.data }), outputs };
+    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, names, n), settings } : n.type === 'script' ? { collection: n.data.collectionId ? collectionOf(doc, file, n) : null, settings } : { settings: n.data }), outputs };
   });
   return { id: flow.id, name: flow.name, ...(flow.description ? { description: flow.description } : {}), blocks, problems };
 }

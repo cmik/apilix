@@ -7,9 +7,11 @@ import type { VariableSuggestion } from '../../utils/variableAutocomplete';
 import { drawable } from '../../utils/flowEdit';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { flowInputs } from '../../utils/schedules';
+import { flattenRequestNames } from '../../utils/treeHelpers';
 import { jsonPaths } from '../../utils/jsonPaths';
 import VarInput from '../VarInput';
 import { BLOCKS, BlockIcon, buttonClass, fieldClass, ICON, Svg } from './flowUi';
+import ScriptTab from '../ScriptTab';
 import RequestPicker from './RequestPicker';
 
 type Data = Record<string, unknown>;
@@ -85,6 +87,7 @@ export default function BlockSettings(props: BlockSettingsProps) {
         </>
       )}
       {node.type === 'flow' && <FlowFields {...props} />}
+      {node.type === 'script' && <ScriptFields {...props} />}
       {node.type === 'variable' && <VariableFields {...props} />}
       {node.type === 'delay' && <NumberField label="Wait (milliseconds)" value={node.data.ms ?? 1000} min={0} max={MAX_WAIT_MS} onChange={ms => onPatch({ ms }, 'ms')} />}
       {node.type === 'end' && (
@@ -146,6 +149,35 @@ function FlowFields({ node, flows, suggestions, onPatch, onOpenFlow }: BlockSett
       )}
       {chosen && <p className="text-[11px] text-slate-500">{outputs.length > 0 ? <>Gives back {outputs.map((o, i) => <span key={o}>{i > 0 && ', '}<code>{`{{${o}}}`}</code></span>)}.</> : 'Gives nothing back: add outputs to its End block.'} It sees its inputs, not the variables of this flow.</p>}
       {chosen && str(drawable(chosen.nodes).find(n => n.type === 'start')?.data.environmentId) && <p className="text-[11px] text-slate-500">The environment of its Start block is not used here: it runs with the one of this flow.</p>}
+    </>
+  );
+}
+
+const EXAMPLE = `// variables of the flow
+const total = Number(apx.flow.get('total') || 0) + 1;
+apx.flow.set('total', total);
+
+// response of a request block
+const user = apx.flow.response('Get user')?.json();`;
+
+function ScriptFields({ node, collections, requestBlocks, readOnly, onPatch }: BlockSettingsProps) {
+  const collectionId = str(node.data.collectionId);
+  const collection = collections.find(c => c._id === collectionId);
+  const waits = !!str(node.data.apilixPendingScript).trim() || !!str(node.data.apilixPendingImport).trim();
+  return (
+    <>
+      <Field label="Collection" hint={collection ? 'It uses the variables, the allowed domains and the protected secrets of this collection, and can run its requests.' : 'Without a collection: no network, no database, no secret variable.'}>
+        <select className={fieldClass} value={collectionId} onChange={e => onPatch({ collectionId: e.target.value }, '')}>
+          <option value="">None</option>
+          {collectionId && !collection && <option value={collectionId}>(no longer exists)</option>}
+          {collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
+        </select>
+      </Field>
+      {waits || readOnly
+        ? <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded border border-slate-700 bg-slate-950 p-2 text-[11px] text-slate-300">{str(node.data.script) || str(node.data.apilixPendingScript) || str(node.data.apilixPendingImport)}</pre>
+        : <ScriptTab target="test" label="JavaScript" rows={18} value={str(node.data.script)} placeholder={EXAMPLE} onChange={script => onPatch({ script }, 'script')}
+            requestNames={collection ? flattenRequestNames(collection.item) : []} flowBlocks={requestBlocks.map(nodeLabel)} />}
+      <p className="text-[11px] text-slate-500"><code>apx.flow.get / set</code> read and write the variables of the flow, <code>apx.flow.response('block')</code> gives the response of a request block, and the rest of <code>apx</code> works as in a test script. An error or a failed <code>apx.test</code> follows “failure”.</p>
     </>
   );
 }

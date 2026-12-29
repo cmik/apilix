@@ -28,6 +28,7 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, together: 1, itemVar: 'item', indexVar: 'index' }),
   parallel: () => ({ branches: 2, onFailure: 'stop' }),
   flow: () => ({ flowId: '', name: '', inputs: [] }),
+  script: () => ({ collectionId: '', script: '' }),
   variable: () => ({ name: '', mode: 'response', from: '', pick: 'json', path: '' }),
   delay: () => ({ ms: 1000 }),
   end: () => ({ status: 'success', message: '', values: [] }),

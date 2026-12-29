@@ -40,4 +40,13 @@ describe('the flows that use a request', () => {
     expect(ids(flowsLosing(flows, [col('b')], new Set(['r2'])))).toEqual([]);
     expect(ids(flowsLosing(flows, [col('a'), col('b')], new Set(['b'])))).toEqual(['2']);
   });
+  it('a script block: its collection goes with the run, and one without a collection is kept from every secret', () => {
+    const scripted = (collectionId: string): ApilixFlow => ({ id: 's', name: 'S', version: 1, edges: [], nodes: [{ id: 'x', type: 'script', x: 0, y: 0, data: { collectionId, script: '1' } }] });
+    const environment = { _id: 'e', name: 'E', values: [{ key: 'apiKey', value: 'v', enabled: true, secret: true }] };
+    const sources = { flows: [], collections: [col('a'), col('b')], environments: [environment], activeEnvironmentId: 'e', globalVariables: {}, globalVariableMeta: {}, collectionVariables: {}, cookieJar: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn', settings: { scriptSecretsAllowed: ['b'] } } as never;
+    expect(buildFlowPayload(scripted('b'), sources).secretKeys).toEqual({ b: [] });
+    expect(buildFlowPayload(scripted(''), sources).secretKeys).toEqual({ '': ['apiKey'] });
+    expect(ids(flowsLosing([scripted('b')], [col('b')], new Set(['b'])))).toEqual(['s']);
+    expect(ids(flowsLosing([scripted('b')], [col('b')], new Set(['r1'])))).toEqual([]);
+  });
 });

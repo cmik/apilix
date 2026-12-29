@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { useApp } from '../../store';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
 import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep } from '../../utils/flowRun';
+import { allDescendants } from '../../utils/childRequests';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
 import { BlockIcon, BLOCKS, buttonClass, ICON, OUTPUT_LABEL, Svg } from './flowUi';
@@ -41,10 +42,12 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
       {step.notes?.map(n => <p key={n} className="text-amber-300">{n}</p>)}
       {r && (
         <>
-          <p className="break-all text-slate-400"><span className="font-bold text-orange-400">{r.method}</span> {mask(r.resolvedUrl || r.url)}</p>
-          {!r.error && <p className="text-slate-300">{r.status} {r.statusText} · {r.responseTime} ms</p>}
+          {step.type !== 'script' && <p className="break-all text-slate-400"><span className="font-bold text-orange-400">{r.method}</span> {mask(r.resolvedUrl || r.url)}</p>}
+          {step.type !== 'script' && !r.error && <p className="text-slate-300">{r.status} {r.statusText} · {r.responseTime} ms</p>}
           {r.warnings?.map(w => <p key={w} className="text-amber-300">{w}</p>)}
           {(r.testResults ?? []).length > 0 && <Section title="Tests"><ul className="space-y-0.5">{r.testResults.map((t, i) => <li key={i} className={t.passed ? 'text-emerald-400' : t.passed === false ? 'text-red-400' : 'text-slate-400'}>{t.passed ? '✓' : t.passed === false ? '✗' : '–'} {mask(t.name)}{t.error && <span className="text-slate-400"> — {mask(t.error)}</span>}</li>)}</ul></Section>}
+          {step.type === 'script' && allDescendants(r).length > 0 && <Section title="Requests sent"><ul className="space-y-0.5 text-slate-300">{allDescendants(r).map((c, i) => <li key={i}>{c.method} {mask(c.name)} · {c.result.error ? mask(c.result.error) : c.result.status}</li>)}</ul></Section>}
+          {step.type === 'script' && (r.scriptLogs ?? []).length > 0 && <Section title="Console"><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{r.scriptLogs!.slice(0, 500).map(l => mask(l.args.join(' '))).join('\n')}</pre></Section>}
           {Object.keys(r.headers ?? {}).length > 0 && (
             <div>
               <button type="button" className="text-[11px] font-medium text-slate-400 hover:text-slate-200" aria-expanded={headers} onClick={() => setHeaders(h => !h)}>{headers ? '▾' : '▸'} Response headers</button>
