@@ -44,7 +44,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 
 What keeps a flow from running is shown on the block and in the **problems** list at the top; **Run** is off until it is fixed. A request that was deleted is such a problem: choose another one with **Change…**.
 
-A flow uses the requests of your collections, it does not copy them: a change of the request applies to the flow. On a phone, flows can be read and run, not edited.
+A flow uses the requests of your collections, it does not copy them: a change of the request applies to the flow. On a phone, see [Edit on a phone](#edit-on-a-phone).
 
 ## The Blocks
 
@@ -221,6 +221,16 @@ In the [web version](Web-Version), flows run in the browser. Without the local a
 - cookies are neither sent nor kept from one request to the next: an API that signs in with a cookie needs the local agent;
 - a script may take 30 seconds and is [not isolated](Web-Version#scripts-are-not-isolated);
 - a flow stops when you close or reload the page, and [schedules](#run-a-flow-on-a-schedule) are not available.
+
+## Edit on a phone
+
+On a narrow screen the canvas works with taps:
+
+- **+** on an output adds the block that comes next.
+- Tap the name of an output, then a block, to link them. **Unlink** takes the link away.
+- Tap a block to choose it; tap it again, or the pencil, for its settings. Once chosen, it can be dragged; otherwise a drag moves the canvas.
+- When you see the flow from far away, a tap on a block brings it closer.
+- The bar at the bottom always has: add, settings, undo, redo, duplicate, delete, arrange, and the results of the last run.
 
 ## See Also
 

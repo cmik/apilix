@@ -64,11 +64,13 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
 }
 
 /** The steps of the last run and, on the right, what happened in the chosen one. */
-export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenRequest, onClose }: {
+export default function FlowRunPanel({ run, focusNode, height, phone = false, onStep, onOpenRequest, onClose }: {
   run: FlowRun;
   /** A block chosen on the canvas: its last step is shown. */
   focusNode: string | null;
-  height: number;
+  height: number | string;
+  /** The steps above what happened in the chosen one, instead of next to it. */
+  phone?: boolean;
   onStep: (nodeId: string) => void;
   onOpenRequest: (collectionId: string, requestId: string, step: FlowStep) => void;
   onClose: () => void;
@@ -113,14 +115,14 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
       </div>
       {byCollection.map(([collectionId, hosts]) => <BlockedDomainsNotice key={collectionId} hosts={[...hosts]} collectionId={collectionId} />)}
       <UntrustedCertificateNotice hosts={run.steps.flatMap(s => s.result?.untrustedHosts ?? [])} />
-      <div className="flex min-h-0 flex-1">
-        <ol ref={listRef} className="w-2/5 max-w-md overflow-y-auto border-r border-slate-700 py-1" aria-label="Steps">
+      <div className={`flex min-h-0 flex-1 ${phone ? 'flex-col' : ''}`}>
+        <ol ref={listRef} className={`overflow-y-auto border-slate-700 py-1 ${phone ? 'max-h-[40%] shrink-0 border-b' : 'w-2/5 max-w-md border-r'}`} aria-label="Steps">
           {ordered.map((s, i) => (
             <Fragment key={s.step}>
             {branchOf(s) && (i === 0 || branchOf(ordered[i - 1]) !== branchOf(s)) && <li className="px-3 pt-1 text-[10px] font-medium text-slate-400" style={{ paddingLeft: 12 + Math.min(s.path.length - 1, 5) * 12 }}>Branch {branchOf(s)}</li>}
             <li className="flex items-center">
               {s.type === 'flow' && <button type="button" aria-label={`Steps of ${s.label}`} aria-expanded={!folded.has(s.step)} className="shrink-0 pl-2 text-[10px] text-slate-400 hover:text-slate-100" style={{ marginLeft: Math.min(s.path.length, 5) * 12 }} onClick={() => setFolded(was => { const next = new Set(was); if (!next.delete(s.step)) next.add(s.step); return next; })}>{folded.has(s.step) ? '▸' : '▾'}</button>}
-              <button type="button" aria-current={s === step} className={`flex min-w-0 flex-1 items-center gap-2 py-0.5 pr-3 ${s.type === 'flow' ? 'pl-1' : 'pl-3'} text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(blockOf(s)); }}>
+              <button type="button" aria-current={s === step} className={`flex min-w-0 flex-1 items-center gap-2 ${phone ? 'py-2' : 'py-0.5'} pr-3 ${s.type === 'flow' ? 'pl-1' : 'pl-3'} text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(blockOf(s)); }}>
                 <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={s.type === 'flow' ? undefined : { marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
                 <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
                 <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {mask(s.message ?? '')}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
@@ -130,7 +132,7 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
             </Fragment>
           ))}
         </ol>
-        <div className="min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
       </div>
     </div>
   );

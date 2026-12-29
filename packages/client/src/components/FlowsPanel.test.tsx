@@ -64,6 +64,30 @@ describe('the list of flows', () => {
     expect(ctx.current.state.flows[0].nodes).toHaveLength(2);
   });
 
+  it('on a phone: + adds after an output, an output then a block makes a link, and it can be undone', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    try {
+      render(<App flows={[flowOf()]} />);
+      fireEvent.click(screen.getByText('Checkout'));
+      fireEvent.click(await screen.findByLabelText('Add after next of Start', undefined, { timeout: 5000 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+      const flow = () => ctx.current.state.flows[0];
+      expect(flow().edges.map(e => e.out)).toEqual(['next']);
+      expect(screen.getByLabelText('Block settings')).toBeInTheDocument();
+      fireEvent.click(await screen.findByLabelText('Add after each item of Loop'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delay' }));
+      // an output of the other block is as good as the block itself
+      fireEvent.click(await screen.findByLabelText('Link next of Delay'));
+      fireEvent.click(screen.getByLabelText('Link when done of Loop'));
+      expect(flow().edges).toHaveLength(3);
+      fireEvent.click(screen.getByLabelText('Link next of Delay'));
+      fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+      expect(flow().edges).toHaveLength(2);
+      fireEvent.click(screen.getByLabelText('Undo'));
+      expect(flow().edges).toHaveLength(3);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('shows the flows that use a request, asked from the collection tree', () => {
     const uses = flowOf({ id: 'g', name: 'Order', nodes: [{ id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: 'Login' } }] });
     render(<App flows={[flowOf(), uses]} />);
