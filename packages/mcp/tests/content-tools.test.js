@@ -125,7 +125,7 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false], ['Calls', false]]);
     assert.deepEqual(all[0].requests, [{ block: 'a', collection: C, request: 'r1', name: 'Get it' }]);
     assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request: 'Old name' })).flows, []);
-    for (const request of ['r1', 'get it']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => f.id), ['f1']);
+    for (const request of ['r1', 'get it']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => [f.id, f.through]), [['f1', undefined], ['f4', ['f1']]]);
     const r = await s.call('get_flow', { workspace: FILE, flow: 'checkout' });
     const { flow } = ok(r);
     assert.deepEqual(flow.blocks[1], { id: 'a', type: 'request', label: 'Old name', collection: C, request: 'r1', name: 'Get it', settings: { retries: 1, retryDelay: 1000 }, outputs: { success: 'c' } });
@@ -141,6 +141,13 @@ test('flows: listed, found by the request they use, read without credentials', a
     const { problems } = publicFlow(gone, 'w', 'g');
     assert.ok(problems.some((p) => p.message.endsWith('uses a request that no longer exists')), JSON.stringify(problems));
     assert.ok(!JSON.stringify(maskFlow(publicFlow(gone, 'w', 'g'), createRedactor())).includes('Cut0ff'));
+    // a URL cut in a name that a message quotes: an input that is not there, a flow that cannot run
+    const cut = `https://bob:Cut0ff${'x'.repeat(130)}@h/`;
+    const inner = (name) => ({ id: 'i', name, version: 1, edges: [], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'b', type: 'request', x: 0, y: 0, data: {} }] });
+    const calling = { collections: [], flows: [{ id: 'g', name: 'G', version: 1, edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'a', type: 'flow', x: 0, y: 0, data: { flowId: 'i', name: 'I', inputs: [{ name: cut, value: '1' }] } }] }, inner(cut)] };
+    const quoted = publicFlow(calling, 'w', 'g').problems.map((p) => p.message).join(' ');
+    assert.match(quoted, /gives a value to <url>/);
+    assert.ok(!quoted.includes('Cut0ff'), quoted);
     // the names of requests and the problems that quote them
     const url = 'https://bob:Nam3dUrl@staging.example.com/login';
     const redactor = createRedactor();

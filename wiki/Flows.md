@@ -95,7 +95,7 @@ In the results, the steps of a branch are shown together.
 A part used in several flows (signing in, creating a customer) can be a flow of its own. The **Flow** block runs it.
 
 - Its **inputs** are those of the Start block of that flow; one left empty keeps the value it has there.
-- It sees its inputs, not the variables, loops and responses of the flow that runs it. In return, only the **outputs** of its End block come back, as variables: an output `token` is read as `{{token}}`.
+- It sees its inputs, not the variables, loops and responses of the flow that runs it. In return, only the **outputs** of its End block come back, as variables: an output `token` is read as `{{token}}`. An output that this run of the flow did not give (another End block, a failure) is removed: it does not keep the value of an earlier run.
 - The environment, the globals, the variables of the collections and the cookies are common: what one changes, the other sees. The environment chosen in the Start block of the flow that is run is not used.
 - **success** or **failure** follows the end of that flow. Its End block ends that flow only.
 - A flow cannot run itself, directly or through others, and flows can run each other on 5 levels at most: this is said before anything is sent.

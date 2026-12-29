@@ -2,12 +2,14 @@
 
 /** The flows of a workspace document, for reading only (they are made in the app). */
 
-const { readFlows, checkFlow, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
+const { readFlows, checkFlow, subFlows, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
 const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
 const CUT_NAME = /(uses a (?:request|flow) that no longer exists) \("[\s\S]*$/;
+/** Same for the other names a message quotes: what looks like a URL goes, as its password could have lost the "@" that tells it. */
+const cleanMessage = (message) => message.replace(CUT_NAME, '$1').split(' ').map((word) => (word.includes('://') ? '<url>' : word)).join(' ');
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
@@ -20,17 +22,21 @@ function requestOf(doc, file, names, node) {
 const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments), flows: list(doc.flows), checked: new Map() });
 const flowName = (raw) => String(raw.name || 'Untitled flow').slice(0, 200);
 
-/** Every flow; with `request` (an id or a name), those that send it. */
+/** Every flow; with `request` (an id or a name), those that send it, themselves or by a flow they run (`through`). */
 function publicFlows(doc, file, request) {
   const wanted = request === undefined ? null : request.trim().toLowerCase();
   const out = [];
   const names = indexRequests(doc.collections);
   const known = context(doc);
-  for (const raw of readFlows(doc.flows).slice(0, MAX_FLOWS)) {
-    const { flow, issues } = checkFlow(raw, known);
-    const requests = flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : [];
-    if (wanted !== null && !requests.some((r) => r.request === request || r.name.trim().toLowerCase() === wanted)) continue;
-    out.push({ id: raw.id, name: flowName(raw), ...(flow && flow.description ? { description: flow.description } : {}), blocks: list(raw.nodes).length, requests, canRun: !issues.some((i) => i.level === 'error') });
+  const checked = readFlows(doc.flows).slice(0, MAX_FLOWS).map((raw) => ({ raw, ...checkFlow(raw, known) }));
+  const requestsOf = (flow) => (flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : []);
+  const sends = (requests) => requests.some((r) => r.request === request || r.name.trim().toLowerCase() === wanted);
+  const senders = wanted === null ? null : new Set(checked.filter((c) => sends(requestsOf(c.flow))).map((c) => c.raw.id));
+  for (const { raw, flow, issues } of checked) {
+    const requests = requestsOf(flow);
+    const through = senders && flow ? subFlows(flow, doc.flows).flows.filter((f) => f.id !== raw.id && senders.has(f.id)).map((f) => f.id) : [];
+    if (senders && !senders.has(raw.id) && through.length === 0) continue;
+    out.push({ id: raw.id, name: flowName(raw), ...(flow && flow.description ? { description: flow.description } : {}), blocks: list(raw.nodes).length, requests, ...(through.length > 0 ? { through } : {}), canRun: !issues.some((i) => i.level === 'error') });
   }
   return out;
 }
@@ -40,7 +46,7 @@ function publicFlow(doc, file, wanted) {
   const { flow: raw, error } = findFlow(doc.flows, wanted);
   if (!raw) throw new WorkspaceError(`${error}: list_flows gives the ids`, 'ENOTFOUND');
   const { flow, issues } = checkFlow(raw, context(doc));
-  const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: i.message.replace(CUT_NAME, '$1') }));
+  const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: cleanMessage(i.message) }));
   if (!flow) return { id: raw.id, name: flowName(raw), blocks: [], problems };
   const names = indexRequests(doc.collections);
   const blocks = flow.nodes.map((n) => {

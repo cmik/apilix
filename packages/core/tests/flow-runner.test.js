@@ -471,6 +471,26 @@ test('sub-flow: its failure takes the failure output; an End block ends only the
   assert.deepEqual([handled.status, handled.message], ['passed', 'went on: empty']);
 });
 
+test('sub-flow: an output that is not given does not keep the value of the call before', async () => {
+  const pick = withInputs(sub('pick', [n('c', 'condition', { rules: [{ on: 'variable', name: 'i', op: 'equals', value: '0' }] }), n('e', 'end', { values: [{ name: 'o', value: 'first' }] }), n('z', 'end', {})], 's>c c.true>e c.false>z'), { i: '' });
+  const show = n('v', 'variable', { name: 'seen{{index}}', mode: 'value', value: '{{o}}' });
+  for (const together of [1, 2]) {
+    const main = flow([n('l', 'loop', { mode: 'count', count: '2', together }), f_('a', 'pick', { i: '{{index}}' }), { ...show, data: { ...show.data, name: 'seen' } }, n('e', 'end', { message: '{{seen}}' })], 's>l l>a a>v l.done>e');
+    const out = await run(main, { flows: [pick] });
+    assert.deepEqual([out.status, out.message], ['passed', '{{o}}'], `together ${together}`);
+  }
+  // nor when it fails
+  const bad = sub('bad', [r('x', 'missing'), n('e', 'end', { values: [{ name: 'o', value: 'x' }] })], 's>x x>e');
+  const out = await run(flow([n('v', 'variable', { name: 'o', mode: 'value', value: 'old' }), f_('a', 'bad'), n('e', 'end', { message: '[{{o}}]' })], 's>v v>a a.failure>e'), { flows: [bad] });
+  assert.equal(out.message, '[{{o}}]');
+});
+
+test('sub-flow: a branch that failed does not lose the outputs of the End block another one reaches', async () => {
+  const half = sub('half', [n('p', 'parallel', { branches: 2, onFailure: 'wait' }), r('x', 'missing'), n('d', 'delay', { ms: 60 }), n('e', 'end', { values: [{ name: 'o', value: 'out' }] })], 's>p p.b1>x p.b2>d d>e');
+  const out = await run(flow([f_('a', 'half'), n('e', 'end', { message: '[{{o}}]' })], 's>a a.failure>e'), { flows: [half] });
+  assert.deepEqual([out.status, out.message, out.steps.find((s) => s.type === 'flow').out], ['passed', '[out]', 'failure']);
+});
+
 test('sub-flow: several at once, in loops, and the same ids of blocks as the flow that runs it', () => withSlow(async ({ one, go, seen }) => {
   const get = withInputs(sub('get', [n('l', 'loop', { mode: 'count', count: '2' }), r('a', 'a')], 's>l l>a'), { id: '' });
   const main = flow([n('l', 'loop', { mode: 'count', count: '3', together: 3 }), f_('a', 'get', { id: '{{item}}' }), r('z', 'z')], 's>l l>a l.done>z');

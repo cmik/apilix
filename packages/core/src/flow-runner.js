@@ -178,7 +178,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const graphOf = (f) => {
     const nodes = new Map(f.nodes.map((n) => [n.id, n]));
     const links = new Map(f.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
-    return { name: f.name, nodes, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
+    const outputs = new Set(f.nodes.filter((n) => n.type === 'end').flatMap((n) => n.data.values.map((v) => v.name)));
+    return { name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
   };
   const graphs = new Map(subs.map((f) => [f.id, graphOf(f)]));
 
@@ -296,6 +297,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
       (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
+    };
+    /** Take away a variable of the flow: the innermost one of this name. */
+    const dropVariable = (name) => {
+      const frame = frameOf(name);
+      delete (frame ? frame.vars : flowVars)[name];
+      (frame ? frame.written : written.vars)?.add(name);
+      (frame ? frame.hidden : hidden).delete(name);
     };
 
     const sendRequest = async (node, request, at) => {
@@ -586,6 +594,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const [key, names] of lane.written.collections) for (const name of names) written.collections.get(key).add(name);
         if (halt.stopped) return { out: null, message: 'the run ended before this flow' };
         const { status, message, step: at, values = [] } = result || { ...ended, status: ended.status === 'failed' ? 'failed' : 'passed' };
+        // an output this end does not give must not keep the value of an earlier call
+        for (const name of inner.outputs) if (!values.some((v) => v.name === name)) dropVariable(name);
         for (const v of values) setVariable(v.name, v.value, v.secret);
         const returned = values.map((v) => ({ name: v.name, text: v.secret ? '••••••' : shown(v.value) }));
         const more = returned.length > 0 ? { returned } : {};
@@ -676,7 +686,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         end(step, done);
 
         if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
-        if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
+        if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step, done.values); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
         if (done.end) { call.finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step, done.values); return { status: 'stopped' }; }
         if (halt.stopped) return { status: 'stopped' };
         if (done.goTo) { node = graph.nodes.get(done.goTo); continue; }
