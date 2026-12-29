@@ -1,9 +1,21 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8'));
+
+/**
+ * Web mode (`npm start`): the page gets the APILIX_ACCESS_TOKEN the server was started with. In the page and nowhere
+ * else: do not use `define` for it. Dev server only, never in a build.
+ */
+const devToken = (): Plugin => ({
+  name: 'apilix-dev-token',
+  apply: 'serve',
+  transformIndexHtml: () => (process.env.APILIX_ACCESS_TOKEN
+    ? [{ tag: 'meta', attrs: { name: 'apilix-access-token', content: process.env.APILIX_ACCESS_TOKEN }, injectTo: 'head' as const }]
+    : []),
+});
 
 export default defineConfig(({ command, mode }) => {
   // VITE_APILIX_LIGHT=1: the web version without a server (see src/light). Read like the page does: shell variable or .env file.
@@ -15,8 +27,6 @@ export default defineConfig(({ command, mode }) => {
   return {
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
-    // Web mode (no desktop app): the same APILIX_ACCESS_TOKEN the server was started with, if any. Dev server only, never written into a build.
-    __APILIX_DEV_TOKEN__: JSON.stringify(command === 'serve' ? process.env.APILIX_ACCESS_TOKEN || '' : ''),
   },
   resolve: {
     alias: [
@@ -39,7 +49,7 @@ export default defineConfig(({ command, mode }) => {
       ]),
     ],
   },
-  plugins: [react()],
+  plugins: [react(), devToken()],
   worker: { format: 'es' },
   base: './',
   build: {
@@ -63,6 +73,8 @@ export default defineConfig(({ command, mode }) => {
   },
   server: {
     port: 5173,
+    // no other site reads the page (it holds the access token), not even one served on localhost
+    cors: false,
     proxy: {
       '/api': {
         target: 'http://localhost:3001',

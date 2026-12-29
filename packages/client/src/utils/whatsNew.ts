@@ -28,6 +28,12 @@ export const RELEASES: WhatsNewRelease[] = [
         wiki: 'Security-and-Encrypted-Data#tls-and-ssl-verification',
         behaviorChange: true,
       },
+      {
+        title: 'A question before the first terminal',
+        text: 'The desktop app asks once before it opens a terminal, or starts a capture browser that is not a usual one. The page can no longer use files you did not pick yourself.',
+        wiki: 'Security-and-Encrypted-Data#file-system-path-protection',
+        behaviorChange: true,
+      },
     ],
   },
   {
