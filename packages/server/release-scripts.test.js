@@ -9,23 +9,29 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..', '..');
-const { expectedFiles, releaseProblems } = require('../../scripts/check-release-files.js');
+const { expectedFiles, isNewer, releaseProblems } = require('../../scripts/check-release-files.js');
 
 const FAKE_GH = `#!/usr/bin/env bash
 set -eu
 echo "$*" >> "$FAKE/calls"
 case "$1 $2" in
+  "api "*) echo "\${TAGGED:-built}" ;;
+  "release list") echo "\${LATEST:-}" ;;
   "release view")
     [ -z "\${DOWN:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     [ -f "$FAKE/state" ] || { echo "release not found" >&2; exit 1; }
     case "$*" in
       *isDraft*) case "$(cat "$FAKE/state")" in draft) echo true ;; public) echo false ;; *) echo odd ;; esac ;;
-      *assets*) for f in "$FAKE"/assets/*; do [ ! -f "$f" ] || echo "$(($(wc -c < "$f"))) $(basename "$f")"; done ;;
+      *assets*) for f in "$FAKE"/assets/*; do [ ! -f "$f" ] || [ "$(cat "$f")" = cut ] || echo "$(($(wc -c < "$f"))) $(basename "$f")"; done ;;
     esac ;;
   "release create") echo draft > "$FAKE/state" ;;
   "release upload")
     for f in "$@"; do
-      if [ -f "$f" ] && [ "$(basename "$f")" != "\${LOSE:-}" ]; then cp "$f" "$FAKE/assets/$(basename "$f" | tr ' ' '.')"; fi
+      if [ -f "$f" ] && [ "$(basename "$f")" != "\${LOSE:-}" ]; then
+        to="$FAKE/assets/$(basename "$f" | tr ' ' '.')"
+        case "$*" in *--clobber*) ;; *) [ ! -f "$to" ] || { echo "asset under the same name already exists" >&2; exit 1; } ;; esac
+        cp "$f" "$to"
+      fi
     done ;;
   "release edit") case "$*" in *--draft=false*) echo public > "$FAKE/state" ;; esac ;;
 esac
@@ -39,18 +45,19 @@ function tempFolder(t) {
 
 const onGitHub = expectedFiles('9.9.9').map((name) => name.replaceAll(' ', '.')).sort();
 
-function publish(t, { state, lose, down, has = [] } = {}) {
+function publish(t, { state, lose, down, has = [], cut = [], tagged, latest } = {}) {
   const dir = tempFolder(t);
   for (const d of ['bin', 'assets', 'files']) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'calls'), '');
   for (const name of has) fs.writeFileSync(path.join(dir, 'assets', name), 'published');
+  for (const name of cut) fs.writeFileSync(path.join(dir, 'assets', name), 'cut');
   if (state) fs.writeFileSync(path.join(dir, 'state'), `${state}\n`);
   expectedFiles('9.9.9').forEach((name, i) => fs.writeFileSync(path.join(dir, 'files', name), 'x'.repeat(i + 1)));
-  const run = spawnSync('bash', [path.join(root, 'scripts', 'publish-release.sh'), 'v9.9.9', path.join(dir, 'files')], {
+  const run = spawnSync('bash', [path.join(root, 'scripts', 'publish-release.sh'), 'v9.9.9', path.join(dir, 'files'), 'built'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '' },
+    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '', TAGGED: tagged || '', LATEST: latest || '', GITHUB_REPOSITORY: 'some/repo' },
   });
   const stateFile = path.join(dir, 'state');
   return {
@@ -91,7 +98,7 @@ test('the release becomes public last, with every file', posix, (t) => {
   assert.equal(r.state, 'public');
   assert.deepEqual(r.assets, onGitHub);
   assert.match(r.calls.find((c) => c.startsWith('release create')), /--draft/);
-  assert.match(r.calls.at(-1), /--draft=false/);
+  assert.match(r.calls.at(-1), /--draft=false --latest=true/);
 });
 
 test('a file that GitHub did not receive leaves a draft', posix, (t) => {
@@ -112,26 +119,56 @@ test('a published release that is complete is left as it is', posix, (t) => {
   const r = publish(t, { state: 'public', has: onGitHub });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.kept);
-  assert.ok(r.calls.every((c) => c.startsWith('release view')));
+  assert.ok(r.calls.every((c) => /^(api|release view)/.test(c)));
 });
 
 test('a release published by hand gets the files it lacks, and keeps the others', posix, (t) => {
-  const r = publish(t, { state: 'public', has: ['apilix-macos', 'Apilix.Setup.9.9.9.exe'] });
+  const r = publish(t, { state: 'public', has: ['apilix-macos', 'Apilix.Setup.9.9.9.exe'], cut: ['apilix-linux'] });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.kept);
   assert.deepEqual(r.assets, onGitHub);
-  assert.ok(!r.calls.some((c) => c.includes('--clobber') || c.startsWith('release edit')));
+  assert.ok(!r.calls.some((c) => c.startsWith('release edit')));
 });
 
 test('an answer that is not understood stops everything', posix, (t) => {
   const r = publish(t, { state: 'odd' });
   assert.equal(r.status, 1);
-  assert.equal(r.calls.length, 1);
+  assert.equal(r.calls.length, 2);
 });
 
 test('nothing is created when GitHub cannot be read', posix, (t) => {
   const r = publish(t, { down: true });
   assert.equal(r.status, 1);
   assert.equal(r.state, 'none');
-  assert.equal(r.calls.length, 1);
+  assert.equal(r.calls.length, 2);
+});
+
+test('a tag moved to another commit during the build publishes nothing', posix, (t) => {
+  const r = publish(t, { tagged: 'other' });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'none');
+  assert.match(r.stderr, /now points to other/);
+});
+
+test('a draft that holds a file from elsewhere stays a draft', posix, (t) => {
+  const r = publish(t, { state: 'draft', has: ['Apilix-9.9.9-test.dmg'] });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'draft');
+  assert.match(r.stderr, /Apilix-9\.9\.9-test\.dmg/);
+});
+
+test('a version published late does not hide a newer one', posix, (t) => {
+  const r = publish(t, { latest: 'v9.9.10' });
+  assert.equal(r.state, 'public');
+  assert.match(r.calls.at(-1), /--latest=false/);
+});
+
+test('the order of the versions', () => {
+  assert.ok(isNewer('v1.0.0-beta.41', 'v1.0.0-beta.9'));
+  assert.ok(!isNewer('v1.0.0-beta.9', 'v1.0.0-beta.41'));
+  assert.ok(isNewer('v1.0.0', 'v1.0.0-beta.41'));
+  assert.ok(!isNewer('v1.0.0-beta.41', 'v1.0.0'));
+  assert.ok(isNewer('v1.10.0-beta.1', 'v1.9.0'));
+  assert.ok(!isNewer('v1.0.0', 'v1.0.0'));
+  assert.ok(isNewer('v1.0.0', ''));
 });
