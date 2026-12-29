@@ -21,6 +21,7 @@ const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { registerLoadRoutes, takeDataFile } = require('./load-routes');
+const { registerFlowRoutes } = require('./flow-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
 const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
@@ -1094,6 +1095,16 @@ app.post('/api/run', takeDataFile(upload), async (req, res) => {
   } finally {
     if (runId !== null) runStates.delete(runId);
   }
+});
+
+registerFlowRoutes(app, {
+  runStates,
+  databaseFns: (databases, vars) => ({
+    dbQueryFn: makeDatabaseQueryFn(databases, vars),
+    dbMongoQueryFn: makeDatabaseMongoQueryFn(databases, vars),
+    dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
+    dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
+  }),
 });
 
 // ─── Mock Server ───────────────────────────────────────────────────────────────
