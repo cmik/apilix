@@ -10,6 +10,11 @@ $Root = $PSScriptRoot
 Write-Host "`nAPILIX - Start" -ForegroundColor Yellow
 Write-Host "Root: $Root"
 
+# The server and the page share an access token made for this run (see scripts/start.js).
+if (-not $env:APILIX_ACCESS_TOKEN) {
+    $env:APILIX_ACCESS_TOKEN = (& node -p "require('crypto').randomBytes(32).toString('hex')")
+}
+
 # ── Server ─────────────────────────────────────────────────────────────────────
 
 Write-Host "`n==> Starting server (port 3001)..." -ForegroundColor Cyan

@@ -3,7 +3,7 @@
 
 // npm start: the API server and the dev server of the page; with --electron (npm run electron:dev) the desktop app too.
 // They share an access token made for this run (or the APILIX_ACCESS_TOKEN of the environment): the API server refuses
-// the calls of other programs and of other sites open in the browser.
+// the calls of other sites open in the browser. A program of this computer can still read it in the page.
 const crypto = require('node:crypto');
 const path = require('node:path');
 const { default: concurrently } = require('concurrently'); // the named export has neither output nor signals

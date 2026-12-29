@@ -62,11 +62,14 @@ test('a usual browser starts without a question; another program needs one yes, 
   fs.writeFileSync(program, '');
   await assert.rejects(access.browser(path.join(dir, 'missing')), /not found/);
   await assert.rejects(access.browser('my-browser'), /not found/);
+  await assert.rejects(access.browser('./my-browser'), /not found/);
   await assert.rejects(access.browser(program), /not allowed/);
   assert.deepEqual(await Promise.all([access.browser(program), access.browser(program)]), [program, program]);
   assert.equal(asked.length, 2, 'a second click waits for the same question');
   assert.match(asked[0].detail, new RegExp(program));
   await access.browser(program);
+  const byName = createNativeAccess({ dataDir: () => dir, ask: async () => false, writeJson() {}, platform: 'linux', env: { PATH: `.${path.delimiter}${dir}` } });
+  assert.equal(await byName.browser('my-browser'), program, 'a bare name is looked up in PATH');
   assert.equal(asked.length, 2);
   assert.throws(() => access.jsonFile(path.join(dir, APPROVALS_FILE)), 'the page cannot write the answers');
   assert.ok(knownBrowsers('darwin', {}).includes('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'));

@@ -2256,7 +2256,7 @@ async function ensureRepo(repoDir, config) {
 app.post('/api/sync/git/push', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, data, config, expectedVersion } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !data || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, data, config.remote, and dataDir are required' });
   }
@@ -2339,7 +2339,7 @@ app.post('/api/sync/git/push', async (req, res) => {
 app.post('/api/sync/git/pull', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, config } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }
@@ -2404,7 +2404,7 @@ app.post('/api/sync/git/pull', async (req, res) => {
 app.post('/api/sync/git/timestamp', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, config } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }

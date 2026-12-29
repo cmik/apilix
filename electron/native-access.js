@@ -58,6 +58,14 @@ function createNativeAccess({ dataDir, ask, writeJson, platform = process.platfo
     return full;
   }
 
+  const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+  /** The full path of a program, given as such or as a bare name to look up in PATH; '' when there is none. */
+  function findProgram(program) {
+    if (path.isAbsolute(program)) return isFile(program) ? program : '';
+    if (/[\\/]/.test(program)) return '';
+    return String(env.PATH || '').split(path.delimiter).filter((d) => path.isAbsolute(d)).map((d) => path.join(d, program)).find(isFile) || '';
+  }
+
   const approvalsFile = () => path.join(dataDir(), APPROVALS_FILE);
   function approvals() {
     try {
@@ -101,10 +109,8 @@ function createNativeAccess({ dataDir, ask, writeJson, platform = process.platfo
 
     /** The browser to start for the capture; asks once for a program that is not a usual browser. */
     async browser(program) {
-      const full = text(program);
-      let isFile = false;
-      try { isFile = path.isAbsolute(full) && fs.statSync(full).isFile(); } catch { /* not there */ }
-      if (!isFile) throw new Error('The browser was not found: give the full path of its program');
+      const full = findProgram(text(program));
+      if (!full) throw new Error('The browser was not found: give the path of its program');
       const normal = path.normalize(full);
       if ([...knownBrowsers(platform, env), ...approvals().programs].some((p) => same(p) === same(normal))) return normal;
       const yes = await once(`program:${normal}`, {

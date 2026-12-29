@@ -286,7 +286,7 @@ handleFromApp('delete-file', async (_event, { filePath }) => {
   }
 });
 
-// Recursively delete a directory (one of the files of the page in userData)
+// Recursively delete the folder of a workspace, or its git-sync copy
 handleFromApp('delete-directory', async (_event, { dirPath }) => {
   const dir = nativeAccess.deletableFolder(dirPath);
   try {
@@ -296,7 +296,7 @@ handleFromApp('delete-directory', async (_event, { dirPath }) => {
   }
 });
 
-// List files in a directory (one of the files of the page in userData)
+// List the snapshots of a workspace
 handleFromApp('list-dir', async (_event, { dirPath }) => {
   const dir = nativeAccess.listedFolder(dirPath);
   try {
@@ -637,12 +637,15 @@ function resolveTerminalCwd(requestedCwd) {
   return homedir;
 }
 
+let terminalAsked = false; // two clicks on Start must not open two shells
 handleFromApp('terminal-start', async (_event, rawOpts = {}) => {
   if (!pty || typeof pty.spawn !== 'function') {
     const details = ptyLoadError ? ` (${ptyLoadError.message})` : '';
     throw new Error(`Integrated terminal is unavailable because node-pty could not be loaded${details}.`);
   }
-  await nativeAccess.terminal();
+  if (terminalAsked) throw new Error('A question about the terminal is already open');
+  terminalAsked = true;
+  try { await nativeAccess.terminal(); } finally { terminalAsked = false; }
   const opts = rawOpts && typeof rawOpts === 'object' ? rawOpts : {};
   // Validate shellPath: must be an absolute path to an existing file.
   const shell = (() => {

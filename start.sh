@@ -10,6 +10,12 @@ PIDFILE_CLIENT="$ROOT/.pid_client"
 echo -e "\nAPILIX - Start"
 echo "Root: $ROOT"
 
+# The server and the page share an access token made for this run (see scripts/start.js).
+if [ -z "${APILIX_ACCESS_TOKEN:-}" ]; then
+  APILIX_ACCESS_TOKEN="$(node -p "require('crypto').randomBytes(32).toString('hex')")"
+fi
+export APILIX_ACCESS_TOKEN
+
 # ── Server ─────────────────────────────────────────────────────────────────────
 
 echo -e "\n==> Starting server (port 3001)..."

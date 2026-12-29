@@ -237,7 +237,9 @@ To run it behind a reverse proxy or reach it from another machine, set before st
 
 ### Access token
 
-The desktop app and `npm start` create a new random token each time they start, give it to their own server and to their page, and the server refuses any other call to `/api` (except `/api/health` and the OAuth redirect `/oauth/callback`). Other programs on the computer therefore cannot use the server, and a script of yours that called it directly must now send the header; there is nothing to configure.
+The desktop app creates a new random token each time it starts, gives it to its own server and to its window, and the server refuses any other call to `/api` (except `/api/health` and the OAuth redirect `/oauth/callback`). Other programs on the computer therefore cannot use the server, and a script of yours that called it directly must now send the header; there is nothing to configure.
+
+In web mode, `npm start` also makes a token for each run and gives it to the server and to the page. It keeps out the other websites open in your browser. It does not keep out a program of this computer, which can read the page and find the token there: use the desktop app for that.
 
 To call the API of `npm start` from a script, choose the token yourself before starting: `export APILIX_ACCESS_TOKEN=$(openssl rand -hex 32)`. The page then uses that one. It is never written into a build.
 
