@@ -569,6 +569,8 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
 | `--no-follow-redirects` | | Return redirect responses instead of following them automatically |
 | `--no-color` | | Disable ANSI colour sequences — useful for plain CI logs |
 
+The command line runs MySQL, PostgreSQL and MongoDB requests only: those of the other databases fail.
+
 `--databases` file example:
 
 ```json
@@ -596,38 +598,13 @@ apilix run ./collection.json --reporter junit --out ./artifacts/apilix.junit.xml
     "database": "app",
     "ssl": false,
     "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "sqlite_local",
-    "name": "Local SQLite",
-    "type": "sqlite",
-    "filePath": "./data/app.sqlite",
-    "readonly": false,
-    "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "redis_local",
-    "name": "Local Redis",
-    "type": "redis",
-    "host": "127.0.0.1",
-    "port": 6379,
-    "db": 0,
-    "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "dynamo_local",
-    "name": "Local DynamoDB",
-    "type": "dynamodb",
-    "region": "us-east-1",
-    "endpoint": "http://127.0.0.1:8000",
-    "createdAt": "2026-01-01T00:00:00.000Z"
   }
 ]
 ```
 
 Use IDs from this file in:
 
-- `request.database.connectionId` (preferred for SQL-like, Redis, and DynamoDB requests)
+- `request.database.connectionId` (preferred for SQL requests)
 - `request.sql.connectionId` (legacy SQL compatibility)
 - `request.mongodb.connection.connectionId` (named MongoDB)
 

@@ -49,8 +49,8 @@ Download the installer for your platform from the [Releases](https://github.com/
 |---|---|---|
 | macOS, Apple Silicon | `Apilix-x.x.x-arm64.dmg` | Mount the DMG and drag Apilix to Applications |
 | macOS, Intel | `Apilix-x.x.x.dmg` | Mount the DMG and drag Apilix to Applications |
-| Windows | `Apilix-x.x.x-portable.exe` | Portable — double-click to run, no installation required |
-| Linux | `Apilix-x.x.x.AppImage` | `chmod +x` the file, then run it |
+| Windows | `Apilix Setup x.x.x.exe` | Run the installer |
+| Linux | — | No desktop installer: `apilix-linux` is the command line; for the app, run it from source |
 
 To grab the latest release asset from a terminal, use GitHub CLI:
 
@@ -77,12 +77,6 @@ curl -fL -o Apilix.dmg "$DMG_URL"
 > Up to 1.0.0-beta.39, macOS may instead say that Apilix is damaged and only offer to move it to the Trash. If you downloaded it from the [releases page](https://github.com/cmik/apilix/releases), remove the download mark in a terminal, then open it:
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/Apilix.app
-> ```
-
-> **Linux AppImage:** Make the file executable before running:
-> ```bash
-> chmod +x Apilix-x.x.x.AppImage
-> ./Apilix-x.x.x.AppImage
 > ```
 
 Your data (collections, environments, settings) is stored locally:

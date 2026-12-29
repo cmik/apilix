@@ -166,7 +166,7 @@ apilix flow run workspace.json --flow "Checkout" --reporter junit --out flow.xml
 The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` for a mistake in the command or the flow. `apilix flow run --help` lists the other options (domains, certificates, proxy, schemas), which are those of `apilix run`.
 
 - Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
-- SQLite requests do not run from the command line, as with `apilix run`.
+- Of the database requests, the command line runs those of MySQL, PostgreSQL and MongoDB only, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
 
 ## Run a Flow on a Schedule

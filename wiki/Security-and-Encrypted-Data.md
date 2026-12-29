@@ -223,7 +223,7 @@ Apilix checks the certificate of every HTTPS and gRPC server it calls: requests,
 The trusted authorities are:
 
 1. **Node's built-in Mozilla CA bundle**
-2. **The authorities added to your system** (macOS Keychain, Windows store, Linux files), for example the one of your company or of `mkcert`
+2. **The authorities added to your system** (macOS Keychain, Windows store, Linux files), for example the one of your company or of `mkcert` (from source, this needs Node.js 22.15 or later)
 3. The file named by `NODE_EXTRA_CA_CERTS`
 4. Your [custom CA certificates](Settings-and-Configuration#custom-ca-certificate)
 

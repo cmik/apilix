@@ -24,7 +24,7 @@ export const RELEASES: WhatsNewRelease[] = [
     items: [
       {
         title: 'Flows: chain requests on a canvas',
-        text: 'The new Flows page links requests with conditions, loops, parallel branches, scripts and other flows. Run a flow in the app, on a schedule or from the command line. Update every device that shares a workspace first: version 1.0.0-beta.40 and earlier remove its flows when they save it.',
+        text: 'The new Flows page links requests with conditions, loops, parallel branches, scripts and other flows. Run a flow in the app, on a schedule or from the command line (the web version needs the local agent). Update every device that shares a workspace first: version 1.0.0-beta.40 and earlier remove its flows when they save it.',
         wiki: 'Flows',
       },
       {
