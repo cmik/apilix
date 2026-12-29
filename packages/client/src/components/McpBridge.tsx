@@ -1,5 +1,6 @@
 import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
@@ -293,7 +294,8 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     const before = dataOf(now);
     guard(now, restoreSecrets(p.doc as WorkspaceData, before)); // an edit may have started while the approval was open
     try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
-    dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
+    // at once: the server reads the workspace again as soon as it has the answer, for the revision of its next change
+    flushSync(() => dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) }));
     undoSeq.current += 1;
     setUndo({ n: undoSeq.current, tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };
