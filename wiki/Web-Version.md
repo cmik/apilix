@@ -18,6 +18,7 @@ The public site is at `https://apilix.cmik.me`. It is rebuilt and published to C
 | Declarative assertions | Same as elsewhere |
 | Pre-request and test scripts | Run in a Web Worker with the real `apx.*` / `pm.*` runtime, including `apx.executeRequest` for child requests. 30 s limit per script (child requests not counted) |
 | Collection Runner | The real runner: iterations, CSV / JSON data rows, retries, `setNextRequest`, stop on failure, budgets, schema checks, pause / stop |
+| [Flows](Flows) | The same editor and the same runner: branches, loops, flows run by other flows, scripts. The blocks a browser cannot do are marked before the run |
 | Import | Postman collections and environments (checked in Chrome); the other import formats run in the client but have not been checked one by one in this version |
 
 Your data stays in this browser (`localStorage`). Nothing is sent to the site that serves the page.
@@ -33,7 +34,6 @@ Without an agent, these are not available, and the app says so at once instead o
 - Databases (SQL, MongoDB, Redis, DynamoDB, Cassandra...), gRPC, WebSocket requests.
 - Proxy, TLS options, request timings.
 - Mock server and Schedules (they need a server that stays running).
-- [Flows](Flows).
 
 The request types that need a server are hidden from the method list until an agent is connected.
 

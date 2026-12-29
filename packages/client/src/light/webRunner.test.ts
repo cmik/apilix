@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { runCollectionInBrowser, stopWebRun } from './webRunner';
+import { runCollectionInBrowser, runFlowInBrowser, stopWebRun } from './webRunner';
 import type { RunPayload, RunStreamCallbacks } from '../api';
 
 // In these tests the runner's own `require('./request-engine')` is the real (Node) engine: a plain `require` is not
@@ -40,6 +40,51 @@ function record() {
   };
   return { events, results, callbacks };
 }
+
+describe('a flow in the browser', () => {
+  const flow = (nodes: Array<[string, string, object]>, links: Array<[string, string, string]>) => ({
+    collections: [{ _id: 'c', info: { name: 'C' }, item: [item('a', 'A', '/a'), item('b', 'B', '/b')] }],
+    flow: { id: 'f', name: 'F', version: 1, nodes: [['s', 'start', {}], ...nodes].map(([id, type, data]) => ({ id, type, x: 0, y: 0, data })), edges: links.map(([from, out, to]) => ({ id: `${from}${to}`, from, out, to })) },
+  });
+  const sends = (id: string): [string, string, object] => [id, 'request', { collectionId: 'c', requestId: id, name: id }];
+
+  it('sends the events of the server, together', async () => {
+    const events: string[] = [];
+    let batches = 0;
+    let last = 0;
+    await runFlowInBrowser(flow([sends('a'), sends('b')], [['s', 'next', 'a'], ['a', 'success', 'b']]), (event, data) => { events.push(`${event} ${(data as { nodeId?: string }).nodeId ?? ''}`.trim()); const now = performance.now(); if (now - last > 4) batches++; last = now; });
+    expect(events).toEqual(['run-id', 'step-start s', 'step-end s', 'step-start a', 'step-end a', 'step-start b', 'step-end b', 'flow-end']);
+    expect(batches).toBeLessThan(events.length);
+    expect(seen).toEqual(['/a', '/b']);
+  });
+
+  it('lets the page breathe between blocks that send nothing', async () => {
+    const turns = flow([['l', 'loop', { mode: 'count', count: '400', max: 400 }], ['v', 'variable', { name: 'x', mode: 'value', value: 'y' }]], [['s', 'next', 'l'], ['l', 'each', 'v']]);
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 3)); // as if each block took a while
+    const channels = vi.spyOn(globalThis, 'MessageChannel');
+    let status = '';
+    await runFlowInBrowser(turns, (event, data) => { if (event === 'flow-end') status = (data as { status: string }).status; });
+    const pauses = channels.mock.calls.length;
+    now.mockRestore(); channels.mockRestore();
+    expect(status).toBe('passed');
+    expect(pauses).toBeGreaterThan(50);
+  });
+
+  it('refuses one that cannot run, and stops by its id or its signal', async () => {
+    await expect(runFlowInBrowser(flow([sends('gone')], [['s', 'next', 'gone']]), () => {})).rejects.toThrow(/cannot run/);
+    const wait = flow([['d', 'delay', { ms: 5000 }], sends('a')], [['s', 'next', 'd'], ['d', 'next', 'a']]);
+    const statusOf = async (act: (runId: string, cancel: AbortController) => void) => {
+      let status = '';
+      const cancel = new AbortController();
+      await runFlowInBrowser(wait, (event, data) => { const d = data as { runId: string; status: string }; if (event === 'run-id') act(d.runId, cancel); if (event === 'flow-end') status = d.status; }, cancel.signal);
+      return status;
+    };
+    expect(await statusOf(runId => stopWebRun(runId))).toBe('stopped');
+    expect(await statusOf((_id, cancel) => cancel.abort())).toBe('stopped');
+    expect(seen).toEqual([]);
+  });
+});
 
 describe('Runner in the browser', () => {
   it('runs every request for every row of a CSV file, with the row in the variables and the same events as the server', async () => {

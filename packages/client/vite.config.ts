@@ -40,6 +40,8 @@ export default defineConfig(({ command, mode }) => {
         { find: /^crypto$/, replacement: resolve(__dirname, 'src/light/shims/crypto.ts') },
         // ... and the collection runner, which asks for the HTTP engine by relative path
         { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },
+        // ... and the flow runner, for its Script block (the Worker asks for the real one by the name of the package)
+        { find: /^\.\/script-runtime(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/scriptRuntime.ts') },
         // csv-parse: the collection runner's fallback path is for the packaged CLI, the package export is the one to use
         { find: /^csv-parse\/dist\/cjs\/sync\.cjs$/, replacement: 'csv-parse/sync' },
         { find: /^node:(path|worker_threads)$/, replacement: resolve(__dirname, 'src/light/shims/empty.ts') },

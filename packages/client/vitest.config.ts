@@ -29,6 +29,7 @@ export default defineConfig({
       { find: '@apilix/core/docs', replacement: resolve(__dirname, '../core/src/docs/index.js') },
       // the browser Runner (light mode): the real collection runner, fed by the browser engine
       { find: '@apilix/core/collection-runner', replacement: resolve(__dirname, '../core/src/collection-runner.js') },
+      { find: '@apilix/core/flow-runner', replacement: resolve(__dirname, '../core/src/flow-runner.js') },
       { find: '@apilix/core/flatten-items', replacement: resolve(__dirname, '../core/src/flatten-items.js') },
       { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },
       { find: '@apilix/core', replacement: resolve(__dirname, '../core/src/index.js') },

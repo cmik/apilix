@@ -23,6 +23,10 @@ export interface ScriptRunMessage {
     context: Record<string, unknown>;
     requestId?: string;
     iteration?: number;
+    secretKeys?: string[];
+    allowedDomains?: string[] | null;
+    /** For the Script block of a flow: `[{ id, label, response }]`. */
+    flowResponses?: unknown[];
   };
 }
 export interface ExecReplyMessage { type: 'execResult'; callId: number; result?: unknown; error?: string }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { executeRequest, flattenItemsWithScripts } from './requestEngine';
+import { buildVariables, executeRequest, flattenItemsWithScripts, setRunSignal, WIRE_TEXT } from './requestEngine';
+import * as server from '../../../../core/src/request-engine.js';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -21,6 +22,27 @@ describe('request engine stand-in for the browser Runner', () => {
     const r = await executeRequest(item, { environment: { e: '1' }, collectionVariables: { c: '2' }, globals: { g: '3' } });
     expect(r.status).toBe(0);
     expect([r.updatedEnvironment, r.updatedCollectionVariables, r.updatedGlobals]).toEqual([{ e: '1' }, { c: '2' }, { g: '3' }]);
+  });
+
+  it('has the variables of the server, and the response as it was received', async () => {
+    const [env, coll, globals, row] = ['env', 'coll', 'globals', 'row'].map((who, i) => Object.fromEntries(['a', 'b', 'c', 'd'].slice(0, [2, 3, 4, 1][i]).map(k => [k, who])));
+    const defaults = [{ key: 'd', value: 'x' }, { key: 'e', value: 'default' }, { key: 'f', value: 'off', disabled: true }];
+    expect(buildVariables(env, coll, globals, row, defaults)).toEqual(server.buildVariables(env, coll, globals, row, defaults));
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('{"id":12345678901234567890}', { headers: { 'content-type': 'application/json' } })));
+    const r = await executeRequest({ id: 'a', name: 'a', request: { method: 'GET', url: 'https://a.test' } } as never, {}) as unknown as Record<symbol, string>;
+    expect(r[WIRE_TEXT]).toBe('{"id":12345678901234567890}');
+    expect(Object.getOwnPropertySymbols({ ...r })).toEqual([]);
+  });
+
+  it('a request of a flow is stopped by its own signal, not by the Stop of the Runner', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url, { signal }) => { if (signal.aborted) throw new DOMException('x', 'AbortError'); return new Response('{}'); }));
+    const item = { id: 'a', name: 'a', request: { method: 'GET', url: 'https://a.test' } } as never;
+    setRunSignal(AbortSignal.abort());
+    try {
+      expect((await executeRequest(item, { signal: new AbortController().signal })).status).toBe(200);
+      expect((await executeRequest(item, { signal: AbortSignal.abort() })).error).toBe('Cancelled');
+      expect((await executeRequest(item, {})).error).toBe('Cancelled');
+    } finally { setRunSignal(undefined); }
   });
 
   it('flattens folders with their scripts, like the server engine', () => {

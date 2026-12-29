@@ -215,7 +215,12 @@ A workspace export holds its flows; the export of a single collection does not.
 | Duration of a run | 30 minutes |
 | Delay | 5 minutes |
 
-Flows are run by the local server: the [web version](Web-Version) needs the local agent.
+In the [web version](Web-Version), flows run in the browser. Without the local agent:
+
+- requests a browser cannot send (databases, gRPC...), and those sent without their file or their authentication (OAuth, Digest), are marked on the canvas and listed under **notes** before you run;
+- cookies are neither sent nor kept from one request to the next: an API that signs in with a cookie needs the local agent;
+- a script may take 30 seconds and is [not isolated](Web-Version#scripts-are-not-isolated);
+- a flow stops when you close or reload the page, and [schedules](#run-a-flow-on-a-schedule) are not available.
 
 ## See Also
 

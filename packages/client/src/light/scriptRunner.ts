@@ -16,6 +16,8 @@ export interface ScriptOutcome {
   updatedGlobalMutations: Record<string, string>;
   /** Names removed from each scope with unset() or clear(). */
   removed?: { environment: string[]; collectionVariables: string[]; globals: string[] };
+  /** What the Script block of a flow did to the variables of the flow. */
+  flow?: { set: Record<string, string>; removed: string[] };
   consoleLogs: Array<{ level: string; args: string[] }>;
   childRequests: unknown[];
   skipRequest?: boolean;
@@ -49,8 +51,12 @@ export function runScriptInWorker(
   deps: ScriptRunMessage['deps'],
   child: ChildExecutor | null = null,
   timeoutMs = SCRIPT_TIMEOUT_MS,
+  /** Stop: the script is cut short. */
+  signal?: AbortSignal,
 ): Promise<ScriptOutcome> {
   return new Promise((resolve) => {
+    const stopped = () => failOutcome(typeof signal?.reason === 'string' ? signal.reason : 'Stopped');
+    if (signal?.aborted) { resolve(stopped()); return; }
     let w: Worker;
     try { w = acquire(); } catch (err) { resolve(failOutcome(`Scripts cannot run in this browser: ${(err as Error).message}`)); return; }
     const id = nextId++;
@@ -61,10 +67,13 @@ export function runScriptInWorker(
       if (done) return;
       done = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
       w.onmessage = null; w.onerror = null;
       if (reusable && idle.length < MAX_IDLE) idle.push(w); else w.terminate();
       resolve(outcome);
     };
+    const stop = () => finish(stopped(), false);
+    signal?.addEventListener('abort', stop);
     let used = 0; // script time spent before the last child request started
     let startedAt = Date.now();
     const arm = () => { clearTimeout(timer); startedAt = Date.now(); timer = setTimeout(() => finish(failOutcome(`Script execution timed out after ${timeoutMs} ms`), false), Math.max(1, timeoutMs - used)); };
