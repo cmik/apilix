@@ -78,9 +78,10 @@ const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[
 const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
 
 /** Would this text be masked when read: a password in a URL or in a JSON body, a known secret? */
-function holdsCredential(value, redactor, body, code) {
+function holdsCredential(value, redactor, body) {
   if (typeof value !== 'string' || !value || value.includes(PLACEHOLDER)) return false;
-  return [code ? redactor.code(value, 1e6) : redactor.text(value, 1e6), redactor.scrub(value), body ? redactor.body(value) : ''].some((v) => String(v).includes(PLACEHOLDER));
+  // whatever the server may show (--include-credentials)
+  return [coreRedact.redactUrlsInCode(value, false), redactor.scrub(value), body ? coreRedact.redactBodyText(value, false) : ''].some((v) => String(v).includes(PLACEHOLDER));
 }
 
 /** A literal password or token is typed by the user in the app, never by an agent. `known`: what was there already, as it is stored and as it is read. */
@@ -97,7 +98,7 @@ function noCredential(data, known, redactor, where) {
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string' && CREDENTIAL_NAME.test(n));
     if ((!ORDER.test(check.op) && names.some((n) => byName(CREDENTIAL_NAME.exec(n)[0], check.value))) || holdsCredential(check.value, redactor, true)) refuse('a rule');
   }
-  for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, false, key === 'script')) refuse(`"${key}"`);
+  for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, false)) refuse(`"${key}"`);
 }
 
 /** The settings that would not be stored as they were given: what the agent wrote, what it would become. */
@@ -178,6 +179,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const where = `block "${block.id}"`;
   const type = block.type === undefined && old ? old.type : block.type;
   if (!model.NODE_TYPES.includes(type)) fail(`${where}: "type" must be one of ${model.NODE_TYPES.join(', ')}`);
+  if (old && !shown) fail(`${where} is beyond the ${model.MAX_NODES} blocks a flow can have: the user must repair it in the app first`);
   if (old && old.type !== type) fail(`${where} is a ${old.type} block: remove it and add another one to change its kind`);
   for (const key of ['collection', 'request', 'flow', 'environment']) if (block[key] !== undefined && !list(KEYS[type]).includes(key)) fail(`${where}: "${key}" does not go with a ${type} block`);
   const given = block.settings === undefined ? {} : block.settings;
@@ -312,8 +314,9 @@ function openFlow(workspace, file, wanted, redactor) {
   if (!checkFlow(flow).flow) fail('This flow was made with a newer version of Apilix: it cannot be changed here');
   const ids = list(flow.nodes).map((n) => (isPlain(n) ? n.id : undefined));
   if (ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) fail('This flow has blocks that cannot be read: the user must repair it in the app first');
-  const shown = maskFlow(publicFlow(workspace, file, flow.id), redactor);
-  return { flow, shown, blocks: new Map(shown.blocks.map((b) => [b.id, b])) };
+  const plain = publicFlow(workspace, file, flow.id);
+  const shown = maskFlow(plain, redactor);
+  return { flow, shown, blocks: new Map(shown.blocks.map((b, i) => [plain.blocks[i].id, b])) };
 }
 
 function texts(next, args, old, shown, changes, redactor) {
@@ -348,7 +351,7 @@ function upsertFlow(workspace, args, { file, redactor }) {
   texts(next, args, old, opened && opened.shown, what, redactor);
   const ignored = [];
   if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, redactor, remove: [], arrangeAll: args.arrange === true }, what, ignored);
-  const changes = old ? [`~ flow "${redactor.text(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
+  const changes = old ? [`~ flow "${redactor.code(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
   return finish(workspace, doc, next, old, changes, ignored);
 }
 
@@ -366,7 +369,7 @@ function patchFlow(workspace, args, { file, redactor }) {
   if (args.blocks !== undefined || remove.length > 0 || args.arrange === true) {
     next = graph(workspace, file, next, args.blocks === undefined ? [] : readBlocks(args.blocks), opened, { merge: true, redactor, remove, arrangeAll: args.arrange === true }, what, ignored);
   }
-  return finish(workspace, doc, next, opened.flow, [`~ flow "${redactor.text(opened.flow.name)}": ${what.join(', ') || 'no change'}`], ignored);
+  return finish(workspace, doc, next, opened.flow, [`~ flow "${redactor.code(opened.flow.name)}": ${what.join(', ') || 'no change'}`], ignored);
 }
 
 /** The flow with the blocks that were given. `merge`: over those it has; otherwise in their place. */
@@ -407,7 +410,7 @@ function deleteFlow(workspace, { flow: wanted }, { redactor }) {
   const { flow, error } = findFlow(doc.flows, wanted);
   if (!flow) fail(`${error}: list_flows gives the ids`);
   doc.flows = doc.flows.filter((f) => !isPlain(f) || f.id !== flow.id);
-  return { doc, id: flow.id, changes: [`- flow "${redactor.text(flow.name)}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
+  return { doc, id: flow.id, changes: [`- flow "${redactor.code(flow.name)}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
 }
 
 module.exports = { upsertFlow, patchFlow, deleteFlow };

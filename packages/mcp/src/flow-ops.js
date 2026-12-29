@@ -74,7 +74,7 @@ function publicFlow(doc, file, wanted) {
 
 /** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
 function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScript = false) {
-  if (typeof v === 'string') return redactor.scrub(isScript ? redactor.code(v, scriptMax) : redactor.text(v, MAX_TEXT_SHOWN));
+  if (typeof v === 'string') return redactor.scrub(redactor.code(v, isScript ? scriptMax : MAX_TEXT_SHOWN));
   if (!v || typeof v !== 'object' || depth > 60) return v;
   if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, scriptMax, depth + 1));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script')]));
@@ -85,7 +85,7 @@ function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScri
  * URLs. Done on this answer only: a value of a flow ("CARD_DECLINED" under `error.code`) must not be masked elsewhere.
  */
 function maskFlow(flow, redactor) {
-  const text = (v) => (typeof v === 'string' ? redactor.text(v, MAX_TEXT_SHOWN) : v);
+  const text = (v) => (typeof v === 'string' ? redactor.code(v, MAX_TEXT_SHOWN) : v);
   // a value can also be a JSON or a form with a password in it
   const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.body(redactor.byName(String(name ?? ''), v))));
   const namesOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean);
@@ -103,8 +103,15 @@ function maskFlow(flow, redactor) {
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  const scripts = flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [b.settings.script.length] : []));
-  const scriptMax = scripts.reduce((n, l) => n + Math.min(l, MAX_SCRIPT_SHOWN), 0) <= MAX_SCRIPTS_SHOWN ? MAX_SCRIPT_SHOWN : Math.floor(MAX_SCRIPTS_SHOWN / scripts.length);
+  // the short scripts are shown whole; the long ones share what is left
+  const lengths = flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [Math.min(b.settings.script.length, MAX_SCRIPT_SHOWN)] : [])).sort((a, b) => a - b);
+  let left = MAX_SCRIPTS_SHOWN;
+  let scriptMax = MAX_SCRIPT_SHOWN;
+  for (const [i, length] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - i));
+    if (length > share) { scriptMax = share; break; }
+    left -= length;
+  }
   return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor, scriptMax);
 }
 

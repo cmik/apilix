@@ -46,3 +46,13 @@ test('redaction helpers are exposed as the public @apilix/core/redact subpath', 
     assert.ok(name in pub, name);
   }
 });
+
+test('code and sentences: what reads a variable stays, a literal does not, and a long text takes no time', () => {
+  for (const same of ['`https://h/?token=${t}`;', '(see https://h/a(b))', 'a ? token = 1 : 2', 'Bearer `${t}`', 'x{{__tpl7__}}']) assert.equal(r.redactUrlsInCode(same, false), same);
+  assert.equal(r.redactUrlsInCode('(https://h/?token=abc)', false), `(https://h/?token=${r.REDACTED})`);
+  assert.equal(r.redactUrlsInText('(https://h/?token=abc))', false), `(https://h/?token=${r.REDACTED}))`);
+  assert.equal(r.redactUrlsInCode('`https://${u}:pass1@h/`', false), `\`https://${r.REDACTED}@h/\``);
+  const from = Date.now();
+  for (const closers of [')', '])', '}])']) r.redactUrlsInText(`//${closers.repeat(50000)}`, false);
+  assert.ok(Date.now() - from < 1000);
+});

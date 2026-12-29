@@ -194,12 +194,12 @@ test('long texts: a description is not cut without a word, and several long scri
 });
 
 test('a script can build an Authorization header, and reads back as it is', () => {
-  const scripts = ['const h = `Bearer ${token}`;', '// Send a Bearer token', "check('Basic auth check ok')", 'const h = `Bearer {{tok}}`;', "const h = `Bearer ${apx.environment.get('tok')}`;"];
+  const scripts = ['const h = `Bearer ${token}`;', '// Send a Bearer token', "check('Basic auth check ok')", 'const h = `Bearer {{tok}}`;', "const h = `Bearer ${apx.environment.get('tok')}`;", 'const u = `https://h/?token=${t}`; go(u);', 'const u = `https://${user}:${pw}@h/`;', "const u = 'https://h/?token=' + t;", 'const a = b ? token = 1 : 2;'];
   for (const script of scripts) {
     const { doc } = create(workspace(), { name: 'F', blocks: [start({ next: 'x' }), { id: 'x', type: 'script', settings: { script } }] });
     assert.equal(show(doc, doc.flows[0].id).blocks[1].settings.script, script);
   }
-  for (const script of ["h = 'Bearer eyJhbGciOi.x1'", 'h = `Bearer ${a}eyJhbGciOi1`', "h = 'Basic Ym9iOnB3'", "u = 'https://bob:pass1234@h/'"]) {
+  for (const script of ["h = 'Bearer eyJhbGciOi.x1'", 'h = `Bearer ${a}eyJhbGciOi1`', "h = 'Basic Ym9iOnB3'", "u = 'https://bob:pass1234@h/'", 'u = `https://${user}:pass1234@h/`', 'u = `https://h/?token=abc123${t}`', "u = '/a?token=abc123'"]) {
     refused(() => create(workspace(), { name: 'F', blocks: [start({ next: 'x' }), { id: 'x', type: 'script', settings: { script } }] }), /literal credential/);
   }
 });
@@ -229,4 +229,35 @@ test('the name of a flow is told without the password of its URL', () => {
   const doc = workspace([stored([], { name: 'https://bob:pass1234@h/' })]);
   const all = [patch(doc, { flow: 'f', description: 'x' }), create(doc, { flow: 'f', description: 'x' }), deleteFlow(doc, { flow: 'f' }, ctxOf(doc))];
   for (const r of all) assert.ok(!r.changes.join().includes('pass1234'), r.changes.join());
+});
+
+test('ordinary words after "Basic" or "Bearer" are not a credential', () => {
+  const { doc } = create(workspace(), { name: 'Basic checkout', description: 'Bearer token refresh', blocks: [start({ next: 'e' }, { label: 'Basic auth', settings: { inputs: [{ name: 'offer', value: 'Basic plan' }] } }), { id: 'e', type: 'end', settings: { message: 'Bearer token missing' } }] });
+  const shown = show(doc, doc.flows[0].id);
+  assert.deepEqual([shown.name, shown.description, shown.blocks[0].label, shown.blocks[0].settings.inputs[0].value, shown.blocks[1].settings.message], ['Basic checkout', 'Bearer token refresh', 'Basic auth', 'Basic plan', 'Bearer token missing']);
+});
+
+test('a literal credential is refused even by a server that shows them', () => {
+  const doc = workspace();
+  const ctx = { file: FILE, redactor: createRedactor({ includeCredentials: true }) };
+  const end = (settings) => () => upsertFlow(doc, { name: 'F', blocks: [start({ next: 'e' }), { id: 'e', type: 'end', settings }] }, ctx);
+  refused(end({ message: 'https://bob:pass1234@h/' }), /literal credential/);
+  refused(end({ values: [{ name: 'body', value: '{"password":"hunter2-hunter2"}' }] }), /literal credential/);
+  refused(end({ message: 'Bearer eyJhbGciOi.x1' }), /literal credential/);
+});
+
+test('a block whose id is a secret can be changed; one beyond the limit is refused with the reason', () => {
+  const doc = workspace([stored([{ id: 'prodSecret_5f4e', type: 'delay', data: { ms: 1 } }])]);
+  assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'prodSecret_5f4e', settings: { ms: 2 } }] }), 'prodSecret_5f4e').ms, 2);
+  const many = workspace([stored(Array.from({ length: 210 }, (_, i) => ({ id: `d${i}`, type: 'delay', data: { ms: 1 } })))]);
+  refused(() => patch(many, { flow: 'f', blocks: [{ id: 'd205', settings: { ms: 2 } }] }), /beyond the 200 blocks/);
+});
+
+test('long scripts do not cut the short ones', () => {
+  const script = (n) => 'x'.repeat(n);
+  const sizes = [...Array(3).fill(20000), ...Array(12).fill(3000)];
+  const doc = workspace([stored(sizes.map((n, i) => ({ id: `x${i}`, type: 'script', data: { collectionId: '', script: script(n) } })))]);
+  const shown = show(doc, 'f').blocks.slice(1).map((b) => b.settings.script);
+  assert.ok(shown.slice(3).every((s) => s === script(3000)));
+  assert.ok(shown.join('').length < 51000);
 });
