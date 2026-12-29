@@ -45,6 +45,7 @@ const openapiConformance = require('./openapi-conformance');
 const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const flowModel = require('./flow-model');
+const flowRunner = require('./flow-runner');
 const runTags = require('./run-tags');
 const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
@@ -82,6 +83,8 @@ module.exports = {
   collectFailedPairs: collectionRunner.collectFailedPairs,
   diffRuns: runDiff.diffRuns,
   analyzeFlakiness: runFlaky.analyzeFlakiness,
+  prepareFlowRun: flowRunner.prepareFlowRun,
+  executePreparedFlowRun: flowRunner.executePreparedFlowRun,
   checkFlow: flowModel.checkFlow,
   findFlow: flowModel.findFlow,
   readFlows: flowModel.readFlows,
@@ -123,6 +126,7 @@ module.exports = {
   summarizeRun: runnerReporters.summarizeRun,
   buildJsonReport: runnerReporters.buildJsonReport,
   buildJUnitReport: runnerReporters.buildJUnitReport,
+  buildFlowJUnitReport: runnerReporters.buildFlowJUnitReport,
   buildHtmlReport: runReportHtml.buildHtmlReport,
   redactReport: runReportHtml.redactReport,
 

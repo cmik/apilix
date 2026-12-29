@@ -1,0 +1,71 @@
+'use strict';
+
+/** Pieces of `apilix flow` that need no network: reading a workspace file, the inputs, the text of a run. */
+
+const { looksEncrypted } = require('@apilix/core/stored-secrets');
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The workspace of an export of the app (`{ apilixWorkspaceExport, data }`) or of a workspace file. */
+function readWorkspace(json) {
+  const data = isObject(json) && isObject(json.data) ? json.data : json;
+  if (!isObject(data) || !Array.isArray(data.collections)) {
+    throw new Error('This is not a workspace file: export the workspace from Apilix (Workspaces > Export)');
+  }
+  return data;
+}
+
+/** "name=value" options as an object. The value may hold other "=". */
+function parseInputs(list) {
+  const out = Object.create(null);
+  for (const text of list || []) {
+    const at = String(text).indexOf('=');
+    if (at <= 0) throw new Error(`Invalid --var "${text}": expected name=value`);
+    out[text.slice(0, at).trim()] = text.slice(at + 1);
+  }
+  return { ...out };
+}
+
+/** The environment to use: the one named on the command line, else the one of the Start block, else the one that was open in the app. */
+function chooseEnvironment(workspace, flow, wanted) {
+  const list = Array.isArray(workspace.environments) ? workspace.environments.filter(isObject) : [];
+  if (wanted !== undefined) {
+    const found = list.find((e) => e._id === wanted) || list.find((e) => e.name === wanted);
+    if (!found) throw new Error(`No environment named "${wanted}" in the workspace${list.length > 0 ? ` (${list.map((e) => e.name).join(', ')})` : ''}`);
+    return found;
+  }
+  const start = flow.nodes.find((n) => isObject(n) && n.type === 'start');
+  const id = (start && isObject(start.data) && start.data.environmentId) || workspace.activeEnvironmentId;
+  return id ? list.find((e) => e._id === id) || null : null;
+}
+
+/**
+ * Values the desktop app encrypted with the key of a computer cannot be read here: they are left empty, and counted.
+ * One that `given` has is left out instead: it would hide the value the user passed.
+ */
+function withoutEncrypted(vars, given = {}) {
+  let count = 0;
+  const out = {};
+  for (const [key, value] of Object.entries(vars)) {
+    if (!looksEncrypted(value)) out[key] = value;
+    else if (!given[key]) { count++; out[key] = ''; }
+  }
+  return { vars: out, count };
+}
+
+const MARK = { true: '✓', false: '✗' };
+
+/** One line per block, indented in the loops. Values of variables are not printed. */
+function formatStep(step, chalk) {
+  const status = step.result && !step.result.error && step.result.status !== undefined ? ` ${step.result.status}` : '';
+  const told = step.type === 'condition' ? ` → ${step.out}` : step.message ? `  ${step.message}` : '';
+  const line = `${'  '.repeat(step.loops.length)}${MARK[step.ok]} ${step.label}${status}${told}${step.type === 'request' || step.type === 'delay' ? `  (${step.durationMs} ms)` : ''}`;
+  return step.ok ? line : chalk.red(line);
+}
+
+function formatOutcome(run, name, chalk) {
+  const word = run.status === 'passed' ? chalk.green('passed') : chalk.red(run.status);
+  return `Flow "${name}" ${word}: ${run.stepCount} step${run.stepCount === 1 ? '' : 's'}, ${run.durationMs} ms${run.message ? `. ${run.message}` : ''}`;
+}
+
+module.exports = { readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome };
