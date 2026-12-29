@@ -7,7 +7,7 @@ const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
-const CUT_NAME = /^(uses a request that no longer exists) \("[^]*$/;
+const CUT_NAME = /(uses a request that no longer exists) \("[\s\S]*$/;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 

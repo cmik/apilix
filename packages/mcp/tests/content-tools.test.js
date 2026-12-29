@@ -130,13 +130,13 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.deepEqual(flow.blocks[1], { id: 'a', type: 'request', label: 'Old name', collection: C, request: 'r1', name: 'Get it', settings: { retries: 1, retryDelay: 1000 }, outputs: { success: 'c' } });
     assert.equal(flow.blocks[0].settings.inputs[1].value, 'ada');
     for (const secret of ['hunter2', 'globalSecret', 'prodSecret', 'letmein', '12345678', 'Sup3r', '"abc"', 'zyx98', 's3sam3', 'tenantValue99', 'Descr1ption']) assert.ok(!r.text.includes(secret), secret);
-    const { publicFlow } = require('../src/flow-ops');
+    const { maskFlow, maskList, publicFlow } = require('../src/flow-ops');
+    const { createRedactor } = require('../src/redact');
     const gone = { collections: [], flows: [{ id: 'g', name: 'G', version: 1, edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: `https://bob:Cut0ff${'x'.repeat(90)}@h/` } }] }] };
     const { problems } = publicFlow(gone, 'w', 'g');
-    assert.ok(problems.some((p) => p.message === 'uses a request that no longer exists'), JSON.stringify(problems));
+    assert.ok(problems.some((p) => p.message.endsWith('uses a request that no longer exists')), JSON.stringify(problems));
+    assert.ok(!JSON.stringify(maskFlow(publicFlow(gone, 'w', 'g'), createRedactor())).includes('Cut0ff'));
     // the names of requests and the problems that quote them
-    const { maskFlow, maskList } = require('../src/flow-ops');
-    const { createRedactor } = require('../src/redact');
     const url = 'https://bob:Nam3dUrl@staging.example.com/login';
     const redactor = createRedactor();
     assert.ok(!JSON.stringify(maskList([{ id: 'f', name: 'F', requests: [{ name: url }] }], redactor)).includes('Nam3dUrl'));
