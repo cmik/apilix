@@ -1,0 +1,120 @@
+'use strict';
+
+// The two scripts of the release job: a stand-in `gh` keeps a pretend release in a temporary folder, nothing reaches GitHub.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const root = path.join(__dirname, '..', '..');
+const { expectedFiles, releaseProblems } = require('../../scripts/check-release-files.js');
+
+const FAKE_GH = `#!/usr/bin/env bash
+set -eu
+echo "$*" >> "$FAKE/calls"
+case "$1 $2" in
+  "release view")
+    [ -z "\${DOWN:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    [ -f "$FAKE/state" ] || { echo "release not found" >&2; exit 1; }
+    case "$*" in
+      *isDraft*) if [ "$(cat "$FAKE/state")" = draft ]; then echo true; else echo false; fi ;;
+      *assets*) for f in "$FAKE"/assets/*; do wc -c < "$f"; done ;;
+    esac ;;
+  "release create") echo draft > "$FAKE/state" ;;
+  "release upload")
+    for f in "$@"; do
+      if [ -f "$f" ] && [ "$(basename "$f")" != "\${LOSE:-}" ]; then cp "$f" "$FAKE/assets/"; fi
+    done ;;
+  "release edit") case "$*" in *--draft=false*) echo public > "$FAKE/state" ;; esac ;;
+esac
+`;
+
+function tempFolder(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-release-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function publish(t, { state, lose, down } = {}) {
+  const dir = tempFolder(t);
+  for (const d of ['bin', 'assets', 'files']) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'calls'), '');
+  if (state) fs.writeFileSync(path.join(dir, 'state'), `${state}\n`);
+  expectedFiles('9.9.9').forEach((name, i) => fs.writeFileSync(path.join(dir, 'files', name), 'x'.repeat(i + 1)));
+  const run = spawnSync('bash', [path.join(root, 'scripts', 'publish-release.sh'), 'v9.9.9', path.join(dir, 'files')], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '' },
+  });
+  const stateFile = path.join(dir, 'state');
+  return {
+    ...run,
+    state: fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8').trim() : 'none',
+    calls: fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n'),
+    assets: fs.readdirSync(path.join(dir, 'assets')).sort(),
+  };
+}
+
+test('a complete set of files has no problem; a missing, small, extra file or another tag is told', (t) => {
+  const dir = tempFolder(t);
+  const names = expectedFiles('1.2.3');
+  for (const name of names) {
+    fs.writeFileSync(path.join(dir, name), '');
+    fs.truncateSync(path.join(dir, name), 11 * 1024 * 1024);
+  }
+  assert.deepEqual(releaseProblems(dir, '1.2.3', 'v1.2.3'), []);
+  assert.deepEqual(releaseProblems(dir, '1.2.3', ''), []);
+  assert.match(releaseProblems(dir, '1.2.3', 'v1.2.4').join(), /tag v1\.2\.4/);
+
+  fs.rmSync(path.join(dir, names[0]));
+  fs.truncateSync(path.join(dir, names[1]), 5);
+  fs.writeFileSync(path.join(dir, 'other.txt'), '');
+  const problems = releaseProblems(dir, '1.2.3', 'v1.2.3');
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /missing: Apilix-1\.2\.3-arm64\.dmg/);
+  assert.match(problems[1], /too small/);
+  assert.match(problems[2], /not expected: other\.txt/);
+});
+
+const posix = { skip: process.platform === 'win32' && 'the release job runs on Linux' };
+
+test('the release becomes public last, with every file', posix, (t) => {
+  const r = publish(t);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.state, 'public');
+  assert.deepEqual(r.assets, expectedFiles('9.9.9').sort());
+  assert.match(r.calls.find((c) => c.startsWith('release create')), /--draft/);
+  assert.match(r.calls.at(-1), /--draft=false/);
+});
+
+test('a file that GitHub did not receive leaves a draft', posix, (t) => {
+  const r = publish(t, { lose: 'apilix-linux' });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'draft');
+  assert.match(r.stderr, /stays a draft/);
+});
+
+test('a draft left by an earlier try is completed', posix, (t) => {
+  const r = publish(t, { state: 'draft' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.state, 'public');
+  assert.ok(!r.calls.some((c) => c.startsWith('release create')));
+});
+
+test('a published release is left as it is', posix, (t) => {
+  const r = publish(t, { state: 'public' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /already published/);
+  assert.equal(r.calls.length, 1);
+  assert.deepEqual(r.assets, []);
+});
+
+test('nothing is created when GitHub cannot be read', posix, (t) => {
+  const r = publish(t, { down: true });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'none');
+  assert.equal(r.calls.length, 1);
+});
