@@ -265,7 +265,8 @@ function Comparison({ type, op, value, suggestions, onChange }: { type: Assertio
           {!choices.includes(str(value)) && <option value={str(value)}>Choose…</option>}
           {choices.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
-      ) : <VarInput aria-label="Value" className={fieldClass} placeholder={type === 'time' ? 'milliseconds' : 'value or {{variable}}'} value={str(value)} variableSuggestions={suggestions} onChange={v => onChange({ value: v }, 'value')} />}
+      ) : type === 'status' && op === 'in' ? <input aria-label="Value" className={fieldClass} placeholder="200, 201" value={str(value)} onChange={e => onChange({ value: e.target.value }, 'value')} />
+        : <VarInput aria-label="Value" className={fieldClass} placeholder={type === 'time' ? 'milliseconds' : 'value or {{variable}}'} value={str(value)} variableSuggestions={suggestions} onChange={v => onChange({ value: v }, 'value')} />}
     </>
   );
 }

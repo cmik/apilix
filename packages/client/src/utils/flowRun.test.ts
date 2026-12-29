@@ -89,6 +89,9 @@ describe('a run', () => {
   it('the oldest bodies are let go of first', () => {
     const steps = [1, 2, 3].map(i => step({ step: i, result: result('x'.repeat(10)) }));
     expect(trimBodies(steps, 30)).toBe(steps);
+    // the requests sent by scripts count too, even when the step itself has no body
+    const heavy = [1, 2].map(i => step({ step: i, result: { ...result(''), testChildRequests: [{ name: 'x', method: 'GET', result: result('x'.repeat(10)) }] } as never }));
+    expect(trimBodies(heavy, 15).map(s => s.bodyDropped === true)).toEqual([true, false]);
     expect(trimBodies(steps, 15).map(s => s.bodyDropped === true)).toEqual([true, true, false]);
     expect(applyFlowEvent({ status: 'running' } as never, 'later', {})).toEqual({ status: 'running' });
   });

@@ -99,7 +99,7 @@ export default function ActivityBar({
       )}
 
       {/* Nav icons */}
-      <nav className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1' : 'flex flex-col items-center gap-0.5 flex-1 w-full px-1'}>
+      <nav className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1' : 'flex flex-col items-center gap-0.5 flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] w-full px-1'}>
         {NAV_ITEMS.filter(item => item.key !== 'capture' || canCapture()).map(({ key, label, icon: IconComponent }) => {
           const active =
             state.view === key ||

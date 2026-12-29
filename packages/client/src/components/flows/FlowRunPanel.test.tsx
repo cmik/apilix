@@ -7,6 +7,8 @@ import type { FlowRun, FlowStep } from '../../utils/flowRun';
 
 vi.mock('../BlockedDomainsNotice', () => ({ default: ({ collectionId, hosts }: { collectionId: string; hosts: string[] }) => <p>{`blocked ${hosts.join()} in ${collectionId}`}</p> }));
 vi.mock('../UntrustedCertificateNotice', () => ({ default: () => null }));
+const ctx = vi.hoisted(() => ({ settings: {} as { maskSecrets?: boolean } }));
+vi.mock('../../store', () => ({ useApp: () => ({ state: { settings: ctx.settings, globalVariables: {}, environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 's3cret-key', secret: true, enabled: true }] }] } }) }));
 import FlowRunPanel, { pretty } from './FlowRunPanel';
 
 afterEach(cleanup);
@@ -27,6 +29,17 @@ describe('the results of a run', () => {
     fireEvent.click(screen.getByText('Open in the request builder'));
     expect(open).toHaveBeenCalledWith('c', 'r1', run.steps[0]);
     expect(screen.getByText('blocked x.io in c')).toBeInTheDocument();
+  });
+
+  it('secret values are masked, unless the user chose to see them', () => {
+    const one = { ...run, message: 'no s3cret-key', steps: [step(1, 'body s3cret-key')] };
+    const page = <FlowRunPanel run={one} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
+    const { container, unmount } = render(page);
+    expect(container.innerHTML).not.toContain('s3cret-key');
+    unmount();
+    ctx.settings = { maskSecrets: false };
+    expect(render(page).container.innerHTML).toContain('body s3cret-key');
+    ctx.settings = {};
   });
 
   it('says when the indented body is cut', () => {

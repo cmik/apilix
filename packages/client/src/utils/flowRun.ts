@@ -1,5 +1,6 @@
 import { pauseRun, resumeRun, runFlowStream, stopRun } from '../api';
 import type { ApilixFlow, AppEnvironment, AppSettings, AppState, ConsoleEntry, FlowNodeType, RunnerIterationResult } from '../types';
+import { allDescendants } from './childRequests';
 import { consoleEntries } from './consoleEntries';
 import { allowedDomainsFor } from './domains';
 import { drawable } from './flowEdit';
@@ -100,15 +101,17 @@ export function buildFlowPayload(flow: ApilixFlow, sources: FlowRunSources, inpu
   };
 }
 
-const bodySize = (step: FlowStep) => step.result?.body?.length ?? 0;
+/** With those of the requests its scripts sent. */
+const bodySize = (step: FlowStep) => (step.result?.body?.length ?? 0) + allDescendants(step.result).reduce((n, c) => n + (c.result.body?.length ?? 0), 0);
 
 /** Let go of the oldest bodies when the run holds too many. */
 export function trimBodies(steps: FlowStep[], max = MAX_KEPT_BODIES): FlowStep[] {
-  let total = steps.reduce((n, s) => n + bodySize(s), 0);
+  const sizes = steps.map(bodySize);
+  let total = sizes.reduce((n, s) => n + s, 0);
   if (total <= max) return steps;
   return steps.map((s, i) => {
-    if (total <= max || i === steps.length - 1 || bodySize(s) === 0) return s;
-    total -= bodySize(s);
+    if (total <= max || i === steps.length - 1 || sizes[i] === 0) return s;
+    total -= sizes[i];
     return { ...s, bodyDropped: true, result: { ...s.result!, body: '', preChildRequests: [], testChildRequests: [] } };
   });
 }

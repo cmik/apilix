@@ -135,6 +135,12 @@ function cleanRule(raw, say, n) {
   if (assertion && typeof r.assertion.value === 'string' && r.assertion.value.length > MAX_TEXT) say(`rule ${n} has a value longer than ${MAX_TEXT} characters`);
   if (!assertion) { say(`rule ${n} is not complete`); return null; }
   if (valueForgotten(assertion.type, assertion.op, assertion.value)) { say(`rule ${n} has no value to compare with`); return null; }
+  if (assertion.type === 'status' && assertion.op === 'in') {
+    // the codes that cannot be read are dropped: a rule must not check less than it says
+    const asked = (Array.isArray(r.assertion.value) ? r.assertion.value : String(r.assertion.value).split(',')).map((c) => String(c).trim()).filter(Boolean);
+    const wrong = asked.find((c) => !assertion.value.includes(Number(c)));
+    if (wrong !== undefined) { say(`rule ${n} has a status that is not a number from 100 to 599: ${wrong.slice(0, 40)}`); return null; }
+  }
   delete assertion.enabled;
   return { on: 'response', from: id(r.from) || '', assertion };
 }

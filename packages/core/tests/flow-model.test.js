@@ -115,3 +115,10 @@ test('a rule without the value it compares with is a problem, an empty text to b
   }
   for (const rule of [on('json', 'equals', { path: 'a' }), on('body', 'is-json'), { on: 'variable', name: 'x', op: 'not-equals', value: '' }]) assert.equal(issues(rule), '', JSON.stringify(rule));
 });
+
+test('a list of statuses with one that cannot be read is a problem, not a shorter list', () => {
+  const issues = (value) => errors(flow([node('s', 'start'), node('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'status', op: 'in', value } }] })], [link('s', 'next', 'c')]));
+  assert.deepEqual(issues('200, 201,'), []);
+  assert.deepEqual(issues([200, '404']), []);
+  assert.match(issues('200, {{code}}').join(), /not a number from 100 to 599: \{\{code\}\}/);
+});
