@@ -300,7 +300,7 @@ The Apilix desktop app enforces Electron's recommended security settings:
 | `contextIsolation` | `true` | Renderer and preload script run in separate JavaScript contexts |
 | `devTools` | Disabled in production | DevTools are off in packaged builds by default |
 
-The renderer communicates with the main process only through the `contextBridge`-exposed `window.electronAPI` object, which provides a narrow, audited API surface. The main process enforces path traversal checks on all file system operations (see [File System Path Protection](#file-system-path-protection)).
+The renderer communicates with the main process only through the `contextBridge`-exposed `window.electronAPI` object, which provides a narrow, audited API surface. The main process limits what the page can ask (see [File System Path Protection](#file-system-path-protection)).
 
 External `http://` and `https://` links opened within the app are redirected to the system browser via `shell.openExternal` instead of opening in a new Electron window — preventing arbitrary web content from gaining access to the Electron context. The app window never shows another page, and the native functions answer only to the app's own page.
 
@@ -323,13 +323,14 @@ A sandbox lowers the risk of a script you did not write; it does not make it har
 
 ## File System Path Protection
 
-All file system IPC handlers in the main process validate that the requested path is inside the Electron `userData` directory before performing any read, write, or delete operation. A path traversal attempt (e.g., `../../etc/passwd`) throws an error and is rejected.
+The page of the desktop app does not choose freely what the native side does:
 
-```
-Path traversal detected: path must be inside userData
-```
+- **Data folder:** it reads, writes and deletes only its own files (settings, workspaces, sync, snapshots...). The other files of the folder, such as the access of agents, are out of its reach.
+- **Other files:** it reads or writes only a file or a folder that you picked in a native dialog since the app started.
+- **Browser capture:** Chrome, Chromium, Edge and Brave start from their usual place. For any other program, Apilix asks you once in a native window.
+- **Terminal:** Apilix asks you once, the first time a terminal is opened, because a terminal can run any command.
 
-This ensures that renderer-side code — even if compromised — cannot read or overwrite arbitrary files on the host system.
+Your answers are kept in `native-approvals.json` in the data folder. Delete that file to be asked again.
 
 ---
 

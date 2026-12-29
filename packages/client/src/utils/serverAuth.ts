@@ -10,9 +10,9 @@ export function serverToken(): string | undefined {
   if (agent) return agent.token;
   const token = (window as any).electronAPI?.serverToken;
   if (typeof token === 'string' && token) return token;
-  // Web mode: the dev server hands over the token the API server was started with (APILIX_ACCESS_TOKEN), if any.
-  const dev = typeof __APILIX_DEV_TOKEN__ === 'string' ? __APILIX_DEV_TOKEN__ : '';
-  return dev || undefined;
+  // Web mode: the dev server writes the token of the API server into the page (see vite.config.ts)
+  if (typeof document === 'undefined') return undefined;
+  return document.querySelector<HTMLMetaElement>('meta[name="apilix-access-token"]')?.content || undefined;
 }
 
 /** Headers to add to a call to the local server: the token, when there is one. */
