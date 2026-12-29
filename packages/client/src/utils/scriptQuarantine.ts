@@ -7,7 +7,8 @@
  * Sync: setting a script aside is a choice of this computer, so it never leaves it. The remote, the merge and the
  * comparisons only see the scripts as they were received (`toWire`); `receiveSynced` makes the local copy.
  */
-import type { AppCollection, CollectionEvent, CollectionItem, MockRoute, WorkspaceData } from '../types';
+import { readFlows } from '@apilix/core/flow-model';
+import type { ApilixFlow, AppCollection, CollectionEvent, CollectionItem, MockRoute, WorkspaceData } from '../types';
 
 export interface PendingScript { where: string; kind: string; code: string }
 
@@ -66,6 +67,21 @@ function restoreRoute<T extends Held>(route: T): T {
   return { ...rest, script: both(apilixPendingScript, rest.script), ...(apilixPendingImport !== undefined ? { apilixPendingScript: apilixPendingImport } : {}) } as unknown as T;
 }
 
+/** The flow with each of its Script blocks passed through `fn`: their `data` holds a script like a mock route does. */
+function mapScripts(flow: ApilixFlow, fn: (data: Held, kind: string) => Held): ApilixFlow {
+  if (!flow.nodes.some((n) => n?.type === 'script')) return flow;
+  // the same code in another collection may reach other domains, secrets and variables: it is not the one that was reviewed
+  return { ...flow, nodes: flow.nodes.map((n) => (n?.type === 'script' && n.data && typeof n.data === 'object' ? { ...n, data: fn(texts(n.data as Held), `flow ${String(n.data.collectionId ?? '')}`) as Record<string, unknown> } : n)) };
+}
+/** A file can hold anything under these names. */
+function texts(data: Held): Held {
+  const wrong = (['script', 'apilixPendingScript', 'apilixPendingImport'] as const).filter((k) => data[k] !== undefined && typeof data[k] !== 'string');
+  if (wrong.length === 0) return data;
+  const out = { ...data };
+  for (const k of wrong) delete out[k];
+  return out;
+}
+
 function restoreTree<T extends Node>(node: T): T {
   const next = restoreNode(node);
   if (next.item) next.item = next.item.map(restoreTree);
@@ -78,6 +94,7 @@ export function toWire(data: WorkspaceData): WorkspaceData {
     ...data,
     ...(data.collections ? { collections: data.collections.map((c) => restoreTree(c as AppCollection & Node)) } : {}),
     ...(data.mockRoutes ? { mockRoutes: data.mockRoutes.map(restoreRoute) } : {}),
+    ...(data.flows ? { flows: readFlows(data.flows).map((f) => mapScripts(f, restoreRoute)) } : {}),
   };
 }
 
@@ -105,6 +122,13 @@ function runnableScripts(data: WorkspaceData): { known: Set<string>; mixed: Map<
   for (const r of data.mockRoutes ?? []) {
     if (r.script) known.add(`mock ${r.script}`);
     if (r.apilixPendingSync) mix('mock', r.apilixPendingScript, r.script);
+  }
+  for (const f of data.flows ?? []) {
+    mapScripts(f, (d, kind) => {
+      if (d.script) known.add(`${kind} ${d.script}`);
+      if (d.apilixPendingSync) mix(kind, d.apilixPendingScript, d.script);
+      return d;
+    });
   }
   return { known, mixed };
 }
@@ -144,6 +168,7 @@ export function receiveSynced(received: WorkspaceData, local: WorkspaceData): Wo
     ...wire,
     ...(wire.collections ? { collections: wire.collections.map((c) => hold(c as AppCollection & Node)) } : {}),
     ...(wire.mockRoutes ? { mockRoutes: wire.mockRoutes.map((r) => holdScript('mock', r)) } : {}),
+    ...(wire.flows ? { flows: wire.flows.map((f) => mapScripts(f, (d, kind) => holdScript(kind, d))) } : {}),
   };
 }
 
@@ -156,7 +181,7 @@ export const unsentBase = (remote: WorkspaceData, local: WorkspaceData): Workspa
 
 /** Added to the message of a sync: how many scripts wait for a review in what it brought, '' for none. */
 export function pendingAfterSync(data: WorkspaceData): string {
-  const n = countScripts(data.collections ?? []) + pendingRouteScripts(data.mockRoutes ?? []).length;
+  const n = countScripts(data.collections ?? []) + pendingRouteScripts(data.mockRoutes ?? []).length + pendingFlowScripts(data.flows ?? []).length;
   return n === 0 ? '' : ` — ${n} script${n === 1 ? '' : 's'} disabled until you review ${n === 1 ? 'it' : 'them'}`;
 }
 
@@ -199,22 +224,29 @@ export const quarantineCollection = <T extends AppCollection>(col: T): T => setA
 export const approveItem = (item: CollectionItem): CollectionItem => enable(item);
 export const approveCollection = <T extends AppCollection>(col: T): T => enable(col as T & Node);
 
-export const approveRoutes = (routes: MockRoute[]): MockRoute[] => routes.map(restoreRoute).map((r) => {
+function enableHeld<T extends Held>(route: T): T {
+  const r = restoreRoute(route);
   if (r.apilixPendingScript === undefined) return r;
   const { apilixPendingScript, ...rest } = r;
-  return { ...rest, script: both(apilixPendingScript, rest.script) };
-});
+  return { ...rest, script: both(apilixPendingScript, rest.script) } as unknown as T;
+}
+function setHeldAside<T extends Held>(route: T): T {
+  const r = restoreRoute(route);
+  if (!r.script?.trim()) return r;
+  const { script, ...rest } = r;
+  return { ...rest, apilixPendingScript: both(rest.apilixPendingScript, script) } as unknown as T;
+}
 
-/** An imported workspace file: the scripts of its collections and of its mock routes. */
+export const approveRoutes = (routes: MockRoute[]): MockRoute[] => routes.map(enableHeld);
+export const approveFlow = (flow: ApilixFlow): ApilixFlow => mapScripts(flow, enableHeld);
+
+/** An imported workspace file: the scripts of its collections, of its mock routes and of its flows. */
 export function quarantineWorkspaceData(data: WorkspaceData): WorkspaceData {
   return {
     ...data,
     collections: (data.collections ?? []).map(quarantineCollection),
-    mockRoutes: (data.mockRoutes ?? []).map(restoreRoute).map((r) => {
-      if (!r.script?.trim()) return r;
-      const { script, ...rest } = r;
-      return { ...rest, apilixPendingScript: both(rest.apilixPendingScript, script) };
-    }),
+    mockRoutes: (data.mockRoutes ?? []).map(setHeldAside),
+    ...(data.flows ? { flows: readFlows(data.flows).map((f) => mapScripts(f, setHeldAside)) } : {}),
   };
 }
 
@@ -263,6 +295,12 @@ export function pendingScripts(root: Node, name: string): PendingScript[] {
 
 export const pendingRouteScripts = (routes: MockRoute[]): PendingScript[] =>
   routes.flatMap((r) => waitingCode(r).map((code) => ({ where: `${r.method} ${r.path}`, kind: 'mock route', code })));
+
+export const pendingFlowScripts = (flows: readonly ApilixFlow[]): PendingScript[] => flows.flatMap((f) => {
+  const out: PendingScript[] = [];
+  for (const n of f.nodes) if (n?.type === 'script' && n.data && typeof n.data === 'object') for (const code of waitingCode(texts(n.data as Held))) out.push({ where: `${f.name} › ${n.label || 'Script'}`, kind: 'flow', code });
+  return out;
+});
 
 /** Whether every script waiting in `item` is among the ones shown for review. */
 export function allReviewed(item: CollectionItem, shown: PendingScript[]): boolean {

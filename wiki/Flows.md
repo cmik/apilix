@@ -15,6 +15,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Variables](#variables)
 - [Several Things at the Same Time](#several-things-at-the-same-time)
 - [A Flow in a Flow](#a-flow-in-a-flow)
+- [Scripts](#scripts)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
@@ -54,6 +55,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
 | **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
 | **Flow** | Runs another flow of the workspace. See [A Flow in a Flow](#a-flow-in-a-flow). | success, failure |
+| **Script** | Runs JavaScript: computes a value, checks several responses, sends requests. See [Scripts](#scripts). | success, failure |
 | **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
 | **Delay** | Waits. | next |
 | **End** | Ends the flow, as a success or a failure, with a message and the **outputs** it gives back to a flow that runs it. | |
@@ -102,6 +104,32 @@ A part used in several flows (signing in, creating a customer) can be a flow of 
 - The limits of steps, time and requests at once are those of the whole run.
 
 In the results, its steps can be folded under the block. Before a flow is deleted, the flows that run it are named.
+
+## Scripts
+
+The **Script** block runs JavaScript with the `apx` of [test scripts](Scripting), and `apx.flow` for what belongs to the flow:
+
+| | |
+|---|---|
+| `apx.flow.get('name')`, `has('name')` | A variable of the flow: an input, the item of a loop, a value kept by a block |
+| `apx.flow.set('name', value)`, `unset('name')` | Changes it for the next blocks. What is not a text is kept as JSON: a **Loop** can go through a list set here |
+| `apx.flow.toObject()` | All of them |
+| `apx.flow.response('Get user')` | The last response of a request block, by the name of the block: `.code`, `.json()`, `.text()`, `.headers.get()`… `null` when it was not sent |
+| `apx.response` | The last response of all |
+
+```js
+const { items } = apx.flow.response('List orders').json();
+const late = items.filter((o) => o.status === 'late');
+apx.flow.set('late', late);
+apx.test('not too many', () => apx.expect(late.length).to.be.below(10));
+```
+
+- The block goes on by **success**, or by **failure** when the script throws an error or a `apx.test` fails.
+- **Collection** decides what the script may do: it uses the variables, allowed domains and protected secrets of that collection, and `apx.executeRequest()` runs its requests. **Without a collection, it has no network, no database and no secret variable.**
+- A script can compute for 5 seconds at a stretch; the time it waits for an answer does not count. Its tests and its `console.log` are in the results.
+- **Stop** and the time limit of the flow end the script at its next request. The cookies of the requests it runs with `apx.executeRequest()` stay in the flow; those of `apx.sendRequest()` do not.
+- `apx.variables.set()` changes the variable of the environment of this name when there is one, otherwise a variable of the flow.
+- A script that comes with an imported workspace or a sync does not run before you have read it: the flow says so, with **Review**. A script you already use needs a new review when a sync gives it another collection.
 
 ## Success, Failure and Attempts
 
@@ -162,7 +190,7 @@ An AI agent can list and read flows through the [MCP server](MCP-Server) (`list_
 
 - The allowed domains and the protection of secret variables are those of each collection, as in the Runner. A refused domain can be allowed from the results.
 - A variable of the flow that takes the value of a protected variable is protected too: scripts cannot read it, and it shows as `••••••`.
-- Scripts of an imported collection stay off until you review them, in a flow as elsewhere.
+- Scripts of an imported collection stay off until you review them, in a flow as elsewhere. So do those of Script blocks, and the flow does not start before.
 
 ## Older Versions Remove Flows
 
@@ -177,12 +205,12 @@ A workspace export holds its flows; the export of a single collection does not.
 | Blocks in a flow | 200 |
 | Turns of a loop | 100 by default, 500 at most |
 | Branches of a Parallel block | 2 to 8 |
-| Requests sent at the same time | 10 |
+| Requests sent and scripts run at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
 | Delay | 5 minutes |
 
-One request is sent at a time. A flow cannot call another flow. Flows are run by the local server: the [web version](Web-Version) needs the local agent.
+Flows are run by the local server: the [web version](Web-Version) needs the local agent.
 
 ## See Also
 

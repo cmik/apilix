@@ -7,6 +7,7 @@ const axios = require('axios');
 const { redirectingConnections } = require('./connections');
 const { validateWithTimeout } = require('./schema-guard');
 const { createSandbox } = require('./sandbox/host');
+const { variableNameError } = require('./flow-model');
 
 const httpClient = axios.create({
   maxRedirects: 10,
@@ -52,7 +53,11 @@ const plainHeaders = (headers) => {
  * function for everything that is not computing: the handlers below are all it can reach.
  *
  * deps = { collectionItems, executeRequestFn, context, requestId, iteration, schemaRegistry, schemaCheck,
- *          allowedDomains, blockedSink, tlsConfig, untrustedSink, secretKeys, childDepth, maxChildDepth, dbQueryFn, dbMongoQueryFn }
+ *          allowedDomains, blockedSink, tlsConfig, untrustedSink, secretKeys, childDepth, maxChildDepth, dbQueryFn, dbMongoQueryFn,
+ *          flowResponses, cookieJar, over }
+ * cookieJar: `{ cookies }`, kept up to date with what the requests run by the script receive. over: see sandbox/host.js.
+ * flowResponses: given for the Script block of a flow, `[{ id, label, response }]`: the script also gets `apx.flow`, where the
+ *          variables are those of `context.dataRow`, and what it does to them comes back as `flow: { set, removed }`.
  */
 async function runScript(code, response, variables, deps) {
   deps = deps || {};
@@ -91,6 +96,9 @@ async function runScript(code, response, variables, deps) {
     }
     return out;
   };
+
+  const flowResponses = Array.isArray(deps.flowResponses) ? deps.flowResponses : null;
+  const about = (r) => ({ code: r.code, status: r.status, responseTime: r.responseTime, headers: plainHeaders(r.headers), hasBody: typeof r.body === 'string' });
 
   async function send(request) {
     const { method, body, form } = request;
@@ -143,19 +151,29 @@ async function runScript(code, response, variables, deps) {
     const collVars = unseal(changed.collectionVariables);
     const globals = unseal(changed.globals);
     const unscoped = omit(unseal(changed.variables), (k) => [env, collVars, globals].some(scope => Object.hasOwn(scope, k)));
+    // in a flow they go to the environment that has the name, or to the flow (as flow-runner.js keeps them)
+    const toFlow = {};
+    if (flowResponses) {
+      for (const [k, v] of Object.entries(unscoped)) {
+        if (variableNameError(k) !== null) continue;
+        delete unscoped[k];
+        if (Object.hasOwn(execContext.environment || {}, k) && !Object.hasOwn(execContext.dataRow || {}, k)) env[k] = v; else toFlow[k] = v;
+      }
+    }
 
     const gone = removedIn(changed.removed);
     const childEnv = { ...without(execContext.environment, gone.environment), ...env };
     const childCollVars = { ...without(execContext.collectionVariables, gone.collectionVariables), ...collVars, ...unscoped };
     const childGlobals = { ...without(execContext.globals, gone.globals), ...globals };
 
+    const flow = flowChanges(changed.flow);
     const result = await deps.executeRequestFn(item, {
       environment: childEnv,
       collectionVariables: childCollVars,
       globals: childGlobals,
-      dataRow: execContext.dataRow || {},
+      dataRow: { ...without(execContext.dataRow || {}, flow.removed), ...flow.set, ...toFlow },
       collVars: execContext.collVars || [],
-      cookies: execContext.cookies || {},
+      cookies: (deps.cookieJar ? deps.cookieJar.cookies : execContext.cookies) || {},
       collectionItems: deps.collectionItems || [],
       childDepth: depth + 1,
       mockBase: execContext.mockBase || null,
@@ -172,6 +190,7 @@ async function runScript(code, response, variables, deps) {
       ...(deps.writtenSink ? { writtenSink: deps.writtenSink } : {}),
     });
 
+    if (deps.cookieJar && result && result.updatedCookies) deps.cookieJar.cookies = result.updatedCookies;
     for (const host of (result && result.blockedHosts) || []) blockedSink.add(host);
     for (const { host, reason } of (result && result.untrustedHosts) || []) untrustedSink.set(host, reason);
 
@@ -222,6 +241,7 @@ async function runScript(code, response, variables, deps) {
 
   const sandbox = createSandbox({
     kind: 'apx',
+    ...(typeof deps.over === 'function' ? { over: deps.over } : {}),
     input: {
       variables: visible(variables),
       environment: visible(execContext.environment),
@@ -236,14 +256,13 @@ async function runScript(code, response, variables, deps) {
       method: execContext.method || '',
       requestHeaders: maskHeaders(execContext.requestHeaders || {}, hiddenValues, hidden.size > 0),
       requestBody: typeof execContext.requestBody === 'string' ? maskText(execContext.requestBody, hiddenValues) : null,
-      response: response ? {
-        code: response.code, status: response.status, responseTime: response.responseTime,
-        headers: plainHeaders(response.headers), hasBody: typeof response.body === 'string',
-      } : null,
+      response: response ? about(response) : null,
+      flow: flowResponses ? { responses: flowResponses.map(({ id, label, response: r }) => ({ id, label, ...about(r) })) } : null,
     },
     texts: {
       body: () => response.body,
       json: () => sandbox.codec.pack(response.jsonData),
+      ...Object.fromEntries((flowResponses || []).flatMap(({ response: r }, i) => [[`body ${i}`, () => r.body], [`json ${i}`, () => sandbox.codec.pack(r.jsonData)]])),
     },
     now: {
       warn: (message) => { consoleLogs.push({ level: 'warn', args: [String(message)] }); },
@@ -298,6 +317,7 @@ async function runScript(code, response, variables, deps) {
     updatedGlobalMutations: unseal(left.updatedGlobalMutations),
     /** Names removed from each scope with unset() or clear(). */
     removed: removedIn(left.removed),
+    ...(flowResponses ? { flow: flowChanges(left.flow) } : {}),
     consoleLogs,
     childRequests,
     skipRequest: left.skipRequest === true,
@@ -319,6 +339,13 @@ const removedIn = (removed) => Object.fromEntries(['environment', 'collectionVar
   const names = removed && removed[scope];
   return [scope, Array.isArray(names) ? names.filter((n) => typeof n === 'string') : []];
 }));
+
+/** What a script did to the variables of its flow: only texts under names that can be used. */
+function flowChanges(changes) {
+  const fine = (name) => variableNameError(name) === null;
+  const set = Object.fromEntries(Object.entries((changes && changes.set) || {}).filter(([name, value]) => fine(name) && typeof value === 'string'));
+  return { set, removed: (Array.isArray(changes && changes.removed) ? changes.removed : []).filter((name) => typeof name === 'string' && !Object.hasOwn(set, name)) };
+}
 
 /** The `apx` object with no app behind it: for tools that describe the API (@apilix/ai). It must not run scripts. */
 function describeApx() {

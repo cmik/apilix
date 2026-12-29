@@ -26,10 +26,11 @@ const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the
 const DEFAULT_LOOP = 100;
 const MAX_TOGETHER = 10; // turns of a loop at the same time
 const MAX_BRANCHES = 8;
+const MAX_SCRIPT = 100000;
 const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
@@ -38,6 +39,7 @@ const OUTPUTS = {
   loop: ['each', 'done'],
   parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
   flow: ['success', 'failure'],
+  script: ['success', 'failure'],
   variable: ['next'],
   delay: ['next'],
   end: [],
@@ -192,6 +194,17 @@ const CLEAN = {
     }
     return { collectionId, requestId, name: text(d.name, 200), retries: whole(d.retries, 0, MAX_RETRIES, 0), retryDelay: whole(d.retryDelay, 0, MAX_WAIT_MS, 1000) };
   },
+  // `collectionId`: whose variables, domains and protected secrets it goes by; without one it cannot reach the network
+  script(d, say, ctx) {
+    const collectionId = id(d.collectionId) || '';
+    if (collectionId && ctx.requests && !ctx.requests.has(collectionId)) say('uses a collection that no longer exists');
+    // one that came with an import or a sync does not run before it was read (see scriptQuarantine.ts in the client)
+    const waits = [d.apilixPendingScript, d.apilixPendingImport].some((s) => typeof s === 'string' && s.trim());
+    const script = value(d.script, MAX_SCRIPT, say, 'has a script');
+    if (waits) say('has a script that waits for your review');
+    else if (!script.trim()) say('has no script');
+    return { collectionId, script };
+  },
   condition(d, say) {
     const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
     if (list.length === 0) say('has no rule');
@@ -235,13 +248,18 @@ const CLEAN = {
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
 
 /** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
   const own = typeof node.label === 'string' ? node.label.trim() : '';
   const request = (node.type === 'request' || node.type === 'flow') && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
   return own || request || TYPE_LABEL[node.type] || 'Block';
+}
+
+/** Does this flow, or one it runs, have a script that goes by no collection? It is kept from every secret of the workspace. */
+function hasLooseScript(flow, flows) {
+  return [flow, ...subFlows(flow, flows).flows].some((f) => (Array.isArray(f.nodes) ? f.nodes : []).some((n) => isObject(n) && n.type === 'script' && !(isObject(n.data) && id(n.data.collectionId))));
 }
 
 /** The names of the inputs of a flow as it is stored. */
@@ -414,7 +432,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_RETRIES, MAX_WAIT_MS,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS,
   NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, subFlows, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
+  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
 };

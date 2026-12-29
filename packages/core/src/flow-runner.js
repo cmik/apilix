@@ -14,15 +14,17 @@
 // of a data file: `{{name}}` in a request, `apx.iterationData.get("name")` in a script. What scripts write goes on from
 // one request to the next: environment and globals for the whole flow, collection variables for their own collection.
 
-const { executeRequest, WIRE_TEXT, flattenItemsWithScripts, buildVariables, mergeCookies } = require('./request-engine');
+const { executeRequest, scriptLimits, WIRE_TEXT, flattenItemsWithScripts, buildVariables, mergeCookies } = require('./request-engine');
 const { resolveVariables } = require('./variable-resolver');
 const { InputError, toResultData, generateRunId, waitForResume, awaitDelay, MAX_RUN_RUNTIME_MS } = require('./collection-runner');
 const { normalizeSchemaMode, schemaStatus, buildSchemaTest, createSchemaChecker } = require('./schema-link');
+const { untrustedList } = require('./tls-trust');
+const { runScript, without } = require('./script-runtime');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
-const { checkFlow, subFlows, nodeLabel, outputsOf } = require('./flow-model');
+const { checkFlow, subFlows, nodeLabel, outputsOf, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -150,7 +152,7 @@ function prepareFlowRun(payload, options = {}) {
     throw error;
   }
   const subs = subFlows(flow, payload.flows).flows.map((f) => checkFlow(f).flow);
-  const used = new Set([flow, ...subs].flatMap((f) => f.nodes).filter((n) => n.type === 'request').map((n) => n.data.collectionId));
+  const used = new Set([flow, ...subs].flatMap((f) => f.nodes).filter((n) => n.data.collectionId).map((n) => n.data.collectionId));
   const byCollection = new Map();
   for (const collection of collections) {
     if (!used.has(collection._id)) continue;
@@ -190,12 +192,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const schemaCheck = createSchemaChecker({ schemas, links: {}, mode: schemaMode, ctx: schemaCtx });
 
   /** One list for the whole flow, or one per collection (`{ [collectionId]: patterns | null }`, null: any domain). One left out may call none. */
-  const domainsOf = (collectionId) => (isObject(payload.allowedDomains)
+  const domainsOf = (collectionId) => (collectionId === '' ? [] : isObject(payload.allowedDomains)
     ? (Object.prototype.hasOwnProperty.call(payload.allowedDomains, collectionId) ? payload.allowedDomains[collectionId] : [])
     : payload.allowedDomains ?? null);
-  /** Names scripts cannot read: one list, or one per collection. A collection without a list gets every name of the others. */
+  /** Names scripts cannot read: one list, or one per collection. A collection without a list, or no collection (''), gets every name of the others. */
   const secretsOf = (collectionId) => (isObject(payload.secretKeys)
-    ? (Object.prototype.hasOwnProperty.call(payload.secretKeys, collectionId) ? payload.secretKeys[collectionId] : Object.values(payload.secretKeys).flat())
+    ? (collectionId !== '' && Object.prototype.hasOwnProperty.call(payload.secretKeys, collectionId) ? payload.secretKeys[collectionId] : Object.values(payload.secretKeys).flat())
     : payload.secretKeys || []);
 
   const startCollectionVariables = new Map([...byCollection.keys()].map((key) => {
@@ -306,61 +308,76 @@ async function executePreparedFlowRun(prepared, options = {}) {
       (frame ? frame.hidden : hidden).delete(name);
     };
 
-    const sendRequest = async (node, request, at) => {
+    /** What a request or a script of a collection sees and may use. `kept`: the variables of the flow scripts cannot read. '': no collection. */
+    const contextOf = (collectionId) => {
+      const at = byCollection.get(collectionId);
+      const collVars = at ? at.collection.variable || [] : [];
       const rowVars = row();
       // given as variables of the environment: scripts read the columns of a data row, but not a protected variable
       const kept = {};
       for (const name of hiddenNow()) { kept[name] = rowVars[name]; delete rowVars[name]; }
-      const own = environment;
       // A connection sees the variables as the request does: these functions put the globals before the environment, which
       // would hide a protected variable of the flow. The variables of the moment come after the `count` first arguments.
-      const connected = (fn, count) => (typeof fn !== 'function' ? null : (...args) => {
+      const connected = (fn, count) => (typeof fn !== 'function' || !at ? null : (...args) => {
         const now = args[count] || context;
-        const all = buildVariables(now.environment || {}, now.collectionVariables || {}, now.globals || {}, now.dataRow || {}, at.collection.variable || []);
+        const all = buildVariables(now.environment || {}, now.collectionVariables || {}, now.globals || {}, now.dataRow || {}, collVars);
         return fn(...Array.from({ length: count }, (_, i) => args[i]), { environment: all });
       });
       const context = {
-        environment: { ...own, ...kept }, globals, cookies,
-        collectionVariables: collectionVariables.get(node.data.collectionId),
+        environment: { ...environment, ...kept }, globals, cookies,
+        collectionVariables: collectionVariables.get(collectionId) || {},
         dataRow: rowVars,
-        collVars: at.collection.variable || [],
-        collectionItems: at.items,
+        collVars,
+        collectionItems: at ? at.items : [],
         conditionalExecution: true, // apx.execution.skipRequest(); jumps to another request are not followed
         mockBase: payload.mockBase || null,
         iteration: turnNow(),
-        requestId: request.id || '',
-        mongoConnections: payload.mongoConnections || {},
-        databases: payload.databases || [],
+        mongoConnections: (at && payload.mongoConnections) || {},
+        databases: (at && payload.databases) || [],
         dbQueryFn: connected(payload.dbQueryFn, 3),
         dbMongoQueryFn: connected(payload.dbMongoQueryFn, 4),
         dbRedisCommandFn: connected(payload.dbRedisCommandFn, 3),
         dbDynamoOperationFn: connected(payload.dbDynamoOperationFn, 3),
         schemaRegistry, schemaCheck,
-        secretKeys: [...secretsOf(node.data.collectionId), ...Object.keys(kept)],
-        allowedDomains: domainsOf(node.data.collectionId),
+        secretKeys: [...secretsOf(collectionId), ...Object.keys(kept)],
+        allowedDomains: domainsOf(collectionId),
       };
-      const writtenSink = { environment: new Set(), collectionVariables: new Set(), globals: new Set() };
+      return { context, kept };
+    };
+    /** Keep the environment that came back, but for the variables of the flow that were lent to it. */
+    const takeEnvironment = (next, kept) => {
+      const own = environment;
+      environment = { ...next };
+      for (const name of Object.keys(kept)) if (has(own, name)) environment[name] = own[name]; else delete environment[name];
+      noteChanges(written.environment, own, environment);
+    };
+    const takeCollectionVariables = (collectionId, next) => {
+      noteChanges(written.collections.get(collectionId), collectionVariables.get(collectionId), next);
+      collectionVariables.set(collectionId, next);
+    };
+    const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; };
+
+    const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set() });
+    /** The names scripts wrote, even with the value they had. */
+    const noteWritten = (sink, kept, collectionId) => {
+      for (const name of sink.environment) if (!has(kept, name)) written.environment.add(name);
+      for (const name of sink.globals) written.globals.add(name);
+      if (collectionId) for (const name of sink.collectionVariables) written.collections.get(collectionId).add(name);
+    };
+
+    const sendRequest = async (node, request) => {
+      const { context, kept } = contextOf(node.data.collectionId);
+      const writtenSink = newSink();
       let result;
-      try { result = await executeRequest(request, { ...context, writtenSink }); } catch (e) {
+      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '' }); } catch (e) {
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
       }
-      if (result.updatedEnvironment) {
-        environment = { ...result.updatedEnvironment };
-        for (const name of Object.keys(kept)) {
-          if (Object.prototype.hasOwnProperty.call(own, name)) environment[name] = own[name]; else delete environment[name];
-        }
-        noteChanges(written.environment, own, environment);
-      }
-      if (result.updatedCollectionVariables) {
-        noteChanges(written.collections.get(node.data.collectionId), collectionVariables.get(node.data.collectionId), result.updatedCollectionVariables);
-        collectionVariables.set(node.data.collectionId, result.updatedCollectionVariables);
-      }
-      if (result.updatedGlobals) { noteChanges(written.globals, globals, result.updatedGlobals); globals = result.updatedGlobals; }
-      for (const name of writtenSink.environment) if (!has(kept, name)) written.environment.add(name);
-      for (const name of writtenSink.globals) written.globals.add(name);
-      for (const name of writtenSink.collectionVariables) written.collections.get(node.data.collectionId).add(name);
+      if (result.updatedEnvironment) takeEnvironment(result.updatedEnvironment, kept);
+      if (result.updatedCollectionVariables) takeCollectionVariables(node.data.collectionId, result.updatedCollectionVariables);
+      if (result.updatedGlobals) takeGlobals(result.updatedGlobals);
+      noteWritten(writtenSink, kept, node.data.collectionId);
       if (result.updatedCookies) cookies = result.updatedCookies;
       if (schemaMode !== 'off') {
         const schemaTest = buildSchemaTest(result, request.request?.apilix?.schemaLinks, schemas, schemaMode, schemaCtx);
@@ -400,7 +417,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
       around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden })),
       cookies: newCookies(before.cookies, cookies),
       responses: [...responses].filter(([key, result]) => before.responses.get(key) !== result),
-      ...(last !== before.last ? { last: { result: last, collection: lastCollection } } : {}),
+      ...(last !== before.last ? { last } : {}),
+      ...(lastCollection !== before.lastCollection || last !== before.last ? { lastCollection } : {}),
     });
 
     /**
@@ -437,7 +455,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); });
         cookies = mergeCookies(cookies, c.cookies);
         for (const [key, result] of c.responses) responses.set(key, result);
-        if (c.last) { last = c.last.result; lastCollection = c.last.collection; }
+        if (c.last) last = c.last;
+        if (c.lastCollection) lastCollection = c.lastCollection;
       }
       return {
         add(index, by, changes) { ready.set(index, { by, changes }); while (ready.has(next)) { bring(ready.get(next)); ready.delete(next); next++; } },
@@ -532,7 +551,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       async request(node) {
         const at = byCollection.get(node.data.collectionId);
         const request = at.requests.get(node.data.requestId);
-        let result = await sendRequest(node, request, at);
+        let result = await sendRequest(node, request);
         let attempts = 0;
         while (attempts < node.data.retries && !succeeded(result) && !result.domainBlocked && !result.certificateRefused) {
           slots.give(); // another request can go meanwhile
@@ -541,9 +560,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
           while (waited !== 'stopped' && halt.paused && !halt.stopped) { slots.give(); await waitForResume(halt); await slots.take(); }
           if (waited === 'stopped' || halt.stopped || outOfTime()) break;
           attempts++;
-          result = await sendRequest(node, request, at);
+          result = await sendRequest(node, request);
         }
         result._retryAttempts = attempts;
+        responses.delete(node.id); // the last one sent comes last
         responses.set(node.id, result);
         last = result;
         lastCollection = node.data.collectionId;
@@ -571,6 +591,58 @@ async function executePreparedFlowRun(prepared, options = {}) {
         });
         const passed = node.data.match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed);
         return { out: passed ? 'true' : 'false', rules };
+      },
+      async script(node) {
+        const { collectionId, script } = node.data;
+        const { context, kept } = contextOf(collectionId);
+        const vars = buildVariables(context.environment, context.collectionVariables, context.globals, context.dataRow, context.collVars);
+        const response = (r) => ({ code: r.status, status: r.statusText, responseTime: r.responseTime, headers: r.headers || {}, body: r.error ? '' : received(r), get jsonData() { try { return parseJson(this.body); } catch { return this.body; } } });
+        const untrustedSink = new Map();
+        const writtenSink = newSink(); // for the requests it sends
+        const cookieJar = { cookies };
+        const over = () => (halt.stopped || outOfTime() ? 'The flow ended before the script did' : null);
+        const { schemaRegistry: registry, schemaCheck: check, secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, iteration, collectionItems } = context;
+        const from = Date.now();
+        const r = await runScript(script, last ? response(last) : null, vars, {
+          collectionItems, executeRequestFn: executeRequest, context, requestId: node.id, iteration, schemaRegistry: registry, schemaCheck: check,
+          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, ...scriptLimits(),
+          flowResponses: [...responses].map(([key, result]) => ({ id: key, label: nodeLabel(graph.nodes.get(key)), response: response(result) })),
+        });
+        takeEnvironment({ ...without(environment, r.removed.environment), ...r.updatedEnvMutations }, kept);
+        takeGlobals({ ...without(globals, r.removed.globals), ...r.updatedGlobalMutations });
+        cookies = cookieJar.cookies;
+        if (collectionId) lastCollection = collectionId; // {{variables}} of the next blocks: those of this collection
+        const notes = [];
+        if (collectionId) takeCollectionVariables(collectionId, { ...without(collectionVariables.get(collectionId), r.removed.collectionVariables), ...r.updatedCollVarMutations });
+        else if (Object.keys(r.updatedCollVarMutations).length > 0) notes.push('Collection variables are not kept: the block has no collection');
+        if (!collectionId && r.blockedHosts) notes.push('A script without a collection cannot send requests: choose one in the block');
+        noteWritten(writtenSink, kept, collectionId);
+        noteWritten({ environment: Object.keys(r.updatedEnvMutations), collectionVariables: Object.keys(r.updatedCollVarMutations), globals: Object.keys(r.updatedGlobalMutations) }, kept, collectionId);
+        // apx.variables.set() says no scope: the variable of the environment that has this name, or one of the flow
+        const scoped = [r.updatedEnvMutations, r.updatedCollVarMutations, r.updatedGlobalMutations];
+        const flowChanges = { set: { ...r.flow.set }, removed: r.flow.removed };
+        for (const [name, value] of Object.entries(r.updatedVariables)) {
+          if (scoped.some((s) => has(s, name))) continue;
+          if (has(environment, name) && !has(row(), name)) { takeEnvironment({ ...environment, [name]: value }, {}); written.environment.add(name); }
+          else if (variableNameError(name) === null) flowChanges.set[name] = value;
+        }
+        for (const name of flowChanges.removed) dropVariable(name);
+        for (const [name, value] of Object.entries(flowChanges.set)) setVariable(name, value, holdsSecret('', value));
+        if (r.skipRequest || r.nextRequest !== undefined || r.nextRequestById !== undefined) notes.push('skipRequest() and setNextRequest() have no effect in a flow: the links decide what runs next');
+        const failed = r.tests.filter((t) => t.passed === false);
+        const broken = failed.find((t) => t.name === '__ScriptError__');
+        const why = broken ? broken.error : `${failed.length} failed test${failed.length > 1 ? 's' : ''}`;
+        return {
+          out: failed.length === 0 ? 'success' : 'failure', ok: failed.length === 0, notes,
+          ...(failed.length === 0 ? {} : { message: withoutSecret(String(why), '', 'the script failed (the error quotes a secret)') }),
+          // read like the result of a request: its tests, its logs, the requests it sent
+          result: {
+            iteration, name: nodeLabel(node), method: 'SCRIPT', url: '', resolvedUrl: '', responseTime: Date.now() - from, headers: {}, body: '', size: 0, error: null,
+            testResults: r.tests, scriptLogs: r.consoleLogs, preChildRequests: r.childRequests, testChildRequests: [],
+            ...(collectionId ? { collectionId } : {}), ...(r.blockedHosts && collectionId ? { blockedHosts: r.blockedHosts } : {}),
+            ...(untrustedSink.size > 0 ? { untrustedHosts: untrustedList(untrustedSink) } : {}),
+          },
+        };
       },
       async parallel(node, step) {
         return branchesTogether(node, step);
@@ -672,7 +744,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       let node = first;
       while (node && !inside.has(node.id)) {
         if ((await waitForResume(halt)) === 'stopped' || atLimit()) return { status: 'stopped' };
-        const sends = node.type === 'request';
+        const sends = node.type === 'request' || node.type === 'script';
         if (sends) {
           await slots.take();
           if (halt.stopped || halt.paused || atLimit()) { slots.give(); continue; }

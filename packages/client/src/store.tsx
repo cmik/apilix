@@ -18,7 +18,7 @@ import { readFlows } from '@apilix/core/flow-model';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { noteWorkspaceState } from './utils/syncGuard';
 import { ensureIds as assignIds } from './utils/loadedShape';
-import { quarantineCollection, approveCollection, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
+import { quarantineCollection, approveCollection, approveFlow, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
 import { addToHistory, historyModeOf } from './utils/runHistory';
@@ -1123,6 +1123,9 @@ function reduce(state: AppState, action: AppAction): AppState {
         : state.activeRequest;
       return { ...state, collections, tabs, activeRequest };
     }
+
+    case 'APPROVE_FLOW_SCRIPTS':
+      return { ...state, flows: state.flows.map(f => (action.payload.includes(f.id) ? approveFlow(f) : f)) };
 
     case 'APPROVE_MOCK_SCRIPTS':
       return { ...state, mockRoutes: approveRoutes(state.mockRoutes) };

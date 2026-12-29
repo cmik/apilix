@@ -119,5 +119,9 @@ describe('a schedule that runs a flow', () => {
     both.nodes.push({ id: 'm', type: 'request', x: 0, y: 0, data: { collectionId: 'c2', requestId: 'c2-a', name: 'A' } });
     const two = buildMonitorBundle([sched({ collectionId: '', flowId: 'f', inputs: { who: 'bob' } })], ctx({ flows: [both as never], settings: { scriptSecretsAllowed: ['c2'] } as never }));
     expect(config(two).targets[0].allowScriptSecrets).toEqual(['c2']);
+    // no protection at all in the app: none there either, also for a script that goes by no collection
+    const loose = { id: 'l', name: 'Loose', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'script', x: 0, y: 0, data: { collectionId: '', script: '1' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
+    const secretsOf = (settings: object) => config(buildMonitorBundle([sched({ collectionId: '', flowId: 'l' })], ctx({ flows: [loose], settings } as never))).targets[0].allowScriptSecrets;
+    expect([secretsOf({ protectScriptSecrets: false }), secretsOf({})]).toEqual([true, undefined]);
   });
 });

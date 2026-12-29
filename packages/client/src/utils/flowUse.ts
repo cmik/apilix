@@ -28,7 +28,7 @@ export function searchFlows(flows: readonly ApilixFlow[], query: string, nameOf:
   return flows.filter(f => { const text = [f.name, ...requestBlocks(f).map(n => nameOf(String(n.data.collectionId), String(n.data.requestId)) ?? String(n.data.name ?? ''))].join(' ').toLowerCase(); return words.every(w => text.includes(w)); });
 }
 
-/** The flows that lose a request when these items go (requests, folders with what they hold, or whole collections). */
+/** The flows that lose a request, or the collection of a script, when these items go (requests, folders with what they hold, or whole collections). */
 export function flowsLosing(flows: readonly ApilixFlow[], collections: readonly AppCollection[], gone: ReadonlySet<string>): ApilixFlow[] {
   if (flows.length === 0 || gone.size === 0) return [];
   const lost = new Set<string>();
@@ -40,7 +40,7 @@ export function flowsLosing(flows: readonly ApilixFlow[], collections: readonly 
     }
   };
   for (const c of collections) walk(c.item, c._id, gone.has(c._id));
-  return withCallers(flows, flows.filter(f => requestBlocks(f).some(n => lost.has(`${n.data.collectionId} ${n.data.requestId}`))));
+  return withCallers(flows, flows.filter(f => requestBlocks(f).some(n => lost.has(`${n.data.collectionId} ${n.data.requestId}`)) || drawable(f.nodes).some(n => n.type === 'script' && gone.has(String(n.data.collectionId)))));
 }
 
 // The request whose flows the page shows, in the workspace it was asked in: asked from the collection tree, on whatever page the user is.

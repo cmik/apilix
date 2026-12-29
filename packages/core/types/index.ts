@@ -1169,7 +1169,7 @@ export interface WorkspaceData {
   flows?: ApilixFlow[];
 }
 
-export type FlowNodeType = 'start' | 'request' | 'condition' | 'loop' | 'parallel' | 'flow' | 'variable' | 'delay' | 'end';
+export type FlowNodeType = 'start' | 'request' | 'condition' | 'loop' | 'parallel' | 'flow' | 'script' | 'variable' | 'delay' | 'end';
 
 /** A block of a flow. `data` depends on the type: see `@apilix/core/flow-model`, which checks it before any use. */
 export interface FlowNode {
@@ -1546,6 +1546,7 @@ export type AppAction =
   | { type: 'ADD_COLLECTION'; payload: AppCollection }
   | { type: 'APPROVE_SCRIPTS'; payload: { collectionId: string } }
   | { type: 'APPROVE_MOCK_SCRIPTS' }
+  | { type: 'APPROVE_FLOW_SCRIPTS'; payload: string[] }
   | { type: 'REMOVE_COLLECTION'; payload: string }
   | { type: 'CLEAR_WORKSPACE_COLLECTIONS' }
   | { type: 'ADD_ENVIRONMENT'; payload: AppEnvironment }

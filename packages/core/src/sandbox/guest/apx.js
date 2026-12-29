@@ -478,6 +478,62 @@ function createApx(input, io) {
     };
   };
 
+  // The variables of the flow a Script block runs in: the columns of the data row, for a script that can change them.
+  const flowSet = Object.create(null);
+  const flowRemoved = new Set();
+  /** Set with apx.variables.set(): it says no scope, and goes to the flow. */
+  const loose = (k) => k in updatedVariables && !scopes.some(([bucket]) => own(bucket, k));
+  const flowApi = input.flow ? {
+    get(name) {
+      const k = String(name).trim();
+      if (loose(k)) return updatedVariables[k];
+      if (k in flowSet) return flowSet[k];
+      if (flowRemoved.has(k) || refused(k)) return undefined;
+      return inDataRow(k) ? dataRow[k] : undefined;
+    },
+    /** A text is kept as it is, anything else as JSON. */
+    set(name, value) {
+      const k = String(name).trim();
+      if (!k || k.length > 200 || /[{}\u0000-\u001f]/.test(k) || k.startsWith('$') || ['__proto__', 'constructor', 'prototype'].includes(k)) throw new Error(`apx.flow.set: "${k.slice(0, 80)}" cannot name a variable`);
+      const json = typeof value === 'string' ? value : JSON.stringify(value);
+      const text = json === undefined ? '' : json;
+      flowSet[k] = text;
+      flowRemoved.delete(k);
+      dataRow[k] = text;
+      variables[k] = text;
+      scriptWrites.set(k, text);
+      delete updatedVariables[k];
+    },
+    unset(name) {
+      const k = String(name).trim();
+      if (loose(k)) delete updatedVariables[k];
+      delete flowSet[k];
+      flowRemoved.add(k);
+      delete dataRow[k];
+      scriptWrites.delete(k);
+      // what the name means now that the flow has no value for it
+      const scope = scopes.find(([bucket, src, gone]) => own(bucket, k) || (own(src, k) && !gone.has(k)));
+      const value = scope ? (own(scope[0], k) ? scope[0][k] : scope[1][k]) : (input.defaults || {})[k];
+      if (value === undefined) delete variables[k]; else variables[k] = value;
+    },
+    has(name) {
+      const k = String(name).trim();
+      return loose(k) || k in flowSet || (!flowRemoved.has(k) && !refused(k) && inDataRow(k));
+    },
+    toObject() { return { ...dataRow }; },
+    /** The last response of a request block, by the name of the block (or its id); without a name, the last response of all. Null when there is none. */
+    response(name) {
+      if (name === undefined) return apx.response;
+      const wanted = String(name);
+      const list = input.flow.responses;
+      let i = list.findIndex((r) => r.id === wanted);
+      if (i < 0) i = list.findLastIndex((r) => r.label === wanted);
+      return i < 0 ? null : (opened[i] = opened[i] || buildResponse(list[i], io, ` ${i}`));
+    },
+  } : null;
+  const opened = [];
+  const flowChanges = () => (flowApi ? { flow: { set: { ...flowSet }, removed: [...flowRemoved] } } : {});
+
   const removedNames = () => Object.fromEntries(Object.entries(removed).map(([scope, names]) => [scope, [...names]]));
 
   let softFailures = [];
@@ -501,6 +557,8 @@ function createApx(input, io) {
 
   const apx = {
     test: testFn,
+
+    ...(flowApi ? { flow: flowApi } : {}),
 
     expect(value) {
       return createExpect(value, false, undefined, checkSchema);
@@ -641,7 +699,7 @@ function createApx(input, io) {
         const buckets = { environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations };
         const sent = Object.fromEntries(Object.entries({ ...buckets, variables: updatedVariables }).map(([scope, values]) => [scope, { ...values }]));
         const reply = await io.request('child', requestName, {
-          variables: updatedVariables, environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations, removed: removedNames(),
+          variables: updatedVariables, environment: updatedEnvMutations, collectionVariables: updatedCollVarMutations, globals: updatedGlobalMutations, removed: removedNames(), ...flowChanges(),
         });
         tests.push(...reply.tests);
         if (reply.error) throw new Error(reply.error);
@@ -719,6 +777,7 @@ function createApx(input, io) {
       updatedGlobalMutations,
       removed: removedNames(),
       headers: newHeaders,
+      ...flowChanges(),
       ...signals,
     }),
   };
@@ -726,18 +785,18 @@ function createApx(input, io) {
   function xpathText(html, expr) { return firstValue(io, html, expr, true); }
 }
 
-function buildResponse(meta, io) {
+function buildResponse(meta, io, which = '') {
   // the body can be large: read when the script asks for it
   let bodyText;
   let json;
   const r = {
     ...meta,
     get body() {
-      if (bodyText === undefined && meta.hasBody) bodyText = io.text('body');
+      if (bodyText === undefined && meta.hasBody) bodyText = io.text(`body${which}`);
       return bodyText;
     },
     get jsonData() {
-      if (json === undefined) json = { value: io.unpack(io.text('json')) };
+      if (json === undefined) json = { value: io.unpack(io.text(`json${which}`)) };
       return json.value;
     },
   };

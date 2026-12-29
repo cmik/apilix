@@ -1,10 +1,11 @@
 import { useState, useSyncExternalStore } from 'react';
+import { subFlows } from '@apilix/core/flow-model';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
 import { MAX_PRESETS, presetsOf } from '../utils/runPresets';
 import { removePresets } from '../utils/schedulePresetDraft';
 import { buildMonitorBundleTar } from '../utils/monitorBundle';
-import { pendingScripts } from '../utils/scriptQuarantine';
+import { pendingFlowScripts, pendingScripts } from '../utils/scriptQuarantine';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { saveResponseToFile } from '../utils/responseFileSave';
 import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, flowInputs, scheduledCollections, untilLabel } from '../utils/schedules';
@@ -257,6 +258,10 @@ export default function SchedulesPanel() {
   const targetOf = (s: Schedule) => (nameOf(s) ?? (s.flowId === undefined ? 'Missing collection' : 'Missing flow')) + (s.flowId === undefined ? '' : ' (flow)');
   const uses = (s: Schedule, id: string) => scheduledCollections(s, state).some(c => c._id === id);
 
+  /** The scheduled flows and those they run: a script that waits keeps them from running. */
+  const chosen = state.flows.filter(f => snap.schedules.some(s => s.flowId === f.id));
+  const scheduledFlows = [...new Set(chosen.flatMap(f => [f, ...subFlows(f, state.flows).flows]))];
+
   function save(next: Schedule) {
     const exists = snap.schedules.some(s => s.id === next.id);
     setSchedules(exists ? snap.schedules.map(s => (s.id === next.id ? next : s)) : [...snap.schedules, next]);
@@ -349,6 +354,7 @@ export default function SchedulesPanel() {
       {state.collections.filter(c => snap.schedules.some(s => uses(s, c._id))).map(c => (
         <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />
       ))}
+      {scheduledFlows.length > 0 && <PendingScriptsNotice name="Flows" scripts={pendingFlowScripts(scheduledFlows)} onEnable={() => dispatch({ type: 'APPROVE_FLOW_SCRIPTS', payload: scheduledFlows.map(f => f.id) })} />}
       <div className="px-6 pt-5 pb-3 shrink-0 max-h-[40%] overflow-y-auto">
         <div className="flex items-center justify-between mb-1">
           <h1 className="text-lg font-semibold text-slate-100">Schedules</h1>

@@ -8,7 +8,7 @@ export interface ScriptSignal { id: string; label: string; scripts: number }
 
 const SIGNALS: Array<{ id: string; label: string; words: string[] }> = [
   { id: 'send', label: 'sends requests of its own', words: ['sendRequest', 'executeRequest'] },
-  { id: 'variables', label: 'reads or changes variables', words: ['environment', 'globals', 'collectionVariables', 'apx.collection', 'pm.collection', 'variables', 'iterationData'] },
+  { id: 'variables', label: 'reads or changes variables', words: ['environment', 'globals', 'collectionVariables', 'apx.collection', 'pm.collection', 'variables', 'iterationData', 'apx.flow', 'pm.flow'] },
   { id: 'database', label: 'reads or changes a database', words: ['.db.', 'mongoQuery', 'redisCommand', 'dynamoOperation'] },
   { id: 'request', label: 'reads or changes the request being sent', words: ['apx.request', 'pm.request'] },
   { id: 'flow', label: 'changes which request runs next', words: ['setNextRequest', 'skipRequest'] },

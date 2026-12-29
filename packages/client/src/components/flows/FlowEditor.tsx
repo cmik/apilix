@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { checkFlow, MAX_NODES, nodeLabel } from '@apilix/core/flow-model';
+import { checkFlow, MAX_NODES, nodeLabel, subFlows } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
@@ -10,7 +10,7 @@ import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/
 import { flowOutputs } from '../../utils/flowOutputs';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
 import { listRequests } from '../../utils/flowRequests';
-import { pendingScripts } from '../../utils/scriptQuarantine';
+import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
 import { buildAllVariableSuggestions } from '../../utils/variableAutocomplete';
 import { useIsMobile } from '../../utils/useIsMobile';
@@ -23,7 +23,7 @@ import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;
@@ -67,11 +67,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const own = issues.filter(i => i.nodeId === n.id);
     const request = n.type === 'request' ? requests.get(`${n.data.collectionId} ${n.data.requestId}`) : undefined;
     const runs = n.type === 'flow' ? state.flows.find(f => f.id === n.data.flowId) : undefined;
-    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
+    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : n.type === 'script' ? state.collections.find(c => c._id === n.data.collectionId)?.info.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
     const old = was?.data;
     const sameData = old && old.node === n && old.runKey === runKey && old.detail === data.detail && old.warning === data.warning && old.problems.join('\n') === data.problems.join('\n');
     return { ...was, id: n.id, type: 'block', position: was?.dragging ? was.position : { x: n.x, y: n.y }, data: sameData ? old : data, selected: selected.has(n.id), ariaLabel: `${BLOCKS[n.type]?.label ?? 'Block'}: ${nodeLabel(n)}` };
-  }, [issues, requests, runKey, selected, state.flows]);
+  }, [issues, requests, runKey, selected, state.flows, state.collections]);
   const [canvasNodes, setCanvasNodes] = useState<BlockNode[]>(() => nodes.map(n => toCanvas(n)));
   useEffect(() => { setCanvasNodes(prev => { const byId = new Map(prev.map(n => [n.id, n])); return nodes.map(n => toCanvas(n, byId.get(n.id))); }); }, [nodes, toCanvas]);
 
@@ -199,6 +199,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   }
 
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
+  const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
   const otherFlows = useMemo(() => state.flows.filter(f => f.id !== flow.id), [state.flows, flow.id]);
   const requestBlocks = useMemo(() => nodes.filter(n => n.type === 'request'), [nodes]);
   const suggestions = useMemo(() => {
@@ -253,6 +254,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         </div>
       </div>
       {flowCollections(flow, state.collections, state.flows).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
+      <PendingScriptsNotice name={flow.name} scripts={pendingFlowScripts(withInner)} onEnable={() => dispatch({ type: 'APPROVE_FLOW_SCRIPTS', payload: withInner.map(f => f.id) })} />
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-700 bg-slate-900 px-3 py-1.5" role="toolbar" aria-label="Blocks">
           {ADDABLE.map(type => (
@@ -308,7 +310,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           )}
         </div>
         {!readOnly && (only || selected.size + selectedEdges.size > 0) && (
-          <aside className="w-72 shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900" aria-label="Selection">
+          <aside className={`${only?.type === 'script' ? 'w-[30rem] max-w-[60%]' : 'w-72'} shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900`} aria-label="Selection">
             {only ? (
               <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
                 onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />

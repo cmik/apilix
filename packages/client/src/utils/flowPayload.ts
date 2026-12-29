@@ -1,4 +1,4 @@
-import { subFlows } from '@apilix/core/flow-model';
+import { hasLooseScript, subFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppEnvironment, AppSettings, AppState } from '../types';
 import { allowedDomainsFor } from './domains';
 import { drawable } from './flowEdit';
@@ -16,7 +16,7 @@ export function flowEnvironment(flow: ApilixFlow, sources: Pick<AppState, 'envir
 
 /** The collections a flow uses, by itself or by the flows it runs, in the order of the workspace. */
 export function flowCollections(flow: ApilixFlow, collections: AppState['collections'], flows: readonly ApilixFlow[]): AppState['collections'] {
-  const used = new Set([flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => n.type === 'request').map(n => n.data.collectionId));
+  const used = new Set([flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => n.type === 'request' || n.type === 'script').map(n => n.data.collectionId));
   return collections.filter(c => used.has(c._id));
 }
 
@@ -40,7 +40,8 @@ export function buildFlowPayload(flow: ApilixFlow, sources: FlowRunSources, inpu
     databases: sources.databases ?? [],
     schemas: sources.responseSchemas,
     schemaMode: sources.schemaRunMode,
-    secretKeys: Object.fromEntries(collections.map(c => [c._id, scriptSecretKeys(sources, c._id, environment, c.variable)])),
+    // '': for the scripts that go by no collection, kept from the secrets of every one (a block can copy them into the flow)
+    secretKeys: Object.fromEntries([...collections.map(c => [c._id, scriptSecretKeys(sources, c._id, environment, c.variable)]), ...(hasLooseScript(flow, sources.flows) ? [['', scriptSecretKeys(sources, undefined, environment, collections.flatMap(c => c.variable ?? []))]] : [])]),
     allowedDomains: Object.fromEntries(collections.map(c => [c._id, allowedDomainsFor(sources.settings, c._id) ?? null])),
   };
 }
