@@ -662,6 +662,7 @@ All stores support the same interface:
 | `apx.globals` | Global variables | Shared across all workspaces and environments |
 | `apx.collection` / `apx.collectionVariables` | Collection-level | Scoped to the current collection |
 | `apx.variables` | Generic | Routes to `collectionVariables` for unknown keys |
+| `apx.flow` | Variables of a flow | Only in the [Script block](Flows#scripts) of a flow |
 | `apx.iterationData` | Runner CSV row | **Read-only**: `.get()` and `.has()` only |
 
 ```js

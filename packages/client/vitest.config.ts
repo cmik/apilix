@@ -11,6 +11,7 @@ export default defineConfig({
       { find: '@apilix/core/run-diff', replacement: resolve(__dirname, '../core/src/run-diff.js') },
       { find: '@apilix/core/budgets', replacement: resolve(__dirname, '../core/src/budgets.js') },
       { find: '@apilix/core/run-presets', replacement: resolve(__dirname, '../core/src/run-presets.js') },
+      { find: '@apilix/core/flow-model', replacement: resolve(__dirname, '../core/src/flow-model.js') },
       { find: '@apilix/core/run-tags', replacement: resolve(__dirname, '../core/src/run-tags.js') },
       { find: '@apilix/core/runner-reporters', replacement: resolve(__dirname, '../core/src/runner-reporters.js') },
       { find: '@apilix/core/run-report-html', replacement: resolve(__dirname, '../core/src/run-report-html.js') },

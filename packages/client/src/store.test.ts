@@ -345,6 +345,10 @@ describe('workspace transitions reset requestHistory', () => {
   it('SWITCH_WORKSPACE clears the console, agent runs included: they do not show in another workspace', () => {
     const entry = { id: 'a1', timestamp: 1, method: 'GET', url: 'https://api.test/a', requestHeaders: [], response: null, source: 'agent' as const };
     const opened = appReducer({ ...initialState, consoleLogs: [entry] }, { type: 'ADD_CONSOLE_LOG', payload: { ...entry, id: 'a2' } });
+    // a run that ends after the user went to another workspace does not write there
+    const elsewhere = { ...initialState, activeWorkspaceId: 'b', consoleLogs: [] };
+    expect(appReducer(elsewhere, { type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId: 'a' }).consoleLogs).toHaveLength(0);
+    expect(appReducer(elsewhere, { type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId: 'b' }).consoleLogs).toHaveLength(1);
     expect(opened.consoleLogs).toHaveLength(2);
     const next = appReducer(opened, { type: 'SWITCH_WORKSPACE', payload: { workspace, data: emptyWorkspaceData } });
     expect(next.consoleLogs).toEqual([]);

@@ -103,7 +103,7 @@ test('with an access token, every route needs it except the start-up probe and t
   await withApiServer({ APILIX_ACCESS_TOKEN: token }, async (port) => {
     const ok = { 'x-apilix-token': token };
     // Without it: refused, whatever the route, the method, or even a path that does not exist (the guard precedes routing).
-    for (const p of ['/api/settings', '/api/execute', '/api/run', '/api/ai/status', '/api/schemas', '/api/schedules', '/api/databases/query-readonly', '/api/cdp/stream', '/api/nothing-here']) {
+    for (const p of ['/api/settings', '/api/execute', '/api/run', '/api/flow/run', '/api/ai/status', '/api/schemas', '/api/schedules', '/api/databases/query-readonly', '/api/cdp/stream', '/api/nothing-here']) {
       assert.equal(await call(port, p), 401, `GET ${p}`);
       assert.equal(await call(port, p, { method: 'POST' }), 401, `POST ${p}`);
     }

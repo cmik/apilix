@@ -1,0 +1,794 @@
+'use strict';
+
+// Runs a flow (see flow-model.js): walks from block to block and sends the requests with the same engine as the Runner
+// (authentication, variables, scripts, assertions, schema checks, databases).
+//
+// A "lane" is one walk with its own variables. A flow is one lane, until a Parallel block, or a loop that does several
+// turns at the same time, starts others from a copy of what it knows. When they are over, what each one changed is
+// brought back, in the order of the branches: the last one wins, and the step says so.
+//
+// A Flow block runs another flow in a lane of its own: it sees its inputs, not the variables or the responses of the
+// flow that runs it, which gets the values its End block returns. Environment, globals and cookies are common to all.
+//
+// Variables of the flow (inputs, Variable blocks, loop items) live for the run and win over the others, like the columns
+// of a data file: `{{name}}` in a request, `apx.iterationData.get("name")` in a script. What scripts write goes on from
+// one request to the next: environment and globals for the whole flow, collection variables for their own collection.
+
+const { executeRequest, scriptLimits, WIRE_TEXT, flattenItemsWithScripts, buildVariables, mergeCookies } = require('./request-engine');
+const { resolveVariables } = require('./variable-resolver');
+const { InputError, toResultData, generateRunId, waitForResume, awaitDelay, MAX_RUN_RUNTIME_MS } = require('./collection-runner');
+const { normalizeSchemaMode, schemaStatus, buildSchemaTest, createSchemaChecker } = require('./schema-link');
+const { untrustedList } = require('./tls-trust');
+const { runScript, without } = require('./script-runtime');
+const { applyInheritedAuth } = require('./inherit-auth');
+const { isResultFailed } = require('./rerun-select');
+const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
+const { xmlToObject, looksLikeXml } = require('./xml-object');
+const { checkFlow, subFlows, nodeLabel, outputsOf, variableNameError } = require('./flow-model');
+
+/** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
+const MAX_STEPS = 1000;
+/** ...unless there are too many of them: loops that hold nothing but loops. */
+const MAX_ALL_STEPS = 5000;
+/** Requests of a flow being sent at the same time, whatever its branches and loops. */
+const MAX_AT_ONCE = 10;
+const MAX_ITEM_FIELDS = 100;
+const MAX_SHOWN = 200;
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const asText = (v) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v));
+const shown = (v) => (v.length > MAX_SHOWN ? `${v.slice(0, MAX_SHOWN)}…` : v);
+
+/** A block that cannot do its work: the flow stops there and fails. */
+class BlockError extends Error {}
+
+/** JSON as it was sent: an integer too long for a number (an id) stays a text with all its digits. */
+function parseJson(body) {
+  return JSON.parse(body, (_key, value, context) => (
+    typeof value === 'number' && !Number.isSafeInteger(value) && context && /^-?\d+$/.test(context.source) ? context.source : value
+  ));
+}
+
+/** The body as it was received: `body` has been through JSON once already. */
+const received = (result) => (typeof result[WIRE_TEXT] === 'string' ? result[WIRE_TEXT] : typeof result.body === 'string' ? result.body : '');
+
+function bodyData(result) {
+  const body = received(result);
+  try { return parseJson(body); } catch {
+    const xml = looksLikeXml(body) ? xmlToObject(body) : null;
+    if (xml && xml.ok) return xml.data;
+    throw new BlockError('the response is not JSON');
+  }
+}
+
+const isXml = (result) => { try { parseJson(received(result)); return false; } catch { return looksLikeXml(received(result)); } };
+
+function pickValue(source, result) {
+  if (!result) throw new BlockError('there is no response to read yet');
+  // the body of a request that failed on the way is the text of the error
+  if (result.error) throw new BlockError(`the request got no response (${shown(String(result.error))})`);
+  if (source.pick === 'status') {
+    const status = schemaStatus(result);
+    if (status === null || status === undefined) throw new BlockError('the response has no status');
+    return status;
+  }
+  if (source.pick === 'body') return received(result);
+  if (source.pick === 'header') {
+    const wanted = source.header.toLowerCase();
+    const key = Object.keys(result.headers || {}).find((k) => k.toLowerCase() === wanted);
+    if (key === undefined) throw new BlockError(`the response has no header "${source.header}"`);
+    const value = result.headers[key];
+    return Array.isArray(value) ? value.join(', ') : String(value);
+  }
+  const hit = readPath(bodyData(result), parsePath(source.path));
+  if (!hit.found) throw new BlockError(`"${source.path}" is not in the response`);
+  return hit.value;
+}
+
+/** A variable rule, with the comparisons of the JSON assertions. A variable is a text, unless a path reads inside it. */
+function checkVariable(rule, vars, resolve) {
+  const name = `Variable ${rule.name}${rule.path ? ` ${rule.path}` : ''}`;
+  const known = Object.prototype.hasOwnProperty.call(vars, rule.name) && vars[rule.name] !== undefined && vars[rule.name] !== null;
+  let body = known ? JSON.stringify(String(vars[rule.name])) : '';
+  if (known) {
+    // a list or an object is one for its length and what it contains; "12" stays a text there, and a number for "greater than"
+    const asJson = rule.path || ['gt', 'gte', 'lt', 'lte', 'type'].includes(rule.op);
+    const asList = rule.op.startsWith('length-') || rule.op === 'contains' || rule.op === 'not-contains';
+    if (asJson || asList) {
+      try { const value = JSON.parse(vars[rule.name]); if (asJson || (value && typeof value === 'object')) body = String(vars[rule.name]); } catch { /* a plain text */ }
+    }
+  }
+  const assertion = { type: 'json', path: rule.path || '$', op: rule.op, value: rule.value };
+  const label = describeAssertion(assertion).replace(/^JSON \S*/, () => name);
+  if (!known) return { name: label, passed: rule.op === 'not-exists', error: rule.op === 'not-exists' ? null : 'The variable is not set' };
+  const [checked] = evaluateAssertions([assertion], { body }, { resolve });
+  return { name: label, passed: checked.passed, error: checked.error };
+}
+
+/** `size` places; the others wait for their turn. */
+function createSlots(size) {
+  let free = size;
+  const waiting = [];
+  return {
+    take: () => (free > 0 ? (free--, Promise.resolve()) : new Promise((resolve) => waiting.push(resolve))),
+    give: () => { const next = waiting.shift(); if (next) next(); else free++; },
+  };
+}
+
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** Add to `names` those whose value is not the same in both dictionaries. */
+function noteChanges(names, before, after) {
+  for (const k of Object.keys(after)) if (k !== '__proto__' && (!has(before, k) || before[k] !== after[k])) names.add(k);
+  for (const k of Object.keys(before)) if (!has(after, k)) names.add(k);
+}
+
+/** What a dictionary now holds under these names: a name set again to the value it had is a change too. */
+function changesOf(names, after) {
+  return { set: [...names].filter((k) => has(after, k)).map((k) => [k, after[k]]), removed: [...names].filter((k) => !has(after, k)) };
+}
+
+/** The cookies of `after` that `before` does not have as they are. */
+function newCookies(before, after) {
+  return Object.keys(after).flatMap((domain) => {
+    const known = new Set((has(before, domain) && Array.isArray(before[domain]) ? before[domain] : []).map((c) => JSON.stringify(c)));
+    return (Array.isArray(after[domain]) ? after[domain] : []).filter((c) => c && !known.has(JSON.stringify(c)));
+  });
+}
+
+/**
+ * Check a flow and what it needs before anything is sent.
+ * @param {object} payload  `{ flow, flows?, collections, environment, environments?, collectionVariables: { [collectionId]: {} }, globals, inputs?, ... }`,
+ *   `flows`: those of the workspace, or at least the ones the flow runs; the rest as for a collection run (cookies, databases, schemas, secretKeys, allowedDomains, dbQueryFn...)
+ */
+function prepareFlowRun(payload, options = {}) {
+  if (!isObject(payload) || !payload.flow) throw new InputError('Missing flow');
+  const collections = (Array.isArray(payload.collections) ? payload.collections : []).filter((c) => isObject(c) && typeof c._id === 'string' && Array.isArray(c.item));
+  const { flow, issues } = checkFlow(payload.flow, { collections, flows: Array.isArray(payload.flows) ? payload.flows : [], ...(Array.isArray(payload.environments) ? { environments: payload.environments } : {}) });
+  const errors = issues.filter((i) => i.level === 'error');
+  if (!flow || errors.length > 0) {
+    const error = new InputError(`The flow cannot run: ${errors.slice(0, 5).map((i) => i.message).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
+    error.issues = errors;
+    throw error;
+  }
+  const subs = subFlows(flow, payload.flows).flows.map((f) => checkFlow(f).flow);
+  const used = new Set([flow, ...subs].flatMap((f) => f.nodes).filter((n) => n.data.collectionId).map((n) => n.data.collectionId));
+  const byCollection = new Map();
+  for (const collection of collections) {
+    if (!used.has(collection._id)) continue;
+    const items = applyInheritedAuth(collection.item, collection.auth);
+    byCollection.set(collection._id, { collection, items, requests: new Map(flattenItemsWithScripts(items, collection.event).map((r) => [r.id, r])) });
+  }
+  return { payload, flow, subs, byCollection, runId: options.runId || generateRunId() };
+}
+
+/**
+ * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, steps: object[], durationMs: number, failedStep?: number }>}
+ *   Each step: `{ step, nodeId, type, label, path, out, ok, durationMs, message?, value?, returned?, rules?, result?, notes? }`.
+ *   `path`: the loops and branches it runs in, outermost first (`{ nodeId, turn, of }`, `{ nodeId, branch }`, or
+ *   `{ nodeId, flow: name }` for the steps of a flow it runs), with the `step` that started it when others run at the same time.
+ *   Steps are numbered as they start; `failedStep` is the one that made the flow fail.
+ */
+async function executePreparedFlowRun(prepared, options = {}) {
+  const { payload, flow, subs, byCollection, runId } = prepared;
+  const startedAt = Date.now();
+  const runState = options.runState || { paused: false, stopped: false };
+  const collectSteps = options.collectSteps !== false;
+  const maxSteps = Math.min(MAX_STEPS, options.maxSteps || MAX_STEPS);
+  const send = (event, data) => { if (typeof options.onEvent === 'function') options.onEvent(event, data); };
+
+  const graphOf = (f) => {
+    const nodes = new Map(f.nodes.map((n) => [n.id, n]));
+    const links = new Map(f.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
+    const outputs = new Set(f.nodes.filter((n) => n.type === 'end').flatMap((n) => n.data.values.map((v) => v.name)));
+    return { name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
+  };
+  const graphs = new Map(subs.map((f) => [f.id, graphOf(f)]));
+
+  const schemaMode = normalizeSchemaMode(payload.schemaMode);
+  const schemas = Array.isArray(payload.schemas) ? payload.schemas : [];
+  const schemaRegistry = schemas.filter((s) => s && typeof s.name === 'string' && s.schema).map((s) => ({ name: s.name, schema: s.schema }));
+  const schemaCtx = { registry: schemaRegistry, timedOut: new Map() };
+  const schemaCheck = createSchemaChecker({ schemas, links: {}, mode: schemaMode, ctx: schemaCtx });
+
+  /** One list for the whole flow, or one per collection (`{ [collectionId]: patterns | null }`, null: any domain). One left out may call none. */
+  const domainsOf = (collectionId) => (collectionId === '' ? [] : isObject(payload.allowedDomains)
+    ? (Object.prototype.hasOwnProperty.call(payload.allowedDomains, collectionId) ? payload.allowedDomains[collectionId] : [])
+    : payload.allowedDomains ?? null);
+  /** Names scripts cannot read: one list, or one per collection. A collection without a list, or no collection (''), gets every name of the others. */
+  const secretsOf = (collectionId) => (isObject(payload.secretKeys)
+    ? (collectionId !== '' && Object.prototype.hasOwnProperty.call(payload.secretKeys, collectionId) ? payload.secretKeys[collectionId] : Object.values(payload.secretKeys).flat())
+    : payload.secretKeys || []);
+
+  const startCollectionVariables = new Map([...byCollection.keys()].map((key) => {
+    const all = isObject(payload.collectionVariables) ? payload.collectionVariables : {};
+    return [key, has(all, key) ? { ...all[key] } : {}];
+  }));
+
+  const slots = createSlots(MAX_AT_ONCE);
+  const steps = [];
+  let count = 0;
+  let counted = 0; // without the loops
+  /** Set by what ends the whole flow, from any lane: an End block, a limit. */
+  let over = null;
+  const finish = (status, message, step) => { if (!over) over = { status, message, ...(status === 'failed' && step ? { failedStep: step } : {}) }; };
+  const root = { get paused() { return runState.paused; }, get stopped() { return !!runState.stopped || over !== null; } };
+  /** The flow did all it may do. */
+  const outOfTime = () => { if (Date.now() - startedAt > MAX_RUN_RUNTIME_MS) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
+  function atLimit() {
+    if (outOfTime()) return true;
+    if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
+    return over !== null;
+  }
+  function begin(node, path, outs) {
+    count++;
+    if (node.type !== 'loop') counted++;
+    const base = { step: count, nodeId: node.id, type: node.type, label: nodeLabel(node), path };
+    send('step-start', outs ? { ...base, outs } : base);
+    return { base, from: Date.now() };
+  }
+  function end({ base, from }, done) {
+    if (done.notes && done.notes.length === 0) delete done.notes;
+    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...told } = done;
+    void [_end, _failed, _cause, _goTo, _values];
+    const step = { ...base, ok: true, ...told, durationMs: Date.now() - from };
+    if (collectSteps) steps.push(step);
+    send('step-end', step);
+  }
+
+  /**
+   * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
+   * `around`, the loops and branches it is in: a link to one of these blocks ends it, as the end of its path does.
+   * `graph` is the flow it walks in, `call` the run of that flow (its inputs, `finish` for its End blocks, `trail`: where it runs).
+   */
+  function createLane(init) {
+    let environment = { ...init.environment };
+    let globals = { ...init.globals };
+    let cookies = { ...init.cookies };
+    const collectionVariables = new Map([...init.collectionVariables].map(([key, vars]) => [key, { ...vars }]));
+    const flowVars = { ...init.flowVars };
+    const { halt, graph, call } = init;
+    const { nextOf } = graph;
+    const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), written: new Set() }));
+    /** The names given a value in this lane, by where they are. */
+    const written = { environment: new Set(), globals: new Set(), vars: new Set(), collections: new Map([...collectionVariables.keys()].map((key) => [key, new Set()])) };
+    /** The loops being run in this lane, outermost first. */
+    const frames = [];
+    const allFrames = () => [...around, ...frames];
+    const pathOf = (list) => [...call.trail, ...list.map((f) => ({ nodeId: f.nodeId, ...(f.items ? { turn: f.index + 1, of: f.items.length } : { branch: f.branch }), ...(f.step ? { step: f.step } : {}) }))];
+    const branchesOf = (node) => outputsOf(node).filter((out) => out.startsWith('b') && nextOf(node, out));
+    /** The number of the turn, for scripts. */
+    const turnNow = () => { const loop = allFrames().reverse().find((f) => f.items); return loop ? loop.index + 1 : 1; };
+    const responses = new Map(init.responses);
+    let last = init.last; // the last response
+    let lastCollection = init.lastCollection; // and its collection, whose variables the other blocks can use
+
+    const row = () => Object.assign({}, flowVars, ...allFrames().map((f) => f.vars));
+    /** The innermost loop that gives a value to this name, if any: it wins over the variable of the flow. */
+    const frameOf = (name) => allFrames().reverse().find((f) => Object.prototype.hasOwnProperty.call(f.vars, name));
+    const variables = () => {
+      const at = byCollection.get(lastCollection);
+      return buildVariables(environment, collectionVariables.get(lastCollection) || {}, globals, row(), at ? at.collection.variable : []);
+    };
+    const resolve = (text) => resolveVariables(String(text), variables());
+    const responseOf = (from) => (from ? responses.get(from) : last);
+
+    /** Flow variables that hold a value scripts cannot read: they cannot read them either, and they are not shown. */
+    const hidden = new Set(init.hidden);
+    const hiddenNow = () => Object.keys(row()).filter((name) => { const frame = frameOf(name); return frame ? frame.hidden.has(name) : hidden.has(name); });
+    const protectedNames = () => new Set([...(isObject(payload.secretKeys) ? Object.values(payload.secretKeys).flat() : payload.secretKeys || []), ...hiddenNow()]);
+    const isProtected = (name) => protectedNames().has(name);
+    const holdsSecret = (template, value) => {
+      const vars = variables();
+      return [...protectedNames()].some((name) => {
+        const secret = Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name] ?? '') : '';
+        // a very short value would be found everywhere: only a direct use counts
+        return secret !== '' && value.includes(secret) && (secret.length >= 4 || template.includes(name));
+      });
+    };
+    /** An error quotes the values, sometimes cut: not when one of them is protected. `template` is what was compared or read. */
+    const withoutSecret = (text, template, instead) => {
+      const asked = String(template ?? '');
+      return holdsSecret('', text) || (asked.includes('{{') && [...protectedNames()].some((name) => asked.includes(name))) ? instead : text;
+    };
+    const SECRET_RULE = 'The rule is not met (a value is a secret)';
+    const setVariable = (name, value, secret) => {
+      // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
+      const frame = frameOf(name);
+      (frame ? frame.vars : flowVars)[name] = value;
+      (frame ? frame.written : written.vars)?.add(name);
+      const names = frame ? frame.hidden : hidden;
+      if (secret) names.add(name); else names.delete(name);
+    };
+    /** Take away a variable of the flow: the innermost one of this name. */
+    const dropVariable = (name) => {
+      const frame = frameOf(name);
+      delete (frame ? frame.vars : flowVars)[name];
+      (frame ? frame.written : written.vars)?.add(name);
+      (frame ? frame.hidden : hidden).delete(name);
+    };
+
+    /** What a request or a script of a collection sees and may use. `kept`: the variables of the flow scripts cannot read. '': no collection. */
+    const contextOf = (collectionId) => {
+      const at = byCollection.get(collectionId);
+      const collVars = at ? at.collection.variable || [] : [];
+      const rowVars = row();
+      // given as variables of the environment: scripts read the columns of a data row, but not a protected variable
+      const kept = {};
+      for (const name of hiddenNow()) { kept[name] = rowVars[name]; delete rowVars[name]; }
+      // A connection sees the variables as the request does: these functions put the globals before the environment, which
+      // would hide a protected variable of the flow. The variables of the moment come after the `count` first arguments.
+      const connected = (fn, count) => (typeof fn !== 'function' || !at ? null : (...args) => {
+        const now = args[count] || context;
+        const all = buildVariables(now.environment || {}, now.collectionVariables || {}, now.globals || {}, now.dataRow || {}, collVars);
+        return fn(...Array.from({ length: count }, (_, i) => args[i]), { environment: all });
+      });
+      const context = {
+        environment: { ...environment, ...kept }, globals, cookies,
+        collectionVariables: collectionVariables.get(collectionId) || {},
+        dataRow: rowVars,
+        collVars,
+        collectionItems: at ? at.items : [],
+        conditionalExecution: true, // apx.execution.skipRequest(); jumps to another request are not followed
+        mockBase: payload.mockBase || null,
+        iteration: turnNow(),
+        mongoConnections: (at && payload.mongoConnections) || {},
+        databases: (at && payload.databases) || [],
+        dbQueryFn: connected(payload.dbQueryFn, 3),
+        dbMongoQueryFn: connected(payload.dbMongoQueryFn, 4),
+        dbRedisCommandFn: connected(payload.dbRedisCommandFn, 3),
+        dbDynamoOperationFn: connected(payload.dbDynamoOperationFn, 3),
+        schemaRegistry, schemaCheck,
+        secretKeys: [...secretsOf(collectionId), ...Object.keys(kept)],
+        allowedDomains: domainsOf(collectionId),
+      };
+      return { context, kept };
+    };
+    /** Keep the environment that came back, but for the variables of the flow that were lent to it. */
+    const takeEnvironment = (next, kept) => {
+      const own = environment;
+      environment = { ...next };
+      for (const name of Object.keys(kept)) if (has(own, name)) environment[name] = own[name]; else delete environment[name];
+      noteChanges(written.environment, own, environment);
+    };
+    const takeCollectionVariables = (collectionId, next) => {
+      noteChanges(written.collections.get(collectionId), collectionVariables.get(collectionId), next);
+      collectionVariables.set(collectionId, next);
+    };
+    const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; };
+
+    const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set() });
+    /** The names scripts wrote, even with the value they had. */
+    const noteWritten = (sink, kept, collectionId) => {
+      for (const name of sink.environment) if (!has(kept, name)) written.environment.add(name);
+      for (const name of sink.globals) written.globals.add(name);
+      if (collectionId) for (const name of sink.collectionVariables) written.collections.get(collectionId).add(name);
+    };
+
+    const sendRequest = async (node, request) => {
+      const { context, kept } = contextOf(node.data.collectionId);
+      const writtenSink = newSink();
+      let result;
+      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '' }); } catch (e) {
+        // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
+        const error = String((e && e.message) || e);
+        result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
+      }
+      if (result.updatedEnvironment) takeEnvironment(result.updatedEnvironment, kept);
+      if (result.updatedCollectionVariables) takeCollectionVariables(node.data.collectionId, result.updatedCollectionVariables);
+      if (result.updatedGlobals) takeGlobals(result.updatedGlobals);
+      noteWritten(writtenSink, kept, node.data.collectionId);
+      if (result.updatedCookies) cookies = result.updatedCookies;
+      if (schemaMode !== 'off') {
+        const schemaTest = buildSchemaTest(result, request.request?.apilix?.schemaLinks, schemas, schemaMode, schemaCtx);
+        if (schemaTest) result.testResults = [...(result.testResults || []), schemaTest];
+      }
+      return result;
+    };
+
+    /** A request that has checks succeeds when they pass, whatever its status; without any (a schema is not one), an HTTP error status is a failure. */
+    const succeeded = (result) => {
+      if (isResultFailed(result)) return false;
+      if (result.skipped || (result.testResults || []).some((t) => t && t.passed === true && !t.synthetic)) return true;
+      const status = schemaStatus(result);
+      return !(typeof status === 'number' && status >= 400);
+    };
+
+    /** The variables of a turn of a loop. */
+    function startTurn(d, frame) {
+      const item = frame.items[frame.index];
+      frame.hidden = new Set(); // that of the turn before
+      frame.vars = { [d.itemVar]: asText(item), [d.indexVar]: String(frame.index) };
+      // {{item.id}}: the plain fields of an item
+      if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
+      const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
+      frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
+    }
+
+    /** What a lane that starts here knows. */
+    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), responses: new Map(responses), last, lastCollection, graph, call });
+    const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden) }));
+    /** What this lane changed since `before`, the snapshot it was made from. */
+    const changesSince = (before) => ({
+      environment: changesOf(written.environment, environment),
+      globals: changesOf(written.globals, globals),
+      collections: [...collectionVariables].map(([key, vars]) => [key, changesOf(written.collections.get(key), vars)]),
+      vars: changesOf(written.vars, flowVars), hidden,
+      around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden })),
+      cookies: newCookies(before.cookies, cookies),
+      responses: [...responses].filter(([key, result]) => before.responses.get(key) !== result),
+      ...(last !== before.last ? { last } : {}),
+      ...(lastCollection !== before.lastCollection || last !== before.last ? { lastCollection } : {}),
+    });
+
+    /**
+     * Bring back what lanes changed, in their order whatever the order they end in. `what` names them ("branch", "turn").
+     * The names that several of them gave different values to are told.
+     */
+    function createReturn(what, frameCount) {
+      const ready = new Map();
+      const changed = new Map();
+      const several = new Map();
+      let next = 0;
+      const note = (scope, name, value, by) => {
+        const key = `${scope} ${name}`;
+        if (changed.has(key) && changed.get(key) !== value) several.set(name, by);
+        changed.set(key, value);
+      };
+      const into = (target, scope, { set, removed }, by, names) => {
+        for (const name of [...set.map(([key]) => key), ...removed]) names?.add(name);
+        for (const [name, value] of set) { target[name] = value; note(scope, name, value, by); }
+        for (const name of removed) { delete target[name]; note(scope, name, undefined, by); }
+      };
+      const flags = (target, from, { set, removed }) => {
+        for (const [name] of set) if (from.has(name)) target.add(name); else target.delete(name);
+        for (const name of removed) target.delete(name);
+      };
+      function bring({ by, changes: c }) {
+        environment = { ...environment }; globals = { ...globals };
+        into(environment, 'environment', c.environment, by, written.environment);
+        into(globals, 'globals', c.globals, by, written.globals);
+        for (const [key, change] of c.collections) { const vars = { ...collectionVariables.get(key) }; into(vars, `collection ${key}`, change, by, written.collections.get(key)); collectionVariables.set(key, vars); }
+        into(flowVars, 'flow', c.vars, by, written.vars);
+        flags(hidden, c.hidden, c.vars);
+        const own = allFrames();
+        c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); });
+        cookies = mergeCookies(cookies, c.cookies);
+        for (const [key, result] of c.responses) responses.set(key, result);
+        if (c.last) last = c.last;
+        if (c.lastCollection) lastCollection = c.lastCollection;
+      }
+      return {
+        add(index, by, changes) { ready.set(index, { by, changes }); while (ready.has(next)) { bring(ready.get(next)); ready.delete(next); next++; } },
+        notes() {
+          const names = [...several];
+          return names.slice(0, 5).map(([name, by]) => `"${shown(name)}" is given different values by several ${what}: the one of ${by} is kept`)
+            .concat(names.length > 5 ? [`and ${names.length - 5} more variables`] : []);
+        },
+      };
+    }
+
+    /** Lanes that go on together. `halt` is theirs: stopped with this lane, or by a failure of one of them. */
+    function createGroup() {
+      let first = null;
+      let stopped = false;
+      return {
+        stop() { stopped = true; },
+        fail(failure, stop) { if (!first) first = failure; if (stop) stopped = true; },
+        failure: () => first,
+        halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || stopped; }, get failure() { return first || halt.failure; } },
+      };
+    }
+
+    /** The Parallel block: its branches at the same time, then one way on. */
+    async function branchesTogether(node, step) {
+      const group = createGroup();
+      const outer = copyFrames(allFrames());
+      const before = snapshot();
+      const back = createReturn('branches', outer.length);
+      let failures = 0;
+      const branches = branchesOf(node);
+      await Promise.all(branches.map(async (out, i) => {
+        const branch = Number(out.slice(1));
+        const from = { ...before, halt: group.halt, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set() }] };
+        const lane = createLane(from);
+        const ended = await lane.walk(nextOf(node, out));
+        if (ended.status === 'failed') {
+          failures++;
+          group.fail({ ...ended, branch, message: `branch ${branch}: ${ended.message}` }, node.data.onFailure !== 'wait');
+        }
+        back.add(i, `branch ${branch}`, lane.changesSince(from));
+      }));
+      const notes = back.notes();
+      if (halt.stopped) return { out: null, notes, message: 'the flow ended before its branches' };
+      const first = group.failure();
+      if (!first) return { out: 'done', notes, message: `${branches.length} branch${branches.length === 1 ? '' : 'es'}` };
+      return { out: 'failure', ok: false, notes, cause: first.step, message: `${first.message}${failures > 1 ? ` (${failures} branches failed)` : ''}` };
+    }
+
+    /** A loop that does several turns at the same time. */
+    async function turnsTogether(node, frame, notes) {
+      const group = createGroup();
+      const outer = copyFrames(allFrames());
+      const before = snapshot();
+      const back = createReturn('turns', outer.length);
+      let next = 0;
+      let left = null; // a turn went to a block further out: the loop ends there, as when turns come one after the other
+      const worker = async () => {
+        while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !atLimit()) {
+          const turn = { ...frame, index: next++ };
+          const from = { ...before, halt: group.halt, around: [...outer, turn] };
+          const mark = begin(node, pathOf(outer));
+          turn.step = mark.base.step;
+          end(mark, { out: 'each', message: `turn ${turn.index + 1} of ${frame.items.length}` });
+          const lane = createLane(from);
+          lane.startTurn(node.data); // with the variables this turn sees, not those the turns already over changed
+          const ended = await lane.walk(nextOf(node, 'each'));
+          if (ended.status === 'failed') group.fail(ended, true);
+          if (ended.at && ended.at !== node.id && !left) { left = { to: ended.at, turn: turn.index + 1 }; group.stop(); }
+          back.add(turn.index, `turn ${turn.index + 1}`, lane.changesSince(from));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(node.data.together, frame.items.length) }, worker));
+      notes.push(...back.notes());
+      // as a loop that does one turn after the other: what fails in a turn fails the flow
+      if (halt.stopped) return { out: null, notes, message: 'the flow ended before its turns' };
+      const first = group.failure();
+      if (first) return { out: null, ok: false, failed: true, notes, cause: first, message: first.message };
+      if (left) return { out: null, goTo: left.to, notes, message: `left at turn ${left.turn} of ${frame.items.length}` };
+      return { out: 'done', notes, message: `${frame.items.length} turns, ${node.data.together} at the same time` };
+    }
+
+    const run = {
+      start(node) {
+        for (const input of node.data.inputs) {
+          const given = call.inputs.get(input.name);
+          const value = given ? given.value : resolve(input.value);
+          setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value));
+        }
+        return { out: 'next' };
+      },
+      async request(node) {
+        const at = byCollection.get(node.data.collectionId);
+        const request = at.requests.get(node.data.requestId);
+        let result = await sendRequest(node, request);
+        let attempts = 0;
+        while (attempts < node.data.retries && !succeeded(result) && !result.domainBlocked && !result.certificateRefused) {
+          slots.give(); // another request can go meanwhile
+          const waited = await awaitDelay(halt, node.data.retryDelay);
+          await slots.take();
+          while (waited !== 'stopped' && halt.paused && !halt.stopped) { slots.give(); await waitForResume(halt); await slots.take(); }
+          if (waited === 'stopped' || halt.stopped || outOfTime()) break;
+          attempts++;
+          result = await sendRequest(node, request);
+        }
+        result._retryAttempts = attempts;
+        responses.delete(node.id); // the last one sent comes last
+        responses.set(node.id, result);
+        last = result;
+        lastCollection = node.data.collectionId;
+        const ok = succeeded(result);
+        const notes = [];
+        if (result.nextRequest !== undefined || result.nextRequestById !== undefined) notes.push('setNextRequest() has no effect in a flow: the links decide what runs next');
+        const failedTests = (result.testResults || []).filter((t) => t && t.passed === false).length;
+        return {
+          out: ok ? 'success' : 'failure', ok, notes,
+          ...(ok ? {} : { message: result.error || (failedTests > 0 ? `${failedTests} failed test${failedTests > 1 ? 's' : ''}` : `status ${result.status}`) }),
+          result: { ...toResultData(request, result, turnNow()), collectionId: node.data.collectionId },
+        };
+      },
+      condition(node) {
+        const rules = node.data.rules.map((rule) => {
+          if (rule.on === 'variable') {
+            const checked = checkVariable(rule, variables(), resolve);
+            if (!checked.error) return checked;
+            return { ...checked, error: isProtected(rule.name) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
+          }
+          const result = responseOf(rule.from);
+          if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
+          const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: result.error ? '' : received(result) }, { resolve });
+          return { name: checked.name, passed: checked.passed, error: checked.error ? withoutSecret(checked.error, rule.assertion.value, SECRET_RULE) : checked.error };
+        });
+        const passed = node.data.match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed);
+        return { out: passed ? 'true' : 'false', rules };
+      },
+      async script(node) {
+        const { collectionId, script } = node.data;
+        const { context, kept } = contextOf(collectionId);
+        const vars = buildVariables(context.environment, context.collectionVariables, context.globals, context.dataRow, context.collVars);
+        const response = (r) => ({ code: r.status, status: r.statusText, responseTime: r.responseTime, headers: r.headers || {}, body: r.error ? '' : received(r), get jsonData() { try { return parseJson(this.body); } catch { return this.body; } } });
+        const untrustedSink = new Map();
+        const writtenSink = newSink(); // for the requests it sends
+        const cookieJar = { cookies };
+        const over = () => (halt.stopped || outOfTime() ? 'The flow ended before the script did' : null);
+        const { schemaRegistry: registry, schemaCheck: check, secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, iteration, collectionItems } = context;
+        const from = Date.now();
+        const r = await runScript(script, last ? response(last) : null, vars, {
+          collectionItems, executeRequestFn: executeRequest, context, requestId: node.id, iteration, schemaRegistry: registry, schemaCheck: check,
+          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, ...scriptLimits(),
+          flowResponses: [...responses].map(([key, result]) => ({ id: key, label: nodeLabel(graph.nodes.get(key)), response: response(result) })),
+        });
+        takeEnvironment({ ...without(environment, r.removed.environment), ...r.updatedEnvMutations }, kept);
+        takeGlobals({ ...without(globals, r.removed.globals), ...r.updatedGlobalMutations });
+        cookies = cookieJar.cookies;
+        if (collectionId) lastCollection = collectionId; // {{variables}} of the next blocks: those of this collection
+        const notes = [];
+        if (collectionId) takeCollectionVariables(collectionId, { ...without(collectionVariables.get(collectionId), r.removed.collectionVariables), ...r.updatedCollVarMutations });
+        else if (Object.keys(r.updatedCollVarMutations).length > 0) notes.push('Collection variables are not kept: the block has no collection');
+        if (!collectionId && r.blockedHosts) notes.push('A script without a collection cannot send requests: choose one in the block');
+        noteWritten(writtenSink, kept, collectionId);
+        noteWritten({ environment: Object.keys(r.updatedEnvMutations), collectionVariables: Object.keys(r.updatedCollVarMutations), globals: Object.keys(r.updatedGlobalMutations) }, kept, collectionId);
+        // apx.variables.set() says no scope: the variable of the environment that has this name, or one of the flow
+        const scoped = [r.updatedEnvMutations, r.updatedCollVarMutations, r.updatedGlobalMutations];
+        const flowChanges = { set: { ...r.flow.set }, removed: r.flow.removed };
+        for (const [name, value] of Object.entries(r.updatedVariables)) {
+          if (scoped.some((s) => has(s, name))) continue;
+          if (has(environment, name) && !has(row(), name)) { takeEnvironment({ ...environment, [name]: value }, {}); written.environment.add(name); }
+          else if (variableNameError(name) === null) flowChanges.set[name] = value;
+        }
+        for (const name of flowChanges.removed) dropVariable(name);
+        for (const [name, value] of Object.entries(flowChanges.set)) setVariable(name, value, holdsSecret('', value));
+        if (r.skipRequest || r.nextRequest !== undefined || r.nextRequestById !== undefined) notes.push('skipRequest() and setNextRequest() have no effect in a flow: the links decide what runs next');
+        const failed = r.tests.filter((t) => t.passed === false);
+        const broken = failed.find((t) => t.name === '__ScriptError__');
+        const why = broken ? broken.error : `${failed.length} failed test${failed.length > 1 ? 's' : ''}`;
+        return {
+          out: failed.length === 0 ? 'success' : 'failure', ok: failed.length === 0, notes,
+          ...(failed.length === 0 ? {} : { message: withoutSecret(String(why), '', 'the script failed (the error quotes a secret)') }),
+          // read like the result of a request: its tests, its logs, the requests it sent
+          result: {
+            iteration, name: nodeLabel(node), method: 'SCRIPT', url: '', resolvedUrl: '', responseTime: Date.now() - from, headers: {}, body: '', size: 0, error: null,
+            testResults: r.tests, scriptLogs: r.consoleLogs, preChildRequests: r.childRequests, testChildRequests: [],
+            ...(collectionId ? { collectionId } : {}), ...(r.blockedHosts && collectionId ? { blockedHosts: r.blockedHosts } : {}),
+            ...(untrustedSink.size > 0 ? { untrustedHosts: untrustedList(untrustedSink) } : {}),
+          },
+        };
+      },
+      async parallel(node, step) {
+        return branchesTogether(node, step);
+      },
+      async flow(node, step) {
+        const d = node.data;
+        const inner = graphs.get(d.flowId);
+        let result = null; // set by its End block
+        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value) }]; }));
+        const lane = createLane({
+          ...snapshot(), flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, around: [], graph: inner,
+          halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || result !== null; } },
+          call: { inputs, trail: [...pathOf(allFrames()), { nodeId: node.id, flow: inner.name, step }], finish: (status, message, at, values) => { if (!result) result = { status, message, step: at, values }; } },
+        });
+        const ended = await lane.walk(inner.start);
+        const known = lane.snapshot();
+        environment = known.environment; globals = known.globals; cookies = known.cookies;
+        for (const [key, vars] of known.collectionVariables) collectionVariables.set(key, vars);
+        for (const name of lane.written.environment) written.environment.add(name);
+        for (const name of lane.written.globals) written.globals.add(name);
+        for (const [key, names] of lane.written.collections) for (const name of names) written.collections.get(key).add(name);
+        if (halt.stopped) return { out: null, message: 'the run ended before this flow' };
+        const { status, message, step: at, values = [] } = result || { ...ended, status: ended.status === 'failed' ? 'failed' : 'passed' };
+        // an output this end does not give must not keep the value of an earlier call
+        for (const name of inner.outputs) if (!values.some((v) => v.name === name)) dropVariable(name);
+        for (const v of values) setVariable(v.name, v.value, v.secret);
+        const returned = values.map((v) => ({ name: v.name, text: v.secret ? '••••••' : shown(v.value) }));
+        const more = returned.length > 0 ? { returned } : {};
+        if (status === 'passed') return { out: 'success', ...more, ...(message ? { message } : {}) };
+        return { out: 'failure', ok: false, ...more, message: message || `the flow "${inner.name}" ended as a failure`, cause: at };
+      },
+      async loop(node) {
+        const d = node.data;
+        let frame = frames.find((f) => f.nodeId === node.id);
+        const notes = [];
+        if (frame) {
+          frames.length = frames.indexOf(frame) + 1; // the loops inside are over
+          frame.index++;
+        } else {
+          let items;
+          let total;
+          if (d.mode === 'count') {
+            const asked = resolve(d.count).trim();
+            total = Number(asked);
+            if (asked === '' || !Number.isInteger(total) || total < 0) throw new BlockError(withoutSecret(`"${shown(asked)}" is not a number of turns`, d.count, `"${d.count}" is not a number of turns`));
+            items = Array.from({ length: Math.min(total, d.max) }, (_, i) => i + 1);
+          } else {
+            let list;
+            if (d.mode === 'variable') {
+              const vars = variables();
+              if (!Object.prototype.hasOwnProperty.call(vars, d.variable)) throw new BlockError(`the variable "${d.variable}" is not set`);
+              try { list = parseJson(String(vars[d.variable])); } catch { list = undefined; }
+            } else {
+              const from = responseOf(d.from);
+              list = pickValue({ pick: 'json', path: d.path }, from);
+              if (!Array.isArray(list) && isXml(from)) list = [list]; // XML does not tell a list of one from a plain element
+            }
+            if (!Array.isArray(list)) throw new BlockError(d.mode === 'variable' ? `the variable "${d.variable}" is not a JSON list` : `"${d.path}" is not a list`);
+            total = list.length;
+            items = list.slice(0, d.max);
+          }
+          if (total > items.length) notes.push(`${total} turns asked, limited to ${items.length} by the block`);
+          frame = { nodeId: node.id, index: 0, items, vars: {}, hidden: new Set(), secret: d.mode === 'variable' && isProtected(d.variable) };
+          frames.push(frame);
+        }
+        if (frame.index === 0 && d.together > 1 && frame.items.length > 1 && nextOf(node, 'each')) {
+          frames.length = frames.indexOf(frame);
+          return turnsTogether(node, frame, notes);
+        }
+        if (frame.index >= frame.items.length || !nextOf(node, 'each')) {
+          frames.length = frames.indexOf(frame);
+          return { out: 'done', notes, message: `${frame.items.length} turn${frame.items.length === 1 ? '' : 's'}` };
+        }
+        startTurn(d, frame);
+        return { out: 'each', notes, message: `turn ${frame.index + 1} of ${frame.items.length}` };
+      },
+      variable(node) {
+        const d = node.data;
+        const value = d.mode === 'response' ? asText(pickValue(d, responseOf(d.from))) : resolve(d.value);
+        const secret = holdsSecret(d.mode === 'response' ? '' : d.value, value);
+        setVariable(d.name, value, secret);
+        return { out: 'next', value: { name: d.name, text: secret ? '••••••' : shown(value) } };
+      },
+      async delay(node) {
+        await awaitDelay(halt, node.data.ms);
+        return { out: 'next' };
+      },
+      end(node) {
+        const text = resolve(node.data.message);
+        const message = holdsSecret(node.data.message, text) ? node.data.message : text;
+        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value) }; });
+        return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
+      },
+    };
+
+    /** Walk from a block to the end of the path. A failure nothing takes care of ends the lane: the one that made it decides. */
+    async function walk(first) {
+      const inside = new Set(around.map((f) => f.nodeId));
+      let node = first;
+      while (node && !inside.has(node.id)) {
+        if ((await waitForResume(halt)) === 'stopped' || atLimit()) return { status: 'stopped' };
+        const sends = node.type === 'request' || node.type === 'script';
+        if (sends) {
+          await slots.take();
+          if (halt.stopped || halt.paused || atLimit()) { slots.give(); continue; }
+        }
+        const step = begin(node, pathOf(allFrames().filter((f) => f.nodeId !== node.id)), node.type === 'parallel' ? branchesOf(node) : undefined);
+        const { label } = step.base;
+        let done;
+        try { done = await run[node.type](node, step.base.step); } catch (e) {
+          done = { out: null, ok: false, failed: true, message: e instanceof BlockError ? e.message : `it could not run (${shown(String(e && e.message))})` };
+        } finally { if (sends) slots.give(); }
+        end(step, done);
+
+        if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
+        if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step, done.values); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
+        if (done.end) { call.finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step, done.values); return { status: 'stopped' }; }
+        if (halt.stopped) return { status: 'stopped' };
+        if (done.goTo) { node = graph.nodes.get(done.goTo); continue; }
+        const next = nextOf(node, done.out);
+        if (!next && done.out === 'failure') return { status: 'failed', message: `"${label}" failed: ${done.message}`, step: done.cause || step.base.step };
+        // the end of a path inside a loop goes back to the loop
+        node = next || (frames.length > 0 ? graph.nodes.get(frames[frames.length - 1].nodeId) : undefined);
+      }
+      return { status: 'done', ...(node ? { at: node.id } : {}) };
+    }
+
+    return { walk, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
+  }
+
+  send('run-id', { runId });
+  const graph = graphOf(flow);
+  const given = isObject(payload.inputs) ? payload.inputs : {};
+  const lane = createLane({
+    environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
+    flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [], graph,
+    call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
+  });
+  const ended = await lane.walk(graph.start);
+  if (!over) {
+    if (ended.status === 'failed') finish('failed', ended.message, ended.step);
+    else finish(ended.status === 'done' ? 'passed' : 'stopped', ended.status === 'done' ? '' : 'Stopped');
+  }
+  const outcome = { runId, ...over, stepCount: count, durationMs: Date.now() - startedAt };
+  send('flow-end', outcome);
+  return { ...outcome, steps: steps.sort((a, b) => a.step - b.step) };
+}
+
+module.exports = { MAX_STEPS, MAX_AT_ONCE, prepareFlowRun, executePreparedFlowRun };

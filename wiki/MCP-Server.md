@@ -84,6 +84,7 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - `set_active_environment` (environments:write): which environment the user's next requests use. Always needs approval. `list_workspaces` gives `activeEnvironment`.
 - `list_examples` (requests:read), `add_example` (requests:write), `delete_example` (requests:delete): the saved response examples of a request. Credential headers and keys are masked when read.
 - `list_schemas` (requests:read), `upsert_schema`, `set_request_schemas` (requests:write): the response schema library and the checks of a request. Changing an existing schema, or changing or removing an existing check, needs approval; adding one does not. There is no tool to delete a schema.
+- `list_flows`, `get_flow` (requests:read): the [flows](Flows) of a workspace, and one with its blocks and links. `list_flows` with `request` gives the flows that send a request, themselves or through a flow they run, to know before changing it. Read-only: no tool changes or runs a flow. Values named like a credential are masked.
 
 Runs started by the agent (`--app` and `--workspace`) check responses against the library of the workspace. `schemaMode` on `run_request` / `run_collection` sets the strictness: `warn` (default) reports a mismatch without failing the test, `strict` fails it, `off` skips the check.
 

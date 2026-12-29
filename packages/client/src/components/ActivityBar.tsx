@@ -17,11 +17,14 @@ import {
   IconDatabase,
   IconSchema,
   IconSchedule,
+  IconFlow,
 } from './Icons';
+
+import { showFlowsUsing } from '../utils/flowUse';
 
 const WorkspaceManagerModal = lazy(() => import('./WorkspaceManagerModal'));
 
-type View = 'request' | 'runner' | 'environments' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules';
+type View = 'request' | 'runner' | 'environments' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
 
 interface NavItem {
   key: View;
@@ -34,6 +37,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'environments', label: 'Envs',     icon: IconEnvironments },
   { key: 'history',      label: 'History',  icon: IconHistory },
   { key: 'runner',       label: 'Runner',   icon: IconRunner },
+  { key: 'flows',        label: 'Flows',    icon: IconFlow },
   { key: 'mock',         label: 'Mock',     icon: IconMock },
   { key: 'capture',      label: 'Capture',  icon: IconCapture },
   { key: 'database',     label: 'Database', icon: IconDatabase },
@@ -97,7 +101,7 @@ export default function ActivityBar({
       )}
 
       {/* Nav icons */}
-      <nav className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1' : 'flex flex-col items-center gap-0.5 flex-1 w-full px-1'}>
+      <nav className={mobile ? 'flex flex-row items-stretch gap-0.5 px-1' : 'flex flex-col items-center gap-0.5 flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] w-full px-1'}>
         {NAV_ITEMS.filter(item => item.key !== 'capture' || canCapture()).map(({ key, label, icon: IconComponent }) => {
           const active =
             state.view === key ||
@@ -105,7 +109,7 @@ export default function ActivityBar({
           return (
             <button
               key={key}
-              onClick={() => { if (key !== state.view) onNavigate?.(); else if (mobile) onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
+              onClick={() => { if (key === 'flows') showFlowsUsing(null); /* the page itself, not what a request asked for */ if (key !== state.view) onNavigate?.(); else if (mobile) onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
               title={label}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded transition-colors ${mobile ? 'min-w-[4.25rem] px-2 py-1.5 shrink-0' : 'w-full py-2.5'} ${
                 active

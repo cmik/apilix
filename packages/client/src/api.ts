@@ -327,6 +327,43 @@ export async function runCollectionStream(
   }
 }
 
+/**
+ * Run a flow on the server and hand over its events (run-id, step-start, step-end, flow-end, error) as they come.
+ * Pause, resume and stop: `pauseRun`, `resumeRun`, `stopRun` with the id of the `run-id` event.
+ */
+export async function runFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/flow/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try { message = (await response.json()).error || message; } catch { /* not JSON */ }
+    throw new Error(message);
+  }
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop()!;
+    for (const part of parts) {
+      let event = 'message';
+      let data = '';
+      for (const line of part.split('\n')) {
+        if (line.startsWith('event: ')) event = line.slice(7);
+        else if (line.startsWith('data: ')) data = line.slice(6);
+      }
+      if (data) onEvent(event, JSON.parse(data));
+    }
+  }
+}
+
 /** A load test the server did not start: a confirmation is needed (409 limits / hosts), another one runs (409 busy) or the input is wrong (400). */
 export class LoadRefusal extends Error {
   status: number;

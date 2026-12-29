@@ -4,7 +4,7 @@ import AgentJournal from './AgentJournal';
 import { useAgentAccess } from './McpBridge';
 import DetachedWindow from './DetachedWindow';
 import type { ConsoleEntry } from '../types';
-import { maskSecrets } from '../utils/secretMask';
+import { buildAllSecretValues, maskSecrets } from '../utils/secretMask';
 import { aiFeatureReady } from '../utils/ai/nlContext';
 import { AI_FIX_SCRIPT, type AiFixScriptDetail } from '../utils/appEvents';
 import { Terminal } from '@xterm/xterm';
@@ -263,7 +263,7 @@ export function EntryDetail({
                 <div className="flex gap-6 flex-wrap">
                   <span>
                     <span className="text-slate-500">Status  </span>
-                    <span className="text-slate-300">{entry.response.status} {entry.response.statusText}</span>
+                    <span className="text-slate-300">{entry.response.status || (entry.method === 'SCRIPT' ? '–' : entry.response.status)} {entry.response.statusText}</span>
                   </span>
                   <span>
                     <span className="text-slate-500">Time  </span>
@@ -672,7 +672,7 @@ function renderEntry(e) {
   if (e.response) {
     var sb = document.createElement('span');
     sb.className = 'badge ' + sCls(e.response.status, e.response.error);
-    sb.textContent = e.response.error ? '!' : String(e.response.status);
+    sb.textContent = e.response.error ? '!' : e.method === 'SCRIPT' ? '\u2013' : String(e.response.status);
     inner.appendChild(sb);
   }
   var urlEl = document.createElement('span'); urlEl.className = 'url';
@@ -766,7 +766,9 @@ interface ConsolePanelProps {
 }
 
 export default function ConsolePanel({ height, onHeightChange, onClose, theme, mode, onModeChange }: ConsolePanelProps) {
-  const { state, dispatch, secretSet } = useApp();
+  const { state, dispatch } = useApp();
+  // of every environment: a flow runs with its own, and a request may have been sent before another one was chosen
+  const secretSet = useMemo(() => buildAllSecretValues(state.environments ?? [], state.globalVariables, state.globalVariableMeta), [state.environments, state.globalVariables, state.globalVariableMeta]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailMode, setDetailMode] = useState<DetailMode>(() => loadDetailMode(INTEGRATED_DETAIL_MODE_KEY));
   const logs = state.consoleLogs;
@@ -1284,7 +1286,7 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
                   <span title="Run by an agent: no headers or body are kept" className="shrink-0 rounded border border-orange-500/40 bg-orange-500/10 px-1 text-[10px] font-semibold uppercase text-orange-300">agent</span>
                 )}
 
-                {entry.response && (
+                {entry.response && entry.method !== 'SCRIPT' && (
                   <span className={`font-mono font-semibold text-[11px] px-1.5 py-0.5 rounded shrink-0 ${statusBadge(entry.response.status)}`}>
                     {entry.response.status}
                   </span>

@@ -13,6 +13,8 @@ export interface ScriptTabProps {
   target: 'prerequest' | 'test';
   requestNames?: string[];
   requestItems?: Array<{ id: string; name: string }>;
+  /** Names of the request blocks, for the script of a flow. */
+  flowBlocks?: string[];
   onSyntaxCheck?: (hasError: boolean) => void;
   rows?: number;
   /** Editor fills the available height of the parent (flex column) instead of using `rows`. */
@@ -33,6 +35,7 @@ export default function ScriptTab({
   target,
   requestNames,
   requestItems,
+  flowBlocks,
   onSyntaxCheck,
   rows = 14,
   fill = false,
@@ -82,6 +85,7 @@ export default function ScriptTab({
         placeholder={placeholder}
         requestNames={requestNames}
         requestItems={requestItems}
+        flowBlocks={flowBlocks}
       />
     </div>
   );

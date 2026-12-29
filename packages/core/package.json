@@ -53,6 +53,15 @@
       "require": "./src/dataset-source.js",
       "default": "./src/dataset-source.js"
     },
+    "./flow-runner": {
+      "require": "./src/flow-runner.js",
+      "default": "./src/flow-runner.js"
+    },
+    "./flow-model": {
+      "types": "./src/flow-model.d.ts",
+      "require": "./src/flow-model.js",
+      "default": "./src/flow-model.js"
+    },
     "./run-presets": {
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
@@ -168,6 +177,10 @@
     "./docs": {
       "require": "./src/docs/index.js",
       "default": "./src/docs/index.js"
+    },
+    "./pool-leases": {
+      "require": "./src/pool-leases.js",
+      "default": "./src/pool-leases.js"
     },
     "./mongo-engine": {
       "require": "./src/mongo-engine.js",

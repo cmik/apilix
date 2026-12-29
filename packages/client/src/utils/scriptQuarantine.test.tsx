@@ -2,8 +2,8 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import { parseCollectionFile, appReducer } from '../store';
-import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, unsentBase, toWire, pendingAfterSync } from './scriptQuarantine';
+import { parseCollectionFile, appReducer, initialState } from '../store';
+import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, unsentBase, toWire, pendingAfterSync, approveFlow, pendingFlowScripts } from './scriptQuarantine';
 import { buildPostmanExport } from './postmanExport';
 import { parseHurlFile } from './hurlUtils';
 import PendingScriptsNotice from '../components/PendingScriptsNotice';
@@ -239,5 +239,39 @@ describe('imported scripts', () => {
     expect(document.querySelector('img')).toBeNull();
     fireEvent.click(screen.getByText('Enable this script'));
     expect(onEnable).toHaveBeenCalled();
+  });
+});
+
+describe('scripts of the flows', () => {
+  const block = (script: string, collectionId = 'c', more = {}) => ({ id: 'x', type: 'script', x: 0, y: 0, data: { script, collectionId, ...more } });
+  const withFlow = (...blocks: unknown[]): WorkspaceData => ({ collections: [], environments: [], flows: [{ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, ...blocks], edges: [] }] }) as unknown as WorkspaceData;
+  const dataOf = (d: WorkspaceData) => d.flows![0].nodes[1].data;
+
+  it('an imported one waits, and comes back as it was', () => {
+    const held = quarantineWorkspaceData(withFlow(block('go()')));
+    expect(dataOf(held)).toEqual({ collectionId: 'c', apilixPendingScript: 'go()' });
+    expect(pendingFlowScripts(held.flows!)).toEqual([{ where: 'F › Script', kind: 'flow', code: 'go()' }]);
+    expect(dataOf({ ...held, flows: held.flows!.map(approveFlow) })).toEqual({ collectionId: 'c', script: 'go()' });
+    // a file cannot pretend to come from a sync, nor hide something that is not a text
+    expect(dataOf(quarantineWorkspaceData(withFlow(block('a()', 'c', { apilixPendingSync: true, apilixPendingScript: 'b()' }))))).not.toHaveProperty('script');
+    expect(quarantineWorkspaceData(withFlow({ id: 'x', type: 'script', data: { script: ['go()'] } }, null)).flows).toHaveLength(1);
+  });
+
+  it('a synced one waits unless this computer runs the same code for the same collection', () => {
+    const local = withFlow(block('known()'));
+    expect(dataOf(receiveSynced(withFlow(block('known()')), local))).toEqual({ collectionId: 'c', script: 'known()' });
+    const other = receiveSynced(withFlow(block('new()')), local);
+    expect(dataOf(other)).toEqual({ collectionId: 'c', apilixPendingScript: 'new()', apilixPendingSync: true });
+    expect(pendingAfterSync(other)).toContain('1 script disabled');
+    expect(dataOf(toWire(other))).toEqual({ collectionId: 'c', script: 'new()' });
+    expect(dataOf(receiveSynced(withFlow(block('known()', 'c2')), local))).not.toHaveProperty('script');
+    expect(dataOf(receiveSynced(withFlow(block('known()', '')), local))).not.toHaveProperty('script');
+  });
+
+  it('enabled from the page, by flow', () => {
+    const held = quarantineWorkspaceData(withFlow(block('go()')));
+    const state = { ...initialState, flows: held.flows! };
+    expect(appReducer(state, { type: 'APPROVE_FLOW_SCRIPTS', payload: ['other'] }).flows).toEqual(held.flows);
+    expect(pendingFlowScripts(appReducer(state, { type: 'APPROVE_FLOW_SCRIPTS', payload: ['f'] }).flows)).toEqual([]);
   });
 });

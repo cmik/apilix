@@ -10,7 +10,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const {
   executeRequest, setExecutorConfig,
-  prepareCollectionRun, executePreparedCollectionRun, InputError,
+  prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, InputError,
   refreshOAuth2Token, exchangeAuthorizationCodeForToken,
   executeMongoIntrospect,
   resolveVariables,
@@ -21,9 +21,11 @@ const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { registerLoadRoutes, takeDataFile } = require('./load-routes');
+const { registerFlowRoutes } = require('./flow-routes');
 const { registerGrpcRoutes } = require('./grpc-routes');
 const { createConformanceRouter } = require('./conformance-routes');
 const { loadDataSourceRows, isChosenLimit } = require('@apilix/core/dataset-source');
+const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { setSchemaValidationTimeoutMs } = require('@apilix/core/schema-guard');
 const { createSchemaChecker } = require('@apilix/core/schema-link');
 const { createSandbox } = require('@apilix/core/sandbox');
@@ -361,6 +363,11 @@ function buildDatabasePoolKey(connectionId, resolvedConfig) {
   return `execute_${connectionId}_${hash}`;
 }
 
+const databasePools = createPoolLeases({
+  open: async (key, config) => { if (!dbManager.hasPool(key)) await dbManager.createPool(key, config); },
+  close: (key) => dbManager.closePool(key),
+});
+
 /**
  * Create a dbQueryFn for use in script sandbox (apx.db.query).
  * Opens a pool on first use per connectionId; pools are keyed by _id.
@@ -378,17 +385,7 @@ function makeDatabaseQueryFn(databases, defaultRuntimeVars = {}) {
     };
     const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
-    const previousKey = activePoolKeyByConnection.get(connectionId);
-
-    if (previousKey && previousKey !== poolKey) {
-      await dbManager.closePool(previousKey);
-    }
-    activePoolKeyByConnection.set(connectionId, poolKey);
-
-    if (!dbManager.hasPool(poolKey)) {
-      await dbManager.createPool(poolKey, resolvedConfig);
-    }
-    return dbManager.executeQuery(poolKey, sql, params);
+    return databasePools.use(activePoolKeyByConnection, connectionId, poolKey, resolvedConfig, () => dbManager.executeQuery(poolKey, sql, params));
   };
 }
 
@@ -407,17 +404,7 @@ function makeDatabaseMongoQueryFn(databases, defaultRuntimeVars = {}) {
     };
     const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
-    const previousKey = activePoolKeyByConnection.get(connectionId);
-
-    if (previousKey && previousKey !== poolKey) {
-      await dbManager.closePool(previousKey);
-    }
-    activePoolKeyByConnection.set(connectionId, poolKey);
-
-    if (!dbManager.hasPool(poolKey)) {
-      await dbManager.createPool(poolKey, resolvedConfig);
-    }
-    return dbManager.mongoQuery(poolKey, operation, document, options);
+    return databasePools.use(activePoolKeyByConnection, connectionId, poolKey, resolvedConfig, () => dbManager.mongoQuery(poolKey, operation, document, options));
   };
 }
 
@@ -441,17 +428,11 @@ function makeDatasetDeps(databases, runtimeVars = {}) {
     mongoRows: async (config, op) => {
       const poolKey = buildDatabasePoolKey(config._id, config);
       // one pool per connection: a connection whose fields change between runs (a rotating password) must not pile up pools
-      const previous = datasetPoolByConnection.get(config._id);
-      if (previous && previous !== poolKey) await dbManager.closePool(previous);
-      datasetPoolByConnection.set(config._id, poolKey);
-      if (!dbManager.hasPool(poolKey)) await dbManager.createPool(poolKey, config);
-      if (op.operation === 'aggregate') {
-        const out = await dbManager.mongoQuery(poolKey, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, {});
-        return out.result;
-      }
-      const out = await dbManager.mongoQuery(poolKey, 'find', { database: op.database, collection: op.collection, query: op.filter }, {
-        limit: op.limit, ...(op.projection && { projection: op.projection }), ...(op.sort && { sort: op.sort }),
-      });
+      const out = await databasePools.use(datasetPoolByConnection, config._id, poolKey, config, () => (op.operation === 'aggregate'
+        ? dbManager.mongoQuery(poolKey, 'aggregate', { database: op.database, collection: op.collection, pipeline: op.pipeline }, {})
+        : dbManager.mongoQuery(poolKey, 'find', { database: op.database, collection: op.collection, query: op.filter }, {
+          limit: op.limit, ...(op.projection && { projection: op.projection }), ...(op.sort && { sort: op.sort }),
+        })));
       return out.result;
     },
   };
@@ -480,17 +461,7 @@ function makeDatabaseRedisCommandFn(databases, defaultRuntimeVars = {}) {
     };
     const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
-    const previousKey = activePoolKeyByConnection.get(connectionId);
-
-    if (previousKey && previousKey !== poolKey) {
-      await dbManager.closePool(previousKey);
-    }
-    activePoolKeyByConnection.set(connectionId, poolKey);
-
-    if (!dbManager.hasPool(poolKey)) {
-      await dbManager.createPool(poolKey, resolvedConfig);
-    }
-    return dbManager.executeRedisCommand(poolKey, command, args);
+    return databasePools.use(activePoolKeyByConnection, connectionId, poolKey, resolvedConfig, () => dbManager.executeRedisCommand(poolKey, command, args));
   };
 }
 
@@ -506,17 +477,7 @@ function makeDatabaseDynamoOperationFn(databases, defaultRuntimeVars = {}) {
     };
     const resolvedConfig = resolveForQuery(config, runtimeVars);
     const poolKey = buildDatabasePoolKey(connectionId, resolvedConfig);
-    const previousKey = activePoolKeyByConnection.get(connectionId);
-
-    if (previousKey && previousKey !== poolKey) {
-      await dbManager.closePool(previousKey);
-    }
-    activePoolKeyByConnection.set(connectionId, poolKey);
-
-    if (!dbManager.hasPool(poolKey)) {
-      await dbManager.createPool(poolKey, resolvedConfig);
-    }
-    return dbManager.executeDynamoOperation(poolKey, operation, input);
+    return databasePools.use(activePoolKeyByConnection, connectionId, poolKey, resolvedConfig, () => dbManager.executeDynamoOperation(poolKey, operation, input));
   };
 }
 
@@ -1095,6 +1056,14 @@ app.post('/api/run', takeDataFile(upload), async (req, res) => {
     if (runId !== null) runStates.delete(runId);
   }
 });
+
+const databaseFns = (databases, vars) => ({
+  dbQueryFn: makeDatabaseQueryFn(databases, vars),
+  dbMongoQueryFn: makeDatabaseMongoQueryFn(databases, vars),
+  dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
+  dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
+});
+registerFlowRoutes(app, { runStates, databaseFns });
 
 // ─── Mock Server ───────────────────────────────────────────────────────────────
 
@@ -3154,6 +3123,8 @@ const scheduler = createScheduler({
   execute: createCoreExecutor({
     prepareCollectionRun,
     executePreparedCollectionRun,
+    executePreparedFlowRun,
+    databaseFns,
     loadDataSource: loadPayloadDataSource,
     prepareDatabases: (payload) => {
       payload.mongoConnections = payload.mongoConnections || {};

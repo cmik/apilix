@@ -40,7 +40,7 @@ function emptyWorkspace() {
   return {
     collections: [], environments: [], activeEnvironmentId: null, databases: [], activeDatabaseId: null,
     collectionVariables: {}, globalVariables: {}, globalVariableMeta: {}, cookieJar: {},
-    mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [],
+    mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [], flows: [],
   };
 }
 

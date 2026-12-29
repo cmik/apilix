@@ -27,6 +27,7 @@ export default function SchedulesSync() {
   useEffect(() => { if (state.storageReady && state.activeWorkspaceId) loadSchedulesFor(state.activeWorkspaceId); }, [state.storageReady, state.activeWorkspaceId]);
 
   const ctx = useMemo(() => ({
+    flows: state.flows,
     collections: state.collections,
     environments: state.environments,
     globals: state.globalVariables,
@@ -36,7 +37,7 @@ export default function SchedulesSync() {
     schemaMode: state.schemaRunMode,
       settings: state.settings,
       globalVariableMeta: state.globalVariableMeta,
-  }), [state.collections, state.environments, state.globalVariables, state.collectionVariables, state.databases, state.responseSchemas, state.schemaRunMode, state.settings, state.globalVariableMeta]);
+  }), [state.flows, state.collections, state.environments, state.globalVariables, state.collectionVariables, state.databases, state.responseSchemas, state.schemaRunMode, state.settings, state.globalVariableMeta]);
 
   // Send the list when it, or what it runs, changed.
   useEffect(() => {

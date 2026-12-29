@@ -530,6 +530,12 @@ async function executePreparedCollectionRun(prepared, options = {}) {
 
 module.exports = {
   InputError,
+  // shared with the flow runner
+  toResultData,
+  generateRunId,
+  waitForResume,
+  awaitDelay,
+  MAX_RUN_RUNTIME_MS,
   prepareCollectionRun,
   executePreparedCollectionRun,
   isResultFailed,

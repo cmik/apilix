@@ -5,7 +5,7 @@ import { deepEqual } from './merge/workspaceDiffer';
  * A sync works on the workspace as it was when it started and replaces it at the end. What was saved (or enabled)
  * meanwhile would be lost: the caller stops instead of replacing.
  */
-const WATCHED = ['collections', 'environments', 'globalVariables', 'collectionVariables', 'mockRoutes', 'mockCollections', 'responseSchemas'] as const;
+const WATCHED = ['collections', 'environments', 'globalVariables', 'collectionVariables', 'mockRoutes', 'mockCollections', 'responseSchemas', 'flows'] as const;
 
 let latest: AppState | null = null;
 /** Called by the store on every render. */

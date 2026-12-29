@@ -14,10 +14,11 @@ import { setWebSettings } from './light/webSettings';
 import type { PostmanVersion } from './utils/postmanValidator';
 import { buildSecretSet } from './utils/secretMask';
 import { normalizeGlobalState, mergeGlobalMetaWithValues } from './utils/globalVariables';
+import { readFlows } from '@apilix/core/flow-model';
 import { readImportedSchemas, addSchema, updateSchema, stripSchemaLinks, stripItemSchemaLinks, setRequestSchemaLinks, withSchemaLinks, loadSchemaRunMode, clampSchemaTimeoutMs, DEFAULT_SCHEMA_TIMEOUT_MS } from './utils/responseSchemas';
 import { noteWorkspaceState } from './utils/syncGuard';
 import { ensureIds as assignIds } from './utils/loadedShape';
-import { quarantineCollection, approveCollection, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
+import { quarantineCollection, approveCollection, approveFlow, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
 import { addToHistory, historyModeOf } from './utils/runHistory';
@@ -73,6 +74,7 @@ function normalizeWorkspaceDataShape(data: Partial<WorkspaceData>): WorkspaceDat
     mockRoutes: data.mockRoutes ?? [],
     mockPort: data.mockPort ?? 3002,
     responseSchemas: data.responseSchemas ?? [],
+    flows: readFlows(data.flows),
   };
 }
 
@@ -112,6 +114,7 @@ export const initialState: AppState = {
   mockServerRunning: false,
   mockPort: 3002,
   responseSchemas: [],
+  flows: [],
   schemaRunMode: 'warn',
   runnerPreselection: null,
   captureEntries: [],
@@ -719,6 +722,7 @@ function reduce(state: AppState, action: AppAction): AppState {
     }
 
     case 'ADD_CONSOLE_LOG': {
+      if (action.workspaceId !== undefined && action.workspaceId !== state.activeWorkspaceId) return state;
       const prev = state.consoleLogs;
       const next = prev.length >= 500
         ? [action.payload, ...prev.slice(0, 499)]
@@ -757,6 +761,15 @@ function reduce(state: AppState, action: AppAction): AppState {
 
     case 'SET_COOKIE_JAR':
       return { ...state, cookieJar: action.payload };
+
+    case 'FLOW_ADD':
+      return state.flows.some(f => f.id === action.payload.id) ? state : { ...state, flows: [...state.flows, action.payload] };
+
+    case 'FLOW_UPDATE':
+      return { ...state, flows: state.flows.map(f => (f.id === action.payload.id ? { ...f, ...action.payload.patch, id: f.id } : f)) };
+
+    case 'FLOW_DELETE':
+      return { ...state, flows: state.flows.filter(f => f.id !== action.payload) };
 
     case 'SCHEMA_ADD':
       return { ...state, responseSchemas: addSchema(state.responseSchemas, action.payload) };
@@ -930,6 +943,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         mockRoutes: normalized.mockRoutes,
         mockPort: normalized.mockPort,
         responseSchemas: normalized.responseSchemas ?? [],
+        flows: normalized.flows ?? [],
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
       // a sync replaces the open workspace: its open tabs follow, unsaved edits are kept by the editor
@@ -955,6 +969,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         mockRoutes: [],
         mockPort: 3002,
         responseSchemas: [],
+        flows: [],
         tabs: [],
         activeTabId: null,
         activeRequest: null,
@@ -997,6 +1012,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         mockRoutes: normalized.mockRoutes,
         mockPort: normalized.mockPort,
         responseSchemas: normalized.responseSchemas ?? [],
+        flows: normalized.flows ?? [],
         tabs: [],
         activeTabId: null,
         activeRequest: null,
@@ -1063,6 +1079,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         mockRoutes: normalized.mockRoutes,
         mockPort: normalized.mockPort,
         responseSchemas: normalized.responseSchemas ?? [],
+        flows: normalized.flows ?? [],
         tabs: [],
         activeTabId: null,
         activeRequest: null,
@@ -1107,6 +1124,9 @@ function reduce(state: AppState, action: AppAction): AppState {
       return { ...state, collections, tabs, activeRequest };
     }
 
+    case 'APPROVE_FLOW_SCRIPTS':
+      return { ...state, flows: state.flows.map(f => (action.payload.includes(f.id) ? approveFlow(f) : f)) };
+
     case 'APPROVE_MOCK_SCRIPTS':
       return { ...state, mockRoutes: approveRoutes(state.mockRoutes) };
 
@@ -1145,6 +1165,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         mockRoutes: data.mockRoutes ?? [],
         mockPort: data.mockPort ?? 3002,
         responseSchemas: data.responseSchemas ?? [],
+        flows: data.flows ?? [],
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1478,7 +1499,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSaveTimer(t);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.collections, state.environments, state.activeEnvironmentId, state.databases, state.activeDatabaseId, state.collectionVariables, state.globalVariables, state.globalVariableMeta, state.cookieJar, state.mockCollections, state.mockRoutes, state.mockPort, state.responseSchemas, state.workspaces, state.activeWorkspaceId, state.storageReady]);
+  }, [state.collections, state.environments, state.activeEnvironmentId, state.databases, state.activeDatabaseId, state.collectionVariables, state.globalVariables, state.globalVariableMeta, state.cookieJar, state.mockCollections, state.mockRoutes, state.mockPort, state.responseSchemas, state.flows, state.workspaces, state.activeWorkspaceId, state.storageReady]);
   const historyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const historyLoadedWorkspaceRef = useRef<string | null>(null);
   const skipNextHistoryPersistRef = useRef(false);

@@ -191,7 +191,7 @@ When Apilix opens for the first time, a **default workspace** is created automat
 
 | # | Zone | Description |
 |---|---|---|
-| 1 | **Activity Bar** | Far-left icon strip. Click icons to switch the main view: Requests, Envs, History, Runner, Mock, Database, Schemas, and Schedules. Settings, Cookies and Console toggles sit at the bottom. |
+| 1 | **Activity Bar** | Far-left icon strip. Click icons to switch the main view: Requests, Envs, History, Runner, Flows, Mock, Database, Schemas, and Schedules. Settings, Cookies and Console toggles sit at the bottom. |
 | 2 | **Workspace Switcher** | Dropdown at the top of the sidebar to create or switch workspaces. |
 | 3 | **Sidebar** | Collection tree — shows all collections, folders, and requests. Right-click items for a context menu. |
 | 4 | **Tab Bar** | Each open request gets its own tab. Tabs are independent — you can have multiple requests open simultaneously. An unsaved tab shows a dot indicator. |

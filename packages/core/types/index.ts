@@ -675,7 +675,7 @@ export interface HistoryRequest {
   source?: 'agent';
 }
 
-export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules';
+export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
 
 // ─── Application Settings ─────────────────────────────────────────────────────────────
 
@@ -1165,6 +1165,34 @@ export interface WorkspaceData {
   activeDatabaseId?: string | null;
   /** Named response schemas (JSON). Absent in workspaces saved before the feature. */
   responseSchemas?: ResponseSchema[];
+  /** Flows: requests chained on a canvas. Absent in workspaces saved before the feature. */
+  flows?: ApilixFlow[];
+}
+
+export type FlowNodeType = 'start' | 'request' | 'condition' | 'loop' | 'parallel' | 'flow' | 'script' | 'variable' | 'delay' | 'end';
+
+/** A block of a flow. `data` depends on the type: see `@apilix/core/flow-model`, which checks it before any use. */
+export interface FlowNode {
+  id: string;
+  type: FlowNodeType;
+  x: number;
+  y: number;
+  label?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  data: Record<string, any>;
+}
+
+/** Leaves the output `out` of a block (`next`, `success`, `failure`, `true`, `false`, `each`, `done`, `b1` to `b8`). */
+export interface FlowEdge { id: string; from: string; out: string; to: string }
+
+export interface ApilixFlow {
+  id: string;
+  name: string;
+  description?: string;
+  version: number;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  updatedAt?: string;
 }
 
 export type SyncProvider = 's3' | 'git' | 'http' | 'team' | 'minio';
@@ -1324,7 +1352,8 @@ export type ConflictDomain =
   | 'globalVariables'
   | 'collectionVariables'
   | 'mockRoute'
-  | 'responseSchema';
+  | 'responseSchema'
+  | 'flow';
 
 export type ConflictKind =
   | 'field-overlap'
@@ -1460,6 +1489,8 @@ export interface AppState {
   mockPort: number;
   /** Named JSON response schemas of the active workspace (unique names, case-insensitive). */
   responseSchemas: ResponseSchema[];
+  /** The flows of the active workspace, as they are stored. */
+  flows: ApilixFlow[];
   /** How the runner treats schema violations (UI default: warn). */
   schemaRunMode: SchemaRunMode;
   runnerPreselection: { collectionId: string; requestIds: string[] } | null;
@@ -1515,6 +1546,7 @@ export type AppAction =
   | { type: 'ADD_COLLECTION'; payload: AppCollection }
   | { type: 'APPROVE_SCRIPTS'; payload: { collectionId: string } }
   | { type: 'APPROVE_MOCK_SCRIPTS' }
+  | { type: 'APPROVE_FLOW_SCRIPTS'; payload: string[] }
   | { type: 'REMOVE_COLLECTION'; payload: string }
   | { type: 'CLEAR_WORKSPACE_COLLECTIONS' }
   | { type: 'ADD_ENVIRONMENT'; payload: AppEnvironment }
@@ -1547,7 +1579,8 @@ export type AppAction =
   | { type: 'SET_GLOBAL_VARS_WITH_META'; payload: { values: Record<string, string>; meta: Record<string, GlobalVariableMeta> } }
   | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string>; removed?: string[]; /** Default: the active one. */ environmentId?: string }
   | { type: 'UPDATE_COLLECTION'; payload: AppCollection }
-  | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry }
+  /** `workspaceId`: where it comes from, when it can end after the user went to another workspace; left out there. */
+  | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry; workspaceId?: string }
   | { type: 'CLEAR_CONSOLE_LOGS' }
   | { type: 'OPEN_TAB'; payload: { collectionId: string; item: CollectionItem; response?: RequestResponse | null } }
   | { type: 'OPEN_HISTORY_SNAPSHOT'; payload: { collectionId: string; item: CollectionItem } }
@@ -1572,6 +1605,9 @@ export type AppAction =
   | { type: 'DELETE_COOKIE'; payload: { domain: string; name: string } }
   | { type: 'CLEAR_DOMAIN_COOKIES'; payload: string }
   | { type: 'SET_COOKIE_JAR'; payload: CookieJar }
+  | { type: 'FLOW_ADD'; payload: ApilixFlow }
+  | { type: 'FLOW_UPDATE'; payload: { id: string; patch: Partial<Omit<ApilixFlow, 'id'>> } }
+  | { type: 'FLOW_DELETE'; payload: string }
   | { type: 'SCHEMA_ADD'; payload: ResponseSchema }
   | { type: 'SCHEMA_UPDATE'; payload: { id: string; patch: Partial<Pick<ResponseSchema, 'name' | 'description' | 'schema'>> } }
   | { type: 'SCHEMA_DELETE'; payload: string }

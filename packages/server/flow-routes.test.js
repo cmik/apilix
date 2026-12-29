@@ -1,0 +1,174 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const TOKEN = `tok-${'x'.repeat(30)}`;
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+
+let api; let child; let target; let base; let hits = [];
+test.before(async () => {
+  target = http.createServer((req, res) => {
+    hits.push(req.url);
+    setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ids":[1,2,3]}'); }, req.url === '/slow' ? 150 : 0);
+  });
+  await new Promise((r) => target.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${target.address().port}`;
+  const port = await freePort();
+  api = `http://127.0.0.1:${port}/api`;
+  child = spawn(process.execPath, [path.join(__dirname, 'index.js')], { env: { ...process.env, APILIX_HOST: '', APILIX_ALLOWED_HOSTS: '', APILIX_ACCESS_TOKEN: TOKEN, PORT: String(port) }, stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise((resolve, reject) => {
+    child.stdout.on('data', (d) => { if (String(d).includes('server running')) resolve(); });
+    child.on('exit', (code) => reject(new Error(`server exited (${code})`)));
+  });
+});
+test.after(() => { child.kill(); target.closeAllConnections(); target.close(); });
+test.beforeEach(() => { hits = []; });
+
+const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
+const e = (from, out, to) => ({ id: `${from}.${out}`, from, out, to });
+const req = (id) => n(id, 'request', { collectionId: 'c', requestId: id, name: id });
+const collections = () => [{ _id: 'c', info: { name: 'C' }, item: [
+  { id: 'list', name: 'list', request: { method: 'GET', url: { raw: `${base}/list` } } },
+  { id: 'slow', name: 'slow', request: { method: 'GET', url: { raw: `${base}/slow` } } },
+  { id: 'sql', name: 'sql', request: { method: 'SQLITE', requestType: 'database', url: { raw: '' }, database: { connectionId: 'db', databaseType: 'sqlite', operation: 'query', dialect: 'sqlite', query: 'select 12345 as id', params: '[]' } } },
+] }];
+const flow = (nodes, edges) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), ...nodes], edges });
+const slowLoop = () => flow([n('l', 'loop', { mode: 'count', count: '20' }), req('slow')], [e('s', 'next', 'l'), e('l', 'each', 'slow')]);
+const post = (route, body, headers = { 'x-apilix-token': TOKEN }, signal) => fetch(`${api}${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body || {}), signal });
+
+/** Run and read the events; `on(event, data, all)` is called for each. */
+async function run(f, extra = {}, on = async () => {}) {
+  const res = await post('/flow/run', { flow: f, collections: collections(), ...extra });
+  assert.equal(res.status, 200, res.status === 200 ? '' : await res.text());
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  const events = [];
+  let buffer = '';
+  const decoder = new TextDecoder();
+  for await (const chunk of res.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop();
+    for (const part of parts) {
+      const [, event, data] = /^event: (.+)\ndata: (.+)$/.exec(part);
+      events.push([event, JSON.parse(data)]);
+      await on(event, JSON.parse(data), events);
+    }
+  }
+  return events;
+}
+const outcome = (events) => events.at(-1)[1];
+
+test('a flow is streamed step by step', async () => {
+  const events = await run(flow([req('list'), n('l', 'loop', { mode: 'list', from: 'list', path: 'ids' }), n('v', 'variable', { name: 'x', value: '{{item}}' })], [e('s', 'next', 'list'), e('list', 'success', 'l'), e('l', 'each', 'v')]));
+  assert.deepEqual([events[0][0], events[1][0], events[2][0], events.at(-1)[0]], ['run-id', 'step-start', 'step-end', 'flow-end']);
+  assert.equal(outcome(events).status, 'passed');
+  assert.deepEqual(events.filter(([k, d]) => k === 'step-end' && d.type === 'variable').map(([, d]) => d.value.text), ['1', '2', '3']);
+  assert.deepEqual(hits, ['/list']);
+});
+
+test('the access token is needed, and a flow that cannot run is refused before anything is sent', async () => {
+  assert.equal((await post('/flow/run', { flow: slowLoop() }, {})).status, 401);
+  const lost = await post('/flow/run', { flow: flow([req('gone')], [e('s', 'next', 'gone')]), collections: collections() });
+  assert.equal(lost.status, 400);
+  const told = await lost.json();
+  assert.match(told.error, /no longer exists/);
+  assert.equal(told.issues[0].nodeId, 'gone');
+  for (const bad of [{}, { flow: slowLoop(), collections: {} }, { flow: slowLoop(), schemaMode: 'x' }, { flow: 'x' }, { flow: slowLoop(), collections: collections(), secretKeys: 'k' }, { flow: slowLoop(), collections: collections(), allowedDomains: { c: 'x' } }, { flow: slowLoop(), collections: collections(), databases: 1 }]) {
+    assert.equal((await post('/flow/run', bad)).status, 400);
+  }
+  assert.deepEqual(hits, []);
+});
+
+test('pause holds the flow, resume goes on, stop ends it', async () => {
+  let id; let held;
+  const events = await run(slowLoop(), {}, async (event, data, all) => {
+    if (event === 'run-id') id = data.runId;
+    if (event !== 'step-end' || data.type !== 'request') return;
+    const sent = all.filter(([k, d]) => k === 'step-end' && d.type === 'request').length;
+    if (sent === 1) {
+      await post(`/run/${id}/pause`);
+      await new Promise((r) => setTimeout(r, 400)); // a request already leaving may finish
+      const before = hits.length;
+      await new Promise((r) => setTimeout(r, 500));
+      held = hits.length === before;
+      await post(`/run/${id}/resume`);
+    }
+    if (sent === 3) await post(`/run/${id}/stop`);
+  });
+  assert.equal(held, true);
+  assert.equal(outcome(events).status, 'stopped');
+  assert.ok(hits.length >= 3 && hits.length < 8, `${hits.length} requests`);
+});
+
+test('a page that goes away stops the flow', async () => {
+  const gone = new AbortController();
+  const res = await post('/flow/run', { flow: slowLoop(), collections: collections() }, undefined, gone.signal);
+  await res.body.getReader().read();
+  gone.abort();
+  await new Promise((r) => setTimeout(r, 500));
+  const before = hits.length;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(hits.length, before);
+  assert.ok(before < 8);
+});
+
+test('a SQLite request: the rows are read by the next block', async (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-flow-')), 'a.sqlite');
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  const events = await run(
+    flow([req('sql'), n('v', 'variable', { name: 'id', mode: 'response', path: 'rows[0].id' })], [e('s', 'next', 'sql'), e('sql', 'success', 'v')]),
+    { databases: [{ _id: 'db', name: 'Lite', type: 'sqlite', filePath: file }] },
+  );
+  assert.equal(outcome(events).status, 'passed', outcome(events).message);
+  assert.equal(events.at(-2)[1].value.text, '12345');
+});
+
+test('a connection sees the variables as the request does: a protected flow variable wins, a removed one is gone', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-flow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sql = (id, query, script) => ({ id, name: id, ...(script ? { event: [{ listen: 'test', script: { exec: [script] } }] } : {}), request: { method: 'SQLITE', requestType: 'database', url: { raw: '' }, database: { connectionId: 'db', databaseType: 'sqlite', operation: 'query', dialect: 'sqlite', query, params: '[]' } } });
+  const cols = [{ _id: 'c', info: { name: 'C' }, item: [sql('make', 'create table t (x)', "apx.environment.unset('file')"), sql('again', 'select x from t')] }];
+  const databases = [{ _id: 'db', name: 'Lite', type: 'sqlite', filePath: path.join(dir, '{{file}}.sqlite') }];
+  const chosen = await run(flow([n('v', 'variable', { name: 'file', value: '{{src}}' }), req('make')], [e('s', 'next', 'v'), e('v', 'next', 'make')]),
+    { collections: cols, databases, globals: { file: 'A', src: 'B' }, secretKeys: ['src'] });
+  assert.equal(outcome(chosen).status, 'passed', outcome(chosen).message);
+  assert.deepEqual(fs.readdirSync(dir).filter((x) => x.endsWith('.sqlite')), ['B.sqlite']);
+  const removed = await run(flow([req('make'), req('again')], [e('s', 'next', 'make'), e('make', 'success', 'again')]),
+    { collections: cols, databases, environment: { file: 'C' } });
+  assert.equal(outcome(removed).status, 'failed');
+  assert.equal(outcome(removed).message.includes('again'), true, outcome(removed).message);
+});
+
+test('turns at the same time on a connection whose file holds a variable', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-flow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const events = await run(flow([n('v', 'variable', { name: 'names', value: '["a","b","c","d","e","f"]' }), n('l', 'loop', { mode: 'variable', variable: 'names', together: 3 }), req('sql')], [e('s', 'next', 'v'), e('v', 'next', 'l'), e('l', 'each', 'sql')]),
+    { databases: [{ _id: 'db', name: 'Lite', type: 'sqlite', filePath: path.join(dir, '{{item}}.sqlite') }] });
+  assert.equal(outcome(events).status, 'passed', outcome(events).message);
+  assert.equal(events.filter(([name, d]) => name === 'step-end' && d.type === 'request').length, 6);
+});
+
+test('names that are not texts are refused; a wait sends something', async (t) => {
+  for (const extra of [{ secretKeys: [{ key: 'src' }] }, { secretKeys: { c: [1] } }, { allowedDomains: [null] }]) {
+    assert.equal((await post('/flow/run', { flow: flow([], []), collections: [], ...extra })).status, 400, JSON.stringify(extra));
+  }
+  const express = require('express');
+  const { registerFlowRoutes } = require('./flow-routes');
+  const app = express();
+  app.use(express.json());
+  registerFlowRoutes(app, { runStates: new Map(), databaseFns: () => ({}), heartbeatMs: 20 });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/flow/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flow: flow([n('d', 'delay', { ms: 150 })], [e('s', 'next', 'd')]), collections: [] }) });
+  const text = await res.text();
+  assert.match(text, /\n\n: heartbeat\n\n/);
+  assert.match(text, /event: flow-end/);
+});

@@ -11,6 +11,7 @@ import {
   suggestAssertions,
   type AssertionType,
 } from '../utils/itemAssertions';
+import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../utils/assertionLabels';
 
 interface Props {
   collectionId: string;
@@ -20,32 +21,6 @@ interface Props {
 
 /** A row being edited: it can be incomplete (an empty header name, half a path) and is only saved when valid. */
 type Row = Omit<DeclarativeAssertion, 'value'> & { key: number; value?: string };
-
-const TYPE_LABELS: Record<AssertionType, string> = {
-  status: 'Status', time: 'Response time', header: 'Header', body: 'Body', json: 'JSON field',
-};
-
-const OP_LABELS: Record<string, string> = {
-  equals: 'equals', 'not-equals': 'does not equal', in: 'is one of', class: 'is in class',
-  lt: 'is less than', lte: 'is at most', exists: 'exists', 'not-exists': 'does not exist',
-  contains: 'contains', 'not-contains': 'does not contain', 'starts-with': 'starts with',
-  'is-json': 'is valid JSON', 'is-empty': 'is empty', 'not-empty': 'is not empty',
-  gt: 'is greater than', gte: 'is at least', type: 'has type', 'length-equals': 'has length',
-  'length-gt': 'has length greater than', 'length-lt': 'has length less than', format: 'has format',
-};
-
-const VALUELESS = new Set(['exists', 'not-exists', 'is-json', 'is-empty', 'not-empty']);
-const JSON_TYPES = ['string', 'number', 'boolean', 'object', 'array', 'null'];
-const FORMATS = ['uuid', 'iso-date', 'email', 'url'];
-const CLASSES = ['1xx', '2xx', '3xx', '4xx', '5xx'];
-
-const NEW_ROW: Record<string, Omit<DeclarativeAssertion, 'id'>> = {
-  status: { type: 'status', op: 'class', value: '2xx' },
-  time: { type: 'time', op: 'lt', value: '1000' },
-  header: { type: 'header', op: 'exists', name: '' },
-  body: { type: 'body', op: 'is-json' },
-  json: { type: 'json', op: 'exists', path: '' },
-};
 
 let rowKey = 0;
 const toRow = (a: DeclarativeAssertion): Row => ({

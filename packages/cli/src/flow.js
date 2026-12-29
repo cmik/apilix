@@ -1,0 +1,94 @@
+'use strict';
+
+/** Pieces of `apilix flow` that need no network: reading a workspace file, the inputs, the text of a run. */
+
+const { looksEncrypted } = require('@apilix/core/stored-secrets');
+const { normalizePattern } = require('@apilix/core/domain-allowlist');
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The workspace of an export of the app (`{ apilixWorkspaceExport, data }`) or of a workspace file. */
+function readWorkspace(json) {
+  const data = isObject(json) && isObject(json.data) ? json.data : json;
+  if (!isObject(data) || !Array.isArray(data.collections)) {
+    throw new Error('This is not a workspace file: export the workspace from Apilix (Workspaces > Export)');
+  }
+  return data;
+}
+
+/** "name=value" options as an object. The value may hold other "=", and so may a name the flow has (`names`). */
+function parseInputs(list, names = []) {
+  const out = Object.create(null);
+  for (const text of list || []) {
+    const known = names.filter((n) => text.startsWith(`${n}=`)).sort((a, b) => b.length - a.length)[0];
+    const at = known === undefined ? text.indexOf('=') : known.length;
+    if (at <= 0) throw new Error(`Invalid --var "${text}": expected name=value`);
+    out[text.slice(0, at).trim()] = text.slice(at + 1);
+  }
+  return { ...out };
+}
+
+/** The environment to use: the one named on the command line, else the one of the Start block, else the one that was open in the app. */
+function chooseEnvironment(workspace, flow, wanted) {
+  const list = Array.isArray(workspace.environments) ? workspace.environments.filter(isObject) : [];
+  if (wanted !== undefined) {
+    const found = list.find((e) => e._id === wanted) || list.find((e) => e.name === wanted);
+    if (!found) throw new Error(`No environment named "${wanted}" in the workspace${list.length > 0 ? ` (${list.map((e) => e.name).join(', ')})` : ''}`);
+    return found;
+  }
+  const start = flow.nodes.find((n) => isObject(n) && n.type === 'start');
+  const id = (start && isObject(start.data) && start.data.environmentId) || workspace.activeEnvironmentId;
+  return id ? list.find((e) => e._id === id) || null : null;
+}
+
+/**
+ * Values the desktop app encrypted with the key of a computer cannot be read here: they are left empty, and counted.
+ * One that `given` has is left out instead: it would hide the value the user passed.
+ */
+function withoutEncrypted(vars, given = {}) {
+  let count = 0;
+  const out = {};
+  for (const [key, value] of Object.entries(vars)) {
+    if (!looksEncrypted(value)) out[key] = value;
+    else if (!given[key]) { count++; out[key] = ''; }
+  }
+  return { vars: out, count };
+}
+
+/**
+ * The domains each collection may call. A workspace exported for a server carries those chosen in the app
+ * (`allowedDomains: { [collectionId]: patterns }`); `given` (--allow-domain) takes their place: whoever
+ * runs the file decides, and a file from someone else cannot add domains to those.
+ */
+function flowDomains(workspace, given) {
+  const own = workspace.allowedDomains;
+  if (given || own === undefined) return given;
+  if (!isObject(own)) throw new Error('allowedDomains must be an object keyed by collection id');
+  const out = [];
+  for (const c of workspace.collections) {
+    if (!isObject(c) || typeof c._id !== 'string') continue;
+    const list = Object.prototype.hasOwnProperty.call(own, c._id) ? own[c._id] : null;
+    if (list !== null && !(Array.isArray(list) && list.every((d) => normalizePattern(d)))) throw new Error(`allowedDomains of "${c._id}" must be a list of domains`);
+    out.push([c._id, list]);
+  }
+  return Object.fromEntries(out);
+}
+
+const MARK = { true: '✓', false: '✗' };
+
+/** One line per block, indented in the loops. Values of variables are not printed. */
+function formatStep(step, chalk) {
+  const status = step.result && !step.result.error && step.result.status !== undefined ? ` ${step.result.status}` : '';
+  const branch = step.path.slice(step.path.findLastIndex((p) => p.flow) + 1).filter((p) => p.branch).map((p) => p.branch).join('.');
+  const where = branch ? ` [branch ${branch}]` : '';
+  const told = step.type === 'condition' ? ` → ${step.out}` : step.message ? `  ${step.message}` : '';
+  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${['request', 'script', 'delay'].includes(step.type) ? `  (${step.durationMs} ms)` : ''}`;
+  return step.ok ? line : chalk.red(line);
+}
+
+function formatOutcome(run, name, chalk) {
+  const word = run.status === 'passed' ? chalk.green('passed') : chalk.red(run.status);
+  return `Flow "${name}" ${word}: ${run.stepCount} step${run.stepCount === 1 ? '' : 's'}, ${run.durationMs} ms${run.message ? `. ${run.message}` : ''}`;
+}
+
+module.exports = { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome };

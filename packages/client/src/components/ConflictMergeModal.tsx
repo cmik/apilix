@@ -16,7 +16,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import type { ConflictPackage, MergeConflictNode, WorkspaceData, AppCollection, AppEnvironment, CollectionItem, MockRoute } from '../types';
 import ConfirmModal from './ConfirmModal';
-import { applyNodeResolution, applySchemaResolution, DELETED, ENV_NAME, resolutionError } from '../utils/merge/workspaceMerge';
+import { applyFlowResolution, applyNodeResolution, applySchemaResolution, DELETED, ENV_NAME, resolutionError } from '../utils/merge/workspaceMerge';
 
 interface ConflictMergeModalProps {
   conflictPackage: ConflictPackage;
@@ -34,6 +34,7 @@ const DOMAIN_LABELS: Record<string, string> = {
   collectionVariables: 'Collection Variables',
   mockRoute: 'Mock Routes',
   responseSchema: 'Response Schemas',
+  flow: 'Flows',
 };
 
 const KIND_LABELS: Record<string, string> = {
@@ -586,6 +587,10 @@ export function applyResolution(
     }
     case 'responseSchema': {
       applySchemaResolution(data, conflict.id, value);
+      return;
+    }
+    case 'flow': {
+      applyFlowResolution(data, conflict.id, value);
       return;
     }
     case 'mockRoute': {

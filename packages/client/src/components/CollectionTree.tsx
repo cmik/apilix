@@ -1,3 +1,4 @@
+import { REQUEST_DRAG_TYPE } from '../utils/flowEdit';
 import { useState, useRef, useEffect, useMemo, createContext, useContext, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { approveCollection, pendingScripts } from '../utils/scriptQuarantine';
@@ -19,6 +20,7 @@ import {
 } from '../utils/treeHelpers';
 import { generateHurlFromItems } from '../utils/hurlUtils';
 import { useImportFile } from '../utils/useImportFile';
+import { flowsLosing, flowsUsing, showFlowsUsing } from '../utils/flowUse';
 import ConfirmModal from './ConfirmModal';
 import {
   IconViewSettings,
@@ -40,6 +42,7 @@ import {
   IconDownload,
   IconEmptyMailbox,
   IconSparkle,
+  IconFlow,
 } from './Icons';
 
 const ItemSettingsModal = lazy(() => import('./ItemSettingsModal'));
@@ -317,9 +320,18 @@ function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   );
 }
 
+/** Said before a deletion: the flows that send one of these requests will not start any more. */
+function FlowsLosing({ collections, gone }: { collections: AppCollection[]; gone: ReadonlySet<string> }) {
+  const { state } = useApp();
+  const names = flowsLosing(state.flows ?? [], collections, gone).map(f => `"${f.name}"`);
+  if (names.length === 0) return null;
+  return <span className="mt-2 block text-xs text-amber-400">{names.length === 1 ? 'A flow uses this and will not start any more' : `${names.length} flows use this and will not start any more`}: {names.slice(0, 5).join(', ')}{names.length > 5 ? '…' : ''}</span>;
+}
+
 // --- BulkDeleteModal ---
 
 interface BulkDeleteModalProps {
+  collections: AppCollection[];
   candidates: BulkDeleteCandidate[];
   /** Id of the item that triggered the action — pre-selected. */
   initialSelectedId?: string;
@@ -338,7 +350,7 @@ const KIND_BADGE: Record<BulkDeleteCandidate['kind'], string> = {
   request: 'text-slate-300 bg-slate-700',
 };
 
-function BulkDeleteModal({ candidates, initialSelectedId, onConfirm, onCancel }: BulkDeleteModalProps) {
+function BulkDeleteModal({ collections, candidates, initialSelectedId, onConfirm, onCancel }: BulkDeleteModalProps) {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<Set<string>>(() => {
     const s = new Set<string>();
@@ -470,7 +482,7 @@ function BulkDeleteModal({ candidates, initialSelectedId, onConfirm, onCancel }:
         <div className="px-5 py-3 border-t border-slate-700 flex items-center justify-between shrink-0">
           <p className="text-xs text-slate-500 mr-4">
             {selected.size > 0
-              ? <>Permanently delete <strong className="text-red-400">{selected.size}</strong> item{selected.size !== 1 ? 's' : ''}. Cannot be undone.</>
+              ? <>Permanently delete <strong className="text-red-400">{selected.size}</strong> item{selected.size !== 1 ? 's' : ''}. Cannot be undone.<FlowsLosing collections={collections} gone={selected} /></>
               : 'Select items to delete.'}
           </p>
           <div className="flex gap-2 shrink-0">
@@ -720,6 +732,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
     if (!item.id || renaming) return;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', item.id);
+    if (item.request) e.dataTransfer.setData(REQUEST_DRAG_TYPE, JSON.stringify({ collectionId, requestId: item.id })); // dropped on a flow
     dragCtx.startDrag(item.id, collectionId);
   }
 
@@ -813,6 +826,14 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
         }];
       }
       return [];
+    })(),
+    ...(() => {
+      const uses = !isFolder && item.id && menu ? flowsUsing(state.flows ?? [], { collectionId, requestId: item.id }).length : 0;
+      return uses === 0 ? [] : [{
+        label: `Used in ${uses} flow${uses === 1 ? '' : 's'}…`,
+        icon: IconFlow,
+        onClick: () => { showFlowsUsing({ workspaceId: state.activeWorkspaceId, collectionId, requestId: item.id!, name: item.name }); dispatch({ type: 'SET_VIEW', payload: 'flows' }); },
+      }];
     })(),
     ...(item.id ? [{ label: 'Tags…', icon: IconTag, onClick: () => setShowTags(true) }] : []),
     {
@@ -973,8 +994,8 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
           <ConfirmModal
             title={pendingDelete.isFolder ? 'Delete folder?' : 'Delete request?'}
             message={pendingDelete.isFolder
-              ? <>Delete folder <strong className="text-slate-200">{pendingDelete.name}</strong> and all its contents? This cannot be undone.</>
-              : <>Delete request <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.</>
+              ? <>Delete folder <strong className="text-slate-200">{pendingDelete.name}</strong> and all its contents? This cannot be undone.<FlowsLosing collections={[collection]} gone={new Set([pendingDelete.id])} /></>
+              : <>Delete request <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.<FlowsLosing collections={[collection]} gone={new Set([pendingDelete.id])} /></>
             }
             confirmLabel="Delete"
             danger={true}
@@ -985,7 +1006,8 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
 
         {bulkDeleteOpen && item.id && (
           <BulkDeleteModal
-            candidates={getItemLevelCandidates(collection.item, item.id, collectionId, collection.info.name)}
+            collections={[collection]}
+          candidates={getItemLevelCandidates(collection.item, item.id, collectionId, collection.info.name)}
             initialSelectedId={item.id}
             onConfirm={confirmBulkDelete}
             onCancel={() => setBulkDeleteOpen(false)}
@@ -1159,7 +1181,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
       {pendingDelete && (
         <ConfirmModal
           title="Delete request?"
-          message={<>Delete request <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.</>}
+          message={<>Delete request <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.<FlowsLosing collections={[collection]} gone={new Set([pendingDelete.id])} /></>}
           confirmLabel="Delete"
           danger={true}
           onConfirm={confirmDelete}
@@ -1169,6 +1191,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
 
       {bulkDeleteOpen && item.id && (
         <BulkDeleteModal
+          collections={[collection]}
           candidates={getItemLevelCandidates(collection.item, item.id, collectionId, collection.info.name)}
           initialSelectedId={item.id}
           onConfirm={confirmBulkDelete}
@@ -1554,7 +1577,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
       {pendingDelete && (
         <ConfirmModal
           title="Delete collection?"
-          message={<>Remove collection <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.</>}
+          message={<>Remove collection <strong className="text-slate-200">{pendingDelete.name}</strong>? This cannot be undone.<FlowsLosing collections={[collection]} gone={new Set([collection._id])} /></>}
           confirmLabel="Delete"
           danger={true}
           onConfirm={confirmDeleteCollection}
@@ -1564,6 +1587,7 @@ function CollectionNode({ collection, startRenaming, onRenamingDone, isDragging,
 
       {bulkDeleteOpen && (
         <BulkDeleteModal
+          collections={state.collections}
           candidates={getCollectionLevelCandidates(state.collections)}
           initialSelectedId={collection._id}
           onConfirm={confirmBulkDelete}

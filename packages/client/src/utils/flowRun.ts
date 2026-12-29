@@ -1,0 +1,189 @@
+import { pauseRun, resumeRun, runFlowStream, stopRun } from '../api';
+import type { ConsoleEntry, FlowNodeType, RunnerIterationResult } from '../types';
+import { allDescendants } from './childRequests';
+import { consoleEntries } from './consoleEntries';
+
+// The last run of each flow, outside of the components: it goes on when the user looks at another page, and is still there
+// when they come back. Kept in memory only (the responses may hold anything).
+
+export interface FlowStep {
+  step: number;
+  nodeId: string;
+  type: FlowNodeType;
+  label: string;
+  /** The loops and branches it ran in, outermost first; `step`: what started it, when others ran at the same time. */
+  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; flow?: string; step?: number }>;
+  out: string | null;
+  ok: boolean;
+  durationMs: number;
+  message?: string;
+  value?: { name: string; text: string };
+  /** What the flow it ran gave back. */
+  returned?: Array<{ name: string; text: string }>;
+  rules?: Array<{ name: string; passed: boolean; error?: string | null }>;
+  result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
+  notes?: string[];
+  /** The body was let go of to spare the memory (see MAX_KEPT_BODIES). */
+  bodyDropped?: boolean;
+}
+
+export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number; /** One of those that ran at the same time failed. */ failed?: boolean }
+
+export interface FlowRun {
+  status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
+  message: string;
+  runId: string | null;
+  startedAt: number;
+  durationMs: number;
+  /** As they ended. */
+  steps: FlowStep[];
+  /** The step that made the flow fail. */
+  failedStep?: number;
+  nodes: ReadonlyMap<string, NodeRun>;
+  /** The outputs the run went through: "success b1". */
+  taken: ReadonlySet<string>;
+}
+
+/** Characters of response bodies kept for one run; the oldest go first. */
+export const MAX_KEPT_BODIES = 30_000_000;
+
+const runs = new Map<string, FlowRun>();
+const listeners = new Set<() => void>();
+const running = new Map<string, { stop: AbortController }>();
+
+export const flowRunKey = (workspaceId: string, flowId: string) => `${workspaceId} ${flowId}`;
+export function subscribeFlowRuns(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb); }; }
+export const getFlowRun = (key: string): FlowRun | undefined => runs.get(key);
+export const isActive = (run: FlowRun | undefined): boolean => run?.status === 'running' || run?.status === 'paused';
+
+function put(key: string, run: FlowRun) {
+  runs.set(key, run);
+  for (const l of [...listeners]) l();
+}
+
+export function clearFlowRun(key: string): void {
+  if (isActive(runs.get(key)) || !runs.delete(key)) return;
+  for (const l of [...listeners]) l();
+}
+
+/** With those of the requests its scripts sent. */
+const bodySize = (step: FlowStep) => (step.result?.body?.length ?? 0) + allDescendants(step.result).reduce((n, c) => n + (c.result.body?.length ?? 0), 0);
+
+/** Let go of the oldest bodies when the run holds too many. */
+export function trimBodies(steps: FlowStep[], max = MAX_KEPT_BODIES): FlowStep[] {
+  const sizes = steps.map(bodySize);
+  let total = sizes.reduce((n, s) => n + s, 0);
+  if (total <= max) return steps;
+  return steps.map((s, i) => {
+    if (total <= max || i === steps.length - 1 || sizes[i] === 0) return s;
+    total -= sizes[i];
+    return { ...s, bodyDropped: true, result: { ...s.result!, body: '', preChildRequests: [], testChildRequests: [] } };
+  });
+}
+
+/** The steps as they are read: those of a branch, or of a turn that ran with others, together under what started them. */
+export function orderSteps(steps: readonly FlowStep[]): FlowStep[] {
+  const keys = new Map(steps.map(s => [s, [...s.path.flatMap(p => (p.step ? [p.step, p.branch ?? p.turn ?? 0] : [])), s.step]]));
+  return [...steps].sort((a, b) => {
+    const [x, y] = [keys.get(a)!, keys.get(b)!];
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return x.length - y.length;
+  });
+}
+
+/** The block of the flow on the canvas a step belongs to: for the steps of a flow it runs, the one that runs it. */
+export const blockOf = (step: FlowStep): string => step.path.find(p => p.flow !== undefined)?.nodeId ?? step.nodeId;
+/** Is it a step of a flow that the flow runs? Its blocks can have the ids of those on the canvas. */
+export const isInner = (step: Pick<FlowStep, 'path'>): boolean => (step.path ?? []).some(p => p.flow !== undefined);
+
+/** "2", "1.3": the branches a step ran in, in its own flow; '' outside of any. */
+export const branchOf = (step: FlowStep): string => step.path.slice(step.path.map(p => p.flow !== undefined).lastIndexOf(true) + 1).filter(p => p.branch).map(p => p.branch).join('.');
+
+/** A run with one more event of the server. */
+export function applyFlowEvent(run: FlowRun, event: string, data: unknown): FlowRun {
+  const now = { ...run, durationMs: Date.now() - run.startedAt };
+  if (event === 'run-id') return { ...now, runId: (data as { runId: string }).runId };
+  if (event === 'step-start') {
+    if (isInner(data as FlowStep)) return now;
+    const { nodeId, outs } = data as FlowStep & { outs?: string[] };
+    const was = run.nodes.get(nodeId);
+    return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1, ...(was?.active ? { failed: was.failed, status: was.status } : {}) }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
+  }
+  if (event === 'step-end') {
+    const step = data as FlowStep;
+    if (isInner(step)) return { ...now, steps: trimBodies([...run.steps, step]) };
+    const was = run.nodes.get(step.nodeId);
+    const active = Math.max(0, (was?.active ?? 0) - 1);
+    const failed = !step.ok || (was?.failed === true && (was.active ?? 0) > 0);
+    // the status shown is that of the failure, when there was one
+    const status = step.ok && failed ? was?.status : step.result?.status;
+    return {
+      ...now,
+      steps: trimBodies([...run.steps, step]),
+      nodes: new Map(run.nodes).set(step.nodeId, { state: active > 0 ? 'running' : failed ? 'failed' : 'ok', active, failed, count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof status === 'number' && status > 0 ? { status } : {}) }),
+      taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
+    };
+  }
+  if (event === 'flow-end') {
+    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number };
+    return { ...now, failedStep: end.failedStep, status: end.status, message: end.message, durationMs: end.durationMs };
+  }
+  if (event === 'error') return { ...now, status: 'failed', message: (data as { error: string }).error };
+  return run;
+}
+
+/** Run a flow; the promise ends with the run. Nothing is started when it is already running. */
+export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void): Promise<void> {
+  if (isActive(runs.get(key))) return;
+  const stop = new AbortController();
+  running.set(key, { stop });
+  put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set() });
+  const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
+    const run = runs.get(key)!;
+    put(key, { ...run, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
+  };
+  try {
+    await runFlowStream(payload, (event, data) => {
+      put(key, applyFlowEvent(runs.get(key)!, event, data));
+      const { result } = data as FlowStep;
+      if (event === 'step-end' && result) for (const entry of consoleEntries(result)) onConsole(entry);
+    }, stop.signal);
+    if (isActive(runs.get(key))) end('The connection with the local server was lost');
+  } catch (e) {
+    if (stop.signal.aborted) end('Stopped', 'stopped');
+    else end((e as Error).message);
+  } finally {
+    running.delete(key);
+  }
+}
+
+export async function pauseFlowRun(key: string): Promise<void> {
+  const run = runs.get(key);
+  if (run?.status !== 'running' || !run.runId) return;
+  await pauseRun(run.runId);
+  const now = runs.get(key)!;
+  if (now.status === 'running') put(key, { ...now, status: 'paused' });
+}
+
+export async function resumeFlowRun(key: string): Promise<void> {
+  const run = runs.get(key);
+  if (run?.status !== 'paused' || !run.runId) return;
+  await resumeRun(run.runId);
+  const now = runs.get(key)!;
+  if (now.status === 'paused') put(key, { ...now, status: 'running' });
+}
+
+/** Stop a run: the request being sent ends first. When the server does not answer, the connection is cut, which stops it too. */
+export async function stopFlowRun(key: string): Promise<void> {
+  const run = runs.get(key);
+  if (!isActive(run)) return;
+  try {
+    if (!run!.runId) throw new Error('not started');
+    await stopRun(run!.runId);
+  } catch {
+    running.get(key)?.stop.abort();
+  }
+}
+
+/** For tests. */
+export function resetFlowRuns(): void { runs.clear(); running.clear(); }

@@ -52,7 +52,7 @@ export function useAgentAccess(): { available: boolean; enabled: boolean; known:
 const COLORS = ['#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ef4444', '#eab308', '#14b8a6', '#ec4899'];
 const emptyData = (): WorkspaceData => ({
   collections: [], environments: [], activeEnvironmentId: null, databases: [], collectionVariables: {}, globalVariables: {}, globalVariableMeta: {},
-  cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [],
+  cookieJar: {}, mockCollections: [], mockRoutes: [], mockPort: 3002, responseSchemas: [], flows: [],
 } as unknown as WorkspaceData);
 
 const cleanName = (v: unknown): string => {

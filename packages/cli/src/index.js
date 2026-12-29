@@ -18,6 +18,12 @@ const {
   buildJUnitReport,
   buildHtmlReport,
   resolveVariables,
+  prepareFlowRun,
+  executePreparedFlowRun,
+  buildFlowJUnitReport,
+  findFlow,
+  checkFlow,
+  readFlows,
   generateDocs,
   buildDocModel,
   setSchemaValidationTimeoutMs,
@@ -35,7 +41,10 @@ const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
+const { createPoolLeases } = require('@apilix/core/pool-leases');
+const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
+const { hasLooseScript } = require('@apilix/core/flow-model');
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
@@ -66,6 +75,8 @@ function usage() {
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
     '  apilix load <collection> [--users <n>] [--duration <time>] [--ramp <time>] [--steps <u:d,...>] [--budget-p95-ms <ms>] [--reporter table|json|html|all]   Load test with virtual users (50 users / 60 s by default; see: apilix load --help)',
+    '  apilix flow run <workspace-file> --flow <name|id> [--var <name=value>] [--env <name>] [--reporter table|json|junit] [--out <file>]   Run a flow of a workspace (exit 1 when it fails; see: apilix flow run --help)',
+    '  apilix flow list <workspace-file>   The flows of a workspace',
     '  apilix report <report.json> [--out <file>] [--theme dark|light|auto] [--include-credentials]   Build the HTML report from a JSON report',
     '  apilix conformance <run.json> --spec <openapi.json|yaml> [--fail-on-violation] [--format text|json] [--out <file>]   Do the responses of a run match the schemas of an OpenAPI spec',
     '  apilix spec-diff <old-spec> <new-spec> [--fail-on breaking|warning] [--format text|json] [--out <file>]   What changed between two versions of an OpenAPI spec and what would break a client',
@@ -396,14 +407,10 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
     }
   }
 
-  async function ensurePool(connectionId, resolvedConfig) {
-    const poolKey = poolKeyFor(connectionId, resolvedConfig);
-    const existing = activePoolByConnection.get(connectionId);
-    if (existing && existing !== poolKey) {
-      await closePool(existing);
-    }
-    activePoolByConnection.set(connectionId, poolKey);
-    if (sqlPools.has(poolKey)) return { poolKey, entry: sqlPools.get(poolKey) };
+  const leases = createPoolLeases({ open: ensurePool, close: closePool });
+
+  async function ensurePool(poolKey, resolvedConfig) {
+    if (sqlPools.has(poolKey)) return sqlPools.get(poolKey);
 
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
     const maxConns = resolvedConfig.maxConnections ?? 5;
@@ -437,14 +444,14 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
         max: maxConns,
       });
       pool.on('error', (err) => {
-        console.error(`[cli-db] Postgres pool error for ${connectionId}:`, err.message);
+        console.error(`[cli-db] Postgres pool error for ${resolvedConfig._id}:`, err.message);
       });
       sqlPools.set(poolKey, { type: 'postgres', client: pool, config: resolvedConfig });
     } else {
       throw new Error(`Unsupported SQL database type: ${resolvedConfig.type}`);
     }
 
-    return { poolKey, entry: sqlPools.get(poolKey) };
+    return sqlPools.get(poolKey);
   }
 
   async function query(connectionId, sql, params = [], scriptContext) {
@@ -459,8 +466,10 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
 
     const runtimeVars = buildRuntimeVars(scriptContext, defaultRuntimeVars);
     const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
-    const { entry } = await ensurePool(connectionId, resolvedConfig);
+    return leases.use(activePoolByConnection, connectionId, poolKeyFor(connectionId, resolvedConfig), resolvedConfig, (entry) => runQuery(entry, sql, params));
+  }
 
+  async function runQuery(entry, sql, params) {
     if (entry.type === 'mysql') {
       const [rows] = await entry.client.query({ sql, timeout: entry.config.queryTimeout ?? 30000 }, params);
       const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
@@ -500,13 +509,9 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
     }
   }
 
-  async function ensureClient(connectionId, resolvedConfig) {
-    const clientKey = poolKeyFor(connectionId, resolvedConfig);
-    const previousKey = activeClientByConnection.get(connectionId);
-    if (previousKey && previousKey !== clientKey) {
-      await closeClient(previousKey);
-    }
-    activeClientByConnection.set(connectionId, clientKey);
+  const leases = createPoolLeases({ open: ensureClient, close: closeClient });
+
+  async function ensureClient(clientKey, resolvedConfig) {
     if (mongoClients.has(clientKey)) return mongoClients.get(clientKey);
 
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
@@ -542,8 +547,10 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
 
     const runtimeVars = buildRuntimeVars(scriptContext, defaultRuntimeVars);
     const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
-    const client = await ensureClient(connectionId, resolvedConfig);
+    return leases.use(activeClientByConnection, connectionId, poolKeyFor(connectionId, resolvedConfig), resolvedConfig, (client) => runOperation(client, resolvedConfig, operation, document, options));
+  }
 
+  async function runOperation(client, resolvedConfig, operation, document, options) {
     const doc = (document && typeof document === 'object') ? document : {};
     const dbName = doc.database
       ? doc.database
@@ -927,6 +934,35 @@ function createProgram(io) {
       parsed.command = 'load';
       parsed.load = { collectionPath: collection, ...opts };
     });
+
+  const flow = program.command('flow').description('Run the flows of a workspace: requests chained with conditions, loops and variables');
+  flow
+    .command('list <workspace>')
+    .description('List the flows of a workspace file')
+    .action((workspacePath) => { parsed.command = 'flow'; parsed.flow = { action: 'list', workspacePath }; });
+  flow
+    .command('run <workspace>')
+    .description('Run one flow of a workspace file (Workspaces > Export). Exit code 1 when the flow fails')
+    .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one)')
+    .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
+    .option('--env <name|id>', 'Environment of the workspace to use, instead of the one of the Start block')
+    .option('-e, --environment <file>', 'Environment JSON file with values[], instead of one of the workspace')
+    .option('--globals <file>', 'Globals JSON file or key/value map, on top of those of the workspace')
+    .option('--schema-mode <off|warn|strict>', 'Response-schema checks', 'warn')
+    .option('--timeout <ms>', 'Request timeout in milliseconds', String(DEFAULT_REQUEST_TIMEOUT))
+    .option('--allow-domain <pattern>', 'Only call these domains (repeatable: host, host:port or *.domain)', collectOption)
+    .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot)')
+    .option('--allow-script-secrets-of <collection-id>', 'The same, for the scripts of one collection (repeatable)', collectOption)
+    .option('--no-ssl-verification', 'Do not check TLS certificates')
+    .option('--insecure-host <host>', 'Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)', collectOption)
+    .option('--ca-cert <file>', 'PEM CA certificate(s) to add to the trust store')
+    .option('--http-proxy <url>', 'HTTP proxy URL')
+    .option('--https-proxy <url>', 'HTTPS proxy URL')
+    .option('--proxy-bypass <hosts>', 'Comma-separated hosts to bypass proxy')
+    .option('--reporter <table|json|junit>', 'Report: table (steps in the terminal, default), json or junit', 'table')
+    .option('--out <file>', 'Write the json or junit report to a file instead of stdout')
+    .option('--no-color', 'No colours in the terminal')
+    .action((workspacePath, opts) => { parsed.command = 'flow'; parsed.flow = { action: 'run', workspacePath, ...opts }; });
 
   program
     .command('report <report>')
@@ -1447,6 +1483,120 @@ async function runMonitorCommand(args, io) {
   }
 }
 
+async function runFlowCommand(args, io) {
+  const f = args.flow;
+  const workspace = readWorkspace(await readJsonFile(io, f.workspacePath, 'workspace'));
+  const flows = readFlows(workspace.flows);
+  if (f.action === 'list') {
+    if (flows.length === 0) io.stderr.write('This workspace has no flow.\n');
+    for (const flow of flows) io.stdout.write(`${flow.name}  (${flow.id}, ${flow.nodes.length} blocks)\n`);
+    return 0;
+  }
+  if (!['table', 'json', 'junit'].includes(f.reporter)) throw new Error('Reporter must be one of: table, json, junit');
+  if (f.out && f.reporter === 'table') throw new Error('The table reporter writes to the terminal only; choose json or junit to write a file');
+  if (!['off', 'warn', 'strict'].includes(f.schemaMode)) throw new Error(`Invalid --schema-mode "${f.schemaMode}": expected off, warn or strict`);
+  if (f.env !== undefined && f.environment) throw new Error('Use either --env or --environment, not both');
+  if (f.flow === undefined && flows.length !== 1) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
+  const { flow, error } = f.flow === undefined ? { flow: flows[0] } : findFlow(flows, f.flow);
+  if (!flow) throw new Error(error);
+  const start = checkFlow(flow).flow?.nodes.find((n) => n.type === 'start');
+  const inputs = parseInputs(f.var, start ? start.data.inputs.map((i) => i.name) : []);
+  const unknown = (f.allowScriptSecretsOf || []).find((id) => !workspace.collections.some((c) => c && c._id === id));
+  if (unknown !== undefined) throw new Error(`--allow-script-secrets-of: no collection has the id "${unknown}"`);
+
+  const warn = (text) => io.stderr.write(`Warning: ${text}\n`);
+  const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
+  const globalsJson = f.globals ? await readJsonFile(io, f.globals, 'globals') : null;
+  const environment = normalizeEnvironment(environmentJson);
+  const given = normalizeVariableMap(globalsJson, 'globals');
+  const globals = withoutEncrypted({ ...normalizeVariableMap(workspace.globalVariables || {}, 'globals'), ...given });
+  // only what the user passed takes the place of a value that cannot be read, never another global of the workspace
+  const env = withoutEncrypted(environment.vars, withoutEncrypted(given).vars);
+  if (env.count + globals.count > 0) warn(`${env.count + globals.count} secret value(s) are encrypted by the desktop app and were left empty: pass them with --environment or --globals.`);
+
+  // a connection that is not complete must not keep a flow that does not use it from running
+  const databases = [];
+  for (const db of Array.isArray(workspace.databases) ? workspace.databases : []) {
+    try { databases.push(...normalizeDatabases([db])); } catch (e) { warn(`the database connection "${(db && db.name) || '?'}" is left out: ${e.message}`); }
+  }
+  const customCAs = f.caCert ? await readTextFile(io, f.caCert, 'CA certificate') : '';
+  const rawTimeout = parseInt(f.timeout, 10);
+  setExecutorConfig({
+    followRedirects: true,
+    requestTimeout: Number.isNaN(rawTimeout) ? DEFAULT_REQUEST_TIMEOUT : Math.max(0, rawTimeout),
+    sslVerification: f.sslVerification !== false,
+    tlsExceptions: parseHostPatterns(f.insecureHost, '--insecure-host') || [],
+    proxyEnabled: !!(f.httpProxy || f.httpsProxy),
+    httpProxy: f.httpProxy || '',
+    httpsProxy: f.httpsProxy || '',
+    noProxy: f.proxyBypass || '',
+    customCAs,
+    clientCertificates: [],
+  });
+
+  const meta = workspace.globalVariableMeta && typeof workspace.globalVariableMeta === 'object' ? workspace.globalVariableMeta : {};
+  const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
+  // those of a collection are for its own requests, as with "apilix run"
+  const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, (f.allowScriptSecretsOf || []).includes(c._id) ? [] : [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
+  // a script that goes by no collection: kept from every secret, even those the collections may read (a block can copy them into the flow)
+  if (!f.allowScriptSecrets && hasLooseScript(flow, flows)) secretKeys[''] = [...new Set([...[{}, ...workspace.collections].flatMap((c) => secretVariableNames(environmentJson, globalsJson, c || {})), ...secretGlobals])];
+  // each query brings the variables of the moment
+  const sqlApi = createCliDbQueryFn(databases);
+  const mongoApi = createCliMongoQueryFn(databases);
+  const chalk = new Chalk.Instance({ level: f.color === false || !io.stderr.isTTY ? 0 : 1 });
+  const runState = { paused: false, stopped: false };
+  const onSignal = () => { runState.stopped = true; };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    const prepared = prepareFlowRun({
+      flow,
+      flows,
+      collections: workspace.collections,
+      ...(f.environment || f.env !== undefined ? {} : { environments: workspace.environments || [] }),
+      environment: env.vars,
+      globals: globals.vars,
+      collectionVariables: workspace.collectionVariables || {},
+      inputs,
+      schemas: workspace.responseSchemas || [],
+      schemaMode: f.schemaMode,
+      secretKeys,
+      allowedDomains: flowDomains(workspace, parseHostPatterns(f.allowDomain, '--allow-domain')),
+      databases,
+      dbQueryFn: sqlApi.query,
+      dbMongoQueryFn: mongoApi.mongoQuery,
+    });
+    const start = prepared.flow.nodes.find((n) => n.type === 'start');
+    const unknown = Object.keys(inputs).filter((name) => !start.data.inputs.some((i) => i.name === name));
+    if (unknown.length > 0) throw new Error(`The flow has no input named ${unknown.map((n) => `"${n}"`).join(', ')}`);
+
+    const startedAt = new Date().toISOString();
+    const run = await executePreparedFlowRun(prepared, {
+      runState,
+      onEvent: (event, step) => { if (event === 'step-end') io.stderr.write(`${formatStep(step, chalk)}\n`); },
+    });
+    const notes = [...new Set(run.steps.flatMap((s) => [...(s.notes || []), ...((s.result && s.result.warnings) || [])].map((n) => `${s.label}: ${n}`)))];
+    for (const note of notes) io.stderr.write(`  ! ${note}\n`);
+    const untrusted = new Map(run.steps.flatMap((s) => (s.result && s.result.untrustedHosts) || []).map((h) => [h.host, h.reason]));
+    if (untrusted.size > 0) io.stderr.write(certificateHint(untrusted));
+    io.stderr.write(`${formatOutcome(run, prepared.flow.name, chalk)}\n`);
+
+    if (f.reporter !== 'table') {
+      const content = f.reporter === 'junit'
+        ? `${buildFlowJUnitReport({ flowName: prepared.flow.name, run })}\n`
+        : `${JSON.stringify({ schemaVersion: 1, tool: 'apilix', kind: 'flow', version: pkg.version, flow: { id: flow.id, name: prepared.flow.name }, environmentName: environment.name, startedAt, finishedAt: new Date().toISOString(), ...run }, null, 2)}\n`;
+      if (f.out) await writeOutputFile(resolvePath(io, f.out), content);
+      else io.stdout.write(content);
+    }
+    return run.status === 'passed' ? 0 : 1;
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    await sqlApi.closeAll();
+    await mongoApi.closeAll();
+  }
+}
+
 async function runLoadCommand(args, io) {
   const l = args.load;
   const reporter = ['table', 'json', 'html', 'all'].includes(l.reporter) ? l.reporter : null;
@@ -1660,6 +1810,10 @@ async function runCli(argv, ioOverrides = {}) {
 
     if (args.command === 'load') {
       return await runLoadCommand(args, io);
+    }
+
+    if (args.command === 'flow') {
+      return await runFlowCommand(args, io);
     }
 
     if (args.command === 'report') {

@@ -241,7 +241,34 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
   return lines.join('\n');
 }
 
+/**
+ * JUnit report of a flow: one case per request sent or script run, and one for the flow itself. A failed request the flow has a path
+ * for is not a failure of the flow: only the block it stopped on is, and what it was is told in the output of the case.
+ */
+function buildFlowJUnitReport({ flowName, run }) {
+  const steps = run.steps.filter(step => step.result);
+  const last = run.steps[run.steps.length - 1];
+  const cases = steps.map(step => {
+    // the limits of a flow can stop it after a request that went well
+    const fatal = run.status === 'failed' && step.step === run.failedStep;
+    return {
+      name: `[${step.type}] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? l.flow ?? `branch ${l.branch}`).join('.')})` : ''}`,
+      classname: `flow.${flowName}`,
+      timeMs: step.durationMs,
+      failureMessage: fatal ? (step.message || 'Failed') : '',
+      systemOut: !fatal && !step.ok ? `Failed (${step.message})${step === last ? '' : ', it did not decide the end of the flow'}` : '',
+    };
+  });
+  const failed = run.status !== 'passed';
+  cases.push({ name: `[flow] ${flowName}`, classname: 'flow', timeMs: 0, failureMessage: failed ? (run.message || run.status) : '' });
+  const failures = cases.filter(c => c.failureMessage).length;
+  const attrs = `name="${xmlEscape(flowName)}" tests="${cases.length}" failures="${failures}" errors="0" skipped="0" time="${toSeconds(run.durationMs)}"`;
+  return ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites ${attrs}>`, `  <testsuite ${attrs}>`,
+    ...cases.flatMap(c => buildCaseXml(c).split('\n').map(line => `    ${line}`)), '  </testsuite>', '</testsuites>'].join('\n');
+}
+
 module.exports = {
+  buildFlowJUnitReport,
   summarizeRun,
   descendantsOf,
   descendantsWithPath,

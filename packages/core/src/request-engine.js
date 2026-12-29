@@ -1284,6 +1284,18 @@ async function executeRequestCore(item, context) {
   // Keep original key sets for scope routing — used when splitting script mutations
   // back into their respective scopes. Must be captured before any script runs.
   const originalEnvKeys = new Set(Object.keys(environment));
+  /** Runs a script and notes the names it writes, by scope, in `context.writtenSink`: a value set again is a write too. */
+  const runNoted = async (code, response, variables, deps) => {
+    const sink = context.writtenSink;
+    const result = await runScript(code, response, variables, sink ? { ...deps, writtenSink: sink } : deps);
+    if (sink) {
+      const scopes = { environment: result.updatedEnvMutations || {}, collectionVariables: result.updatedCollVarMutations || {}, globals: result.updatedGlobalMutations || {} };
+      for (const [scope, set] of Object.entries(scopes)) for (const name of [...Object.keys(set), ...result.removed[scope]]) sink[scope].add(name);
+      // written without a scope: routed as in applyScopedMutations
+      for (const name of Object.keys(result.updatedVariables || {})) if (!Object.values(scopes).some((set) => Object.hasOwn(set, name))) sink[originalEnvKeys.has(name) ? 'environment' : 'collectionVariables'].add(name);
+    }
+    return result;
+  };
 
   function applyScopedMutations(updatedVariables = {}, updatedEnvMutations = {}, updatedCollVarMutations = {}, updatedGlobalMutations = {}, removed) {
     const nextEnvironment = { ...without(environment, removed.environment), ...updatedEnvMutations };
@@ -1348,7 +1360,7 @@ async function executeRequestCore(item, context) {
         dbRedisCommandFn: context.dbRedisCommandFn || null,
         dbDynamoOperationFn: context.dbDynamoOperationFn || null,
       };
-      const result = await runScript(code, null, vars, scriptDeps);
+      const result = await runNoted(code, null, vars, scriptDeps);
       scriptHeaders = scriptDeps.context.headers || null;
       const preUpdatedVars = result.updatedVariables;
       const preEnvMutations = result.updatedEnvMutations || {};
@@ -1555,7 +1567,7 @@ async function executeRequestCore(item, context) {
             dbRedisCommandFn: context.dbRedisCommandFn || null,
             dbDynamoOperationFn: context.dbDynamoOperationFn || null,
           };
-          const result = await runScript(code, {
+          const result = await runNoted(code, {
             code: databaseResponse.status,
             status: databaseResponse.statusText,
             responseTime: databaseResponse.responseTime,
@@ -1680,7 +1692,7 @@ async function executeRequestCore(item, context) {
             dbRedisCommandFn: context.dbRedisCommandFn || null,
             dbDynamoOperationFn: context.dbDynamoOperationFn || null,
           };
-          const result = await runScript(code, {
+          const result = await runNoted(code, {
             code: mongoResponse.status,
             status: mongoResponse.statusText,
             responseTime: mongoResponse.responseTime,
@@ -1927,7 +1939,7 @@ async function executeRequestCore(item, context) {
           dbRedisCommandFn: context.dbRedisCommandFn || null,
           dbDynamoOperationFn: context.dbDynamoOperationFn || null,
         };
-        const result = await runScript(code, responseData, vars, scriptDeps);
+        const result = await runNoted(code, responseData, vars, scriptDeps);
         testResults = result.tests;
         updatedVars = result.updatedVariables;
         testEnvMutations = result.updatedEnvMutations || {};
@@ -2156,7 +2168,12 @@ async function executeRequest(item, context) {
   const wire = result[WIRE_TEXT];
   const response = { status, headers: result.headers || {}, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
   const tests = evaluateAssertions(assertions, response, { resolve: (t) => resolveVariables(t, vars) });
-  return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
+  if (tests.length === 0) return result;
+  const checked = { ...result, testResults: [...(result.testResults || []), ...tests] };
+  return typeof wire === 'string' ? withWireText(checked, wire) : checked; // spreading left it behind
 }
 
-module.exports = { executeRequest, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };
+/** The settings of the app that also hold for a script run on its own. */
+const scriptLimits = () => ({ tlsConfig: executorConfig, maxChildDepth: executorConfig.maxChildDepth });
+
+module.exports = { executeRequest, scriptLimits, WIRE_TEXT, buildVariables, mergeCookies, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };

@@ -97,3 +97,31 @@ describe('buildMonitorBundle', () => {
     expect(new TextDecoder().decode(tar.subarray(0, 100)).startsWith(`${BUNDLE_DIR}/`)).toBe(true);
   });
 });
+
+describe('a schedule that runs a flow', () => {
+  it('goes with a workspace file: its collections, their domains, and the environment on its own', () => {
+    const flow = { id: 'f', name: 'Check out', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'who', value: '' }], environmentId: 'e1' } }, { id: 'n', type: 'request', x: 0, y: 0, data: { collectionId: 'c1', requestId: 'c1-a', name: 'A' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'n' }] } as never;
+    const b = buildMonitorBundle([sched({ collectionId: '', flowId: 'f', inputs: { who: 'bob' } })], ctx({ flows: [flow], settings: { allowedDomains: { c1: ['api.test'] }, scriptSecretsAllowed: ['c2'] } as never }));
+    const [target] = config(b).targets;
+    expect(target).toMatchObject({ flow: 'f', workspace: 'flows/Check-out.json', inputs: { who: 'bob' }, environment: 'environments/Prod.postman_environment.json' });
+    expect(target.allowScriptSecrets).toBeUndefined();
+    const doc = JSON.parse(file(b, 'flows/Check-out.json')!);
+    expect(doc.collections.map((c: { _id: string }) => c._id)).toEqual(['c1']);
+    expect(doc.flows).toHaveLength(1);
+    expect(doc.databases).toBeUndefined();
+    expect(doc.allowedDomains).toEqual({ c1: ['api.test'] });
+    // the flows it runs go with it, and their collections
+    const caller = { id: 'g', name: 'Caller', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'flow', x: 0, y: 0, data: { flowId: 'f', name: 'Check out', inputs: [] } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
+    const nested = JSON.parse(file(buildMonitorBundle([sched({ collectionId: '', flowId: 'g' })], ctx({ flows: [flow, caller] })), 'flows/Caller.json')!);
+    expect([nested.flows.map((f: { id: string }) => f.id), nested.collections.map((c: { _id: string }) => c._id)]).toEqual([['g', 'f'], ['c1']]);
+    // only one of its two collections may read secrets in scripts: it is named
+    const both = structuredClone(flow) as { nodes: unknown[] };
+    both.nodes.push({ id: 'm', type: 'request', x: 0, y: 0, data: { collectionId: 'c2', requestId: 'c2-a', name: 'A' } });
+    const two = buildMonitorBundle([sched({ collectionId: '', flowId: 'f', inputs: { who: 'bob' } })], ctx({ flows: [both as never], settings: { scriptSecretsAllowed: ['c2'] } as never }));
+    expect(config(two).targets[0].allowScriptSecrets).toEqual(['c2']);
+    // no protection at all in the app: none there either, also for a script that goes by no collection
+    const loose = { id: 'l', name: 'Loose', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'script', x: 0, y: 0, data: { collectionId: '', script: '1' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
+    const secretsOf = (settings: object) => config(buildMonitorBundle([sched({ collectionId: '', flowId: 'l' })], ctx({ flows: [loose], settings } as never))).targets[0].allowScriptSecrets;
+    expect([secretsOf({ protectScriptSecrets: false }), secretsOf({})]).toEqual([true, undefined]);
+  });
+});

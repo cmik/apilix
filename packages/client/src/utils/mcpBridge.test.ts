@@ -256,3 +256,23 @@ describe('moves between collections and folders', () => {
     expect(changes[0].after).toContain('bearer');
   });
 });
+
+describe('flows that quote a secret', () => {
+  it('are handed out without it, and come back whole', () => {
+    const flow = (value: string) => ({ id: 'sec1', name: 'F', version: 1, edges: [], nodes: [{ id: 'sec1', type: 'variable', x: 0, y: 0, data: { name: 'v', mode: 'value', value } }] });
+    const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {}, flows: [flow('a sec1 b')] } as unknown as WorkspaceData;
+    const handed = redactDoc(data);
+    expect(handed.flows![0]).toEqual(flow(`a ${PLACEHOLDER} b`)); // the ids are left alone
+    expect(restoreSecrets(handed, data).flows).toEqual(data.flows);
+    // written otherwise, or as a number
+    const other = { ...data, environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'p@ss/9word', secret: true, enabled: true }, { key: 'p', value: '12345678', secret: true, enabled: true }] }], flows: [flow('https://x/?q=p%40ss%2F9word'), { ...flow(12345678 as never), id: 'n' }, { ...flow(`Basic ${btoa('bob:p@ss/9word')}`), id: 'b' }] } as unknown as WorkspaceData;
+    expect(redactDoc(other).flows!.map(f => f.nodes[0].data.value)).toEqual([`https://x/?q=${PLACEHOLDER}`, PLACEHOLDER, `Basic ${PLACEHOLDER}`]);
+    expect(restoreSecrets(redactDoc(other), other).flows).toEqual(other.flows);
+    // every value of a secret: the initial and the current one, a name that is there twice, an environment without an id
+    const many = { environments: [{ name: 'E', values: [{ key: 'k', value: 'first-one', secret: true, enabled: false }, { key: 'k', value: 'second-one', secret: true, enabled: true }] }], collections: [{ _id: 'c', info: { name: 'C' }, item: [], variable: [{ key: 't', type: 'secret', value: 'initial-one' }] }], collectionVariables: { c: { t: 'current-one' } }, globalVariables: {}, flows: [flow('first-one second-one initial-one current-one')] } as unknown as WorkspaceData;
+    expect(redactDoc(many).flows![0].nodes[0].data.value).toBe([1, 2, 3, 4].map(() => PLACEHOLDER).join(' '));
+    const edited = structuredClone(handed);
+    edited.flows![0].name = 'New';
+    expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });
+  });
+});

@@ -1,0 +1,72 @@
+'use strict';
+
+const { prepareFlowRun, executePreparedFlowRun, InputError } = require('@apilix/core');
+
+const SCHEMA_MODES = ['off', 'warn', 'strict'];
+
+/** What is wrong in the shape of a payload, or null. Also for the flows of the schedules. */
+function flowPayloadProblem(body) {
+  if (body.schemaMode !== undefined && !SCHEMA_MODES.includes(body.schemaMode)) return "schemaMode must be 'off', 'warn' or 'strict'";
+  for (const key of ['collections', 'flows', 'schemas', 'databases']) if (body[key] !== undefined && !Array.isArray(body[key])) return `${key} must be an array`;
+  // one list for the flow, or one per collection; anything else must not be read as "nothing to protect"
+  const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  const lists = (v, none) => texts(v) || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((l) => texts(l) || (none && l === null)));
+  if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return 'secretKeys must be an array of names, or one per collection id';
+  if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return 'allowedDomains must be an array of domains, or an array or null per collection id';
+  return null;
+}
+
+/** `prepareFlowRun` with the databases of the payload. */
+function prepareFlow(body, databaseFns) {
+  const databases = body.databases || [];
+  return prepareFlowRun({
+    ...body,
+    databases,
+    mongoConnections: body.mongoConnections || {},
+    // no variables here: each query brings those of the moment, and one a script removed must stay removed
+    ...databaseFns(databases, {}),
+  });
+}
+
+/**
+ * POST /api/flow/run: run a flow, its steps streamed as server-sent events (run-id, step-start, step-end, flow-end, error).
+ * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop.
+ * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object }} deps
+ */
+function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }) {
+  app.post('/api/flow/run', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const problem = flowPayloadProblem(body);
+    if (problem) return res.status(400).json({ error: problem });
+    let prepared;
+    try {
+      prepared = prepareFlow(body, databaseFns);
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
+      console.error('Flow error:', err);
+      return res.status(500).json({ error: err.message });
+    }
+
+    const { runId } = prepared;
+    const runState = { paused: false, stopped: false };
+    runStates.set(runId, runState);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    // the page was closed or reloaded: nobody is left to stop the flow
+    res.on('close', () => { runState.stopped = true; });
+    const send = (event, data) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+    // a wait or a pause sends nothing: a proxy in between would close the connection, and stop the flow
+    const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);
+    try {
+      await executePreparedFlowRun(prepared, { runState, onEvent: send, collectSteps: false });
+    } catch (err) {
+      console.error('Flow error:', err);
+      send('error', { error: err.message });
+    } finally {
+      clearInterval(heartbeat);
+      runStates.delete(runId);
+      res.end();
+    }
+  });
+}
+
+module.exports = { registerFlowRoutes, flowPayloadProblem, prepareFlow };

@@ -190,9 +190,11 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         return {};
       }
       case 'list_schemas':
+      case 'list_flows':
+      case 'get_flow':
       case 'upsert_schema': {
         const { ws, rights } = await fileRights(args.workspace);
-        await need(ws, rights, 'requests', tool === 'list_schemas' ? 'read' : 'write');
+        await need(ws, rights, 'requests', tool === 'upsert_schema' ? 'write' : 'read');
         return {};
       }
       case 'list_examples':

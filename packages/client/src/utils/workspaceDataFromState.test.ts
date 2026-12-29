@@ -20,7 +20,7 @@ describe('workspaceDataFromState', () => {
   it('has a key for every field the state keeps in a workspace', () => {
     const keys = Object.keys(workspaceDataFromState(initialState, [])).sort();
     expect(keys).toEqual(['activeDatabaseId', 'activeEnvironmentId', 'collectionVariables', 'collections', 'cookieJar', 'databases',
-      'environments', 'globalVariableMeta', 'globalVariables', 'mockCollections', 'mockPort', 'mockRoutes', 'responseSchemas']);
+      'environments', 'flows', 'globalVariableMeta', 'globalVariables', 'mockCollections', 'mockPort', 'mockRoutes', 'responseSchemas']);
   });
 });
 
