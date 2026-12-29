@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
+import { withCurrentTokens } from '../utils/syncGuard';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import type { SnapshotDeleteResult } from '../utils/snapshotEngine';
 import type { HistoryEntry } from '../types';
@@ -62,8 +63,9 @@ export default function SnapshotHistory() {
         setNotice({ kind: 'error', text: 'This snapshot file is not available on this computer, so it cannot be restored.' });
         return;
       }
-      dispatch({ type: 'RESTORE_SNAPSHOT', payload: snap.data });
-      await StorageDriver.writeWorkspace(workspaceId, snap.data);
+      const data = withCurrentTokens(workspaceId, snap.data); // the OAuth tokens it holds may have been used since
+      dispatch({ type: 'RESTORE_SNAPSHOT', payload: data });
+      await StorageDriver.writeWorkspace(workspaceId, data);
       const undecryptable = StorageDriver.countUndecryptableSecrets(snap.data);
       setNotice(undecryptable > 0
         ? { kind: 'warning', text: `Snapshot restored, but ${plural(undecryptable, 'secret value')} could not be decrypted on this computer (encrypted on another computer or account). Re-enter them in the environments or the database connections.` }

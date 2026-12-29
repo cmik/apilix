@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useApp } from '../store';
 import { getScheduleStatuses, putSchedules } from '../api';
+import { saveRenewedTokens } from '../utils/oauthRenewals';
 import { buildServerSchedules } from '../utils/schedules';
 import { getScheduleSnapshot, loadSchedulesFor, setServerState, subscribeSchedules } from '../utils/scheduleStore';
 
@@ -72,6 +73,7 @@ export default function SchedulesSync() {
         const expected = Object.keys(getScheduleSnapshot().skipped).length;
         if (statuses.length + expected < wanted) { lastSent.current = ''; setResend(n => n + 1); }
         setServerState({ statuses, error: null });
+        void saveRenewedTokens(); // a schedule may have run
       } catch (e) {
         if (!stopped) setServerState({ error: message(e) });
       }

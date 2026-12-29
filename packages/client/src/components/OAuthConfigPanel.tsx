@@ -70,7 +70,7 @@ export default function OAuthConfigPanel({
   };
 
   const handleRefreshTokenChange = (refreshToken: string) => {
-    onChange({ ...config, refreshToken });
+    onChange({ ...config, refreshToken, refreshTokenTypedAt: Date.now(), tokensAt: undefined });
   };
 
   const handleAccessTokenChange = (accessToken: string) => {

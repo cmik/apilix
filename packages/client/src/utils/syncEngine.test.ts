@@ -284,6 +284,71 @@ describe('scripts received by sync', () => {
     expect(await hasLocalEdits(cfg, remote)).toBe(true);
   });
 
+  describe('OAuth tokens renewed by using the workspace', () => {
+    const oauth = (more: object = {}) => ({ grantType: 'refresh_token', clientId: 'c', clientSecret: 's', tokenUrl: 't', refreshToken: 'R1', accessToken: 'A1', expiresAt: 1000, ...more });
+    const data = (o: object, name = 'C') => makeData({ collections: [{ _id: 'c', info: { name, schema: '' }, auth: { type: 'oauth2', oauth2: o }, item: [] }] as never });
+    const here = oauth({ refreshToken: 'R2', accessToken: 'A2', expiresAt: 2000, tokensAt: 2 });
+    const there = oauth({ refreshToken: 'R3', accessToken: 'A3', expiresAt: 3000, tokensAt: 3 });
+    beforeEach(() => { vi.mocked(loadSnapshot).mockResolvedValue({ data: data(oauth()) } as never); });
+
+    it('are not an edit; other settings, or a refresh token typed by hand, are', async () => {
+      expect(await hasLocalEdits(cfg, data(here))).toBe(false);
+      expect(await hasLocalEdits(cfg, data({ ...here, clientId: 'mine' }))).toBe(true);
+      expect(await hasLocalEdits(cfg, data({ ...here, refreshToken: 'typed', refreshTokenTypedAt: 5, tokensAt: undefined }))).toBe(true);
+    });
+
+    it('are not a conflict: the last ones obtained are kept', async () => {
+      serve(data(there, 'Renamed'));
+      const { mergeResult } = await pullForMerge(cfg, data(here));
+      expect(mergeResult.conflicts).toEqual([]);
+      expect(mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: there } });
+    });
+
+    it('do not stand in the way of a change or a deletion of the other side', async () => {
+      serve(data(oauth({ scopes: ['more'] })));
+      const changed = await pullForMerge(cfg, data(here));
+      expect(changed.mergeResult.conflicts).toEqual([]);
+      expect(changed.mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R2' });
+      serve(makeData());
+      const deleted = await pullForMerge(cfg, data(here));
+      expect(deleted.mergeResult.conflicts).toEqual([]);
+      expect(deleted.mergeResult.merged.collections).toEqual([]);
+    });
+
+    it('nor the other way round: sent there, changed or deleted here', async () => {
+      serve(data(there));
+      const changed = await pullForMerge(cfg, data(oauth({ scopes: ['more'] })));
+      expect(changed.mergeResult.conflicts).toEqual([]);
+      expect(changed.mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R3' });
+      const deleted = await pullForMerge(cfg, makeData());
+      expect(deleted.mergeResult.conflicts).toEqual([]);
+      expect(deleted.mergeResult.merged.collections).toEqual([]);
+    });
+
+    it('typed by hand on one side and renewed on the other: the typed one is kept', async () => {
+      const typed = { ...oauth(), refreshToken: 'typed', refreshTokenTypedAt: 5 };
+      for (const [mine, theirs] of [[typed, there], [here, typed]]) {
+        serve(data(theirs));
+        const { mergeResult } = await pullForMerge(cfg, data(mine));
+        expect(mergeResult.conflicts).toEqual([]);
+        expect(mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ refreshToken: 'typed' });
+      }
+    });
+
+    it('typed by hand on both sides: the user is asked', async () => {
+      serve(data({ ...oauth(), refreshToken: 'theirs', refreshTokenTypedAt: 6 }));
+      const { mergeResult } = await pullForMerge(cfg, data({ ...oauth(), refreshToken: 'mine', refreshTokenTypedAt: 5 }));
+      expect(mergeResult.conflicts.length).toBeGreaterThan(0);
+    });
+
+    it('are not lost to the used ones of the remote', async () => {
+      serve(data(oauth(), 'Renamed'));
+      // the base says what the remote has, so that the tokens of here are still to be sent
+      expect((await pullWithMeta(cfg, data(here), 'keep-remote')).data!.collections[0].auth?.oauth2).toMatchObject(oauth());
+      expect((await pullForMerge({ ...cfg, readOnly: true }, data(here))).mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: here } });
+    });
+  });
+
   it('without a known base, local changes count and nothing is taken for the remote version', async () => {
     vi.mocked(loadSnapshot).mockResolvedValue(null);
     expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(true);

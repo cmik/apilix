@@ -16,7 +16,7 @@ import {
   parseWorkspaceExportPackage,
   isWorkspaceExportPackage,
 } from '../utils/workspaceExportUtils';
-import { assertUnchangedSince, changedSince, WORKSPACE_CHANGED } from '../utils/syncGuard';
+import { assertUnchangedSince, changedSince, withCurrentTokens, WORKSPACE_CHANGED } from '../utils/syncGuard';
 import { quarantineWorkspaceData, receiveSynced, pendingAfterSync, unsentBase } from '../utils/scriptQuarantine';
 import { useApp, generateId } from '../store';
 import { workspaceDataFromState, workspaceDataForSync } from '../utils/workspaceDataFromState';
@@ -1430,7 +1430,7 @@ function SyncTab() {
       };
       setSyncMetadata(nextMetadata);
       await writeSyncState(nextMetadata);
-      await StorageDriver.writeWorkspace(workspaceId, data);
+      await StorageDriver.writeWorkspace(workspaceId, withCurrentTokens(workspaceId, data));
       dispatch({ type: 'SET_SYNC_STATUS', payload: { workspaceId, status: 'idle' } });
       await logActivity('push', 'success', 'Push completed', remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
       setStatus('ok'); setMsg('Pushed successfully');
@@ -1472,8 +1472,9 @@ function SyncTab() {
       };
       setSyncMetadata(nextMetadata);
       await writeSyncState(nextMetadata);
-      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-      await StorageDriver.writeWorkspace(workspaceId, mergedData);
+      const stored = withCurrentTokens(workspaceId, mergedData);
+      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+      await StorageDriver.writeWorkspace(workspaceId, stored);
       await logActivity('merge-applied', 'success', 'Auto-merge applied (no manual conflicts)');
       setStatus('ok'); setMsg(`${keptLocal ? 'Pulled — your local changes were kept (read-only: nothing was sent)' : readOnly ? 'Pulled successfully' : 'Pulled and auto-merged successfully'}${pendingAfterSync(mergedData)}`);
     } else {
@@ -1532,8 +1533,9 @@ function SyncTab() {
       if (data) {
         if (!resolution && !await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
-        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-        await StorageDriver.writeWorkspace(workspaceId, data);
+        const stored = withCurrentTokens(workspaceId, data);
+        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+        await StorageDriver.writeWorkspace(workspaceId, stored);
         const mergeBaseSnapshotId = await saveSyncBase(data, 'sync base after pull');
         const nextMetadata: SyncMetadata = {
           ...(syncMetadata ?? {}),
@@ -1597,8 +1599,9 @@ function SyncTab() {
       };
       setSyncMetadata(nextMetadata);
       await writeSyncState(nextMetadata);
-      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-      await StorageDriver.writeWorkspace(workspaceId, mergedData);
+      const stored = withCurrentTokens(workspaceId, mergedData);
+      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+      await StorageDriver.writeWorkspace(workspaceId, stored);
       await logActivity('merge-applied', 'success', 'Merged workspace applied', readOnly ? 'local only (read-only)' : remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
       setStatus('ok'); setMsg((readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Merge applied successfully') + pendingAfterSync(mergedData));
     } catch (err: unknown) {
@@ -1634,8 +1637,9 @@ function SyncTab() {
       if (data) {
         if (!await mayReplace(cfg, localData)) return;
         assertUnchangedSince(workspaceId, localData);
-        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-        await StorageDriver.writeWorkspace(workspaceId, data);
+        const stored = withCurrentTokens(workspaceId, data);
+        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+        await StorageDriver.writeWorkspace(workspaceId, stored);
         await logActivity('import', 'success', 'Imported remote workspace once');
         setStatus('ok'); setMsg(`Imported successfully — config was not saved${pendingAfterSync(data)}`);
       } else {

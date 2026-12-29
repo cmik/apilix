@@ -15,10 +15,12 @@ export interface OAuth2Config {
   authorizationUrl?: string; // required for Authorization Code flow
   tokenUrl: string; // required for all flows
   scopes?: string[]; // space-separated request
-  redirectUrl?: string; // defaults to http://localhost:3000/oauth/callback in Electron
+  redirectUrl?: string; // defaults to /oauth/callback on the local server (desktop app) or on the page's own address
   refreshToken?: string;
   accessToken?: string; // current token, refreshed before request
   expiresAt?: number; // token expiration timestamp (ms since epoch)
+  tokensAt?: number; // when the provider gave these tokens (ms since epoch): a sync keeps the last ones
+  refreshTokenTypedAt?: number; // when the user wrote the refresh token by hand: such a change is theirs, not a renewal
   state?: string; // PKCE state for Authorization Code flow
   codeChallenge?: string; // PKCE code challenge, derived from verifier
   codeVerifier?: string; // PKCE code verifier (client-side only, not persisted)
