@@ -1,10 +1,13 @@
 import { parseInterval, checkWebhookUrl } from '@apilix/core/monitor-alerts';
-import type { AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
+import { checkFlow } from '@apilix/core/flow-model';
+import type { ApilixFlow, AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
 import { scriptSecretKeys } from './scriptSecrets';
 import { allowedDomainsFor } from './domains';
 import { applyInheritedAuth } from './treeHelpers';
 import { presetsOf, resolvePreset, DEFAULT_PRESET_OPTIONS } from './runPresets';
 import { getAllRequestIds } from './treeHelpers';
+import { buildFlowPayload, flowCollections, type FlowRunSources } from './flowPayload';
+import { drawable } from './flowEdit';
 
 // A schedule is what the user sets up here; the local server runs it while the app is open (see server/schedules.js).
 // It is kept on this machine only, never in a collection or an export: the webhook URLs are secrets.
@@ -16,10 +19,14 @@ export interface ScheduleWebhook { url: string; format: WebhookFormat }
 export interface Schedule {
   id: string;
   name: string;
+  /** The collection to run; empty when it is a flow. */
   collectionId: string;
+  /** The flow to run, instead of a collection, and the values of its inputs (the others keep those of the Start block). */
+  flowId?: string;
+  inputs?: Record<string, string>;
   /** Run preset of the collection (requests and options); absent = every request, default options. */
   presetId?: string;
-  /** Environment to run with; absent = none. */
+  /** Environment to run with; absent = none, or for a flow the one of its Start block. */
   environmentId?: string;
   every: string;
   enabled: boolean;
@@ -37,10 +44,11 @@ const FORMATS: WebhookFormat[] = ['generic', 'slack', 'teams'];
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** Problems of an entry the user is editing, by field; empty when it can be saved. */
-export function scheduleProblems(s: Schedule, collections: AppCollection[]): Partial<Record<'name' | 'collectionId' | 'every' | 'repeatEvery' | 'alertAfter' | 'webhooks', string>> {
-  const out: Partial<Record<'name' | 'collectionId' | 'every' | 'repeatEvery' | 'alertAfter' | 'webhooks', string>> = {};
+export function scheduleProblems(s: Schedule, collections: AppCollection[], flows: ApilixFlow[] = []): Partial<Record<'name' | 'collectionId' | 'flowId' | 'every' | 'repeatEvery' | 'alertAfter' | 'webhooks', string>> {
+  const out: Partial<Record<'name' | 'collectionId' | 'flowId' | 'every' | 'repeatEvery' | 'alertAfter' | 'webhooks', string>> = {};
   if (!s.name.trim()) out.name = 'A name is required';
-  if (!collections.some(c => c._id === s.collectionId)) out.collectionId = 'Choose a collection';
+  if (s.flowId !== undefined) { if (!flows.some(f => f.id === s.flowId)) out.flowId = 'Choose a flow'; }
+  else if (!collections.some(c => c._id === s.collectionId)) out.collectionId = 'Choose a collection';
   try { parseInterval(s.every); } catch { out.every = 'Between 10s and 7d, for example 15m or 1h'; }
   if (s.repeatEvery) { try { parseInterval(s.repeatEvery); } catch { out.repeatEvery = 'Between 10s and 7d, for example 6h'; } }
   if (!Number.isInteger(s.alertAfter) || s.alertAfter < 1 || s.alertAfter > 100) out.alertAfter = 'A whole number from 1 to 100';
@@ -70,6 +78,8 @@ export function readSchedules(raw: unknown): Schedule[] {
       id: r.id,
       name: r.name.slice(0, 80),
       collectionId: r.collectionId,
+      ...(typeof r.flowId === 'string' ? { flowId: r.flowId } : {}),
+      ...(typeof r.flowId === 'string' && isObject(r.inputs) ? { inputs: Object.fromEntries(Object.entries(r.inputs).filter((e): e is [string, string] => typeof e[1] === 'string')) } : {}),
       ...(typeof r.presetId === 'string' ? { presetId: r.presetId } : {}),
       ...(typeof r.environmentId === 'string' ? { environmentId: r.environmentId } : {}),
       every: r.every,
@@ -84,6 +94,7 @@ export function readSchedules(raw: unknown): Schedule[] {
 }
 
 export interface ScheduleContext {
+  flows?: ApilixFlow[];
   collections: AppCollection[];
   environments: AppEnvironment[];
   globals: Record<string, string>;
@@ -103,6 +114,50 @@ function requestMap(items: CollectionItem[], into = new Map<string, CollectionIt
   return into;
 }
 
+/** The names of the inputs of a flow, with the value each has in its Start block. */
+export function flowInputs(flow: ApilixFlow | undefined): Array<{ name: string; value: string }> {
+  const start = flow && drawable(flow.nodes).find(n => n.type === 'start');
+  const inputs = Array.isArray(start?.data.inputs) ? start.data.inputs as unknown[] : [];
+  return inputs.filter(isObject).filter(i => typeof i.name === 'string' && i.name.trim() !== '').map(i => ({ name: (i.name as string).trim(), value: typeof i.value === 'string' ? i.value : '' }));
+}
+
+/** The collections a schedule sends requests of. */
+export function scheduledCollections(s: Schedule, ctx: Pick<ScheduleContext, 'collections' | 'flows'>): AppCollection[] {
+  if (s.flowId === undefined) return ctx.collections.filter(c => c._id === s.collectionId);
+  const flow = (ctx.flows ?? []).find(f => f.id === s.flowId);
+  return flow ? flowCollections(flow, ctx.collections) : [];
+}
+
+const flowSources = (ctx: ScheduleContext): FlowRunSources => ({
+  collections: ctx.collections, environments: ctx.environments, collectionVariables: ctx.collectionVariables, databases: ctx.databases, settings: ctx.settings,
+  globalVariables: ctx.globals, globalVariableMeta: ctx.globalVariableMeta ?? {}, responseSchemas: ctx.schemas, schemaRunMode: ctx.schemaMode,
+  // not what the user happens to have open, nor their cookies
+  activeEnvironmentId: null, cookieJar: {},
+});
+
+/** The flow of a schedule with the environment it runs with, or why it cannot run. */
+export function resolveFlowSchedule(s: Schedule, ctx: ScheduleContext): { flow: ApilixFlow; environment?: AppEnvironment; inputs: Record<string, string> } | { problem: string } {
+  const flow = (ctx.flows ?? []).find(f => f.id === s.flowId);
+  if (!flow) return { problem: 'The flow no longer exists' };
+  const chosen = s.environmentId ? ctx.environments.find(e => e._id === s.environmentId) : undefined;
+  if (s.environmentId && !chosen) return { problem: 'The environment no longer exists' };
+  const wrong = checkFlow(flow, { collections: ctx.collections, ...(chosen ? {} : { environments: ctx.environments }) }).issues.find(i => i.level === 'error');
+  if (wrong) return { problem: wrong.message };
+  const known = new Set(flowInputs(flow).map(i => i.name));
+  const inputs = s.inputs ?? {};
+  const gone = Object.keys(inputs).find(name => !known.has(name));
+  if (gone !== undefined) return { problem: `The flow has no input "${gone}" any more: edit the schedule` };
+  const own = drawable(flow.nodes).find(n => n.type === 'start')?.data.environmentId;
+  return { flow, environment: chosen ?? ctx.environments.find(e => e._id === own), inputs };
+}
+
+const alertsOf = (s: Schedule) => ({
+  webhooks: s.webhooks,
+  alertAfter: s.alertAfter,
+  onRecovery: s.onRecovery,
+  ...(s.repeatEvery ? { repeatEvery: s.repeatEvery } : {}),
+});
+
 /**
  * The schedules as the server takes them (`PUT /api/schedules`). A schedule whose collection is gone, or that would run
  * nothing, is left out and reported in `skipped` with the reason. Cookies are not sent: a scheduled run does not carry
@@ -112,6 +167,12 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
   const out: unknown[] = [];
   const skipped: Record<string, string> = {};
   for (const s of schedules) {
+    if (s.flowId !== undefined) {
+      const found = resolveFlowSchedule(s, ctx);
+      if ('problem' in found) { skipped[s.id] = found.problem; continue; }
+      out.push({ id: s.id, name: s.name, every: s.every, enabled: s.enabled, payload: buildFlowPayload(found.flow, flowSources(ctx), found.inputs, s.environmentId ? found.environment : undefined), alerts: alertsOf(s) });
+      continue;
+    }
     const collection = ctx.collections.find(c => c._id === s.collectionId);
     if (!collection) { skipped[s.id] = 'The collection no longer exists'; continue; }
     const preset = s.presetId ? presetsOf(collection).find(p => p.id === s.presetId) : undefined;
@@ -153,12 +214,7 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
         schemaMode: ctx.schemaMode,
         schemas: ctx.schemas,
       },
-      alerts: {
-        webhooks: s.webhooks,
-        alertAfter: s.alertAfter,
-        onRecovery: s.onRecovery,
-        ...(s.repeatEvery ? { repeatEvery: s.repeatEvery } : {}),
-      },
+      alerts: alertsOf(s),
     });
   }
   return { schedules: out, skipped };

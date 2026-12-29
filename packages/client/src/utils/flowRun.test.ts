@@ -3,7 +3,8 @@ import type { ApilixFlow, AppCollection } from '../types';
 
 const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn() }));
 vi.mock('../api', () => api);
-import { applyFlowEvent, buildFlowPayload, clearFlowRun, getFlowRun, isActive, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowRunSources, type FlowStep } from './flowRun';
+import { applyFlowEvent, clearFlowRun, getFlowRun, isActive, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowStep } from './flowRun';
+import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { jsonPaths } from './jsonPaths';
 
 const flow: ApilixFlow = { id: 'f', name: 'F', version: 1, edges: [], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { environmentId: 'prod' } }, { id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c1', requestId: 'r' } }] };

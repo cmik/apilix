@@ -13,7 +13,8 @@
  *                                                           (404 unknown, 409 already running, 429 too many runs at once)
  *
  * A schedule: { id, name, every: "15m", enabled, payload, alerts }.
- *   `payload`: what `POST /api/run` takes (collection, environment, globals, presets already applied, ...).
+ *   `payload`: what `POST /api/run` takes (collection, environment, globals, presets already applied, ...), or what
+ *   `POST /api/flow/run` takes when it has a `flow`.
  *   `alerts`:  { webhooks: [{ url, format }], alertAfter, onRecovery, repeatEvery }.
  * Webhook URLs are secrets: they are never returned, logged or put in an error.
  */
@@ -21,6 +22,7 @@
 const express = require('express');
 const { parseInterval, checkWebhookUrl, summarizeOutcome, settleOutcome } = require('@apilix/core/monitor-alerts');
 const { summarizeRun } = require('@apilix/core/runner-reporters');
+const { flowPayloadProblem, prepareFlow } = require('./flow-routes');
 const { evaluateBudgets, normalizeBudgets } = require('@apilix/core/budgets');
 
 const MAX_SCHEDULES = 20;
@@ -48,7 +50,12 @@ function validateSchedule(raw, index) {
   if (!name) throw new ScheduleInputError(`${at}.name is required`);
   let everyMs;
   try { everyMs = parseInterval(raw.every, `${at}.every`); } catch (e) { throw new ScheduleInputError(e.message); }
-  if (!isObject(raw.payload) || !isObject(raw.payload.collection)) throw new ScheduleInputError(`${at}.payload.collection is required`);
+  if (!isObject(raw.payload) || (!isObject(raw.payload.collection) && !isObject(raw.payload.flow))) throw new ScheduleInputError(`${at}.payload.collection or ${at}.payload.flow is required`);
+  if (raw.payload.flow !== undefined) {
+    if (raw.payload.collection !== undefined) throw new ScheduleInputError(`${at}.payload has a collection and a flow: only one can be run`);
+    const problem = flowPayloadProblem(raw.payload);
+    if (problem) throw new ScheduleInputError(`${at}.payload.${problem}`);
+  }
 
   const a = raw.alerts === undefined ? {} : raw.alerts;
   if (!isObject(a)) throw new ScheduleInputError(`${at}.alerts must be an object`);
@@ -84,7 +91,8 @@ function hostOf(url) {
 
 /**
  * @param {object} deps
- *   execute(payload, { runState }) -> Promise<{ exitCode: number, report?: object, message?: string }>
+ *   execute(payload, { runState }) -> Promise<{ exitCode: number, report?: object, message?: string, stopped?: boolean }>
+ *     `stopped`: cut before its end, it says nothing about what it watches: no result, no alert
  *   fetch, now(), setTimer/clearTimer, log(line), maxConcurrent
  */
 function createScheduler(deps) {
@@ -118,15 +126,16 @@ function createScheduler(deps) {
     entry.runState = runState;
     active++;
     const started = now();
-    let exitCode; let report; let message;
+    let exitCode; let report; let message; let cut;
     try {
-      ({ exitCode, report, message } = await deps.execute(config.payload, { runState }));
+      ({ exitCode, report, message, stopped: cut } = await deps.execute(config.payload, { runState }));
     } catch (e) {
       exitCode = 2;
       message = e && e.message ? String(e.message).slice(0, 300) : 'The run failed';
     }
     const finished = now();
     try {
+      if (cut) return;
       const outcome = summarizeOutcome(report, exitCode, message);
       const { state, kind } = await settleOutcome(entry.state, outcome, {
         name: config.name, now: started, alerts: config.alerts, fetch: deps.fetch, log,
@@ -234,8 +243,18 @@ function createScheduler(deps) {
  * An `execute` for the scheduler built on the core runner. Exit codes as `apilix run`: 0 passed, 1 failures or
  * errors, 3 only a performance budget exceeded, 2 the run could not be prepared.
  */
-function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, prepareDatabases, loadDataSource }) {
+function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, databaseFns, prepareDatabases, loadDataSource }) {
+  async function executeFlow(payload, { runState }) {
+    let prepared;
+    try { prepared = prepareFlow(payload, databaseFns || (() => ({}))); } catch (e) {
+      return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The flow could not be prepared' };
+    }
+    const run = await executePreparedFlowRun(prepared, { runState });
+    return { exitCode: run.status === 'passed' ? 0 : 1, stopped: run.status === 'stopped', report: { kind: 'flow', ...run } };
+  }
+
   return async function execute(payload, { runState }) {
+    if (payload.flow) return executeFlow(payload, { runState });
     let prepared;
     try {
       const copy = { ...payload };

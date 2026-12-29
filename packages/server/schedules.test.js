@@ -41,7 +41,7 @@ describe('validateSchedule', () => {
     bad(sched({ id: '../x' }), /id must be/);
     bad(sched({ name: '  ' }), /name is required/);
     bad(sched({ every: '5s' }), /between 10s and 7d/);
-    bad(sched({ payload: {} }), /payload.collection is required/);
+    bad(sched({ payload: {} }), /payload.collection or .*payload.flow is required/);
     bad(sched({ alerts: { webhooks: [{ url: 'http://evil.example/x' }] } }), /must be https/);
     bad(sched({ alerts: { webhooks: [{ url: 'https://a.test', format: 'sms' }] } }), /format must be/);
     bad(sched({ alerts: { alertAfter: 0 } }), /alertAfter/);
@@ -294,5 +294,47 @@ describe('/api/schedules', () => {
       const r = await execute({ ...target('http://127.0.0.1:1') }, { runState: {} });
       assert.notEqual(r.exitCode, undefined);
     });
+  });
+});
+
+describe('a schedule that runs a flow', () => {
+  const core = require('@apilix/core');
+  const execute = createCoreExecutor({ executePreparedFlowRun: core.executePreparedFlowRun });
+  const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
+  const flow = (end = 'success') => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start', { inputs: [{ name: 'who', value: 'ada' }] }), n('a', 'request', { collectionId: 'c', requestId: 'r', name: 'A' }), n('e', 'end', { status: end, message: 'the end' })], edges: [{ id: '1', from: 's', out: 'next', to: 'a' }, { id: '2', from: 'a', out: 'success', to: 'e' }] });
+  const payload = (url, end) => ({ flow: flow(end), collections: [{ _id: 'c', info: { name: 'C' }, item: [{ id: 'r', name: 'A', request: { method: 'GET', url: { raw: `${url}/{{who}}` } } }] }], inputs: { who: 'bob' } });
+
+  it('is checked before it is kept', () => {
+    const at = (p) => () => validateSchedule({ id: 's', name: 'S', every: '1m', payload: p }, 0);
+    assert.doesNotThrow(at(payload('http://x')));
+    assert.throws(at({ ...payload('http://x'), collection }), /only one can be run/);
+    assert.throws(at({ ...payload('http://x'), secretKeys: 'token' }), /payload\.secretKeys must be/);
+    assert.throws(at({}), /collection or .*flow is required/);
+  });
+
+  it('passes or fails as the flow does, with its inputs', async () => {
+    const hits = [];
+    const srv = http.createServer((q, r) => { hits.push(q.url); r.end('{}'); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const base = `http://127.0.0.1:${srv.address().port}`;
+      assert.equal((await execute(payload(base), { runState: {} })).exitCode, 0);
+      const bad = await execute(payload(base, 'failure'), { runState: {} });
+      assert.deepEqual([bad.exitCode, bad.stopped, bad.report.kind, bad.report.message], [1, false, 'flow', 'the end']);
+      assert.deepEqual(hits, ['/bob', '/bob']);
+      const lost = await execute({ ...payload(base), collections: [] }, { runState: {} });
+      assert.equal(lost.exitCode, 2);
+      assert.match(lost.message, /no longer exists/);
+      assert.equal((await execute(payload(base), { runState: { stopped: true } })).stopped, true);
+    } finally { srv.closeAllConnections(); srv.close(); }
+  });
+
+  it('a run cut before its end leaves no result and sends no alert', async () => {
+    const h = harness(async () => ({ exitCode: 1, stopped: true, report: { kind: 'flow' } }));
+    h.scheduler.sync([sched({ alerts: { webhooks: [{ url: 'https://hooks.example/x' }] } })]);
+    await h.fire();
+    const [status] = h.scheduler.status();
+    assert.deepEqual([status.history, status.running, status.alertState.status, h.calls], [[], false, 'unknown', []]);
+    assert.equal(h.live().length, 1); // and the next one is planned
   });
 });

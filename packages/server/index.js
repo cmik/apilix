@@ -10,7 +10,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const {
   executeRequest, setExecutorConfig,
-  prepareCollectionRun, executePreparedCollectionRun, InputError,
+  prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, InputError,
   refreshOAuth2Token, exchangeAuthorizationCodeForToken,
   executeMongoIntrospect,
   resolveVariables,
@@ -1097,15 +1097,13 @@ app.post('/api/run', takeDataFile(upload), async (req, res) => {
   }
 });
 
-registerFlowRoutes(app, {
-  runStates,
-  databaseFns: (databases, vars) => ({
-    dbQueryFn: makeDatabaseQueryFn(databases, vars),
-    dbMongoQueryFn: makeDatabaseMongoQueryFn(databases, vars),
-    dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
-    dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
-  }),
+const databaseFns = (databases, vars) => ({
+  dbQueryFn: makeDatabaseQueryFn(databases, vars),
+  dbMongoQueryFn: makeDatabaseMongoQueryFn(databases, vars),
+  dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
+  dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
 });
+registerFlowRoutes(app, { runStates, databaseFns });
 
 // ─── Mock Server ───────────────────────────────────────────────────────────────
 
@@ -3165,6 +3163,8 @@ const scheduler = createScheduler({
   execute: createCoreExecutor({
     prepareCollectionRun,
     executePreparedCollectionRun,
+    executePreparedFlowRun,
+    databaseFns,
     loadDataSource: loadPayloadDataSource,
     prepareDatabases: (payload) => {
       payload.mongoConnections = payload.mongoConnections || {};

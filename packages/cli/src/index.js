@@ -22,6 +22,7 @@ const {
   executePreparedFlowRun,
   buildFlowJUnitReport,
   findFlow,
+  checkFlow,
   readFlows,
   generateDocs,
   buildDocModel,
@@ -40,7 +41,7 @@ const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
-const { readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
+const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
@@ -953,6 +954,7 @@ function createProgram(io) {
     .option('--timeout <ms>', 'Request timeout in milliseconds', String(DEFAULT_REQUEST_TIMEOUT))
     .option('--allow-domain <pattern>', 'Only call these domains (repeatable: host, host:port or *.domain)', collectOption)
     .option('--allow-script-secrets', 'Let scripts read the variables flagged secret (by default they cannot)')
+    .option('--allow-script-secrets-of <collection-id>', 'The same, for the scripts of one collection (repeatable)', collectOption)
     .option('--no-ssl-verification', 'Do not check TLS certificates')
     .option('--insecure-host <host>', 'Accept the certificate of this server as it is (repeatable: host:port, host or *.domain)', collectOption)
     .option('--ca-cert <file>', 'PEM CA certificate(s) to add to the trust store')
@@ -1499,7 +1501,10 @@ async function runFlowCommand(args, io) {
   if (f.flow === undefined && flows.length !== 1) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
   const { flow, error } = f.flow === undefined ? { flow: flows[0] } : findFlow(flows, f.flow);
   if (!flow) throw new Error(error);
-  const inputs = parseInputs(f.var);
+  const start = checkFlow(flow).flow?.nodes.find((n) => n.type === 'start');
+  const inputs = parseInputs(f.var, start ? start.data.inputs.map((i) => i.name) : []);
+  const unknown = (f.allowScriptSecretsOf || []).find((id) => !workspace.collections.some((c) => c && c._id === id));
+  if (unknown !== undefined) throw new Error(`--allow-script-secrets-of: no collection has the id "${unknown}"`);
 
   const warn = (text) => io.stderr.write(`Warning: ${text}\n`);
   const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
@@ -1534,7 +1539,7 @@ async function runFlowCommand(args, io) {
   const meta = workspace.globalVariableMeta && typeof workspace.globalVariableMeta === 'object' ? workspace.globalVariableMeta : {};
   const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
   // those of a collection are for its own requests, as with "apilix run"
-  const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
+  const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, (f.allowScriptSecretsOf || []).includes(c._id) ? [] : [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
   // each query brings the variables of the moment
   const sqlApi = createCliDbQueryFn(databases);
   const mongoApi = createCliMongoQueryFn(databases);
@@ -1555,7 +1560,7 @@ async function runFlowCommand(args, io) {
       schemas: workspace.responseSchemas || [],
       schemaMode: f.schemaMode,
       secretKeys,
-      allowedDomains: parseHostPatterns(f.allowDomain, '--allow-domain'),
+      allowedDomains: flowDomains(workspace, parseHostPatterns(f.allowDomain, '--allow-domain')),
       databases,
       dbQueryFn: sqlApi.query,
       dbMongoQueryFn: mongoApi.mongoQuery,

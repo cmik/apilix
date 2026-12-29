@@ -69,3 +69,15 @@ test('settleOutcome: a stale recovery does not hide a new failure; no webhook co
   assert.equal(none.kind, 'failing');
   assert.equal(decideAlert(undefined, fail, { alertAfter: 1, onRecovery: true }, 1).kind, 'failing');
 });
+
+test('summarizeOutcome of a flow: its end decides, not a request that went on by its failure path', () => {
+  const step = (ok, result, message) => ({ ok, message, result: { name: 'Login', method: 'GET', url: 'https://x/a?k=SECRET', testResults: [], ...result } });
+  const steps = [step(false, { status: 503 }), step(true, { status: 200 }), { ok: true, type: 'delay' }];
+  assert.deepEqual(summarizeOutcome({ kind: 'flow', message: '', steps }, 0), { status: 'pass', exitCode: 0, requests: 2, failedRequests: 0, failures: [] });
+  const bad = summarizeOutcome({ kind: 'flow', message: 'No stock, Bearer abcdefghijklmnop1234', steps: [...steps, step(false, { status: 0, error: 'refused' })] }, 1);
+  assert.deepEqual([bad.status, bad.requests, bad.failedRequests, bad.failures.map((f) => [f.request, f.url, f.status, f.error])], ['fail', 3, 2, [['Login', 'https://x/a', 503, undefined], ['Login', 'https://x/a', 0, 'refused']]]);
+  assert.match(bad.message, /^No stock/);
+  assert.ok(!JSON.stringify(bad).includes('abcdefghijklmnop1234'));
+  const quiet = summarizeOutcome({ kind: 'flow', steps: null }, 1);
+  assert.equal(quiet.message, 'The flow ended as a failure.');
+});

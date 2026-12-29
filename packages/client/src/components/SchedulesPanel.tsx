@@ -7,7 +7,7 @@ import { buildMonitorBundleTar } from '../utils/monitorBundle';
 import { pendingScripts } from '../utils/scriptQuarantine';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { saveResponseToFile } from '../utils/responseFileSave';
-import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, untilLabel } from '../utils/schedules';
+import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, flowInputs, scheduledCollections, untilLabel } from '../utils/schedules';
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
@@ -35,8 +35,8 @@ const BADGE_HELP: Record<string, string> = {
   running: 'Running now.',
 };
 
-function blank(collectionId: string): Schedule {
-  return { id: generateId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'schedule', name: '', collectionId, every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
+function blank(collectionId: string, flowId?: string): Schedule {
+  return { id: generateId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'schedule', name: '', collectionId, ...(flowId === undefined ? {} : { flowId }), every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
 }
 
 function ago(ms: number, now: number): string {
@@ -54,10 +54,19 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
   // presets made in this form: kept when the schedule is saved (the one it uses), removed again on Cancel
   const [made, setMade] = useState<Array<{ collectionId: string; id: string }>>([]);
   const [reveal, setReveal] = useState(false);
-  const problems = scheduleProblems(s, state.collections);
   const collection = state.collections.find(c => c._id === s.collectionId);
   const presets = collection ? presetsOf(collection) : [];
   const set = (patch: Partial<Schedule>) => setS(prev => ({ ...prev, ...patch }));
+  const problems = scheduleProblems(s, state.collections, state.flows);
+  const flow = state.flows.find(f => f.id === s.flowId);
+  const inputs = flowInputs(flow);
+  // an input the flow no longer has: shown, to be removed
+  const goneInputs = flow ? Object.keys(s.inputs ?? {}).filter(name => !inputs.some(i => i.name === name)) : [];
+  function setInput(name: string, value: string | null) {
+    const next = Object.fromEntries(Object.entries(s.inputs ?? {}).filter(([k]) => k !== name));
+    if (value !== null) next[name] = value;
+    set({ inputs: Object.keys(next).length > 0 ? next : undefined });
+  }
   const hasProblems = Object.keys(problems).length > 0;
   // drop the presets made here that the schedule does not use (all of them when it is cancelled)
   function dropMade(keep?: string) {
@@ -85,14 +94,35 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
           {err(problems.every)}
         </div>
         <div>
+          <label className={label} htmlFor="sch-kind">Run</label>
+          <select id="sch-kind" className={input} value={s.flowId === undefined ? 'collection' : 'flow'} onChange={e => {
+            setCreatingPreset(false);
+            if (e.target.value === 'flow') set({ flowId: '', collectionId: '', presetId: undefined });
+            else set({ flowId: undefined, inputs: undefined, collectionId: state.collections[0]?._id ?? '' });
+          }}>
+            <option value="collection">A collection</option>
+            <option value="flow">A flow</option>
+          </select>
+        </div>
+        {s.flowId !== undefined && (
+          <div>
+            <label className={label} htmlFor="sch-flow">Flow</label>
+            <select id="sch-flow" className={input} value={s.flowId} onChange={e => set({ flowId: e.target.value, inputs: undefined })}>
+              <option value="">{state.flows.length === 0 ? 'No flow in this workspace' : 'Select a flow…'}</option>
+              {state.flows.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+            {err(problems.flowId)}
+          </div>
+        )}
+        {s.flowId === undefined && <div>
           <label className={label} htmlFor="sch-collection">Collection</label>
           <select id="sch-collection" className={input} value={s.collectionId} onChange={e => { set({ collectionId: e.target.value, presetId: undefined }); setCreatingPreset(false); }}>
             <option value="">Select a collection…</option>
             {state.collections.map(c => <option key={c._id} value={c._id}>{c.info.name}</option>)}
           </select>
           {err(problems.collectionId)}
-        </div>
-        <div>
+        </div>}
+        {s.flowId === undefined && <div>
           <label className={label} htmlFor="sch-preset">Run preset</label>
           <select id="sch-preset" className={input} value={s.presetId ?? ''} onChange={e => set({ presetId: e.target.value || undefined })} disabled={presets.length === 0}>
             <option value="">{presets.length === 0 ? 'No preset (every request)' : 'Every request'}</option>
@@ -101,7 +131,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
           <button type="button" className="mt-1 text-[11px] text-orange-400 hover:text-orange-300 underline underline-offset-2 disabled:opacity-40 disabled:no-underline" disabled={!collection || presets.length >= MAX_PRESETS} title={presets.length >= MAX_PRESETS ? `A collection holds at most ${MAX_PRESETS} presets` : undefined} onClick={() => setCreatingPreset(true)}>
             or create a preset…
           </button>
-        </div>
+        </div>}
         {creatingPreset && collection && (
           <SchedulePresetCreator
             key={collection._id}
@@ -119,7 +149,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
         <div>
           <label className={label} htmlFor="sch-env">Environment</label>
           <select id="sch-env" className={input} value={s.environmentId ?? ''} onChange={e => set({ environmentId: e.target.value || undefined })}>
-            <option value="">No environment</option>
+            <option value="">{s.flowId === undefined ? 'No environment' : 'The one of the Start block'}</option>
             {state.environments.map(env => <option key={env._id} value={env._id}>{env.name}</option>)}
           </select>
         </div>
@@ -129,6 +159,24 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
           </label>
         </div>
       </div>
+
+      {(inputs.length > 0 || goneInputs.length > 0) && (
+        <fieldset className="border border-slate-800 rounded p-3 space-y-2">
+          <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">Inputs of the flow</legend>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-3">
+            {inputs.map((i, n) => (
+              <div key={i.name}>
+                <label className="block text-[11px] text-slate-400 mb-0.5 truncate" htmlFor={`sch-input-${n}`}>{i.name}</label>
+                <input id={`sch-input-${n}`} className={input} value={s.inputs?.[i.name] ?? ''} placeholder={i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
+              </div>
+            ))}
+          </div>
+          {goneInputs.map(name => (
+            <p key={name} className="flex items-center gap-2 text-[11px] text-red-400">The flow has no input “{name}” any more. <button type="button" className={btn} onClick={() => setInput(name, null)}>Remove</button></p>
+          ))}
+          <p className="text-[11px] text-slate-500">Left empty, an input keeps the value of the Start block.</p>
+        </fieldset>
+      )}
 
       <fieldset className="border border-slate-800 rounded p-3 space-y-2">
         <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">Alerts</legend>
@@ -169,7 +217,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
 
       <div className="flex justify-end gap-2">
         <button type="button" className={btn} onClick={() => { dropMade(); onCancel(); }}>Cancel</button>
-        <button type="button" className={btnPrimary} disabled={hasProblems} onClick={() => { dropMade(s.presetId); onSave({ ...s, name: s.name.trim() }); }}>{isNew ? 'Create' : 'Save'}</button>
+        <button type="button" className={btnPrimary} disabled={hasProblems || goneInputs.length > 0} onClick={() => { dropMade(s.presetId); onSave({ ...s, name: s.name.trim() }); }}>{isNew ? 'Create' : 'Save'}</button>
       </div>
     </div>
   );
@@ -193,7 +241,7 @@ function History({ status, now }: { status: ScheduleStatus; now: number }) {
   );
 }
 
-/** Schedules: collections the local server runs on an interval while Apilix is open, with webhook alerts. */
+/** Schedules: collections and flows the local server runs on an interval while Apilix is open, with webhook alerts. */
 export default function SchedulesPanel() {
   const { state, dispatch } = useApp();
   const toast = useToast();
@@ -205,7 +253,9 @@ export default function SchedulesPanel() {
   const now = Date.now();
 
   const statusOf = (id: string) => snap.statuses.find(s => s.id === id);
-  const collectionName = (id: string) => state.collections.find(c => c._id === id)?.info.name;
+  const nameOf = (s: Schedule) => (s.flowId === undefined ? state.collections.find(c => c._id === s.collectionId)?.info.name : state.flows.find(f => f.id === s.flowId)?.name);
+  const targetOf = (s: Schedule) => (nameOf(s) ?? (s.flowId === undefined ? 'Missing collection' : 'Missing flow')) + (s.flowId === undefined ? '' : ' (flow)');
+  const uses = (s: Schedule, id: string) => scheduledCollections(s, state).some(c => c._id === id);
 
   function save(next: Schedule) {
     const exists = snap.schedules.some(s => s.id === next.id);
@@ -217,9 +267,10 @@ export default function SchedulesPanel() {
   // The schedules as a folder `apilix monitor` runs on a server; the webhook URLs stay here (see monitorBundle.ts).
   async function exportForServer() {
     // the server has no review step: a script that waits here would run there
-    const waiting = state.collections.filter(c => snap.schedules.some(s => s.enabled && s.collectionId === c._id) && pendingScripts(c, '').length > 0);
+    const waiting = state.collections.filter(c => snap.schedules.some(s => s.enabled && uses(s, c._id)) && pendingScripts(c, '').length > 0);
     if (waiting.length > 0) { toast.warning(`Review the disabled scripts of ${waiting.map(c => `"${c.info.name}"`).join(', ')} before exporting.`); return; }
     const { tar, bundle } = buildMonitorBundleTar(snap.schedules, {
+      flows: state.flows,
       collections: state.collections,
       environments: state.environments,
       globals: state.globalVariables,
@@ -263,7 +314,7 @@ export default function SchedulesPanel() {
     const last = st?.history[0];
     const { cls, help, text } = badgeOf(s.id, s.enabled);
     const skipped = snap.skipped[s.id];
-    const missing = !collectionName(s.collectionId);
+    const missing = !nameOf(s);
     return (
       <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 max-w-3xl" data-testid="schedule-detail">
         <div className="flex items-center gap-2 flex-wrap">
@@ -278,7 +329,7 @@ export default function SchedulesPanel() {
           </div>
         </div>
         <div className="text-xs text-slate-400 mt-2">
-          {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
+          {targetOf(s)} · every {st ? everyLabel(st.everyMs) : s.every}
           {s.enabled && st ? ` · next run ${untilLabel(st.nextRunAt, now)}` : ''}
           {last ? ` · last run ${ago(last.at, now)}` : ''}
           {st && st.webhooks.length > 0 ? ` · alerts to ${st.webhooks.map(w => w.host).join(', ')}` : ' · no webhook'}
@@ -295,7 +346,7 @@ export default function SchedulesPanel() {
   return (
     <div className="flex-1 flex flex-col overflow-hidden" data-testid="schedules-panel">
       {/* a scheduled run skips the scripts that wait: without this it could stay green while checking nothing */}
-      {state.collections.filter(c => snap.schedules.some(s => s.collectionId === c._id)).map(c => (
+      {state.collections.filter(c => snap.schedules.some(s => uses(s, c._id))).map(c => (
         <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />
       ))}
       <div className="px-6 pt-5 pb-3 shrink-0 max-h-[40%] overflow-y-auto">
@@ -304,18 +355,18 @@ export default function SchedulesPanel() {
           <div className="flex gap-2">
             <button type="button" className={btn} disabled={snap.schedules.length === 0} onClick={() => void exportForServer()}
               title="Download the schedules as a folder that apilix monitor runs on a server. Webhook URLs are not included; environments are, with their secrets.">Export for a server</button>
-            <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length === 0 || !!editing}
-              onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? ''), isNew: true })}>+ New schedule</button>
+            <button type="button" className={btnPrimary} disabled={snap.schedules.length >= MAX_SCHEDULES || state.collections.length + state.flows.length === 0 || !!editing}
+              onClick={() => setEditing({ schedule: blank(state.collections[0]?._id ?? '', state.collections.length === 0 ? '' : undefined), isNew: true })}>+ New schedule</button>
           </div>
         </div>
-        <p className="text-xs text-slate-500">Runs a collection on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open, and only those of the active workspace: switching workspace stops the others, and they start over (history and alert state are lost) when you come back. For around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
+        <p className="text-xs text-slate-500">Runs a collection or a flow on an interval and sends an alert when it starts failing, and when it recovers. Schedules run while Apilix is open, and only those of the active workspace: switching workspace stops the others, and they start over (history and alert state are lost) when you come back. For around-the-clock monitoring use <code className="text-slate-400">apilix monitor</code>.</p>
         {snap.error && <div role="alert" className="mt-3 px-3 py-2 rounded border border-red-800 bg-red-950/40 text-xs text-red-300">The schedules could not be sent to the local server: {snap.error}</div>}
       </div>
 
       <div className="flex flex-1 min-h-0 border-t border-slate-800">
         <div style={{ width: list.width, maxWidth: 'calc(100% - 320px)' }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
           {snap.schedules.length === 0 && (
-            <p className="p-4 text-xs text-slate-500">{state.collections.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
+            <p className="p-4 text-xs text-slate-500">{state.collections.length + state.flows.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
           )}
           {snap.schedules.map(s => {
             const st = statusOf(s.id);
@@ -338,7 +389,7 @@ export default function SchedulesPanel() {
                   {!s.enabled && <span className="ml-auto text-[10px] text-slate-500">paused</span>}
                 </span>
                 <span className="block text-[11px] text-slate-500 truncate mt-0.5">
-                  {collectionName(s.collectionId) ?? 'Missing collection'} · every {st ? everyLabel(st.everyMs) : s.every}
+                  {targetOf(s)} · every {st ? everyLabel(st.everyMs) : s.every}
                   {s.enabled && st ? ` · next ${untilLabel(st.nextRunAt, now)}` : ''}
                 </span>
               </button>
