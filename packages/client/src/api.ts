@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { AiSuggestAssertionsResult, AiSuggestDeclarativeResult, AiGenerateRequestResult, AiGenerateDataResult, AiImportDocsResult, AiExplainFailureResult, AiScriptAssistResult, AiScriptMode, AiScriptKind } from './utils/ai/aiTypes';
-import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription, UntrustedHost } from './types';
+import type { ResponseSchema, SchemaInferenceOptions, SchemaRunMode, SchemaValidationResult, CollectionItem, BaseCollection, RequestResponse, RunnerIteration, RunnerIterationResult, ScriptLog, CookieJar, RequestSettings, AiSettings, DocAiDescription, UntrustedHost, OAuth2Config } from './types';
 import type { DatabaseConnection, DataSource } from './types';
 import { normalizeBaseUrl } from './utils/aiDefaults';
 import { authHeaders, apiFetch } from './utils/serverAuth';
@@ -86,8 +86,28 @@ export interface ExecuteResult extends Omit<RequestResponse, never> {
 export async function executeRequest(payload: ExecutePayload): Promise<ExecuteResult> {
   // light mode (no server): the browser sends the request itself
   if (isWebOnly()) return (await import('./light/webEngine')).executeInBrowser(payload);
-  const response = await api.post<ExecuteResult>('/execute', payload);
-  return response.data;
+  try {
+    const response = await api.post<ExecuteResult>('/execute', payload);
+    return response.data;
+  } finally {
+    requestsSent();
+  }
+}
+
+// ─── OAuth tokens renewed by the server while it sent requests ────────────────
+
+const sentListeners = new Set<() => void>();
+/** Told each time a request, a run or a flow is over, whatever its result. */
+export function onRequestsSent(listener: () => void): () => void {
+  sentListeners.add(listener);
+  return () => { sentListeners.delete(listener); };
+}
+function requestsSent() { sentListeners.forEach(listener => listener()); }
+
+/** For each of these OAuth settings, the tokens that replace those it holds, or null. */
+export async function fetchRenewedTokens(configs: OAuth2Config[]): Promise<Array<{ accessToken: string; refreshToken: string; expiresAt: number } | null>> {
+  const response = await api.post<{ tokens: Array<{ accessToken: string; refreshToken: string; expiresAt: number } | null> }>('/oauth/renewed', { configs });
+  return response.data.tokens;
 }
 
 export interface RunPayload {
@@ -271,6 +291,14 @@ export async function runCollectionStream(
     const { runCollectionInBrowser } = await import('./light/webRunner');
     return runCollectionInBrowser(payload, csvFile, callbacks);
   }
+  try {
+    await runCollectionOnServer(payload, csvFile, callbacks);
+  } finally {
+    requestsSent();
+  }
+}
+
+async function runCollectionOnServer(payload: RunPayload, csvFile: File | undefined, callbacks: RunStreamCallbacks): Promise<void> {
   const formData = new FormData();
   formData.append('data', JSON.stringify(payload));
   if (csvFile) {
@@ -332,6 +360,14 @@ export async function runCollectionStream(
  * Pause, resume and stop: `pauseRun`, `resumeRun`, `stopRun` with the id of the `run-id` event.
  */
 export async function runFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
+  try {
+    await readFlowStream(payload, onEvent, signal);
+  } finally {
+    requestsSent();
+  }
+}
+
+async function readFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
   const response = await apiFetch(`${API_BASE}/flow/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

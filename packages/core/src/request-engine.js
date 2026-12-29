@@ -11,6 +11,7 @@ const { isSameSite, dropCredentials } = require('./redirect-credentials');
 const mongodb = () => require('mongodb');
 const { runScript, without } = require('./script-runtime');
 const { refreshOAuth2Token } = require('./oauth');
+const { renewOAuth2Token } = require('./oauth-renewal');
 const { httpsAgentFor, parseProxy, secureProxyUrl, proxyAgent, tunnelAgent } = require('./connections');
 const { isHttps, checksCertificate, withOverride, certificateError, untrustedList } = require('./tls-trust');
 const { parseJsonObject, parseJsonArray } = require('./mongo-json');
@@ -975,11 +976,13 @@ async function handleOAuth2(auth, headers, vars, tokenOptions) {
 
     if (isClientCredentials || hasRefreshToken) {
       try {
-        // When a refresh token is available, always use the refresh_token grant
-        const configForRefresh = hasRefreshToken
-          ? { ...oauth2, grantType: 'refresh_token' }
-          : oauth2;
-        const refreshResult = await refreshOAuth2Token(configForRefresh, vars, { tls: executorConfig, ...tokenOptions });
+        const options = { tls: executorConfig, ...tokenOptions };
+        // When a refresh token is available, always use the refresh_token grant. An application that signed in with
+        // PKCE may have no secret: its own grant type renews the token without one.
+        const isPublicClient = oauth2.grantType === 'authorization_code' && !resolveVariables(oauth2.clientSecret, vars);
+        const refreshResult = hasRefreshToken
+          ? await renewOAuth2Token(isPublicClient ? oauth2 : { ...oauth2, grantType: 'refresh_token' }, vars, options)
+          : await refreshOAuth2Token(oauth2, vars, options);
         token = refreshResult.accessToken;
       } catch (error) {
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a

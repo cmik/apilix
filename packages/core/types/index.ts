@@ -1614,6 +1614,7 @@ export type AppAction =
   | { type: 'SCHEMA_SET_ALL'; payload: ResponseSchema[] }
   | { type: 'REQUEST_SET_SCHEMA_LINKS'; payload: { collectionId: string; requestId: string; links: ResponseSchemaLink[] } }
   /** Replace the tags of a request or folder (`item.apilix.tags`), in the collection and in open tabs. */
+  | { type: 'SAVE_RENEWED_TOKENS'; payload: Array<{ from: OAuth2Config; tokens: { accessToken: string; refreshToken: string; expiresAt: number } }> }
   | { type: 'SET_ITEM_TAGS'; payload: { collectionId: string; itemId: string; tags: string[] } }
   /** Replace the declarative assertions of a request (`item.apilix.assertions`), in the collection and in open tabs. */
   | { type: 'SET_ITEM_ASSERTIONS'; payload: { collectionId: string; itemId: string; assertions: DeclarativeAssertion[] } }

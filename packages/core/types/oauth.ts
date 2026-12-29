@@ -15,7 +15,7 @@ export interface OAuth2Config {
   authorizationUrl?: string; // required for Authorization Code flow
   tokenUrl: string; // required for all flows
   scopes?: string[]; // space-separated request
-  redirectUrl?: string; // defaults to http://localhost:3000/oauth/callback in Electron
+  redirectUrl?: string; // defaults to /oauth/callback on the local server (desktop app) or on the page's own address
   refreshToken?: string;
   accessToken?: string; // current token, refreshed before request
   expiresAt?: number; // token expiration timestamp (ms since epoch)

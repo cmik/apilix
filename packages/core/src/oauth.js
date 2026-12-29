@@ -159,8 +159,9 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, options = {}) {
           grant_type: 'refresh_token',
           client_id: clientId,
           refresh_token: refreshToken,
-          scope: scopes ? scopes.map(s => resolveVariables(s, vars)).join(' ') : '',
         });
+        const scope = scopes ? scopes.map(s => resolveVariables(s, vars)).join(' ') : '';
+        if (scope) tokenBody.append('scope', scope); // without it the token keeps the scopes it was given
         if (clientSecret) {
           tokenBody.append('client_secret', clientSecret);
         }

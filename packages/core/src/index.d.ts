@@ -17,6 +17,7 @@ export { parseTagFilter, hasTagFilter, selectRequestsByTags, listTags } from './
 export { applyInheritedAuth } from './inherit-auth';
 export { normalizeBudgets, evaluateBudgets, BudgetError } from './budgets';
 export { generatePKCEVerifier, generatePKCEChallenge, verifyPKCEChallenge, refreshOAuth2Token, exchangeAuthorizationCodeForToken, validateOAuth2Config } from './oauth';
+export { renewOAuth2Token, latestOAuth2Tokens } from './oauth-renewal';
 export { getSystemCAs, makeHttpsAgent } from './tls-utils';
 export { checksCertificate, certificateError } from './tls-trust';
 export { buildAgentExtra } from './request-engine';

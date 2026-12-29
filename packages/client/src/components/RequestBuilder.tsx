@@ -36,6 +36,7 @@ import ConvertTestsBar from './ConvertTestsBar';
 import { itemAssertions } from '../utils/itemAssertions';
 import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
+import { registerOAuthHolder, renewConfig } from '../utils/oauthRenewals';
 import { useToast } from './Toast';
 import { IconRequests, IconSparkle } from './Icons';
 import { findParentFolderId } from '../utils/ai/nlContext';
@@ -1127,6 +1128,25 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
       previewSourceRef.current = { tabId: activeTab.id, itemKey: activeTabTarget };
     }
   }, [activeTabId, activeTabItemKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The editors hold OAuth settings of their own, saved or not: they follow the tokens the server renews.
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
+  useEffect(() => registerOAuthHolder({
+    configs: () => [...cacheRef.current.values()].filter(c => c.edit.authType === 'oauth2').map(c => c.edit.authOAuth2Config),
+    apply: (renewals) => {
+      const renewed = (e: EditState): EditState => {
+        const config = renewConfig(e.authOAuth2Config, renewals);
+        return config === e.authOAuth2Config ? e : { ...e, authOAuth2Config: config };
+      };
+      cacheRef.current.forEach((c, id) => {
+        const next = renewed(c.edit);
+        if (next === c.edit) return;
+        cacheRef.current.set(id, { ...c, edit: next }); // not an edit of the user: `dirty` stays as it is
+        if (id === activeTabIdRef.current) setEditRaw(cur => cur && renewed(cur));
+      });
+    },
+  }), []);
 
   // Notify parent of dirty set changes
   useEffect(() => {

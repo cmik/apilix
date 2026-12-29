@@ -1,0 +1,100 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const api = vi.hoisted(() => ({ sent: new Set<() => void>(), fetchRenewedTokens: vi.fn(), API_BASE: '/api', executeRequest: vi.fn() }));
+vi.mock('../api', () => ({ ...api, onRequestsSent: (l: () => void) => { api.sent.add(l); return () => api.sent.delete(l); } }));
+
+import { mayBeRenewed, oauthConfigsOf, registerOAuthHolder, renewCollections, renewConfig, saveRenewedTokens } from './oauthRenewals';
+import { appReducer } from '../store';
+import type { AppCollection, AppState, OAuth2Config } from '../types';
+
+const config = (more: Partial<OAuth2Config> = {}): OAuth2Config => ({ grantType: 'authorization_code', clientId: 'c', clientSecret: 's', tokenUrl: 'https://p.test/token', refreshToken: 'R1', accessToken: 'A0', expiresAt: 1, ...more });
+const tokens = { accessToken: 'A1', refreshToken: 'R2', expiresAt: Date.now() + 3_600_000 };
+const auth = (c = config()) => ({ type: 'oauth2' as const, oauth2: c });
+const collection = (): AppCollection => ({
+  _id: 'c1', info: { name: 'C' }, auth: auth(),
+  item: [
+    { id: 'f', name: 'F', auth: auth(), item: [{ id: 'r', name: 'R', request: { method: 'GET', url: { raw: 'x' }, auth: auth() } }] },
+    { id: 'o', name: 'O', request: { method: 'GET', url: { raw: 'x' }, auth: auth(config({ clientId: 'other' })) } },
+  ],
+} as unknown as AppCollection);
+
+describe('which settings follow a renewal', () => {
+  it('an expired or missing token with a refresh token, never one held by a variable', () => {
+    expect(mayBeRenewed(config())).toBe(true);
+    expect(mayBeRenewed(config({ accessToken: undefined }))).toBe(true);
+    expect(mayBeRenewed(config({ expiresAt: tokens.expiresAt }))).toBe(false);
+    expect(mayBeRenewed(config({ refreshToken: undefined }))).toBe(false);
+    expect(mayBeRenewed(config({ refreshToken: '{{rt}}' }))).toBe(false);
+    expect(mayBeRenewed(config({ accessToken: '{{at}}' }))).toBe(false);
+  });
+
+  it('leaves alone what the user changed since the question', () => {
+    const renewals = [{ from: config(), tokens }];
+    expect(renewConfig(config(), renewals)).toMatchObject(tokens);
+    const signedIn = config({ accessToken: 'A9', expiresAt: tokens.expiresAt });
+    expect(renewConfig(signedIn, renewals)).toBe(signedIn);
+    const typed = config({ refreshToken: 'mine' });
+    expect(renewConfig(typed, renewals)).toBe(typed);
+  });
+});
+
+describe('collections', () => {
+  it('saves the tokens on the collection, the folder and the request, and nowhere else', () => {
+    const before = [collection()];
+    const [after] = renewCollections(before, [{ from: config(), tokens }]);
+    const got = oauthConfigsOf([after]);
+    expect(got.map(c => c.refreshToken)).toEqual(['R2', 'R2', 'R2', 'R1']);
+    expect(after.item[1]).toBe(before[0].item[1]);
+    expect(renewCollections(before, [{ from: config({ clientId: 'nobody' }), tokens }])).toBe(before);
+  });
+
+  it('the store updates open tabs and the history too, and does not change without a match', () => {
+    const c = collection();
+    const item = c.item[0].item![0];
+    const state = { collections: [c], tabs: [{ id: 't', collectionId: 'c1', item }], activeTabId: 't', requestHistory: [{ id: 'h', requestSnapshot: item }], activeRequest: { collectionId: 'c1', item } } as unknown as AppState;
+    const next = appReducer(state, { type: 'SAVE_RENEWED_TOKENS', payload: [{ from: config(), tokens }] });
+    expect(next.tabs[0].item.request?.auth?.oauth2).toMatchObject(tokens);
+    expect(next.activeRequest?.item.request?.auth?.oauth2).toMatchObject(tokens);
+    expect(next.requestHistory[0].requestSnapshot.request?.auth?.oauth2).toMatchObject(tokens);
+    expect(next.collections[0].auth?.oauth2).toMatchObject(tokens);
+    expect(appReducer(state, { type: 'SAVE_RENEWED_TOKENS', payload: [] })).toBe(state);
+  });
+});
+
+describe('asking the server', () => {
+  let off: () => void;
+  const apply = vi.fn();
+  beforeEach(() => { api.fetchRenewedTokens.mockReset(); apply.mockReset(); });
+  afterEach(() => off?.());
+
+  it('asks once for the same settings after a request, and hands the tokens over', async () => {
+    api.fetchRenewedTokens.mockResolvedValue([tokens]);
+    off = registerOAuthHolder({ configs: () => [config(), config({ accessToken: 'draft' })], apply });
+    api.sent.forEach(l => l());
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(api.fetchRenewedTokens.mock.calls[0][0]).toHaveLength(1);
+    expect(apply.mock.calls[0][0][0].tokens).toEqual(tokens);
+  });
+
+  it('asks nothing when no token can have been renewed', async () => {
+    off = registerOAuthHolder({ configs: () => [config({ expiresAt: tokens.expiresAt })], apply });
+    await saveRenewedTokens();
+    expect(api.fetchRenewedTokens).not.toHaveBeenCalled();
+  });
+
+  it('survives a server that does not answer, and asks again next time', async () => {
+    api.fetchRenewedTokens.mockRejectedValueOnce(new Error('down')).mockResolvedValue([null]);
+    off = registerOAuthHolder({ configs: () => [config()], apply });
+    await saveRenewedTokens();
+    await saveRenewedTokens();
+    expect(api.fetchRenewedTokens).toHaveBeenCalledTimes(2);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('stops listening with the last holder', () => {
+    off = registerOAuthHolder({ configs: () => [], apply });
+    expect(api.sent.size).toBe(1);
+    off();
+    expect(api.sent.size).toBe(0);
+  });
+});
