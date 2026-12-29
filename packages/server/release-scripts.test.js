@@ -18,7 +18,7 @@ case "$1 $2" in
   "api "*)
     # As GitHub does: the short form does not find an annotated tag.
     case "$2" in */commits/refs/tags/*) ;; *) [ -z "\${ANNOTATED:-}" ] || { echo "gh: No commit found for SHA (HTTP 422)" >&2; exit 1; } ;; esac
-    if [ -n "\${MOVED:-}" ] && [ -f "$FAKE/state" ]; then echo moved; else echo "\${TAGGED:-built}"; fi ;;
+    if [ -n "\${MOVED:-}" ] && grep -q "^release upload" "$FAKE/calls"; then echo moved; else echo "\${TAGGED:-built}"; fi ;;
   "release list") echo "\${LATEST:-}" ;;
   "release view")
     [ -z "\${DOWN:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
@@ -192,6 +192,12 @@ test('a tag moved during the upload leaves a draft', posix, (t) => {
   const r = publish(t, { moved: true });
   assert.equal(r.status, 1);
   assert.equal(r.state, 'draft');
+  assert.match(r.stderr, /now points to moved/);
+});
+
+test('a tag moved while a public release is completed is told', posix, (t) => {
+  const r = publish(t, { state: 'public', has: ['apilix-macos'], moved: true });
+  assert.equal(r.status, 1);
   assert.match(r.stderr, /now points to moved/);
 });
 

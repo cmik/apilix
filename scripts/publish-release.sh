@@ -16,7 +16,7 @@ check_tag() {
   # The full name of the ref: "tags/$TAG" is not found when the tag is annotated.
   tagged="$(gh api "$REPO/commits/refs/tags/$TAG" --jq .sha)"
   if [ "$tagged" != "$COMMIT" ]; then
-    echo "$TAG now points to $tagged, these files were built from $COMMIT: nothing is published." >&2
+    echo "$TAG now points to $tagged, these files were built from $COMMIT: publication stopped." >&2
     exit 1
   fi
 }
@@ -81,13 +81,14 @@ if [ -n "$lost" ]; then
   exit 1
 fi
 
+check_tag # again: the upload takes minutes
+
 if [ "$draft" != false ]; then
   extra="$(comm -13 <(sent "${files[@]}") <(echo "$got"))"
   if [ -n "$extra" ]; then
     printf 'The draft of %s has files that were not built here:\n%s\n' "$TAG" "$extra" >&2
     exit 1
   fi
-  check_tag # the upload takes minutes
   gh release edit "$TAG" --draft=false --latest="$newest"
 fi
 echo "$TAG is published."
