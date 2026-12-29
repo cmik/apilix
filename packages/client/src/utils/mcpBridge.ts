@@ -67,8 +67,12 @@ function restoreFlowTexts(next: any, handed: any, real: any): any {
 }
 /** The secret values of a workspace, the longest first; one too short would be found everywhere. */
 function secretTexts(doc: Record<string, any>): string[] {
-  const { environments, collections, globals } = secretValuesOf(doc as unknown as WorkspaceData);
-  const all = [...Object.values(environments), ...Object.values(collections), globals].flatMap(o => Object.values(o)).filter(v => typeof v === 'string' && v.length >= 4 && v !== PLACEHOLDER);
+  const found: unknown[] = [];
+  // every row, not one value per name: a name can be there twice, and a collection variable has an initial and a current value
+  for (const env of doc.environments ?? []) for (const v of env?.values ?? []) if (isSecretRow(v)) found.push(v.value);
+  for (const col of doc.collections ?? []) for (const v of col?.variable ?? []) if (isSecretRow(v)) found.push(v.value, doc.collectionVariables?.[col._id]?.[v.key]);
+  for (const [k, v] of Object.entries(doc.globalVariables ?? {})) if (doc.globalVariableMeta?.[k]?.secret) found.push(v);
+  const all = found.filter(v => typeof v === 'string' || typeof v === 'number').map(String).filter(v => v.length >= 4 && v !== PLACEHOLDER);
   return [...new Set(all.flatMap(formsOf))].filter(f => f.length >= 4).sort((a, b) => b.length - a.length);
 }
 

@@ -6,6 +6,8 @@ const { readFlows, checkFlow, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = 
 const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
+/** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
+const CUT_NAME = /^(uses a request that no longer exists) \("[^]*$/;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
@@ -37,7 +39,7 @@ function publicFlow(doc, file, wanted) {
   const { flow: raw, error } = findFlow(doc.flows, wanted);
   if (!raw) throw new WorkspaceError(`${error}: list_flows gives the ids`, 'ENOTFOUND');
   const { flow, issues } = checkFlow(raw, context(doc));
-  const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: i.message }));
+  const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: i.message.replace(CUT_NAME, '$1') }));
   if (!flow) return { id: raw.id, name: flowName(raw), blocks: [], problems };
   const names = indexRequests(doc.collections);
   const blocks = flow.nodes.map((n) => {
@@ -46,6 +48,14 @@ function publicFlow(doc, file, wanted) {
     return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, names, n), settings } : { settings: n.data }), outputs };
   });
   return { id: flow.id, name: flow.name, ...(flow.description ? { description: flow.description } : {}), blocks, problems };
+}
+
+/** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
+function cleanTexts(v, redactor, depth = 0) {
+  if (typeof v === 'string') return redactor.scrub(redactor.text(v, MAX_TEXT_SHOWN));
+  if (!v || typeof v !== 'object' || depth > 60) return v;
+  if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, depth + 1)]));
 }
 
 /**
@@ -65,17 +75,17 @@ function maskFlow(flow, redactor) {
     return r.assertion ? { ...r, assertion: { ...check, value } } : { ...r, value };
   };
   const settings = (d) => {
-    const out = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, text(v)]));
+    const out = { ...d };
     if (d.value !== undefined) out.value = named(d.name, d.value);
     if (Array.isArray(d.inputs)) out.inputs = d.inputs.map((x) => ({ ...x, value: named(x.name, x.value) }));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  return redactor.scrubDeep({ ...flow, name: text(flow.name), ...(flow.description ? { description: text(flow.description) } : {}), blocks: flow.blocks.map((b) => ({ ...b, label: text(b.label), settings: settings(b.settings) })) });
+  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor);
 }
 
-/** The same for a list: names and descriptions. */
-const maskList = (flows, redactor) => redactor.scrubDeep(flows.map((f) => ({ ...f, name: redactor.text(f.name), ...(f.description ? { description: redactor.text(f.description, MAX_TEXT_SHOWN) } : {}) })));
+/** The same for a list. */
+const maskList = (flows, redactor) => cleanTexts(flows, redactor);
 
 /** The variables of the workspace that are not in an environment, with their secret flag. */
 function sharedVariables(doc) {
