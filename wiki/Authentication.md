@@ -181,7 +181,7 @@ This is the most secure and common flow for applications where the end-user auth
 2. Choose a **Preset Provider** (e.g. Google) or select **Custom** and fill in URLs manually.
 3. Set **Grant Type** to **Authorization Code (PKCE)**.
 4. Enter **Client ID** (and optionally **Client Secret** for confidential clients).
-5. Leave the **Redirect URL** empty to use the address shown under the field: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start`. Register that address with your provider.
+5. Leave the **Redirect URL** empty to use the address shown under the field: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start`. Register that address with your provider. If port 65301 is taken when the desktop app starts, it uses another one and the address changes: free the port and restart the app.
 6. Add any required **Scopes** (space-separated, e.g. `openid profile email`).
 7. Click **Get Authorization Code** — a browser window opens for the user to authorise.
 8. After authorisation, Apilix exchanges the code and displays the token status.
@@ -248,6 +248,8 @@ Use this grant type when you already have a refresh token (e.g. from a previous 
 2. Enter **Token URL**, **Client ID**, **Client Secret**, and, under **Show Advanced**, the existing **Refresh Token** value.
 3. Click **Send** — Apilix exchanges the refresh token for an access token first, then sends the request with it.
 
+> Tokens obtained by **Send** are used for that request and are not saved. If your provider accepts each refresh token only once, the next **Send** is refused: enter a new refresh token, or sign in again with the Authorization Code flow.
+
 ---
 
 ### Preset Providers
@@ -287,7 +289,7 @@ After selecting a preset, a link to the provider's official OAuth documentation 
 
 ### Token Status & Auto-Refresh
 
-Once a token has been obtained, the **Token Status** panel below the OAuth fields shows:
+After **Get Authorization Code**, the **Token Status** panel below the OAuth fields shows the state of the saved token. **Refresh Token Now** updates it; a token obtained by **Send** (Client Credentials, Refresh Token, automatic refresh) is not shown there.
 
 | Indicator | Description |
 |---|---|
@@ -307,8 +309,6 @@ Once a token has been obtained, the **Token Status** panel below the OAuth field
 
 Full reference of all OAuth 2.0 configuration fields:
 
-| Field | Required | Applies to | Description |
-|---|---|---|---|
 Grant type abbreviations: **AC** = Authorization Code (PKCE), **AC-plain** = Authorization Code (no PKCE), **CC** = Client Credentials, **RT** = Refresh Token.
 
 | Field | Required | Applies to | Description |
@@ -320,9 +320,9 @@ Grant type abbreviations: **AC** = Authorization Code (PKCE), **AC-plain** = Aut
 | **Authorization URL** | ✅ | AC, AC-plain | Provider's authorise endpoint (e.g. `/oauth/authorize`) |
 | **Token URL** | ✅ | All | Provider's token endpoint (e.g. `/oauth/token`) |
 | **Scopes** | — | All | Space-separated list of requested scopes (e.g. `openid profile`) |
-| **Redirect URL** | ✅ | AC, AC-plain | Callback URL registered with the provider. Default when empty: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start` |
+| **Redirect URL** | — | AC, AC-plain | Callback URL registered with the provider. Default when empty: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start` |
 | **Refresh Token** | ✅ | RT | Existing refresh token to exchange |
-| **Custom Headers** | — | All | Extra headers to send to the token endpoint (e.g. `x-tenant-id`) |
+| **Additional Query Parameters** | — | AC, AC-plain | Extra parameters added to the Authorization URL, each with a name and a value |
 
 > Grant type abbreviations: **AC** = Authorization Code, **CC** = Client Credentials, **RT** = Refresh Token.
 

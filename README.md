@@ -9,7 +9,7 @@ A lightweight, open-source alternative API testing tool — available as a **des
 ## Features
 
 - **Import** Postman collections (v2.1) and environments
-- **Browser Capture** — attach to Chrome via CDP, inspect live network traffic, filter/sort requests, review headers/cookies, and import selected requests into a collection
+- **Browser Capture** (desktop app) — attach to Chrome via CDP, inspect live network traffic, filter/sort requests, review headers/cookies, and import selected requests into a collection
 - **Send HTTP requests** (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)
 - **MongoDB requests** — query, insert, update, delete, aggregate, and run scripts against MongoDB databases directly from a collection; mixed HTTP + MongoDB collections supported in the runner
 - **Database panel** — manage reusable connections and run ad-hoc SQL/CQL, MongoDB, Redis, and DynamoDB operations from a dedicated workspace view
@@ -464,7 +464,7 @@ To connect to a Chrome you start yourself:
 1. Start Chrome manually with remote debugging enabled:
 
 ```bash
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile
 ```
 
 1. Open the **📡 Capture** tab.

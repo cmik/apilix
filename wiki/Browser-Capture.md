@@ -93,7 +93,7 @@ Apilix Browser Capture Panel
 google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug
 ```
 
-> Using a separate `--user-data-dir` keeps the debug profile isolated from your normal Chrome profile.
+> `--user-data-dir` is required: recent versions of Chrome ignore the debugging port with your normal profile. It also keeps the two profiles apart.
 
 ---
 
@@ -123,7 +123,7 @@ Apilix can launch Chrome for you automatically.
 
 You can also start Chrome yourself, for example with your own options, and connect to it.
 
-1. Start Chrome with `--remote-debugging-port=9222` (see [Prerequisites](#prerequisites)).
+1. Start Chrome with `--remote-debugging-port=9222` and a separate `--user-data-dir` (see [Prerequisites](#prerequisites)).
 2. Open the **Browser Capture** panel.
 3. Set the **Port** to match the port you used when starting Chrome.
 4. Click **Connect**.
