@@ -228,12 +228,12 @@ function describeAssertion(a) {
 const pass = (name) => ({ name, passed: true, error: null, assertion: true });
 const fail = (name, error) => ({ name, passed: false, error, assertion: true });
 
-function evalStatus(a, res, name) {
+function evalStatus(a, res, name, resolve) {
   const s = res.status;
   if (!Number.isInteger(s)) return fail(name, 'The response has no status');
   let ok;
-  if (a.op === 'equals') ok = String(s) === String(a.value).trim();
-  else if (a.op === 'not-equals') ok = String(s) !== String(a.value).trim();
+  if (a.op === 'equals') ok = String(s) === resolve(a.value).trim();
+  else if (a.op === 'not-equals') ok = String(s) !== resolve(a.value).trim();
   else if (a.op === 'in') ok = [].concat(a.value).map(Number).includes(s);
   else {
     const klass = String(a.value).trim().toLowerCase();
@@ -242,9 +242,9 @@ function evalStatus(a, res, name) {
   return ok ? pass(name) : fail(name, `Got status ${s}`);
 }
 
-function evalTime(a, res, name) {
-  const limit = num(a.value);
-  if (limit === null) return fail(name, `"${a.value}" is not a number`);
+function evalTime(a, res, name, resolve) {
+  const limit = num(resolve(a.value));
+  if (limit === null) return fail(name, `"${resolve(a.value)}" is not a number`);
   if (typeof res.responseTime !== 'number') return fail(name, 'The response time is not known');
   const ok = a.op === 'lt' ? res.responseTime < limit : res.responseTime <= limit;
   return ok ? pass(name) : fail(name, `Took ${Math.round(res.responseTime)} ms`);
@@ -364,8 +364,8 @@ function evaluateAssertions(assertions, response, options = {}) {
     if (a.enabled === false) continue;
     const name = describeAssertion(a);
     try {
-      if (a.type === 'status') out.push(evalStatus(a, res, name));
-      else if (a.type === 'time') out.push(evalTime(a, res, name));
+      if (a.type === 'status') out.push(evalStatus(a, res, name, resolve));
+      else if (a.type === 'time') out.push(evalTime(a, res, name, resolve));
       else if (a.type === 'header') out.push(evalHeader(a, res, name, resolve));
       else if (a.type === 'body') out.push(evalBody(a, res, name, resolve));
       else out.push(evalJson(a, res, name, resolve, cache));

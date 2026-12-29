@@ -20,7 +20,7 @@ export interface FlowStep {
   message?: string;
   value?: { name: string; text: string };
   rules?: Array<{ name: string; passed: boolean; error?: string | null }>;
-  result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[] };
+  result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
   notes?: string[];
   /** The body was let go of to spare the memory (see MAX_KEPT_BODIES). */
   bodyDropped?: boolean;

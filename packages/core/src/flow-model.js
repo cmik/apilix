@@ -116,6 +116,9 @@ function cleanSource(d, say) {
   return out;
 }
 
+/** An empty text is something to be equal to; every body contains it, and no number is under it. */
+const valueForgotten = (type, op, v) => !VALUELESS.has(op) && String(v).trim() === '' && (type === 'status' || type === 'time' || (op !== 'equals' && op !== 'not-equals'));
+
 function cleanRule(raw, say, n) {
   const r = isObject(raw) ? raw : {};
   if (r.on === 'variable') {
@@ -123,6 +126,7 @@ function cleanRule(raw, say, n) {
     if (nameError) { say(`rule ${n} ${nameError}`); return null; }
     if (!OPS.json.includes(r.op)) { say(`rule ${n} has no comparison`); return null; }
     if (!VALUELESS.has(r.op) && typeof r.value !== 'string' && typeof r.value !== 'number') { say(`rule ${n} has no value to compare with`); return null; }
+    if (valueForgotten('json', r.op, r.value)) { say(`rule ${n} has no value to compare with`); return null; }
     const path = text(r.path, 300).trim();
     if (path && parsePath(path) === null) { say(`rule ${n} has a JSON path that cannot be read`); return null; }
     return { on: 'variable', name: r.name.trim(), ...(path ? { path } : {}), op: r.op, ...(VALUELESS.has(r.op) ? {} : { value: value(r.value, MAX_TEXT, say, `rule ${n} has a value`) }) };
@@ -130,6 +134,7 @@ function cleanRule(raw, say, n) {
   const assertion = sanitizeAssertion(r.assertion);
   if (assertion && typeof r.assertion.value === 'string' && r.assertion.value.length > MAX_TEXT) say(`rule ${n} has a value longer than ${MAX_TEXT} characters`);
   if (!assertion) { say(`rule ${n} is not complete`); return null; }
+  if (valueForgotten(assertion.type, assertion.op, assertion.value)) { say(`rule ${n} has no value to compare with`); return null; }
   delete assertion.enabled;
   return { on: 'response', from: id(r.from) || '', assertion };
 }

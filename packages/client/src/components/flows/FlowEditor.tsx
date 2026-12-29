@@ -128,7 +128,7 @@ function Editor({ flow, onBack }: Props) {
 
   function onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
-    if (readOnly || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (readOnly || target.closest('input, textarea, select, [contenteditable="true"], [data-add-menu]')) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) remove();
@@ -160,7 +160,10 @@ function Editor({ flow, onBack }: Props) {
     if (link.isValid || !link.fromHandle || link.fromHandle.type !== 'source' || link.toNode || readOnly) return;
     const p = 'changedTouches' in event ? event.changedTouches[0] : event;
     // where the pointer is, not the target of the event: that one can be the output the link comes from
-    if (!document.elementFromPoint(p.clientX, p.clientY)?.closest('[data-testid="flow-canvas"]')) return;
+    const under = document.elementFromPoint(p.clientX, p.clientY);
+    if (!under?.closest('[data-testid="flow-canvas"]')) return;
+    const block = under.closest('.react-flow__node')?.getAttribute('data-id');
+    if (block) { const { nodeId, id } = link.fromHandle; change(g => connect(g, nodeId, id ?? 'next', block)); return; } // anywhere on a block will do
     const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
     setMenu({ ...menuPlace(p.clientX, p.clientY), at: { x: at.x, y: at.y - 30 }, after: { id: link.fromHandle.nodeId, out: link.fromHandle.id ?? 'next' }, requests: false });
   };
@@ -171,9 +174,10 @@ function Editor({ flow, onBack }: Props) {
 
   async function start() {
     const collections = flowCollections(flow, state.collections);
+    const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
-    await startFlowRun(runKey, buildFlowPayload(flow, state), entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry }));
+    await startFlowRun(runKey, buildFlowPayload(flow, state), entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }));
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 
@@ -195,8 +199,8 @@ function Editor({ flow, onBack }: Props) {
   const requestBlocks = useMemo(() => nodes.filter(n => n.type === 'request'), [nodes]);
   const suggestions = useMemo(() => {
     const vars: Record<string, string> = { ...state.globalVariables };
-    for (const c of flowCollections(flow, state.collections)) for (const v of c.variable ?? []) vars[v.key] = v.value;
     const secret = new Set(Object.entries(state.globalVariableMeta ?? {}).filter(([, m]) => m?.secret).map(([k]) => k));
+    for (const c of flowCollections(flow, state.collections)) for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) { vars[v.key] = v.value; if (v.secret || v.type === 'secret') secret.add(v.key); }
     for (const v of flowEnvironment(flow, state)?.values ?? []) if (v.enabled) { vars[v.key] = v.value; if (v.secret) secret.add(v.key); }
     for (const key of secret) if (key in vars) vars[key] = '••••••';
     for (const n of nodes) {
@@ -317,8 +321,8 @@ function Editor({ flow, onBack }: Props) {
       {run && (
         <>
           <div role="separator" aria-orientation="horizontal" title="Drag to resize" className="h-0.5 shrink-0 cursor-row-resize bg-slate-700 transition-colors hover:bg-orange-500" onMouseDown={resizeRun} />
-          <FlowRunPanel flow={flow} run={run} height={runHeight} focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => clearFlowRun(runKey)}
-            onOpenRequest={(node: FlowNode, step: FlowStep) => openRequest(String(node.data.collectionId), String(node.data.requestId), step.bodyDropped ? null : step.result as unknown as RequestResponse)} />
+          <FlowRunPanel run={run} height={runHeight} focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => clearFlowRun(runKey)}
+            onOpenRequest={(collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse)} />
         </>
       )}
     </div>

@@ -4,7 +4,7 @@ import AgentJournal from './AgentJournal';
 import { useAgentAccess } from './McpBridge';
 import DetachedWindow from './DetachedWindow';
 import type { ConsoleEntry } from '../types';
-import { maskSecrets } from '../utils/secretMask';
+import { buildAllSecretValues, maskSecrets } from '../utils/secretMask';
 import { aiFeatureReady } from '../utils/ai/nlContext';
 import { AI_FIX_SCRIPT, type AiFixScriptDetail } from '../utils/appEvents';
 import { Terminal } from '@xterm/xterm';
@@ -766,7 +766,9 @@ interface ConsolePanelProps {
 }
 
 export default function ConsolePanel({ height, onHeightChange, onClose, theme, mode, onModeChange }: ConsolePanelProps) {
-  const { state, dispatch, secretSet } = useApp();
+  const { state, dispatch } = useApp();
+  // of every environment: a flow runs with its own, and a request may have been sent before another one was chosen
+  const secretSet = useMemo(() => buildAllSecretValues(state.environments ?? [], state.globalVariables, state.globalVariableMeta), [state.environments, state.globalVariables, state.globalVariableMeta]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailMode, setDetailMode] = useState<DetailMode>(() => loadDetailMode(INTEGRATED_DETAIL_MODE_KEY));
   const logs = state.consoleLogs;

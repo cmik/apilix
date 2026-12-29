@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ApilixFlow, FlowNode } from '../../types';
 import { isActive, type FlowRun, type FlowStep } from '../../utils/flowRun';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
@@ -9,12 +8,12 @@ const MAX_BODY_SHOWN = 100_000;
 
 const TONE: Record<FlowRun['status'], string> = { running: 'text-orange-400', paused: 'text-amber-300', passed: 'text-emerald-400', failed: 'text-red-400', stopped: 'text-slate-400' };
 
-function pretty(body: string): string {
-  if (body.length > MAX_BODY_SHOWN * 5) return body.slice(0, MAX_BODY_SHOWN);
+export function pretty(body: string): { text: string; cut: boolean } {
+  if (body.length > MAX_BODY_SHOWN * 5) return { text: body.slice(0, MAX_BODY_SHOWN), cut: true };
   let text = body;
   // numbers too long for JavaScript would be rounded: such a body is shown as it came
   if (!/\d{16}/.test(body)) { try { text = JSON.stringify(JSON.parse(body), null, 2); } catch { /* not JSON */ } }
-  return text.slice(0, MAX_BODY_SHOWN);
+  return { text: text.slice(0, MAX_BODY_SHOWN), cut: text.length > MAX_BODY_SHOWN };
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -24,7 +23,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function StepDetail({ step, onOpenRequest }: { step: FlowStep; onOpenRequest?: () => void }) {
   const r = step.result;
   const [headers, setHeaders] = useState(false);
-  const text = useMemo(() => (r?.body ? pretty(r.body) : ''), [r?.body]);
+  const { text, cut } = useMemo(() => pretty(r?.body ?? ''), [r?.body]);
   return (
     <div className="space-y-3 p-3 text-xs" data-testid="flow-step-detail">
       <div className="flex flex-wrap items-center gap-2">
@@ -50,7 +49,7 @@ function StepDetail({ step, onOpenRequest }: { step: FlowStep; onOpenRequest?: (
             </div>
           )}
           {step.bodyDropped ? <p className="text-slate-500">The body is no longer kept: this run received too much data.</p> : text && (
-            <Section title="Body"><pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{text}</pre>{(r.body?.length ?? 0) > MAX_BODY_SHOWN && <p className="text-[11px] text-slate-500">Cut: open the request to see it all.</p>}</Section>
+            <Section title="Body"><pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{text}</pre>{cut && <p className="text-[11px] text-slate-500">Cut: open the request to see it all.</p>}</Section>
           )}
         </>
       )}
@@ -59,34 +58,34 @@ function StepDetail({ step, onOpenRequest }: { step: FlowStep; onOpenRequest?: (
 }
 
 /** The steps of the last run and, on the right, what happened in the chosen one. */
-export default function FlowRunPanel({ flow, run, focusNode, height, onStep, onOpenRequest, onClose }: {
-  flow: ApilixFlow;
+export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenRequest, onClose }: {
   run: FlowRun;
   /** A block chosen on the canvas: its last step is shown. */
   focusNode: string | null;
   height: number;
   onStep: (nodeId: string) => void;
-  onOpenRequest: (node: FlowNode, step: FlowStep) => void;
+  onOpenRequest: (collectionId: string, requestId: string, step: FlowStep) => void;
   onClose: () => void;
 }) {
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const active = isActive(run);
   useEffect(() => { setChosen(null); }, [run.startedAt]);
-  useEffect(() => { if (focusNode) { const last = [...run.steps].reverse().find(s => s.nodeId === focusNode); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focusNode && run.steps.find(s => s.step === chosen)?.nodeId !== focusNode) { const last = [...run.steps].reverse().find(s => s.nodeId === focusNode); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
   useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, active, chosen]);
   const failed = !active ? run.steps.find(s => !s.ok && s.step === run.steps.length) : undefined;
   const step = run.steps.find(s => s.step === chosen) ?? failed ?? run.steps[run.steps.length - 1];
-  const node = step && flow.nodes.find(n => n.id === step.nodeId);
+  // the request that was sent: the block may send another one since
+  const sent = step?.result?.requestId && step.result.collectionId ? { collectionId: step.result.collectionId, requestId: step.result.requestId } : null;
   const byCollection = useMemo(() => {
     const blocked = new Map<string, Set<string>>();
     for (const s of run.steps) {
-      const collectionId = flow.nodes.find(n => n.id === s.nodeId)?.data?.collectionId;
-      if (typeof collectionId === 'string') for (const h of s.result?.blockedHosts ?? []) blocked.set(collectionId, (blocked.get(collectionId) ?? new Set()).add(h));
+      const collectionId = s.result?.collectionId;
+      if (collectionId) for (const h of s.result?.blockedHosts ?? []) blocked.set(collectionId, (blocked.get(collectionId) ?? new Set()).add(h));
     }
     return [...blocked];
-  }, [run.steps, flow.nodes]);
+  }, [run.steps]);
 
   return (
     <div className="flex shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-900" style={{ height }} data-testid="flow-run">
@@ -110,7 +109,7 @@ export default function FlowRunPanel({ flow, run, focusNode, height, onStep, onO
             </li>
           ))}
         </ol>
-        <div className="min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} onOpenRequest={node?.type === 'request' ? () => onOpenRequest(node, step) : undefined} />}</div>
+        <div className="min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
       </div>
     </div>
   );

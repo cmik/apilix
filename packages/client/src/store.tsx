@@ -722,6 +722,7 @@ function reduce(state: AppState, action: AppAction): AppState {
     }
 
     case 'ADD_CONSOLE_LOG': {
+      if (action.workspaceId !== undefined && action.workspaceId !== state.activeWorkspaceId) return state;
       const prev = state.consoleLogs;
       const next = prev.length >= 500
         ? [action.payload, ...prev.slice(0, 499)]
