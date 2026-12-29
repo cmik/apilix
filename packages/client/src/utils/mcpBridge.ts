@@ -345,7 +345,12 @@ export function sensitiveChanges(
   }
   // what a flow sends, where, and with which values; blocks that only moved do not count
   // (a script has an entry of its own, to be read as code)
-  const scriptBlocks = (f: any) => new Map<string, any>((f?.nodes ?? []).filter(isScript).map((n: any) => [n.id, n]));
+  const scriptBlocks = (f: any) => {
+    const found = new Map<string, any>();
+    // an id that is there twice: each of its scripts is shown
+    for (const n of (f?.nodes ?? []).filter(isScript)) { let key = JSON.stringify(n.id) ?? ''; while (found.has(key)) key += '+'; found.set(key, n); }
+    return found;
+  };
   const flowsBefore = readFlows(cur.flows);
   for (const now of readFlows(nxt.flows)) {
     const was = flowsBefore.find((f) => f.id === now.id);

@@ -275,9 +275,9 @@ test('a flow sent back as it was shown keeps an environment and a collection tha
 
 test('a plain value under "countryCode" or "sort_key" can be written, a password cannot', () => {
   const one = (inputs) => () => create(workspace(), { name: 'F', blocks: [start({}, { settings: { inputs } })] });
-  const fine = [{ name: 'countryCode', value: 'FR' }, { name: 'sort_key', value: 'name' }, { name: 'body', value: '{"code":"FR","key":"a","token":"{{tok}}"}' }];
+  const fine = [{ name: 'countryCode', value: 'FR' }, { name: 'sort_key', value: 'name' }, { name: 'payload', value: '{"name":"Ada","email":"ada@example.com"}' }, { name: 'body', value: '{"code":"FR","key":"a","token":"{{tok}}"}' }];
   assert.deepEqual(one(fine)().doc.flows[0].nodes[0].data.inputs, fine);
-  for (const [name, value] of [['userPassword', 'hunter2'], ['body', '{"a":{"password":"hunter2"}}'], ['body', '{"tokens":["abc"]}'], ['body', 'user=ada&password=hunter2'], ['url', '{{baseUrl}}/items?ids=1,2&token=abc123456']]) {
+  for (const [name, value] of [['userPassword', 'hunter2'], ['passphrase', 'correct-horse-battery'], ['body', '{"a":{"password":"hunter2"}}'], ['body', '{"tokens":["abc"]}'], ['body', 'user=ada&password=hunter2'], ['url', '{{baseUrl}}/items?ids=1,2&token=abc123456']]) {
     refused(one([{ name, value }]), /literal credential/);
   }
 });
@@ -296,6 +296,16 @@ test('patch: a masked setting that is not given does not prevent another change,
 
 test('a condition can check the type or the format of a token, not compare it with a literal', () => {
   const rule = (op, value) => () => create(workspace(), { name: 'F', blocks: [start({ next: 'r' }), request('r', { success: 'c' }), { id: 'c', type: 'condition', settings: { rules: [{ on: 'response', assertion: { type: 'json', path: 'access_token', op, value } }] } }] });
+  rule('equals', 'Bearer')();
   rule('type', 'string')(); rule('format', 'uuid')();
   refused(rule('equals', 'abc'), /literal credential/);
+});
+
+test('what a newer app stored in a block stays, and a flow does not take the name of another', () => {
+  const doc = workspace([stored([{ id: 'd', type: 'delay', color: 'red', label: 'Old', data: { ms: 1, future: 1 } }]), { ...stored([]), id: 'g', name: 'G' }]);
+  const block = patch(doc, { flow: 'f', blocks: [{ id: 'd', settings: { ms: 2 } }] }).doc.flows[0].nodes[1];
+  assert.deepEqual([block.color, block.label, block.data], ['red', 'Old', { future: 1, ms: 2 }]);
+  assert.equal('label' in patch(doc, { flow: 'f', blocks: [{ id: 'd', label: '' }] }).doc.flows[0].nodes[1], false);
+  refused(() => patch(doc, { flow: 'f', name: ' G ' }), /already exists/);
+  assert.equal(patch(doc, { flow: 'f', name: 'H' }).doc.flows[0].name, 'H');
 });

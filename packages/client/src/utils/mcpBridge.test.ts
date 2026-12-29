@@ -329,6 +329,11 @@ describe('what an agent changes in the flows', () => {
     expect(sensitiveChanges(waiting, edited).map(c => c.label)).toEqual(expect.arrayContaining(['Flow "F" › Script: script', 'Flow "F" › Script: script waiting for review']));
     expect(sensitiveChanges(next, of(flow('f', 'F'))).map(c => c.label)).toContain('Flow "F" › Script: script');
   });
+  it('two scripts under one id are both shown', () => {
+    const script = (code: string) => node('x', 'script', { collectionId: '', script: code });
+    const shown = sensitiveChanges(of(), of(flow('f', 'F', script('bad()'), script('good()'))));
+    expect(shown.map(c => c.after)).toEqual(expect.arrayContaining(['bad()', 'good()']));
+  });
   it('an id with a line break does not pass for another block', () => {
     const [created] = sensitiveChanges(of(), of(flow('f', 'F', node('a"\n[x] delay: {"ms":1}', 'delay', {}))));
     expect(created.after!.split('\n')).toHaveLength(2);

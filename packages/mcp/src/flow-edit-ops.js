@@ -90,8 +90,11 @@ const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
 /** The value of these is a word of the comparison ("string", "uuid"). */
 const isKind = (check) => /^(type|format|class)$/.test(check.op) && /^[a-z0-9-]{1,12}$/i.test(String(check.value));
 
+/** Names and values that are about a credential without being one. */
+const ABOUT = /(token|secret|cookie)[-_]?(type|name|count|length|expir\w*)$/i;
+const NOT_A_SECRET = /^(true|false|null|bearer|basic|mac|jwt|httponly|secure|samesite(=\w{1,6})?|path=\/)$/i;
 /** A value under a name that says it is a credential. */
-const underName = (name, value) => { const m = CREDENTIAL_NAME.exec(String(name)); return !!m && typeof value === 'string' && value !== '' && coreRedact.redactByName(m[0], value, false) !== value; };
+const underName = (name, value) => CREDENTIAL_NAME.test(String(name)) && !ABOUT.test(String(name)) && typeof value === 'string' && value !== '' && !NOT_A_SECRET.test(value) && coreRedact.redactValue(value, false) !== value;
 
 /** A JSON or a form with a password in it. */
 function bodyHolds(text) {
@@ -252,7 +255,10 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   }
   noCredential(data, old ? [raw, cleaned] : [], redactor, where);
   if (old && node.label === own && same(data, Object.fromEntries(Object.keys(data).map((k) => [k, has(raw, k) ? raw[k] : cleaned[k]])))) return old;
-  return { ...node, data };
+  // what this version does not know, the user's app may
+  const unknown = Object.fromEntries(Object.entries(raw).filter(([key]) => !has(data, key) && !has(given, key) && !PENDING.includes(key) && !has(cleaned || {}, key)));
+  const { label: _label, ...around } = old || {};
+  return { ...around, ...node, data: { ...unknown, ...data } };
 }
 
 /** What is wrong, without the name of the block: that can change. */
@@ -348,11 +354,12 @@ function openFlow(workspace, file, wanted, redactor) {
   return { flow, shown, blocks: new Map(shown.blocks.map((b, i) => [plain.blocks[i].id, b])) };
 }
 
-function texts(next, args, old, shown, changes, redactor) {
+function texts(next, args, old, shown, changes, redactor, flows) {
   for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor)) fail(`${key}: a literal credential cannot be written`);
   if (args.name !== undefined && !(old && args.name === shown.name)) {
     if (hidden(args.name)) fail('name: a masked text cannot be written');
     const name = cleanName(args.name, 'name').slice(0, model.MAX_NAME);
+    if (old && name !== old.name.trim() && readFlows(flows).some((f) => f.id !== old.id && f.name.trim() === name)) fail(`A flow named "${name.slice(0, 80)}" already exists here`);
     if (!old || name !== old.name) changes.push('name');
     next.name = name;
   }
@@ -377,7 +384,7 @@ function upsertFlow(workspace, args, { file, redactor }) {
   }
   const what = [];
   let next = old ? structuredClone(old) : { id: newId(), name: '', version: model.FLOW_VERSION, nodes: [], edges: [] };
-  texts(next, args, old, opened && opened.shown, what, redactor);
+  texts(next, args, old, opened && opened.shown, what, redactor, doc.flows);
   const ignored = [];
   if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, redactor, remove: [], arrangeAll: args.arrange === true }, what, ignored);
   const changes = old ? [`~ flow "${redactor.prose(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
@@ -392,7 +399,7 @@ function patchFlow(workspace, args, { file, redactor }) {
   const opened = openFlow(workspace, file, args.flow, redactor);
   const what = [];
   let next = structuredClone(opened.flow);
-  texts(next, args, opened.flow, opened.shown, what, redactor);
+  texts(next, args, opened.flow, opened.shown, what, redactor, doc.flows);
   const ignored = [];
   const remove = list(args.remove);
   if (args.blocks !== undefined || remove.length > 0 || args.arrange === true) {
