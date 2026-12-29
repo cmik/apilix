@@ -169,6 +169,7 @@ async function runScript(code, response, variables, deps) {
       schemaCheck,
       secretKeys: [...hidden],
       allowedDomains,
+      ...(deps.writtenSink ? { writtenSink: deps.writtenSink } : {}),
     });
 
     for (const host of (result && result.blockedHosts) || []) blockedSink.add(host);

@@ -407,3 +407,40 @@ test('a protected value stays protected in a branch and after it', () => withSlo
   const out = await go(f, [one('a', '/a', spy), one('b', '/b', spy)], { environment: { pass: 'pa55-word' }, secretKeys: ['pass'] });
   assert.deepEqual(out.steps.filter((s) => s.result).map((s) => s.result.testResults[0].name), ['sees |', 'sees |']);
 }));
+
+test('parallel: a script that sets a variable to the value it had already wrote it', () => withSlow(async ({ one, go }) => {
+  const sets = (value) => `apx.environment.set("x","${value}"); apx.globals.set("g","${value}"); apx.collectionVariables.set("c","${value}");`;
+  const f = flow([par('p'), r('a', 'a'), r('b', 'b'), n('e', 'end', { message: '{{x}} {{g}} {{c}} {{loose}}' })], 's>p p.b1>a p.b2>b p>e');
+  const values = { environment: { x: 'ok', loose: 'ok' }, globals: { g: 'ok' }, collectionVariables: { c1: { c: 'ok' } } };
+  const out = await go(f, [one('a', '/a?ms=5', `${sets('failed')} apx.variables.set("loose","failed");`), one('b', '/b?ms=5', `${sets('ok')} apx.variables.set("loose","ok");`)], values);
+  assert.equal(out.message, 'ok ok ok ok');
+  assert.equal(out.steps.find((s) => s.nodeId === 'p').notes.length, 4);
+  // also when a request the script sends does it
+  const child = await go(f, [one('a', '/a?ms=5', sets('failed')), one('b', '/b?ms=5', 'apx.executeRequest("c", () => {});'), one('c', '/c?ms=5', sets('ok'))], values);
+  assert.equal(child.message, 'ok ok ok ok');
+}));
+
+test('loop: a turn that goes to a block further out ends the loop, one turn at a time or several', () => withSlow(async ({ one, go, seen }) => {
+  for (const together of [1, 3]) {
+    seen.urls.length = 0;
+    const f = flow([n('o', 'loop', { mode: 'count', count: '2', itemVar: 'i', indexVar: 'k' }), n('l', 'loop', { mode: 'count', count: '9', together }), r('a', 'a'), r('none', 'none'), n('e', 'end', { message: 'over' })], 's>o o>l l>a a>o l.done>none o.done>e');
+    const out = await go(f, [one('a', '/a?ms=20'), one('none', '/none?ms=5')]);
+    assert.deepEqual([out.status, out.message], ['passed', 'over']);
+    assert.equal(seen.urls.filter((u) => u.startsWith('/a')).length, 2 * together);
+    assert.ok(!seen.urls.some((u) => u.startsWith('/none')));
+  }
+}));
+
+test('a pause holds an attempt that waits for its turn', () => withSlow(async ({ one, go, seen }) => {
+  const runState = { paused: false, stopped: false };
+  const f = flow([par('p', { onFailure: 'wait' }), r('x', 'bad', { retries: 1, retryDelay: 20 }), n('l', 'loop', { mode: 'count', count: '10', together: 10 }), r('a', 'a')], 's>p p.b1>x p.b2>l l>a');
+  const going = go(f, [one('bad', '/bad?ms=5'), one('a', '/a?ms=150')], {}, { runState });
+  const bad = () => seen.urls.filter((u) => u.startsWith('/bad')).length;
+  await new Promise((r2) => setTimeout(r2, 100));
+  runState.paused = true;
+  await new Promise((r2) => setTimeout(r2, 400));
+  assert.equal(bad(), 1);
+  runState.paused = false;
+  assert.equal((await going).status, 'failed');
+  assert.equal(bad(), 2);
+}));

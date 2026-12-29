@@ -204,9 +204,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const finish = (status, message, step) => { if (!over) over = { status, message, ...(status === 'failed' && step ? { failedStep: step } : {}) }; };
   const root = { get paused() { return runState.paused; }, get stopped() { return !!runState.stopped || over !== null; } };
   /** The flow did all it may do. */
+  const outOfTime = () => { if (Date.now() - startedAt > MAX_RUN_RUNTIME_MS) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
   function atLimit() {
-    if (Date.now() - startedAt > MAX_RUN_RUNTIME_MS) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`);
-    else if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
+    if (outOfTime()) return true;
+    if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
     return over !== null;
   }
   function begin(node, frames) {
@@ -218,8 +219,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
   }
   function end({ base, from }, done) {
     if (done.notes && done.notes.length === 0) delete done.notes;
-    const { end: _end, failed: _failed, cause: _cause, ...told } = done;
-    void [_end, _failed, _cause];
+    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, ...told } = done;
+    void [_end, _failed, _cause, _goTo];
     const step = { ...base, ok: true, ...told, durationMs: Date.now() - from };
     if (collectSteps) steps.push(step);
     send('step-end', step);
@@ -319,8 +320,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         secretKeys: [...secretsOf(node.data.collectionId), ...Object.keys(kept)],
         allowedDomains: domainsOf(node.data.collectionId),
       };
+      const writtenSink = { environment: new Set(), collectionVariables: new Set(), globals: new Set() };
       let result;
-      try { result = await executeRequest(request, context); } catch (e) {
+      try { result = await executeRequest(request, { ...context, writtenSink }); } catch (e) {
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
@@ -337,6 +339,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         collectionVariables.set(node.data.collectionId, result.updatedCollectionVariables);
       }
       if (result.updatedGlobals) { noteChanges(written.globals, globals, result.updatedGlobals); globals = result.updatedGlobals; }
+      for (const name of writtenSink.environment) if (!has(kept, name)) written.environment.add(name);
+      for (const name of writtenSink.globals) written.globals.add(name);
+      for (const name of writtenSink.collectionVariables) written.collections.get(node.data.collectionId).add(name);
       if (result.updatedCookies) cookies = result.updatedCookies;
       if (schemaMode !== 'off') {
         const schemaTest = buildSchemaTest(result, request.request?.apilix?.schemaLinks, schemas, schemaMode, schemaCtx);
@@ -430,6 +435,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       let first = null;
       let stopped = false;
       return {
+        stop() { stopped = true; },
         fail(failure, stop) { if (!first) first = failure; if (stop) stopped = true; },
         failure: () => first,
         halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || stopped; }, get failure() { return first || halt.failure; } },
@@ -469,6 +475,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const before = snapshot();
       const back = createReturn('turns', outer.length);
       let next = 0;
+      let left = null; // a turn went to a block further out: the loop ends there, as when turns come one after the other
       const worker = async () => {
         while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !atLimit()) {
           const turn = { ...frame, index: next++ };
@@ -480,6 +487,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           lane.startTurn(node.data); // with the variables this turn sees, not those the turns already over changed
           const ended = await lane.walk(nextOf(node, 'each'));
           if (ended.status === 'failed') group.fail(ended, true);
+          if (ended.at && ended.at !== node.id && !left) { left = { to: ended.at, turn: turn.index + 1 }; group.stop(); }
           back.add(turn.index, `turn ${turn.index + 1}`, lane.changesSince(from));
         }
       };
@@ -489,6 +497,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (halt.stopped) return { out: null, notes, message: 'the flow ended before its turns' };
       const first = group.failure();
       if (first) return { out: null, ok: false, failed: true, notes, cause: first, message: first.message };
+      if (left) return { out: null, goTo: left.to, notes, message: `left at turn ${left.turn} of ${frame.items.length}` };
       return { out: 'done', notes, message: `${frame.items.length} turns, ${node.data.together} at the same time` };
     }
 
@@ -510,7 +519,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
           slots.give(); // another request can go meanwhile
           const waited = await awaitDelay(halt, node.data.retryDelay);
           await slots.take();
-          if (waited === 'stopped' || halt.stopped) break;
+          while (waited !== 'stopped' && halt.paused && !halt.stopped) { slots.give(); await waitForResume(halt); await slots.take(); }
+          if (waited === 'stopped' || halt.stopped || outOfTime()) break;
           attempts++;
           result = await sendRequest(node, request, at);
         }
@@ -632,12 +642,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
         if (done.end === 'success' && halt.failure) { finish('failed', halt.failure.message, halt.failure.step); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
         if (done.end) { finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step); return { status: 'stopped' }; }
         if (halt.stopped) return { status: 'stopped' };
+        if (done.goTo) { node = nodes.get(done.goTo); continue; }
         const next = nextOf(node, done.out);
         if (!next && done.out === 'failure') return { status: 'failed', message: `"${label}" failed: ${done.message}`, step: done.cause || step.base.step };
         // the end of a path inside a loop goes back to the loop
         node = next || (frames.length > 0 ? nodes.get(frames[frames.length - 1].nodeId) : undefined);
       }
-      return { status: 'done' };
+      return { status: 'done', ...(node ? { at: node.id } : {}) };
     }
 
     return { walk, changesSince, startTurn: (d) => startTurn(d, around[around.length - 1]) };
