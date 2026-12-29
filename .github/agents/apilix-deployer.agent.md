@@ -19,7 +19,7 @@ handoffs:
     send: false
   - label: Create Release
     agent: apilix-gitflow
-    prompt: CREATE RELEASE: Bump version, tag, push, and create a GitHub release.
+    prompt: CREATE RELEASE: Bump version, write release-notes/<tag>.md, tag and push. The workflow publishes the release once every file is built: do not create it by hand.
     send: false
   - label: Restart Dev App
     agent: apilix-deployer

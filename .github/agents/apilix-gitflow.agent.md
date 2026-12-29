@@ -15,7 +15,7 @@ handoffs:
     send: false
   - label : Create Release
     agent: apilix-gitflow
-    prompt: CREATE RELEASE: Bump version, tag, push, and create a release.
+    prompt: CREATE RELEASE: Bump version, write release-notes/<tag>.md, tag and push. The workflow publishes the release once every file is built: do not create it by hand.
     send: false
 ---
 

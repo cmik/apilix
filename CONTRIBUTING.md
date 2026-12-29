@@ -124,6 +124,15 @@ A notable feature also gets an entry in `packages/client/src/utils/whatsNew.ts`,
 
 ---
 
+## Releases
+
+1. In a pull request: the new version in the `package.json` files and the lock file, and the notes in `release-notes/<tag>.md` (without that file, GitHub lists the merged pull requests).
+2. Once merged, push the tag `v<version>`. The workflow builds every file, checks them, then publishes the release with its notes.
+
+Do not create the release by hand: it would be public without its files until the end of the build.
+
+---
+
 ## Security
 
 Run `npm audit` before opening a PR. Address any high or critical advisories. Moderate advisories in indirect dependencies may be noted rather than blocked if no upstream fix is available.
