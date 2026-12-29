@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { useReducer, useState } from 'react';
 import type { ApilixFlow, AppAction, AppState } from '../types';
@@ -156,6 +156,20 @@ describe('the settings of a block', () => {
     expect(screen.queryByLabelText('Value')).toBeNull();
     fireEvent.click(screen.getByLabelText('Remove rule'));
     expect(seen.rules).toEqual([]);
+  });
+
+  it('an input has its name and its value on two lines, and can be removed', () => {
+    const onPatch = vi.fn();
+    const node = { id: 's', type: 'start' as const, x: 0, y: 0, data: { inputs: [{ name: 'id', value: '42' }, { name: 'url', value: 'https://example.com' }] } };
+    render(<BlockSettings node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    const row = within(screen.getByRole('group', { name: 'Input 2' }));
+    expect(row.getByText('Default value')).toBeInTheDocument();
+    // side by side in this narrow panel, the name left no room for the value and the cross
+    expect(row.getByLabelText('Remove input').parentElement).not.toContainElement(row.getByLabelText('Input value'));
+    fireEvent.change(row.getByLabelText('Input value'), { target: { value: '{{base}}' } });
+    expect(onPatch.mock.lastCall![0].inputs[1]).toEqual({ name: 'url', value: '{{base}}' });
+    fireEvent.click(row.getByLabelText('Remove input'));
+    expect(onPatch.mock.lastCall![0].inputs).toEqual([{ name: 'id', value: '42' }]);
   });
 
   it('a number is kept only when it is one in the limits', () => {

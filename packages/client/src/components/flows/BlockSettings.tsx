@@ -94,15 +94,15 @@ export default function BlockSettings(props: BlockSettingsProps) {
         <>
           <Field label="The flow ends as"><select className={fieldClass} value={node.data.status === 'failure' ? 'failure' : 'success'} onChange={e => onPatch({ status: e.target.value }, 'status')}><option value="success">a success</option><option value="failure">a failure</option></select></Field>
           <Field label="Message"><VarInput className={fieldClass} value={str(node.data.message)} variableSuggestions={props.suggestions} maxLength={500} placeholder="Optional, may hold {{variables}}" onChange={message => onPatch({ message }, 'message')} /></Field>
-          <ValueRows title="Outputs" help="What a flow that runs this one gets back: the only values it sees." what="output" rows={list(node.data.values)} suggestions={props.suggestions} onChange={(values, key) => onPatch({ values }, key)} />
+          <ValueRows title="Outputs" help="What a flow that runs this one gets back: the only values it sees." what="output" valueLabel="Value given back" rows={list(node.data.values)} suggestions={props.suggestions} onChange={(values, key) => onPatch({ values }, key)} />
         </>
       )}
     </fieldset>
   );
 }
 
-/** Names and their values, one per line. */
-function ValueRows({ title, help, what, rows, suggestions, onChange }: { title: string; help: ReactNode; what: string; rows: Data[]; suggestions: VariableSuggestion[]; onChange: (rows: Data[], key: string) => void }) {
+/** Names and their values. The value has its own line: the panel is too narrow for both. */
+function ValueRows({ title, help, what, valueLabel, rows, suggestions, onChange }: { title: string; help: ReactNode; what: string; valueLabel: string; rows: Data[]; suggestions: VariableSuggestion[]; onChange: (rows: Data[], key: string) => void }) {
   const set = (i: number, patch: Data, key: string) => onChange(rows.map((x, n) => (n === i ? { ...x, ...patch } : x)), `${what} ${i} ${key}`);
   const label = what[0].toUpperCase() + what.slice(1);
   return (
@@ -110,10 +110,12 @@ function ValueRows({ title, help, what, rows, suggestions, onChange }: { title: 
       <p className="text-[11px] font-medium text-slate-400">{title}</p>
       <p className="text-[11px] text-slate-500">{help}</p>
       {rows.map((row, i) => (
-        <div key={i} className="flex items-center gap-1">
-          <input aria-label={`${label} name`} className={`${fieldClass} font-mono`} placeholder="name" value={str(row.name)} onChange={e => set(i, { name: e.target.value }, 'name')} />
-          <VarInput aria-label={`${label} value`} className={fieldClass} placeholder="value" value={str(row.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} />
-          <button type="button" aria-label={`Remove ${what}`} className="shrink-0 p-1 text-slate-500 hover:text-red-400" onClick={() => onChange(rows.filter((_, n) => n !== i), '')}><Svg d={ICON.close} className="w-3 h-3" /></button>
+        <div key={i} className="space-y-1.5 rounded border border-slate-700 bg-slate-900/40 p-2" role="group" aria-label={`${label} ${i + 1}`}>
+          <div className="flex items-end gap-1.5">
+            <div className="min-w-0 flex-1"><Field label="Name"><input aria-label={`${label} name`} className={`${fieldClass} font-mono`} value={str(row.name)} onChange={e => set(i, { name: e.target.value }, 'name')} /></Field></div>
+            <button type="button" aria-label={`Remove ${what}`} title={`Remove ${what}`} className="shrink-0 p-1.5 text-slate-400 hover:text-red-400" onClick={() => onChange(rows.filter((_, n) => n !== i), '')}><Svg d={ICON.close} className="w-3.5 h-3.5" /></button>
+          </div>
+          <Field label={valueLabel}><VarInput aria-label={`${label} value`} className={fieldClass} placeholder="Text or {{variable}}" value={str(row.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} /></Field>
         </div>
       ))}
       <button type="button" className={buttonClass} disabled={rows.length >= MAX_INPUTS} onClick={() => onChange([...rows, { name: '', value: '' }], '')}>Add an {what}</button>
@@ -194,7 +196,7 @@ function StartFields({ node, environments, suggestions, onPatch }: BlockSettings
           {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
         </select>
       </Field>
-      <ValueRows title="Inputs" help={<>Values every block can use as {'{{name}}'}. In a terminal: <code>--var name=value</code>.</>} what="input" rows={inputs} suggestions={suggestions} onChange={(rows, key) => onPatch({ inputs: rows }, key)} />
+      <ValueRows title="Inputs" help={<>Values every block can use as {'{{name}}'}. In a terminal: <code>--var name=value</code>.</>} what="input" valueLabel="Default value" rows={inputs} suggestions={suggestions} onChange={(rows, key) => onPatch({ inputs: rows }, key)} />
     </>
   );
 }
