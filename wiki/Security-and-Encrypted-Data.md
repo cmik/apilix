@@ -229,6 +229,8 @@ The trusted authorities are:
 
 ### Servers with a self-signed certificate
 
+![A refused certificate, with Trust this server](images/security-certificate-refused.png)
+
 Click **Trust this server** in the notice of the response, the Runner or the load test. Only this server and port are concerned; a redirect to another server is still checked. The list is in **Settings → Requests → Trusted servers**. It is kept on this computer, never in a collection.
 
 A trusted server is not checked at all: someone on the network could take its place. For a server that you do not reach locally, add its authority to the custom CA certificates instead.

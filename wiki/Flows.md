@@ -19,6 +19,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
+- [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
 - [Find the Flows That Use a Request](#find-the-flows-that-use-a-request)
 - [Security](#security)
 - [Older Versions Remove Flows](#older-versions-remove-flows)
@@ -124,6 +125,8 @@ apx.flow.set('late', late);
 apx.test('not too many', () => apx.expect(late.length).to.be.below(10));
 ```
 
+![The settings of a Script block](images/flows-script.png)
+
 - The block goes on by **success**, or by **failure** when the script throws an error or a `apx.test` fails.
 - **Collection** decides what the script may do: it uses the variables, allowed domains and protected secrets of that collection, and `apx.executeRequest()` runs its requests. **Without a collection, it has no network, no database and no secret variable.**
 - A script can compute for 5 seconds at a stretch; the time it waits for an answer does not count. Its tests and its `console.log` are in the results.
@@ -172,6 +175,8 @@ The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` 
 ## Run a Flow on a Schedule
 
 In the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block) and can use another environment.
+
+![A schedule that runs a flow every hour](images/flows-schedule.png)
 
 - The **end of the flow** decides: a request that fails and goes on by its failure path sends no alert. The alert gives the message of the flow and its failed requests.
 - Your cookies are not sent. Without an environment in the schedule or in the Start block, none is used: not the one you have open.
