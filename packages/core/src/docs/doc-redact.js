@@ -175,7 +175,7 @@ function redactAuthSchemesInText(text, isCode) {
 
 /** "A Bearer token", in a comment or a name, is a sentence. */
 const PLAIN_WORD = /^[a-z]{1,12}[`)\]}.:!?]*$/;
-const noLiteral = (value) => PLAIN_WORD.test(value) || isVarRefOnly(value.replace(/[`)\]]{1,20}$/, ''));
+const noLiteral = (value) => PLAIN_WORD.test(value) || isVarRefOnly(value.replace(/^[`(]/, '').replace(/[`)\]]{1,20}$/, ''));
 
 /** Redact one URL candidate while keeping unbalanced trailing closers like ')'. */
 function redactUrlCandidate(m) {
