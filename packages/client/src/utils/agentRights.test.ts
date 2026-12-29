@@ -43,4 +43,12 @@ describe('agent rights managed in the app', () => {
     const noRead = JSON.parse(JSON.stringify(base)); noRead.global.mocks = ['write'];
     expect(validateRights(noRead)).toMatch(/write without read/);
   });
+
+  it('a file saved before flows had rights shows and keeps the default of the server', () => {
+    const doc = { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [] } };
+    expect(rightsOf(blockOf(doc, 'global'), 'flows')).toEqual(['read']);
+    expect(rightsOf(setRight(doc, 'global', 'flows', 'write', true).global, 'flows')).toEqual(['read', 'write']);
+    expect(rightsOf(setRight(doc, 'global', 'flows', 'read', false).global, 'flows')).toEqual([]);
+    expect(rightsOf(blockOf({ ...doc, workspaces: { w: { requests: [] } } }, 'w'), 'flows')).toEqual(['read']);
+  });
 });

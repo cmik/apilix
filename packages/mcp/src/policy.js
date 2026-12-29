@@ -13,6 +13,7 @@
 const FEATURES = {
   workspaces: ['read', 'create', 'write', 'delete'],
   requests: ['read', 'write', 'delete'],
+  flows: ['read', 'write', 'delete'], // with requests:read, as a flow names requests
   environments: ['read', 'write', 'delete'],
   runner: ['read', 'execute'],
   databases: ['read', 'write', 'execute'],
@@ -24,6 +25,7 @@ const FEATURES = {
 /** Rights granted when nothing says otherwise: what the server has always allowed (browsing, docs, run results). */
 const DEFAULT_RIGHTS = {
   requests: ['read'],
+  flows: ['read'],
   environments: ['read'],
   docs: ['read'],
   runner: ['read'],
@@ -49,6 +51,7 @@ const createdBlock = (policy) => {
   return {
     workspaces: plus('workspaces', ['read']),
     requests: plus('requests', ['read', 'write', 'delete']),
+    flows: plus('flows', ['read', 'write', 'delete']),
     environments: plus('environments', ['read', 'write', 'delete']),
     runner: new Set([...(g.runner || [])].filter((r) => r !== 'execute')),
     // nothing is run from a created workspace, so the other execute rights are dropped as well
@@ -379,8 +382,11 @@ const TOOL_VISIBILITY = {
   add_example: [[['requests', 'write']]],
   delete_example: [[['requests', 'delete']]],
   list_schemas: [[['requests', 'read']]],
-  list_flows: [[['requests', 'read']]],
-  get_flow: [[['requests', 'read']]],
+  list_flows: [[['flows', 'read'], ['requests', 'read']]],
+  get_flow: [[['flows', 'read'], ['requests', 'read']]],
+  upsert_flow: [[['flows', 'write'], ['requests', 'read']]],
+  patch_flow: [[['flows', 'write'], ['requests', 'read']]],
+  delete_flow: [[['flows', 'delete'], ['requests', 'read']]],
   upsert_schema: [[['requests', 'write']]],
   set_request_schemas: [[['requests', 'write']]],
 };

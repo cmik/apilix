@@ -275,4 +275,40 @@ describe('flows that quote a secret', () => {
     edited.flows![0].name = 'New';
     expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });
   });
+  it('keep their real values when an agent adds, moves or removes something before them', () => {
+    const v = (id: string, value: string) => ({ id, type: 'variable', x: 0, y: 0, data: { name: id, mode: 'value', value } });
+    const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {},
+      flows: [{ id: 'f', name: 'F', version: 1, edges: [], nodes: [v('a', 'x'), v('b', 'b sec1'), { id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'p', value: 'q' }, { name: 't', value: 'sec1 t' }] } }] }] } as unknown as WorkspaceData;
+    const edited = redactDoc(data) as any;
+    const [a, b, s] = edited.flows[0].nodes;
+    s.data.inputs = [{ name: 'new', value: '' }, s.data.inputs[1]];
+    edited.flows[0].nodes = [s, b, v('n', 'x')];
+    void a;
+    const nodes = restoreSecrets(edited, data).flows![0].nodes as any[];
+    expect(nodes.map(n => n.data.value ?? n.data.inputs)).toEqual([[{ name: 'new', value: '' }, { name: 't', value: 'sec1 t' }], 'b sec1', 'x']);
+  });
+});
+
+describe('what an agent changes in the flows', () => {
+  const node = (id: string, type: string, data: object) => ({ id, type, x: 0, y: 0, data });
+  const flow = (id: string, name: string, ...nodes: object[]) => ({ id, name, version: 1, edges: [], nodes });
+  const of = (...flows: object[]) => ({ collections: [], environments: [], flows }) as unknown as WorkspaceData;
+  it('is shown: a new flow too, and its scripts as code', () => {
+    const next = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'a()\nb()' })));
+    const created = sensitiveChanges(of(), next);
+    expect(created.map(c => [c.label, c.before])).toEqual([['New flow "F"', null], ['Flow "F" › Script: script', null]]);
+    expect(created[1].after).toBe('a()\nb()');
+    expect(created[0].after).not.toContain('a()');
+    expect(sensitiveChanges(next, next)).toEqual([]);
+    const edited = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'c()' })));
+    expect(sensitiveChanges(next, edited)).toEqual([{ label: 'Flow "F" › Script: script', before: 'a()\nb()', after: 'c()' }]);
+    // a script that waited and does not any more
+    const waiting = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', apilixPendingScript: 'c()' })));
+    expect(sensitiveChanges(waiting, edited).map(c => c.label)).toEqual(expect.arrayContaining(['Flow "F" › Script: script', 'Flow "F" › Script: script waiting for review']));
+    expect(sensitiveChanges(next, of(flow('f', 'F'))).map(c => c.label)).toContain('Flow "F" › Script: script');
+  });
+  it('a deletion names the flows that run it', () => {
+    const outer = flow('o', 'Out', node('c', 'flow', { flowId: 'f', name: 'F' }));
+    expect(deletions(of(flow('f', 'F'), outer), of(outer))).toEqual(['Flow "F" (run by "Out")']);
+  });
 });

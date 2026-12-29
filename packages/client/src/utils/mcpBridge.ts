@@ -3,7 +3,7 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
-import { flowContent, readFlows } from '@apilix/core/flow-model';
+import { flowContent, nodeLabel, readFlows, subFlows } from '@apilix/core/flow-model';
 import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
@@ -62,7 +62,22 @@ function maskFlowTexts(v: any, secrets: readonly string[], key = '', depth = 0):
 function restoreFlowTexts(next: any, handed: any, real: any): any {
   if (typeof next === 'string') return next === handed && (typeof real === 'string' || typeof real === 'number') ? real : next;
   if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return next;
-  if (Array.isArray(next)) return next.map((x, i) => restoreFlowTexts(x, handed[i], real[i]));
+  if (Array.isArray(next)) {
+    if (!Array.isArray(handed) || !Array.isArray(real)) return next;
+    // a block by its id, another row by its content: the agent can add, remove or move some before it
+    const used = new Set<number>();
+    const texts = handed.map((x) => JSON.stringify(x));
+    const found = next.map((x) => {
+      const text = typeof x?.id === 'string' ? undefined : JSON.stringify(x);
+      const at = handed.findIndex((h, i) => !used.has(i) && (text === undefined ? h?.id === x.id : texts[i] === text));
+      if (at >= 0) used.add(at);
+      return at;
+    });
+    return next.map((x, i) => {
+      const at = found[i] >= 0 ? found[i] : typeof x?.id === 'string' || used.has(i) ? -1 : i;
+      return at < 0 ? x : restoreFlowTexts(x, handed[at], real[at]);
+    });
+  }
   return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : x]));
 }
 /** The secret values of a workspace, the longest first; one too short would be found everywhere. */
@@ -279,10 +294,23 @@ export function sensitiveChanges(
     cmp(`Mock route ${r.method} ${r.path}: script waiting for review`, waitingOf(curRoutes.get(id)), waitingOf(r));
   }
   // what a flow sends, where, and with which values; blocks that only moved do not count
-  const flowText = (f: unknown) => JSON.stringify(flowContent(f), null, 1);
-  for (const was of readFlows(cur.flows)) {
-    const now = readFlows(nxt.flows).find((f) => f.id === was.id);
-    if (now) cmp(`Flow "${was.name}"`, flowText(was), flowText(now));
+  // (a script has an entry of its own, to be read as code)
+  const isScript = (n: any) => n?.type === 'script' && !!n.data && typeof n.data === 'object';
+  const flowText = (f: any) => JSON.stringify(flowContent({ ...f, nodes: f.nodes.map((n: any) => (isScript(n) ? { ...n, data: { ...n.data, script: undefined } } : n)) }), null, 1);
+  const scriptBlocks = (f: any) => new Map<string, any>((f?.nodes ?? []).filter(isScript).map((n: any) => [n.id, n]));
+  const flowsBefore = readFlows(cur.flows);
+  for (const now of readFlows(nxt.flows)) {
+    const was = flowsBefore.find((f) => f.id === now.id);
+    const name = `Flow "${was?.name ?? now.name}"`;
+    cmp(was ? name : `New flow "${now.name}"`, was ? flowText(was) : null, flowText(now));
+    const before = scriptBlocks(was);
+    const after = scriptBlocks(now);
+    for (const id of new Set([...after.keys(), ...before.keys()])) {
+      const [a, b] = [before.get(id), after.get(id)];
+      const where = `${name} › ${nodeLabel(b ?? a)}`;
+      cmp(`${where}: script`, text(a?.data.script) || null, text(b?.data.script) || null);
+      cmp(`${where}: script waiting for review`, waitingOf(a?.data), waitingOf(b?.data));
+    }
   }
   const schemaText = (s: any) => `name: ${s.name}\n${JSON.stringify(s.schema, null, 1)}`;
   for (const was of cur.responseSchemas ?? []) {
@@ -354,7 +382,10 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
   // as the store will read them: an entry that is not a flow is dropped there
   const flowsLeft = new Set(readFlows(nxt.flows).map((f) => f.id));
-  for (const f of readFlows(cur.flows)) if (!flowsLeft.has(f.id)) out.push(`Flow "${f.name}"`);
+  for (const f of readFlows(cur.flows)) if (!flowsLeft.has(f.id)) {
+    const callers = readFlows(cur.flows).filter((c) => flowsLeft.has(c.id) && subFlows(c, cur.flows).flows.some((x) => x.id === f.id)).map((c) => `"${c.name}"`);
+    out.push(`Flow "${f.name}"${callers.length > 0 ? ` (run by ${callers.join(', ')})` : ''}`);
+  }
 
   // saved examples of requests that stay: an example replaced by another one is gone too
   const examplesOf = (doc: Record<string, any>) => {

@@ -84,7 +84,12 @@ The default folder is `~/Library/Application Support/Apilix` (macOS), `%APPDATA%
 - `set_active_environment` (environments:write): which environment the user's next requests use. Always needs approval. `list_workspaces` gives `activeEnvironment`.
 - `list_examples` (requests:read), `add_example` (requests:write), `delete_example` (requests:delete): the saved response examples of a request. Credential headers and keys are masked when read.
 - `list_schemas` (requests:read), `upsert_schema`, `set_request_schemas` (requests:write): the response schema library and the checks of a request. Changing an existing schema, or changing or removing an existing check, needs approval; adding one does not. There is no tool to delete a schema.
-- `list_flows`, `get_flow` (requests:read): the [flows](Flows) of a workspace, and one with its blocks and links. `list_flows` with `request` gives the flows that send a request, themselves or through a flow they run, to know before changing it. Read-only: no tool changes or runs a flow. Values named like a credential are masked.
+- `list_flows`, `get_flow` (flows:read and requests:read): the [flows](Flows) of a workspace, and one with its blocks and links. `list_flows` with `request` gives the flows that send a request, themselves or through a flow they run, to know before changing it. Values named like a credential are masked.
+- `upsert_flow`, `patch_flow` (flows:write), `delete_flow` (flows:delete), with requests:read: create a flow or replace its blocks, change some of them, delete one. **No tool runs a flow**, but a flow that a schedule of the app runs is run with its changes.
+  - Creating or changing a flow needs approval. The window of the app shows the blocks before and after, a new flow too, and each script as code.
+  - A change that would keep the flow from running is refused, with the reasons. The answer names the flows that ran it and no longer can.
+  - A masked value sent back unchanged, with its name, keeps the real one. It cannot be renamed, moved or edited, and a literal credential is refused: use a `{{variable}}`. In a script, only the secret values Apilix knows and the passwords of URLs are recognised.
+  - New blocks are placed automatically; those you placed stay where they are.
 
 Runs started by the agent (`--app` and `--workspace`) check responses against the library of the workspace. `schemaMode` on `run_request` / `run_collection` sets the strictness: `warn` (default) reports a mismatch without failing the test, `strict` fails it, `off` skips the check.
 
@@ -216,12 +221,13 @@ What the agent may do is a set of **rights per feature**, chosen by you when the
 | Feature | Rights | Today |
 |---|---|---|
 | `requests` | read, write, delete | `read`: `list_requests`, `get_request`, resources. `write`: `import_collection` and the collection tools below |
+| `flows` | read, write, delete | the flow tools above; all of them also need `requests:read` |
 | `environments` | read, write, delete | `read`; `write`/`delete`: the variable and environment tools below |
 | `runner` | read, execute | `read`: `get_last_results`. `execute`: `run_request`, `run_collection` (needs hosts) |
 | `docs` | read | `export_docs` (also needs `requests:read`) |
 | `workspaces` | read, create, write, delete | the workspace tools below |
 
-**Default** (no flag): read on `requests`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
+**Default** (no flag): read on `requests`, `flows`, `environments`, `docs` and `runner` (run results). Nothing else. The older flags are shortcuts: `--allow-host` / `--allow-any-host` = `execute` on the runner, `--allow-write` = `write` on requests, `--no-run` = no execution.
 
 ```bash
 # flags only grant

@@ -1,0 +1,122 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { upsertFlow, patchFlow, deleteFlow } = require('../src/flow-edit-ops');
+const { publicFlow, maskFlow, sharedVariables } = require('../src/flow-ops');
+const { createRedactor } = require('../src/redact');
+
+const FILE = 'demo/w.json';
+const C = `${FILE}#0`;
+const start = (outputs = { next: 'a' }, more = {}) => ({ id: 's', type: 'start', outputs, ...more });
+const request = (id, outputs, more = {}) => ({ id, type: 'request', collection: C, request: 'Get', ...(outputs ? { outputs } : {}), ...more });
+const workspace = (flows = []) => ({
+  collections: [{ _id: 'c1', info: { name: 'API' }, item: [{ id: 'dir', name: 'Dir', item: [{ id: 'r1', name: 'Get', request: { method: 'GET', url: 'x' } }] }, { id: 'r2', name: 'Post', request: { method: 'POST', url: 'x' } }] }],
+  environments: [{ _id: 'dev', name: 'Dev', values: [{ key: 'tok', value: 'prodSecret_5f4e', secret: true }] }], flows,
+});
+const ctxOf = (doc) => { const redactor = createRedactor(); redactor.addEnvironment(doc.environments[0].values); redactor.addEnvironment(sharedVariables(doc)); return { file: FILE, redactor }; };
+const create = (doc, args) => upsertFlow(doc, args, ctxOf(doc));
+const patch = (doc, args) => patchFlow(doc, args, ctxOf(doc));
+const show = (doc, flow) => maskFlow(publicFlow(doc, FILE, flow), ctxOf(doc).redactor);
+const refused = (fn, pattern) => assert.throws(fn, (e) => { assert.equal(e.expected, true, e.stack); assert.match(e.message, pattern); return true; });
+
+test('a flow is created with resolved requests and placed blocks; what cannot run is refused with the reasons', () => {
+  const doc = workspace();
+  const r = create(doc, { name: 'Checkout', blocks: [start({ next: 'a' }, { environment: `${FILE}#0`, settings: { inputs: [{ name: 'user', value: 'ada' }] } }), request('a', { success: 'v' }, { request: 'Dir/Get', settings: { retries: 2 } }),
+    { id: 'v', type: 'variable', settings: { name: 'id', mode: 'response', from: 'a', path: 'id', colour: 'red' }, outputs: { next: 'x' } }, { id: 'x', type: 'script', collection: null, settings: { script: 'apx.flow.set("n", 1)' } }] });
+  assert.equal(doc.flows.length, 0, 'the document given is not changed');
+  const flow = r.doc.flows[0];
+  assert.deepEqual([r.created, r.sensitive, r.problems, r.ignored, r.changes], [true, true, [], ['v.colour'], ['+ flow "Checkout": 4 blocks (1 script)']]);
+  assert.deepEqual(flow.nodes.map((n) => n.x), [0, 260, 520, 780]);
+  assert.deepEqual(flow.nodes[1].data, { collectionId: 'c1', requestId: 'r1', name: 'Get', retries: 2, retryDelay: 1000 });
+  assert.equal(flow.nodes[0].data.environmentId, 'dev');
+  assert.ok(flow.nodes.every((n) => n.label === undefined));
+
+  const one = (blocks, more = {}) => () => create(doc, { name: 'F', blocks, ...more });
+  refused(one([request('a')]), /no Start block/);
+  refused(one([start({ next: 'zz' })]), /leads to a block that is not there/);
+  refused(one([start({ each: 'a' }), request('a')]), /has no output "each" \(it has: next\)/);
+  refused(one([start(), request('a', undefined, { request: 'Nope' })]), /No request matches/);
+  refused(one([start(), request('a', undefined, { collection: 'other.json#0' })]), /not a collection of this workspace/);
+  refused(one([start(), { id: 'a', type: 'request', settings: { collectionId: 'c1', requestId: 'r1' } }]), /"collectionId" is not written in "settings"/);
+  refused(one([start(), { id: 'a', type: 'condition', settings: { rules: [{ on: 'variable', name: 'x', op: 'exists' }, { on: 'variable', name: 'y', op: 'equals' }] } }]), /rule 2 has no value/);
+  refused(one([start(), { id: 'a', type: 'loop', settings: { from: 'nope', path: 'x' } }]), /reads the response of a block that is not there/);
+  refused(one([start(), { id: 'a b', type: 'delay' }]), /cannot be the id/);
+  refused(one([start(), { id: 'a', type: 'delay', flow: 'x' }]), /"flow" does not go with a delay/);
+  refused(one([start({ next: 's' })]), /nothing can lead to the Start/);
+  refused(() => create(r.doc, { name: 'Checkout', blocks: [start({})] }), /already exists/);
+  assert.equal(Object.prototype.polluted, undefined);
+  create(doc, { name: 'P', blocks: JSON.parse('[{"id":"s","type":"start","settings":{"__proto__":{"polluted":1}},"outputs":{}}]') });
+  assert.equal({}.polluted, undefined);
+});
+
+test('a flow read and written back as it is does not change, whatever was masked', () => {
+  const node = (id, type, data, more = {}) => ({ id, type, x: 7, y: 9, data, ...more });
+  const flow = { id: 'f', name: 'Login', description: 'On https://bob:pass1234@h.example.com', version: 1, updatedAt: 'then', edges: [{ id: 'e1', from: 's', out: 'next', to: 'v' }, { id: 'e2', from: 'v', out: 'next', to: 'c' }, { id: 'e3', from: 'c', out: 'true', to: 'x' }, { id: 'e4', from: 'x', out: 'success', to: 'q' }], nodes: [
+    node('s', 'start', { inputs: [{ name: 'password', value: 'hunter2-hunter2' }, { name: 'who', value: 'ada' }], environmentId: 'dev' }),
+    node('v', 'variable', { name: 'apiKey', mode: 'value', value: 'letmeinplease' }),
+    node('c', 'condition', { match: 'all', rules: [{ on: 'variable', name: 'x', op: 'equals', value: 'prodSecret_5f4e' }] }),
+    node('x', 'script', { collectionId: 'c1', script: `const t = 'prodSecret_5f4e';\n${'// long\n'.repeat(4000)}` }, { label: 'Compute' }),
+    node('q', 'script', { collectionId: '', apilixPendingScript: 'go()', apilixPendingSync: true })] };
+  const doc = workspace([flow]);
+  const shown = show(doc, 'f');
+  for (const secret of ['hunter2', 'letmein', 'prodSecret', 'pass1234']) assert.ok(!JSON.stringify(shown).includes(secret), secret);
+  const back = { flow: 'f', name: shown.name, description: shown.description, blocks: shown.blocks };
+  const same = create(doc, back);
+  assert.deepEqual([same.doc.flows[0], same.sensitive, same.changes], [flow, false, ['~ flow "Login": no change']]);
+
+  // a row added before a masked one keeps it; the script that waits still waits
+  const more = structuredClone(back);
+  more.blocks[0].settings.inputs.unshift({ name: 'new', value: '{{tok}}' });
+  const r = create(doc, more);
+  assert.deepEqual(r.doc.flows[0].nodes[0].data.inputs, [{ name: 'new', value: '{{tok}}' }, ...flow.nodes[0].data.inputs]);
+  assert.deepEqual([r.sensitive, r.changes], [true, ['~ flow "Login": ~ start "s"']]);
+  assert.deepEqual(r.doc.flows[0].nodes.slice(1), flow.nodes.slice(1));
+
+  // a masked value cannot go under another name, to another block, or be edited
+  const change = (fn) => () => { const b = structuredClone(back); fn(b.blocks); return create(doc, b); };
+  refused(change((b) => { b[0].settings.inputs[0].name = 'note'; }), /can only be sent back unchanged/);
+  refused(change((b) => { b[1].settings.name = 'note'; }), /can only be sent back unchanged/);
+  refused(change((b) => { b[0].settings.inputs.push({ name: 'copy', value: b[1].settings.value }); }), /can only be sent back unchanged/);
+  refused(change((b) => { b[3].settings.script += 'x'; }), /can only be sent back unchanged/);
+  refused(change((b) => { b[1].id = 'v2'; b[0].outputs.next = 'v2'; }), /can only be sent back unchanged/);
+  // and a literal credential is not written
+  refused(change((b) => { b[1].settings.value = 'another-key-1'; }), /literal credential/);
+  refused(change((b) => { b[0].settings.inputs[1].value = 'https://bob:pass1234@h/'; }), /literal credential/);
+  assert.equal(change((b) => { b[1].settings.value = '{{tok}}'; })().doc.flows[0].nodes[1].data.value, '{{tok}}');
+});
+
+test('patch: only what is given changes', () => {
+  const doc = create(workspace(), { name: 'F', blocks: [start(), request('a', { success: 'e' }), { id: 'e', type: 'end', settings: { message: 'done' } }] }).doc;
+  doc.flows[0].nodes[1].x = 333;
+  const r = patch(doc, { flow: 'f', blocks: [{ id: 'a', settings: { retries: 1 }, outputs: { success: 'd', failure: 'e' } }, { id: 'd', type: 'delay', settings: { ms: 5 }, outputs: { next: 'e' } }] });
+  const [s, a, e, d] = r.doc.flows[0].nodes;
+  assert.deepEqual([s, e], [doc.flows[0].nodes[0], doc.flows[0].nodes[2]]);
+  assert.deepEqual([a.x, a.data.retries, a.data.requestId, d.x > a.x], [333, 1, 'r1', true]);
+  assert.deepEqual(r.changes, ['~ flow "F": ~ request "a", + delay "d", links']);
+  assert.deepEqual(r.doc.flows[0].edges.map((x) => `${x.from}.${x.out}>${x.to}`).sort(), ['a.failure>e', 'a.success>d', 'd.next>e', 's.next>a']);
+  const gone = patch(r.doc, { flow: 'f', remove: ['d'], blocks: [{ id: 'a', outputs: { failure: null } }] });
+  assert.deepEqual(gone.doc.flows[0].edges.map((x) => x.out), ['next']);
+  assert.ok(gone.problems.some((p) => p.level === 'warning' && p.block === 'e'));
+  const named = patch(doc, { flow: 'f', name: 'G', blocks: [{ id: 'a', label: 'First', request: 'Post' }] });
+  assert.deepEqual([named.doc.flows[0].name, named.doc.flows[0].nodes[1].label, named.doc.flows[0].nodes[1].data.name], ['G', 'First', 'Post']);
+  refused(() => patch(doc, { flow: 'f', remove: ['s'] }), /cannot be removed/);
+  refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'a', type: 'delay' }] }), /remove it and add another/);
+  refused(() => patch(doc, { flow: 'nope' }), /No flow named/);
+  // a problem that was there does not prevent another change
+  const lost = structuredClone(doc); lost.flows[0].nodes[1].data.requestId = 'gone';
+  assert.equal(patch(lost, { flow: 'f', blocks: [{ id: 'e', settings: { message: 'bye' } }] }).problems[0].level, 'error');
+  assert.equal(patch(lost, { flow: 'f', blocks: [{ id: 'a', settings: { retries: 3 } }] }).doc.flows[0].nodes[1].data.requestId, 'gone');
+});
+
+test('flows that run a flow: named when a change or a deletion breaks them, and no circles', () => {
+  let { doc } = create(workspace(), { name: 'In', blocks: [start({ next: 'e' }, { settings: { inputs: [{ name: 'who', value: '' }] } }), { id: 'e', type: 'end' }] });
+  ({ doc } = create(doc, { name: 'Out', blocks: [start({ next: 'c' }), { id: 'c', type: 'flow', flow: 'In', settings: { inputs: [{ name: 'who', value: 'ada' }] } }] }));
+  const [inner, outer] = doc.flows;
+  assert.deepEqual(outer.nodes[1].data, { flowId: inner.id, name: 'In', inputs: [{ name: 'who', value: 'ada' }] });
+  assert.deepEqual(patch(doc, { flow: 'In', blocks: [{ id: 's', settings: { inputs: [] } }] }).breaks, [{ flow: outer.id, name: 'Out' }]);
+  assert.deepEqual(patch(doc, { flow: 'In', blocks: [{ id: 'e', settings: { message: 'x' } }] }).breaks, []);
+  refused(() => patch(doc, { flow: 'In', blocks: [{ id: 'l', type: 'flow', flow: 'Out' }, { id: 's', outputs: { next: 'l' } }] }), /in circles/);
+  const r = deleteFlow(doc, { flow: 'In' });
+  assert.deepEqual([r.doc.flows.map((f) => f.name), r.breaks, r.changes], [['Out'], [{ flow: outer.id, name: 'Out' }], ['- flow "In"']]);
+});

@@ -189,9 +189,17 @@ function createAccess({ policy, workspaces, app, created = new Set() }) {
         await need(ws, rights, 'workspaces', 'delete');
         return {};
       }
-      case 'list_schemas':
       case 'list_flows':
       case 'get_flow':
+      case 'upsert_flow':
+      case 'patch_flow':
+      case 'delete_flow': {
+        const { ws, rights } = await fileRights(args.workspace);
+        await need(ws, rights, 'requests', 'read');
+        await need(ws, rights, 'flows', tool === 'delete_flow' ? 'delete' : (tool === 'upsert_flow' || tool === 'patch_flow' ? 'write' : 'read'));
+        return {};
+      }
+      case 'list_schemas':
       case 'upsert_schema': {
         const { ws, rights } = await fileRights(args.workspace);
         await need(ws, rights, 'requests', tool === 'upsert_schema' ? 'write' : 'read');
