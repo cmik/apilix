@@ -5,6 +5,7 @@ const { app, BrowserWindow, shell, ipcMain, dialog, safeStorage, Menu } = requir
 const { writeFileAtomicSync } = require('./atomic-write');
 const { createNavigationGuard } = require('./navigation-guard');
 const { createCloseGuard } = require('./close-guard');
+const { createNativeAccess } = require('./native-access');
 const { protectStoredSecrets } = require('./stored-secrets');
 const path = require('path');
 const fs = require('fs');
@@ -199,6 +200,23 @@ function createWindow() {
   });
 }
 
+// What the page may ask: see native-access.js. Its questions are native, so that the page cannot answer them.
+const nativeAccess = createNativeAccess({
+  dataDir: () => app.getPath('userData'),
+  writeJson: (file, data) => writeFileAtomicSync(file, JSON.stringify(data, null, 2)),
+  ask: async ({ message, detail }) => {
+    const { response } = await dialog.showMessageBox(mainWindow, { type: 'question', message, detail, buttons: ['Allow', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
+    return response === 0;
+  },
+});
+
+/** The environment for programs the user drives: without the token of the local server. */
+function envForPrograms() {
+  const env = { ...process.env };
+  delete env.APILIX_ACCESS_TOKEN;
+  return env;
+}
+
 // Without a folder, Electron opens its dialogs in Downloads each time: go back to the last folder used.
 let lastFolder;
 
@@ -211,12 +229,13 @@ handleFromApp('choose-export-folder', async () => {
   });
   if (result.canceled) return null;
   lastFolder = result.filePaths[0];
+  nativeAccess.folderPicked(lastFolder);
   return result.filePaths[0];
 });
 
-// IPC: write a file straight to disk (used after folder is chosen)
+// IPC: write a file into the folder chosen above
 handleFromApp('save-file-to-disk', async (_event, { filePath, content }) => {
-  fs.writeFileSync(filePath, content, 'utf8');
+  fs.writeFileSync(nativeAccess.inPickedFolder(filePath), content, 'utf8');
 });
 
 // IPC: open a Save As dialog and write response body to the chosen path
@@ -237,22 +256,14 @@ function getUserDataDir() {
   return app.getPath('userData');
 }
 
-function assertInsideUserData(filePath) {
-  const base = path.resolve(getUserDataDir());
-  const resolved = path.resolve(filePath);
-  if (!resolved.startsWith(base + path.sep) && resolved !== base) {
-    throw new Error('Path traversal detected: path must be inside userData');
-  }
-}
-
 // Returns the userData directory path
 handleFromApp('get-data-dir', () => getUserDataDir());
 
-// Read and parse a JSON file from disk (must be inside userData)
+// Read and parse a JSON file from disk (one of the files of the page in userData)
 handleFromApp('read-json-file', async (_event, { filePath }) => {
-  assertInsideUserData(filePath);
+  const file = nativeAccess.jsonFile(filePath);
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = fs.readFileSync(file, 'utf8');
     return JSON.parse(content);
   } catch (err) {
     if (err.code === 'ENOENT') return null;
@@ -260,37 +271,36 @@ handleFromApp('read-json-file', async (_event, { filePath }) => {
   }
 });
 
-// Write JSON data to a file (must be inside userData); creates parent directories
+// Write JSON data to a file (one of the files of the page in userData); creates parent directories
 handleFromApp('write-json-file', async (_event, { filePath, data }) => {
-  assertInsideUserData(filePath);
-  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2));
+  writeFileAtomicSync(nativeAccess.jsonFile(filePath), JSON.stringify(data, null, 2));
 });
 
-// Delete a file (must be inside userData); no-ops if not found
+// Delete a file (one of the files of the page in userData); no-ops if not found
 handleFromApp('delete-file', async (_event, { filePath }) => {
-  assertInsideUserData(filePath);
+  const file = nativeAccess.jsonFile(filePath);
   try {
-    fs.unlinkSync(filePath);
+    fs.unlinkSync(file);
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
 });
 
-// Recursively delete a directory (must be inside userData)
+// Recursively delete a directory (one of the files of the page in userData)
 handleFromApp('delete-directory', async (_event, { dirPath }) => {
-  assertInsideUserData(dirPath);
+  const dir = nativeAccess.deletableFolder(dirPath);
   try {
-    fs.rmSync(dirPath, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
 });
 
-// List files in a directory (must be inside userData)
+// List files in a directory (one of the files of the page in userData)
 handleFromApp('list-dir', async (_event, { dirPath }) => {
-  assertInsideUserData(dirPath);
+  const dir = nativeAccess.listedFolder(dirPath);
   try {
-    return fs.readdirSync(dirPath);
+    return fs.readdirSync(dir);
   } catch (err) {
     if (err.code === 'ENOENT') return [];
     throw err;
@@ -307,13 +317,13 @@ handleFromApp('open-file-dialog', async (_event, { filters } = {}) => {
   });
   if (result.canceled) return null;
   lastFolder = path.dirname(result.filePaths[0]);
+  nativeAccess.filePicked(result.filePaths[0]);
   return result.filePaths[0];
 });
 
 // Reveal a path in Finder / Explorer
 handleFromApp('shell-open-path', async (_event, { dirPath }) => {
-  assertInsideUserData(dirPath);
-  shell.showItemInFolder(dirPath);
+  shell.showItemInFolder(nativeAccess.shownFolder(dirPath));
 });
 
 // Encrypt a string using OS keychain (safeStorage)
@@ -380,17 +390,12 @@ handleFromApp('get-presigned-url', async (_event, payload) => {
   return getSignedUrl(client, commandByOperation[operation], { expiresIn: 60 });
 });
 
-// Read a text file from an arbitrary path selected via open-file-dialog
-// (not restricted to userData — the path came from a user-triggered OS dialog)
+// Read a text file the user picked with open-file-dialog
 handleFromApp('read-text-file', async (_event, { filePath }) => {
-  const stats = fs.statSync(filePath);
+  const file = nativeAccess.pickedFile(filePath);
+  const stats = fs.statSync(file);
   if (stats.size > 1024 * 1024) throw new Error('File too large (max 1 MB)');
-  return fs.readFileSync(filePath, 'utf8');
-});
-
-// IPC: open DevTools from any build (useful for diagnosing production issues)
-handleFromApp('open-devtools', () => {
-  if (mainWindow) mainWindow.webContents.openDevTools();
+  return fs.readFileSync(file, 'utf8');
 });
 
 // Poll the Express health endpoint using Node's built-in http module.
@@ -585,13 +590,16 @@ app.whenReady().then(async () => {
 // IPC: spawn Chrome with remote debugging enabled for CDP capture
 handleFromApp('cdp-launch-chrome', async (_event, { chromePath, port }) => {
   if (cdpChromeProcess) return { ok: true, alreadyRunning: true };
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('The port must be a number from 1024 to 65535');
+  const program = await nativeAccess.browser(chromePath);
+  if (cdpChromeProcess) return { ok: true, alreadyRunning: true }; // started while the question was open
   const { spawn } = require('child_process');
-  cdpChromeProcess = spawn(chromePath, [
+  cdpChromeProcess = spawn(program, [
     `--remote-debugging-port=${port}`,
     '--user-data-dir=/tmp/apilix-cdp',
     '--no-first-run',
     '--no-default-browser-check',
-  ], { detached: false });
+  ], { detached: false, env: envForPrograms() });
   cdpChromeProcess.on('exit', () => { cdpChromeProcess = null; });
   cdpChromeProcess.on('error', (err) => { writeLog('CDP Chrome error: ' + err.message); cdpChromeProcess = null; });
   return { ok: true };
@@ -634,6 +642,7 @@ handleFromApp('terminal-start', async (_event, rawOpts = {}) => {
     const details = ptyLoadError ? ` (${ptyLoadError.message})` : '';
     throw new Error(`Integrated terminal is unavailable because node-pty could not be loaded${details}.`);
   }
+  await nativeAccess.terminal();
   const opts = rawOpts && typeof rawOpts === 'object' ? rawOpts : {};
   // Validate shellPath: must be an absolute path to an existing file.
   const shell = (() => {
@@ -653,7 +662,7 @@ handleFromApp('terminal-start', async (_event, rawOpts = {}) => {
     cols,
     rows,
     cwd: workingDir,
-    env: process.env,
+    env: envForPrograms(),
   });
 
   terminalSessions.set(sessionId, { proc, shell, cwd: workingDir, pid: proc.pid });

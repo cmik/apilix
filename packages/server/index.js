@@ -3172,6 +3172,9 @@ app.use('/api/schedules', createScheduleRouter(scheduler));
 // ─── Start ─────────────────────────────────────────────────────────────────────
 
 listenAll(() => http.createServer(app), PORT, bindAddresses(process.env.APILIX_HOST))
-  .then(() => console.log(`\n  APILIX server running on http://localhost:${PORT}\n`))
+  .then(() => {
+    console.log(`\n  APILIX server running on http://localhost:${PORT}\n`);
+    if (!process.env.APILIX_ACCESS_TOKEN) console.log('  No access token: any program of this computer can use it. `npm start` makes one, or set APILIX_ACCESS_TOKEN.\n');
+  })
   // same as app.listen: a port that cannot be opened is an uncaught error (Electron loads this file in its process)
   .catch(err => setImmediate(() => { throw err; }));
