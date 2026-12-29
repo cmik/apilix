@@ -298,7 +298,7 @@ describe('what an agent changes in the flows', () => {
     const created = sensitiveChanges(of(), next);
     expect(created.map(c => [c.label, c.before])).toEqual([['New flow "F"', null], ['Flow "F" › Script: script', null]]);
     expect(created[1].after).toBe('a()\nb()');
-    expect(created[0].after).not.toContain('a()');
+    expect(created[0].after).toBe('name: F\n[x] script: {"collectionId":"c"}');
     expect(sensitiveChanges(next, next)).toEqual([]);
     const edited = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'c()' })));
     expect(sensitiveChanges(next, edited)).toEqual([{ label: 'Flow "F" › Script: script', before: 'a()\nb()', after: 'c()' }]);

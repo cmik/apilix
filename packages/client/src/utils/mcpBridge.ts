@@ -187,6 +187,20 @@ const countRequests = (items: any[] = []): number => items.reduce((n, i) => n + 
 /** Shown next to a change of a collection or folder: what is set there applies to what it holds. */
 const belowText = (items: any[] = []): string => { const n = countRequests(items); return ` (${n} request${n === 1 ? '' : 's'} below)`; };
 
+const isScript = (n: any): boolean => n?.type === 'script' && !!n.data && typeof n.data === 'object';
+/** A flow as text: a line for each block and each link, with everything they hold but the scripts and the ids of the links. */
+function flowText(flow: unknown): string {
+  const { id: _id, name, nodes, edges, ...rest } = flowContent(flow) as Record<string, any>;
+  const lines = [`name: ${name}`, ...Object.entries(rest).filter(([k]) => k !== 'version').map(([k, v]) => `${k}: ${text(v)}`)];
+  for (const n of nodes) {
+    if (!n || typeof n !== 'object') { lines.push(JSON.stringify(n)); continue; }
+    const { id, type, data, ...more } = n;
+    const shown = isScript(n) ? { ...data, script: undefined } : data;
+    lines.push(`[${id}] ${type}: ${JSON.stringify(shown)}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
+  }
+  return [...lines, ...edges.map((e: any) => (e && typeof e === 'object' ? `${e.from} (${e.out}) → ${e.to}` : JSON.stringify(e)))].join('\n');
+}
+
 export function sensitiveChanges(
   current: WorkspaceData,
   next: WorkspaceData,
@@ -295,8 +309,6 @@ export function sensitiveChanges(
   }
   // what a flow sends, where, and with which values; blocks that only moved do not count
   // (a script has an entry of its own, to be read as code)
-  const isScript = (n: any) => n?.type === 'script' && !!n.data && typeof n.data === 'object';
-  const flowText = (f: any) => JSON.stringify(flowContent({ ...f, nodes: f.nodes.map((n: any) => (isScript(n) ? { ...n, data: { ...n.data, script: undefined } } : n)) }), null, 1);
   const scriptBlocks = (f: any) => new Map<string, any>((f?.nodes ?? []).filter(isScript).map((n: any) => [n.id, n]));
   const flowsBefore = readFlows(cur.flows);
   for (const now of readFlows(nxt.flows)) {
