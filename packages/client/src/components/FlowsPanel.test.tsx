@@ -85,6 +85,16 @@ describe('the list of flows', () => {
       expect(flow().edges).toHaveLength(2);
       fireEvent.click(screen.getByLabelText('Undo'));
       expect(flow().edges).toHaveLength(3);
+      // the block a link starts from goes away: the next tap is not for that link, and it does not come back with the block
+      fireEvent.click(screen.getByLabelText('Link next of Delay'));
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Delete'));
+      expect(flow().nodes).toHaveLength(2);
+      fireEvent.click(screen.getByLabelText('Undo'));
+      expect(flow().nodes).toHaveLength(3);
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      fireEvent.click(screen.getByLabelText('Link when done of Loop'));
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     } finally { vi.unstubAllGlobals(); }
   });
 

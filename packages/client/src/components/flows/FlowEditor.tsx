@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { checkFlow, MAX_NODES, nodeLabel, subFlows } from '@apilix/core/flow-model';
+import { checkFlow, MAX_NODES, nodeLabel, outputsOf, subFlows } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
@@ -63,6 +63,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const edges = useMemo(() => drawableEdges(flow.edges, nodes), [flow.edges, nodes]);
   // what an undo or a sync took away is no longer selected
   const selected = useMemo<ReadonlySet<string>>(() => new Set(nodes.filter(n => chosenNodes.has(n.id)).map(n => n.id)), [nodes, chosenNodes]);
+  // and a link is not made from an output that is gone
+  if (linking && !nodes.some(n => n.id === linking.id && outputsOf(n).includes(linking.out))) setLinking(null);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
   const webOnly = useWebOnly();
   const issues = useMemo(() => [
@@ -116,7 +118,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       // without a place: to the right of the chosen block, linked to its free output
       const only = !at && selected.size === 1 ? [...selected][0] : null;
       const from = after ?? (only && freeOutput(g, only) ? { id: only, out: freeOutput(g, only)! } : null);
-      const place = at ?? placeAfter(g, from?.id ?? only);
+      const place = at ?? placeAfter(g, from?.id ?? only, node);
       return addBlock(g, { ...node, x: Math.round(place.x), y: Math.round(place.y) }, from);
     });
     pick([node.id]);

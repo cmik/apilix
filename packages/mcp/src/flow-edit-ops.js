@@ -332,7 +332,7 @@ function place(flow, fresh, all) {
   while (waiting.size > 0) {
     const link = flow.edges.find((e) => waiting.has(e.to) && !waiting.has(e.from));
     const node = link ? waiting.get(link.to) : waiting.values().next().value;
-    const spot = { ...node, ...placeAfter({ nodes: placed, edges: [] }, link ? link.from : null) };
+    const spot = { ...node, ...placeAfter({ nodes: placed, edges: [] }, link ? link.from : null, node) };
     waiting.delete(node.id); placed.push(spot); at.set(node.id, spot);
   }
   return { ...flow, nodes: flow.nodes.map((n) => at.get(n.id) || n) };
