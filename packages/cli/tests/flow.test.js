@@ -75,9 +75,15 @@ test('flow run: usage mistakes are exit code 2, before anything is sent', () => 
   assert.deepEqual(hits, []);
 }));
 
-test('flow run: values encrypted by the desktop app are said to be missing', () => setup(async ({ base, dir }) => {
+test('flow run: values encrypted by the desktop app are said to be missing', () => setup(async ({ base, hits, dir }) => {
   const doc = workspace(base, { globalVariables: { key: `djEw${'A'.repeat(30)}` } });
   assert.match((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1'])).err, /1 secret value\(s\) are encrypted/);
+  // a value given with --globals is not hidden by the one that cannot be read
+  doc.environments[0].values[0].value = `djEw${'A'.repeat(30)}`;
+  await fs.writeFile(path.join(dir, 'g.json'), JSON.stringify({ stage: 'given', key: 'k' }));
+  const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1', '--globals', 'g.json']);
+  assert.match(hits.find((h) => h.includes('given')) || '', /e=given/);
+  assert.doesNotMatch(r.err, /encrypted/);
 }));
 
 test('flow list', () => setup(async ({ base, dir }) => {

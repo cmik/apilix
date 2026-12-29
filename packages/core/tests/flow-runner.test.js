@@ -14,6 +14,7 @@ const server = http.createServer((req, res) => {
     calls.push(`${req.method} ${req.url}${body ? ` ${body}` : ''}${req.headers.authorization ? ` [${req.headers.authorization}]` : ''}`);
     const json = (status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'x-next': 'page2' }); res.end(typeof data === 'string' ? data : JSON.stringify(data)); };
     if (url.pathname === '/login') return json(200, '{"token":"t0k","id":12345678901234567890,"items":[{"id":7,"name":"a"},{"id":8,"name":"b"},{"id":9,"name":"c"}]}');
+    if (url.pathname === '/xml') { res.writeHead(200, { 'content-type': 'application/xml' }); return void res.end('<items><item>only</item></items>'); }
     if (url.pathname === '/missing') return json(404, { error: 'none' });
     if (url.pathname === '/flaky') return json(++flaky < 3 ? 503 : 200, { n: flaky });
     if (url.pathname === '/slow') return void setTimeout(() => json(200, {}), 150);
@@ -175,4 +176,75 @@ test('a variable copied from a secret is sent, but neither shown nor readable by
   assert.match(out.steps[3].result.testResults[0].name, /^copy is [^|]*\|[^|]*\|[^|]*\|ok$/);
   assert.ok(!out.steps[3].result.testResults[0].name.includes('s3cret'));
   assert.equal(out.message, 'with {{copy}}');
+});
+
+test('a linked schema alone does not make an HTTP error a success', async () => {
+  const cols = collections();
+  cols[0].item.find((i) => i.id === 'missing').request.apilix = { schemaLinks: [{ match: 'default', schemaId: 'sc' }] };
+  const out = await run(flow([r('a', 'missing')], 's>a'), { collections: cols, schemas: [{ id: 'sc', name: 'S', schema: { type: 'array' } }], schemaMode: 'warn' });
+  assert.equal(out.steps[1].result.testResults.length, 1); // the schema was checked
+  assert.equal(out.status, 'failed');
+});
+
+test('a long id keeps its digits when the request has assertions', async () => {
+  const cols = collections();
+  cols[0].item[0].item[0].apilix = { assertions: [{ type: 'status', op: 'equals', value: '200' }] };
+  const out = await run(flow([r('a', 'login'), n('v', 'variable', { name: 'id', mode: 'response', path: 'id' })], 's>a a>v'), { collections: cols });
+  assert.equal(out.steps[1].result.testResults.length, 1);
+  assert.equal(out.steps[2].value.text, '12345678901234567890');
+});
+
+test('a loop can do its 500 turns; loops that hold only loops are stopped', async () => {
+  const count = (id) => n(id, 'loop', { mode: 'count', count: '500', max: 500, itemVar: id, indexVar: `${id}i` });
+  const out = await run(flow([count('l'), n('v', 'variable', { name: 'x', value: '{{l}}' })], 's>l l>v'));
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(out.steps.filter((x) => x.type === 'variable').length, 500);
+  const nested = await run(flow([count('l'), count('m'), n('d', 'loop', { mode: 'count', count: '0' })], 's>l l>m m>d'));
+  assert.equal(nested.status, 'failed');
+  assert.match(nested.message, /stopped after 5000 steps/);
+});
+
+test('scripts cannot read the items of a protected list; conditions do not tell a protected value', async () => {
+  const cols = collections();
+  cols[0].item.push(req('peek', '/peek?k={{it}}', { auth: { type: 'noauth' } }, [script('test', 'apx.test("it is " + [apx.iterationData.get("it"), apx.environment.get("it"), apx.iterationData.get("i")].join("|"), () => {});')]));
+  const long = 'eyJ'.repeat(60);
+  const f = flow([n('l', 'loop', { mode: 'variable', variable: 'keys', itemVar: 'it', indexVar: 'i' }), r('a', 'peek'), n('c', 'condition', { rules: [{ on: 'variable', name: 'jwt', op: 'equals', value: 'x' }, { on: 'variable', name: 'keys', path: '[0]', op: 'equals', value: 'x' }] })], 's>l l>a l.done>c');
+  const out = await run(f, { collections: cols, environment: { keys: '["s3cret-one"]', jwt: long }, secretKeys: ['keys', 'jwt'] });
+  assert.equal(calls[0], 'GET /peek?k=s3cret-one');
+  const text = JSON.stringify(out.steps.map((x) => [x.rules, x.message, x.result && x.result.testResults]));
+  assert.ok(!text.includes('s3cret') && !text.includes('eyJ'), text);
+  assert.match(text, /\|0"/); // the position is not one
+});
+
+test('a request without an answer has no body to read, and the failure path and the attempts apply to a token that cannot be had', async () => {
+  const cols = collections();
+  cols[0].item.push({ id: 'down', name: 'down', request: { method: 'GET', url: { raw: 'http://127.0.0.1:1/' }, auth: { type: 'noauth' } } });
+  const read = await run(flow([r('a', 'down'), n('v', 'variable', { name: 'x', mode: 'response', pick: 'body' })], 's>a a.failure>v'), { collections: cols });
+  assert.equal(read.status, 'failed');
+  assert.match(read.message, /got no response/);
+  const rule = (op) => ({ on: 'response', assertion: { type: 'body', op } });
+  const body = await run(flow([r('a', 'down'), n('c', 'condition', { rules: [rule('not-empty')] })], 's>a a.failure>c'), { collections: cols });
+  assert.equal(body.steps[2].out, 'false');
+  cols[0].item.push(req('oauth', '/reads', { auth: { type: 'oauth2', oauth2: { grantType: 'client_credentials', tokenUrl: `${base}/missing`, clientId: 'a', clientSecret: 'b' } } }));
+  calls.length = 0;
+  const token = await run(flow([r('a', 'oauth', { retries: 1, retryDelay: 0 }), n('e', 'end', { status: 'success' })], 's>a a.failure>e'), { collections: cols });
+  assert.equal(token.status, 'passed', token.message);
+  assert.equal(calls.filter((c) => c.includes('/missing')).length, 2, calls.join());
+});
+
+test('lists in variables, empty counts, one-item XML lists, a variable named like the item', async () => {
+  const on = (value, op, v) => ({ v: value, rule: { on: 'variable', name: 'x', op, value: v } });
+  for (const [{ v, rule }, expected] of [[on('[]', 'length-gt', '0'), 'false'], [on('[1,2]', 'length-equals', '2'), 'true'], [on('abc', 'length-equals', '3'), 'true'], [on('["ab"]', 'contains', 'a'), 'false'], [on('12345', 'length-equals', '5'), 'true']]) {
+    const out = await run(flow([n('c', 'condition', { rules: [rule] })], 's>c'), { environment: { x: v } });
+    assert.equal(out.steps[1].out, expected, `${v} ${rule.op}`);
+  }
+  const empty = await run(flow([n('l', 'loop', { mode: 'count', count: '{{n}}' })], 's>l'), { environment: { n: '' } });
+  assert.match(empty.message, /not a number of turns/);
+  const cols = collections();
+  cols[0].item.push(req('xml', '/xml', { auth: { type: 'noauth' } }));
+  const xml = await run(flow([r('a', 'xml'), n('l', 'loop', { path: 'items.item' }), n('v', 'variable', { name: 'x', value: '{{item}}' })], 's>a a>l l>v'), { collections: cols });
+  assert.equal(xml.status, 'passed', xml.message);
+  assert.equal(xml.steps[3].value.text, 'only');
+  const named = await run(flow([n('l', 'loop', { mode: 'count', count: '2' }), n('v', 'variable', { name: 'item', value: 'new{{item}}' }), r('a', 'other', {}, 'c2'), n('w', 'variable', { name: 'y', value: '{{item}}' })], 's>l l>v v>a a>w'));
+  assert.deepEqual(named.steps.filter((x) => x.nodeId === 'w').map((x) => x.value.text), ['new1', 'new2']);
 });

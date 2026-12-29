@@ -39,12 +39,16 @@ function chooseEnvironment(workspace, flow, wanted) {
   return id ? list.find((e) => e._id === id) || null : null;
 }
 
-/** Values the desktop app encrypted with the key of a computer cannot be read here: they are left empty, and counted. */
-function withoutEncrypted(vars) {
+/**
+ * Values the desktop app encrypted with the key of a computer cannot be read here: they are left empty, and counted.
+ * One that `given` has is left out instead: it would hide the value the user passed.
+ */
+function withoutEncrypted(vars, given = {}) {
   let count = 0;
   const out = {};
   for (const [key, value] of Object.entries(vars)) {
-    if (looksEncrypted(value)) { count++; out[key] = ''; } else out[key] = value;
+    if (!looksEncrypted(value)) out[key] = value;
+    else if (!given[key]) { count++; out[key] = ''; }
   }
   return { vars: out, count };
 }

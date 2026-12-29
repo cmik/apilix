@@ -1505,8 +1505,8 @@ async function runFlowCommand(args, io) {
   const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
   const globalsJson = f.globals ? await readJsonFile(io, f.globals, 'globals') : null;
   const environment = normalizeEnvironment(environmentJson);
-  const env = withoutEncrypted(environment.vars);
   const globals = withoutEncrypted({ ...normalizeVariableMap(workspace.globalVariables || {}, 'globals'), ...normalizeVariableMap(globalsJson, 'globals') });
+  const env = withoutEncrypted(environment.vars, globals.vars);
   if (env.count + globals.count > 0) warn(`${env.count + globals.count} secret value(s) are encrypted by the desktop app and were left empty: pass them with --environment or --globals.`);
 
   // a connection that is not complete must not keep a flow that does not use it from running

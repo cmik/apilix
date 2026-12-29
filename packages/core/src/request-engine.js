@@ -2156,7 +2156,9 @@ async function executeRequest(item, context) {
   const wire = result[WIRE_TEXT];
   const response = { status, headers: result.headers || {}, responseTime: result.responseTime, body: typeof wire === 'string' ? wire : result.body };
   const tests = evaluateAssertions(assertions, response, { resolve: (t) => resolveVariables(t, vars) });
-  return tests.length > 0 ? { ...result, testResults: [...(result.testResults || []), ...tests] } : result;
+  if (tests.length === 0) return result;
+  const checked = { ...result, testResults: [...(result.testResults || []), ...tests] };
+  return typeof wire === 'string' ? withWireText(checked, wire) : checked; // spreading left it behind
 }
 
 module.exports = { executeRequest, WIRE_TEXT, buildVariables, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };

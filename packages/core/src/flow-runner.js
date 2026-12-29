@@ -17,8 +17,10 @@ const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('
 const { xmlToObject, looksLikeXml } = require('./xml-object');
 const { checkFlow, nodeLabel } = require('./flow-model');
 
-/** A flow that goes round in circles (a condition that never changes) stops here. */
+/** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
+/** ...unless there are too many of them: loops that hold nothing but loops. */
+const MAX_ALL_STEPS = 5000;
 const MAX_ITEM_FIELDS = 100;
 const MAX_SHOWN = 200;
 
@@ -48,8 +50,12 @@ function bodyData(result) {
   }
 }
 
+const isXml = (result) => { try { parseJson(received(result)); return false; } catch { return looksLikeXml(received(result)); } };
+
 function pickValue(source, result) {
   if (!result) throw new BlockError('there is no response to read yet');
+  // the body of a request that failed on the way is the text of the error
+  if (result.error) throw new BlockError(`the request got no response (${shown(String(result.error))})`);
   if (source.pick === 'status') {
     const status = schemaStatus(result);
     if (status === null || status === undefined) throw new BlockError('the response has no status');
@@ -73,8 +79,13 @@ function checkVariable(rule, vars, resolve) {
   const name = `Variable ${rule.name}${rule.path ? ` ${rule.path}` : ''}`;
   const known = Object.prototype.hasOwnProperty.call(vars, rule.name) && vars[rule.name] !== undefined && vars[rule.name] !== null;
   let body = known ? JSON.stringify(String(vars[rule.name])) : '';
-  if (known && (rule.path || ['gt', 'gte', 'lt', 'lte', 'type'].includes(rule.op))) {
-    try { JSON.parse(vars[rule.name]); body = String(vars[rule.name]); } catch { /* a plain text */ }
+  if (known) {
+    // a list or an object is one for its length and what it contains; "12" stays a text there, and a number for "greater than"
+    const asJson = rule.path || ['gt', 'gte', 'lt', 'lte', 'type'].includes(rule.op);
+    const asList = rule.op.startsWith('length-') || rule.op === 'contains' || rule.op === 'not-contains';
+    if (asJson || asList) {
+      try { const value = JSON.parse(vars[rule.name]); if (asJson || (value && typeof value === 'object')) body = String(vars[rule.name]); } catch { /* a plain text */ }
+    }
   }
   const assertion = { type: 'json', path: rule.path || '$', op: rule.op, value: rule.value };
   const label = describeAssertion(assertion).replace(/^JSON \S*/, () => name);
@@ -145,6 +156,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let lastCollection; // and its collection, whose variables the other blocks can use
 
   const row = () => Object.assign({}, flowVars, ...frames.map((f) => f.vars));
+  /** The innermost loop that gives a value to this name, if any: it wins over the variable of the flow. */
+  const frameOf = (name) => [...frames].reverse().find((f) => Object.prototype.hasOwnProperty.call(f.vars, name));
   const variables = () => {
     const at = byCollection.get(lastCollection);
     return buildVariables(environment, collectionVariables.get(lastCollection) || {}, globals, row(), at ? at.collection.variable : []);
@@ -163,25 +176,30 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
   /** Flow variables that hold a value scripts cannot read: they cannot read them either, and they are not shown. */
   const hidden = new Set();
+  const hiddenNow = () => Object.keys(row()).filter((name) => { const frame = frameOf(name); return frame ? frame.hidden.has(name) : hidden.has(name); });
+  const protectedNames = () => new Set([...(isObject(payload.secretKeys) ? Object.values(payload.secretKeys).flat() : payload.secretKeys || []), ...hiddenNow()]);
+  const isProtected = (name) => protectedNames().has(name);
   const holdsSecret = (template, value) => {
     const vars = variables();
-    const names = [...new Set([...(isObject(payload.secretKeys) ? Object.values(payload.secretKeys).flat() : payload.secretKeys || []), ...hidden])];
-    return names.some((name) => {
+    return [...protectedNames()].some((name) => {
       const secret = Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name] ?? '') : '';
       // a very short value would be found everywhere: only a direct use counts
       return secret !== '' && value.includes(secret) && (secret.length >= 4 || template.includes(name));
     });
   };
   const setVariable = (name, value, secret) => {
-    flowVars[name] = value;
-    if (secret) hidden.add(name); else hidden.delete(name);
+    // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
+    const frame = frameOf(name);
+    (frame ? frame.vars : flowVars)[name] = value;
+    const names = frame ? frame.hidden : hidden;
+    if (secret) names.add(name); else names.delete(name);
   };
 
   const sendRequest = async (node, request, at) => {
     const rowVars = row();
     // given as variables of the environment: scripts read the columns of a data row, but not a protected variable
     const kept = {};
-    for (const name of hidden) if (Object.prototype.hasOwnProperty.call(rowVars, name)) { kept[name] = rowVars[name]; delete rowVars[name]; }
+    for (const name of hiddenNow()) { kept[name] = rowVars[name]; delete rowVars[name]; }
     const own = environment;
     const context = {
       environment: { ...own, ...kept }, globals, cookies,
@@ -203,7 +221,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
       secretKeys: [...secretsOf(node.data.collectionId), ...Object.keys(kept)],
       allowedDomains: domainsOf(node.data.collectionId),
     };
-    const result = await executeRequest(request, context);
+    let result;
+    try { result = await executeRequest(request, context); } catch (e) {
+      // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
+      const error = String((e && e.message) || e);
+      result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
+    }
     if (result.updatedEnvironment) {
       environment = { ...result.updatedEnvironment };
       for (const name of Object.keys(kept)) {
@@ -220,10 +243,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
     return result;
   };
 
-  /** A request that has checks succeeds when they pass, whatever its status; without any, an HTTP error status is a failure. */
+  /** A request that has checks succeeds when they pass, whatever its status; without any (a schema is not one), an HTTP error status is a failure. */
   const succeeded = (result) => {
     if (isResultFailed(result)) return false;
-    if (result.skipped || (result.testResults || []).some((t) => t && t.passed === true)) return true;
+    if (result.skipped || (result.testResults || []).some((t) => t && t.passed === true && !t.synthetic)) return true;
     const status = schemaStatus(result);
     return !(typeof status === 'number' && status >= 400);
   };
@@ -265,11 +288,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const rules = node.data.rules.map((rule) => {
         if (rule.on === 'variable') {
           const checked = checkVariable(rule, variables(), resolve);
-          return checked.error && holdsSecret(rule.name, checked.error) ? { ...checked, error: 'The value is different (it is a secret)' } : checked;
+          // the error holds the value, or a part of it
+          return checked.error && isProtected(rule.name) ? { ...checked, error: 'The rule is not met (the value is a secret)' } : checked;
         }
         const result = responseOf(rule.from);
         if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
-        const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: received(result) }, { resolve });
+        const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: result.error ? '' : received(result) }, { resolve });
         return { name: checked.name, passed: checked.passed, error: checked.error };
       });
       const passed = node.data.match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed);
@@ -286,8 +310,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         let items;
         let total;
         if (d.mode === 'count') {
-          total = Number(resolve(d.count).trim());
-          if (!Number.isInteger(total) || total < 0) throw new BlockError(`"${shown(resolve(d.count))}" is not a number of turns`);
+          const asked = resolve(d.count).trim();
+          total = Number(asked);
+          if (asked === '' || !Number.isInteger(total) || total < 0) throw new BlockError(`"${shown(resolve(d.count))}" is not a number of turns`);
           items = Array.from({ length: Math.min(total, d.max) }, (_, i) => i + 1);
         } else {
           let list;
@@ -295,13 +320,17 @@ async function executePreparedFlowRun(prepared, options = {}) {
             const vars = variables();
             if (!Object.prototype.hasOwnProperty.call(vars, d.variable)) throw new BlockError(`the variable "${d.variable}" is not set`);
             try { list = parseJson(String(vars[d.variable])); } catch { list = undefined; }
-          } else list = pickValue({ pick: 'json', path: d.path }, responseOf(d.from));
+          } else {
+            const from = responseOf(d.from);
+            list = pickValue({ pick: 'json', path: d.path }, from);
+            if (!Array.isArray(list) && isXml(from)) list = [list]; // XML does not tell a list of one from a plain element
+          }
           if (!Array.isArray(list)) throw new BlockError(d.mode === 'variable' ? `the variable "${d.variable}" is not a JSON list` : `"${d.path}" is not a list`);
           total = list.length;
           items = list.slice(0, d.max);
         }
         if (total > items.length) notes.push(`${total} turns asked, limited to ${items.length} by the block`);
-        frame = { nodeId: node.id, index: 0, items, vars: {} };
+        frame = { nodeId: node.id, index: 0, items, vars: {}, hidden: new Set(), secret: d.mode === 'variable' && isProtected(d.variable) };
         frames.push(frame);
       }
       if (frame.index >= frame.items.length || !nextOf(node, 'each')) {
@@ -312,6 +341,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
       frame.vars = { [d.itemVar]: asText(item), [d.indexVar]: String(frame.index) };
       // {{item.id}}: the plain fields of an item
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
+      const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
+      frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
       return { out: 'each', notes, message: `turn ${frame.index + 1} of ${frame.items.length}` };
     },
     variable(node) {
@@ -338,11 +369,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let message = '';
   let node = flow.nodes.find((n) => n.type === 'start');
   let count = 0;
+  let counted = 0; // without the loops
   while (node) {
     if ((await waitForResume(runState)) === 'stopped') { status = 'stopped'; message = 'Stopped'; break; }
     if (Date.now() - startedAt > MAX_RUN_RUNTIME_MS) { status = 'failed'; message = `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`; break; }
-    if (count >= maxSteps) { status = 'failed'; message = `The flow was stopped after ${maxSteps} steps: does it go round in circles?`; break; }
+    if (counted >= maxSteps || count >= MAX_ALL_STEPS) { status = 'failed'; message = `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`; break; }
     count++;
+    if (node.type !== 'loop') counted++;
     const base = { step: count, nodeId: node.id, type: node.type, label: nodeLabel(node), loops: frames.filter((f) => f.nodeId !== node.id).map((f) => ({ nodeId: f.nodeId, turn: f.index + 1, of: f.items.length })) };
     send('step-start', base);
     const from = Date.now();
