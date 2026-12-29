@@ -46,14 +46,14 @@ Download the installer for your platform from the [Releases](https://github.com/
 
 | Platform | Installer |
 |---|---|
-| macOS | `Apilix-x.x.x.dmg` |
-| Windows | `Apilix-x.x.x-portable.exe` (portable, no installation required) |
-| Linux | `Apilix-x.x.x.AppImage` |
+| macOS | `Apilix-x.x.x-arm64.dmg` (Apple Silicon), `Apilix-x.x.x.dmg` (Intel) |
+| Windows | `Apilix Setup x.x.x.exe` |
+| Linux | No desktop installer: `apilix-linux` is the command line; for the app, run it [from source](Getting-Started) |
 
 To download the latest release asset from the terminal, use GitHub CLI:
 
 ```bash
-gh release download --repo cmik/apilix --latest --pattern "Apilix*"
+gh release download --repo cmik/apilix --pattern "Apilix*"
 ```
 
 Or use curl for a direct download (macOS example):
