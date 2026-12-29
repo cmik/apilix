@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { appReducer as reducer, initialState } from '../store';
 import type { ApilixFlow, WorkspaceData } from '../types';
 import { filledFrom, hasContent, loadedShape } from './loadedShape';
+import { deletions, sensitiveChanges } from './mcpBridge';
 import { changedSince, noteWorkspaceState } from './syncGuard';
 import { workspaceDataForSync, workspaceDataFromState } from './workspaceDataFromState';
 import { buildWorkspaceExportPackage, parseWorkspaceExportPackage } from './workspaceExportUtils';
@@ -41,6 +42,15 @@ describe('flows are kept wherever a workspace goes', () => {
   it('export and import of a workspace', () => {
     const pkg = JSON.parse(JSON.stringify(buildWorkspaceExportPackage('W', 'w', data)));
     expect(parseWorkspaceExportPackage(pkg).data.flows).toEqual([flow]);
+  });
+
+  it('an agent cannot change or drop a flow without the user being asked', () => {
+    const changed = { ...flow, nodes: [{ ...flow.nodes[0], data: { environmentId: 'prod' } }] };
+    expect(sensitiveChanges(data, { ...data, flows: [changed] }).map((c) => c.label)).toEqual(['Flow "Checkout"']);
+    expect(sensitiveChanges(data, { ...data, flows: [{ ...flow, nodes: [{ ...flow.nodes[0], x: 99 }] }] })).toEqual([]);
+    expect(deletions(data, { ...data, flows: [] })).toEqual(['Flow "Checkout"']);
+    expect(deletions(data, { ...data, flows: [{ id: 'f1' }] as never })).toEqual(['Flow "Checkout"']);
+    expect(deletions(data, data)).toEqual([]);
   });
 
   it('add, update and delete', () => {

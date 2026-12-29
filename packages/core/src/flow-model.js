@@ -46,6 +46,12 @@ const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const id = (v) => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : null);
 const text = (v, max = MAX_TEXT) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+/** A value a user typed: said when it is cut or is not a text, rather than replaced without a word. */
+function value(v, max, say, what) {
+  if (v !== undefined && !['string', 'number', 'boolean'].includes(typeof v)) say(`${what} that is not a text`);
+  else if (String(v === undefined ? '' : v).length > max) say(`${what} longer than ${max} characters`);
+  return text(v, max);
+}
 const coordinate = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-MAX_POSITION, Math.min(MAX_POSITION, v)) : 0);
 
 function whole(v, min, max, fallback) {
@@ -96,6 +102,7 @@ function indexRequests(collections) {
 
 /** What to read, and in the response of which block (`from`: a request block, or empty for the last response). */
 function cleanSource(d, say) {
+  if (d.pick !== undefined && !PICKS.includes(d.pick)) say('does not say what to read in the response');
   const pick = PICKS.includes(d.pick) ? d.pick : 'json';
   const out = { from: id(d.from) || '', pick };
   if (pick === 'json') {
@@ -118,9 +125,10 @@ function cleanRule(raw, say, n) {
     if (!VALUELESS.has(r.op) && typeof r.value !== 'string' && typeof r.value !== 'number') { say(`rule ${n} has no value to compare with`); return null; }
     const path = text(r.path, 300).trim();
     if (path && parsePath(path) === null) { say(`rule ${n} has a JSON path that cannot be read`); return null; }
-    return { on: 'variable', name: r.name.trim(), ...(path ? { path } : {}), op: r.op, ...(VALUELESS.has(r.op) ? {} : { value: text(r.value) }) };
+    return { on: 'variable', name: r.name.trim(), ...(path ? { path } : {}), op: r.op, ...(VALUELESS.has(r.op) ? {} : { value: value(r.value, MAX_TEXT, say, `rule ${n} has a value`) }) };
   }
   const assertion = sanitizeAssertion(r.assertion);
+  if (assertion && typeof r.assertion.value === 'string' && r.assertion.value.length > MAX_TEXT) say(`rule ${n} has a value longer than ${MAX_TEXT} characters`);
   if (!assertion) { say(`rule ${n} is not complete`); return null; }
   delete assertion.enabled;
   return { on: 'response', from: id(r.from) || '', assertion };
@@ -130,6 +138,7 @@ const CLEAN = {
   start(d, say) {
     const inputs = [];
     const names = new Set();
+    if (Array.isArray(d.inputs) && d.inputs.length > MAX_INPUTS) say(`has more than ${MAX_INPUTS} inputs`);
     for (const raw of (Array.isArray(d.inputs) ? d.inputs : []).slice(0, MAX_INPUTS)) {
       if (!isObject(raw) || (!raw.name && !raw.value)) continue; // the empty line of a form
       const nameError = variableNameError(raw.name);
@@ -137,7 +146,7 @@ const CLEAN = {
       const name = raw.name.trim();
       if (names.has(name)) { say(`the input "${name}" is there twice`); continue; }
       names.add(name);
-      inputs.push({ name, value: text(raw.value, MAX_VALUE) });
+      inputs.push({ name, value: value(raw.value, MAX_VALUE, say, `has an input "${name}"`) });
     }
     return { inputs, environmentId: id(d.environmentId) || '' };
   },
@@ -153,9 +162,11 @@ const CLEAN = {
   condition(d, say) {
     const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
     if (list.length === 0) say('has no rule');
+    if (Array.isArray(d.rules) && d.rules.length > MAX_RULES) say(`has more than ${MAX_RULES} rules`);
     return { match: d.match === 'any' ? 'any' : 'all', rules: list.map((r, i) => cleanRule(r, say, i + 1)).filter(Boolean) };
   },
   loop(d, say) {
+    if (d.mode !== undefined && !['list', 'count', 'variable'].includes(d.mode)) say('does not say what to go through');
     const out = { mode: ['count', 'variable'].includes(d.mode) ? d.mode : 'list', max: whole(d.max, 1, MAX_LOOP, DEFAULT_LOOP) };
     for (const [key, fallback] of [['itemVar', 'item'], ['indexVar', 'index']]) {
       const name = typeof d[key] === 'string' && d[key].trim() ? d[key] : fallback;
@@ -177,7 +188,8 @@ const CLEAN = {
     const nameError = variableNameError(d.name);
     if (nameError) say(nameError);
     const name = text(d.name, 200).trim();
-    return d.mode === 'response' ? { name, mode: 'response', ...cleanSource(d, say) } : { name, mode: 'value', value: text(d.value, MAX_VALUE) };
+    if (d.mode !== undefined && d.mode !== 'value' && d.mode !== 'response') say('does not say where its value comes from');
+    return d.mode === 'response' ? { name, mode: 'response', ...cleanSource(d, say) } : { name, mode: 'value', value: value(d.value, MAX_VALUE, say, 'has a value') };
   },
   delay(d) {
     return { ms: whole(d.ms, 0, MAX_WAIT_MS, 1000) };

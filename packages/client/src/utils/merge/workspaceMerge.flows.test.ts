@@ -33,12 +33,15 @@ describe('merging flows', () => {
   it('applies the choice made in the conflict window', () => {
     const { merged, conflicts } = mergeWorkspaces(ws([f('a')]), ws([]), ws([f('a', 'theirs')]));
     expect(conflicts[0].kind).toBe('delete-vs-edit');
+    expect(merged.flows!.map((x) => x.name)).toEqual(['theirs']); // kept until the user decides
     applyFlowResolution(merged, 'a', conflicts[0].remote);
     expect(merged.flows!.map((x) => x.name)).toEqual(['theirs']);
     applyFlowResolution(merged, 'a', '{"not":"a flow"}');
     applyFlowResolution(merged, 'a', '{bad');
     expect(merged.flows).toHaveLength(1);
     expect(resolutionError(conflicts[0], '{bad')).toMatch(/JSON/);
+    expect(resolutionError(conflicts[0], '{"id":"a","name":"no edges","nodes":[]}')).toMatch(/not a flow/);
+    expect(resolutionError(conflicts[0], conflicts[0].remote)).toBeNull();
     applyFlowResolution(merged, 'a', '');
     expect(merged.flows).toEqual([]);
   });

@@ -91,3 +91,18 @@ test('flowContent leaves out where the blocks stand', () => {
   const b = flow([{ ...node('s', 'start'), x: 50 }], [], { updatedAt: '2' });
   assert.deepEqual(flowContent(a), flowContent(b));
 });
+
+test('what is cut or unreadable is said, never replaced without a word', () => {
+  const rule = { on: 'variable', name: 'x', op: 'equals', value: '1' };
+  const only = (type, data) => errors(flow([node('s', 'start', type === 'start' ? data : {}), ...(type === 'start' ? [] : [node('n', type, data)])], type === 'start' ? [] : [link('s', 'next', 'n')]));
+  assert.match(only('condition', { rules: Array(25).fill(rule) })[0], /more than 20 rules/);
+  assert.match(only('condition', { rules: [{ ...rule, value: 'a'.repeat(3000) }] })[0], /longer than 2000/);
+  assert.match(only('condition', { rules: [{ on: 'response', assertion: { type: 'body', op: 'contains', value: 'a'.repeat(3000) } }] })[0], /longer than 2000/);
+  assert.match(only('start', { inputs: Array.from({ length: 51 }, (_, i) => ({ name: `v${i}`, value: '' })) })[0], /more than 50 inputs/);
+  assert.match(only('start', { inputs: [{ name: 'a', value: [1, 2] }] })[0], /not a text/);
+  assert.match(only('variable', { name: 'a', value: { x: 1 } })[0], /not a text/);
+  assert.match(only('variable', { name: 'a', value: null })[0], /not a text/);
+  assert.match(only('variable', { name: 'a', mode: 'Response', path: 'x' })[0], /where its value comes from/);
+  assert.match(only('loop', { mode: 'while' })[0], /what to go through/);
+  assert.deepEqual(only('variable', { name: 'a', value: 5 }), []);
+});

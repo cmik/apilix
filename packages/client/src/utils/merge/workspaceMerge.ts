@@ -190,7 +190,7 @@ function mergeById<T extends { id: string; name: string }>(
     else if (same(l, r)) pick = l;
     else {
       // Both sides changed it differently (edit/edit, add/add with the same id, or delete-vs-edit).
-      pick = l;
+      pick = l ?? r; // deleted here, edited there: nothing is lost before the user decides
       const kind: ConflictKind = !l || !r ? 'delete-vs-edit' : 'field-overlap';
       conflicts.push(makeConflict(id, domain, kind, (l ?? r)!.name, b, l, r));
     }
@@ -727,7 +727,9 @@ export function resolutionError(conflict: MergeConflictNode, value: string): str
   }
   // an empty text removes a field; for a whole entry it means the deletion one side made
   if (value.trim() === '') return part.startsWith('field:') || conflict.kind === 'delete-vs-edit' ? null : 'This cannot be empty.';
-  return parseJson(value) !== undefined ? null : 'This is not valid JSON.';
+  const parsed = parseJson(value);
+  if (parsed === undefined) return 'This is not valid JSON.';
+  return conflict.domain === 'flow' && readFlows([parsed]).length === 0 ? 'This is not a flow: it needs an id, a name, nodes and edges.' : null;
 }
 
 function parseJson(text: string): unknown {
