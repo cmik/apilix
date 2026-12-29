@@ -13,6 +13,7 @@ const { refreshOAuth2Token } = require('./oauth');
 const { resolveVariables } = require('./variable-resolver');
 
 const MARGIN_MS = 60000; // a token that expires sooner is renewed
+const UNKNOWN_LIFETIME_MS = 60000; // how long a token is used again when the provider does not say how long it lasts
 const MAX_KEYS = 2000;
 const MAX_SCOPES = 50; // lists of scopes for one refresh token
 
@@ -96,7 +97,9 @@ async function renew(entry, config, vars, resolve, options, scopes) {
     try { options.checkUrl(url); } catch (error) { refused = true; throw error; }
   });
   try {
-    const { accessToken, refreshToken, expiresAt } = await refreshOAuth2Token({ ...config, refreshToken: entry.refreshToken }, vars, { ...options, checkUrl });
+    const tokens = await refreshOAuth2Token({ ...config, refreshToken: entry.refreshToken }, vars, { ...options, checkUrl });
+    const { accessToken, refreshToken } = tokens;
+    const expiresAt = tokens.lifetimeUnknown ? Date.now() + MARGIN_MS + UNKNOWN_LIFETIME_MS : tokens.expiresAt;
     entry.refreshToken = refreshToken;
     entry.tokensAt = Date.now();
     remember(entry.access, scopes, { accessToken, expiresAt }, MAX_SCOPES);

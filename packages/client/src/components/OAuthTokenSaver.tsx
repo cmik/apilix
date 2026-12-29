@@ -14,14 +14,20 @@ export default function OAuthTokenSaver() {
   const left = useRef(new Map<string, OAuth2Config[]>());
   const shown = useRef(state);
 
-  /** Change the collections of a workspace that is not open, in its file. */
-  const changeClosed = useCallback(async (id: string, change: (collections: AppCollection[]) => AppCollection[]) => {
+  /** Change the collections of a workspace that is not open, in its file; one change after the other. */
+  const lastChange = useRef<Promise<unknown>>(Promise.resolve());
+  const changeClosed = useCallback((id: string, change: (collections: AppCollection[]) => AppCollection[]): Promise<void> => {
+    const run = lastChange.current.then(() => changeFile(id, change));
+    lastChange.current = run.catch(() => {});
+    return run;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function changeFile(id: string, change: (collections: AppCollection[]) => AppCollection[]) {
     const isClosed = () => latest.current.activeWorkspaceId !== id && latest.current.workspaces.some(w => w.id === id);
     const data = isClosed() ? await StorageDriver.readWorkspace(id) : null;
     if (!data) return;
     const collections = change(data.collections);
     if (collections !== data.collections && isClosed()) await StorageDriver.writeWorkspace(id, { ...data, collections });
-  }, []);
+  }
 
   useEffect(() => {
     const before = shown.current;

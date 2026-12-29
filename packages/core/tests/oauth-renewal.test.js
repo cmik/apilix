@@ -21,7 +21,7 @@ before(async () => {
       if (params.get('refresh_token') !== current) { res.statusCode = 400; return res.end('{"error":"invalid_grant"}'); }
       count += 1;
       current = `${prefix}-R${count + 1}`;
-      return setTimeout(() => res.end(JSON.stringify({ access_token: `A${count}`, refresh_token: current, expires_in: lifetime })), 20);
+      return setTimeout(() => res.end(JSON.stringify({ access_token: `A${count}`, refresh_token: current, ...(lifetime && { expires_in: lifetime }) })), 20);
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -46,6 +46,13 @@ describe('OAuth tokens renewed while requests are sent', () => {
     lifetime = 1;
     for (const expected of ['A1', 'A2', 'A3']) assert.equal((await send(settings())).body, `Bearer ${expected}`);
     assert.deepEqual(used(), ['R1', 'R2', 'R3']);
+  });
+
+  it('uses a token of unknown lifetime again for a minute only', async () => {
+    lifetime = 0;
+    const { expiresAt } = await renewOAuth2Token(settings());
+    assert.ok(expiresAt - Date.now() <= 120000, 'the engine renews one minute before `expiresAt`');
+    assert.equal((await send(settings())).body, 'Bearer A1');
   });
 
   it('shares one renewal between requests sent together', async () => {

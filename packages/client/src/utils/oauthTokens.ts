@@ -1,5 +1,5 @@
 import { deepEqual } from './merge/workspaceDiffer';
-import type { AppCollection, CollectionAuth, CollectionItem, OAuth2Config } from '../types';
+import type { AppCollection, CollectionAuth, CollectionItem, OAuth2Config, WorkspaceData } from '../types';
 
 /** The OAuth tokens the server renews while it sends requests: where they go in the collections. */
 export interface OAuthRenewal {
@@ -19,6 +19,13 @@ const clientOf = (c: OAuth2Config) => JSON.stringify([c.tokenUrl, c.clientId, c.
 const scopesOf = (c: OAuth2Config) => JSON.stringify((c.scopes ?? []).filter(Boolean));
 export const keyOf = (c: OAuth2Config) => JSON.stringify([clientOf(c), scopesOf(c), c.refreshToken]);
 
+/** The same refresh token, for the same client as far as one can tell: `{{base}}/token` may be the address written in full. */
+const holdsTokenOf = (config: OAuth2Config, from: OAuth2Config) => {
+  const same = (a: string | undefined, b: string | undefined) => (a ?? '') === (b ?? '') || isTemplate(a) || isTemplate(b);
+  return from.refreshToken === config.refreshToken && same(from.tokenUrl, config.tokenUrl) && same(from.clientId, config.clientId)
+    && same(from.clientSecret, config.clientSecret) && deepEqual(from.customHeaders ?? [], config.customHeaders ?? []);
+};
+
 /** When new tokens came, always after the ones they replace: computers that share a workspace do not have the same time. */
 export const laterThan = (config: OAuth2Config, at = Date.now()) => Math.max(at, (config.tokensAt ?? 0) + 1);
 
@@ -34,8 +41,7 @@ export function mayBeRenewed(config: OAuth2Config | undefined, now = Date.now())
  */
 export function renewConfig(config: OAuth2Config, renewals: OAuthRenewal[]): OAuth2Config {
   if (!config.refreshToken || isTemplate(config.refreshToken)) return config;
-  const client = clientOf(config);
-  const related = renewals.filter(r => r.from.refreshToken === config.refreshToken && clientOf(r.from) === client);
+  const related = renewals.filter(r => holdsTokenOf(config, r.from));
   if (!related.length) return config;
   const same = related.find(r => scopesOf(r.from) === scopesOf(config))?.tokens;
   const next = { ...config, refreshToken: (same ?? related[0].tokens).refreshToken };
@@ -92,6 +98,14 @@ export const renewCollections = (collections: AppCollection[], renewals: OAuthRe
 /** The collections but for their OAuth tokens, to see whether something else changed. */
 export const withoutTokens = (collections: AppCollection[]) =>
   changeCollections(collections, c => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined }));
+
+/** Whether two versions of a workspace differ by their OAuth tokens and nothing else. */
+export function onlyTokensChanged(before: WorkspaceData, after: WorkspaceData): boolean {
+  if (before.collections === after.collections) return false;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof WorkspaceData)[]);
+  keys.delete('collections');
+  return [...keys].every(k => deepEqual(before[k], after[k])) && deepEqual(withoutTokens(before.collections), withoutTokens(after.collections));
+}
 
 /**
  * The collections, with the OAuth tokens that other versions of them got later. Using a workspace renews its tokens:

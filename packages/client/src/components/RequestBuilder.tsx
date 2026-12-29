@@ -1969,7 +1969,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     const cached = cacheRef.current.get(tabId);
     const tab = tabsRef.current.find(t => t.id === tabId);
     // closed, or a preview that shows another request now; a request saved elsewhere meanwhile is still the same one
-    if (!cached || !tab || (previewOf !== null && targetOf(tab) !== previewOf)) return false;
+    if (!cached || !tab || (previewOf !== null && tab.isPreview && targetOf(tab) !== previewOf)) return false;
     const authOAuth2Config = change(cached.edit.authOAuth2Config);
     const before = cached.edit.authOAuth2Config;
     if ((['accessToken', 'refreshToken', 'expiresAt'] as const).every(k => authOAuth2Config[k] === before[k])) return true; // saved already
@@ -2113,7 +2113,9 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         tokensAt: laterThan(current),
       }));
 
-      if (written) toast.success('Token refreshed successfully!');
+      const announced = config.grantType !== 'client_credentials' && !!config.refreshToken && !isTemplate(config.refreshToken);
+      if (written || announced) toast.success('Token refreshed successfully!');
+      else toast.error('The request is no longer open, so its new token was not kept.');
     } catch (err) {
       toast.error(`Failed to refresh token: ${(err as Error).message}`);
     }

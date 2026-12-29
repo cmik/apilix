@@ -7,6 +7,8 @@ import { flowContent, readFlows } from '@apilix/core/flow-model';
 import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
+import { deepEqual } from './merge/workspaceDiffer';
+import { takeLatestTokens } from './oauthTokens';
 
 export const PLACEHOLDER = '<redacted>';
 const VAR_REF = /^\{\{[^{}]{1,200}\}\}$/;
@@ -427,14 +429,15 @@ export async function revisionOf(redacted: WorkspaceData): Promise<string> {
  */
 export function dirtyTabConflicts(tabs: RequestTab[], dirtyIds: ReadonlySet<string>, current: WorkspaceData, next: WorkspaceData): string[] {
   const names: string[] = [];
+  const applied = takeLatestTokens(next.collections, current.collections); // renewed tokens are kept, not changed back
   for (const tab of tabs) {
     if (!dirtyIds.has(tab.id) || !tab.item.id) continue;
     const before = current.collections.find((c) => c._id === tab.collectionId);
     const was = before ? findItemInTree(before.item, tab.item.id) : null;
     if (!was) continue; // a draft that is not in the workspace yet: nothing to overwrite
-    const after = next.collections.find((c) => c._id === tab.collectionId);
+    const after = applied.find((c) => c._id === tab.collectionId);
     const now = after ? findItemInTree(after.item, tab.item.id) : null;
-    if (!now || JSON.stringify(now) !== JSON.stringify(was)) names.push(tab.item.name || '(unnamed request)');
+    if (!now || !deepEqual(clone(now), clone(was))) names.push(tab.item.name || '(unnamed request)');
   }
   return names;
 }

@@ -21,7 +21,8 @@ const revisionOf = (doc: unknown) => createHash('sha256').update(JSON.stringify(
 const oauth2 = { grantType: 'authorization_code' as const, clientId: 'c', clientSecret: 's', tokenUrl: 'https://p.test/token', refreshToken: 'R1', accessToken: 'A0', expiresAt: 1 };
 const start = {
   ...initialState, storageReady: true, activeWorkspaceId: 'w', workspaces: [{ id: 'w', name: 'W' }],
-  collections: [{ _id: 'c1', info: { name: 'C', schema: '' }, auth: { type: 'oauth2', oauth2 }, item: [{ id: 'r', name: 'R', request: { method: 'GET', header: [], url: { raw: 'https://a.test' } } }] }],
+  collections: [{ _id: 'c1', info: { name: 'C', schema: '' }, auth: { type: 'oauth2', oauth2 }, item: [{ id: 'r', name: 'R', request: { method: 'GET', header: [], url: { raw: 'https://a.test' } } }, { id: 'o', name: 'O', request: { method: 'GET', header: [], url: { raw: 'https://o.test' }, auth: { type: 'oauth2', oauth2 } } }] }],
+  tabs: [{ id: 't', collectionId: 'c1', item: { id: 'o', name: 'O' } }],
 } as unknown as AppState;
 
 it('a token renewed while the user approves a change neither refuses it, nor is lost, nor blocks the undo', async () => {
@@ -31,10 +32,11 @@ it('a token renewed while the user approves a change neither refuses it, nor is 
     mcpOnState: () => () => {},
     mcpOnRequest: (cb: (r: object) => void) => { ask = (method, params) => new Promise((resolve, reject) => { (window as any).electronAPI.mcpRespond = (_: number, r: unknown, e?: object) => (e ? reject(e) : resolve(r)); cb({ reqId: 1, method, params }); }); return () => {}; },
   };
+  const dirty = new Set(['t']); // unsaved edits on the request whose token is renewed
   function App() {
     const [state, dispatch] = useReducer(appReducer, start);
     h.ctx = { state, dispatch };
-    return <McpBridge dirtyIds={new Set()} />;
+    return <McpBridge dirtyIds={dirty} />;
   }
   render(<App />);
   const read = await ask('workspace.read', { workspaceId: 'w' });

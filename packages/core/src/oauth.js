@@ -191,6 +191,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, options = {}) {
       accessToken: data.access_token,
       refreshToken: data.refresh_token || refreshToken, // keep existing refresh token if not provided
       expiresAt,
+      ...(data.expires_in ? {} : { lifetimeUnknown: true }), // `expiresAt` is then a guess
     };
   } catch (error) {
     throw wrapError('OAuth 2.0 token refresh failed', error);

@@ -301,7 +301,7 @@ After **Get Authorization Code**, the **Token Status** panel below the OAuth fie
 
 **Automatic refresh:** Before each request, the server checks the token's `expiresAt` timestamp. If the token is expired or will expire within **60 seconds**, it is refreshed automatically using the stored refresh token (Authorization Code flow) or by re-requesting a token (Client Credentials flow). The request proceeds with the fresh token — no manual action required.
 
-**Refresh tokens that work only once:** many providers replace the refresh token at each use. After a **Send**, a run, a flow or a schedule, Apilix saves the new tokens wherever the old ones were written: collection, folder, request, open tabs and the request history of the open workspace. Two cases to know:
+**Refresh tokens that work only once:** many providers replace the refresh token at each use. After a **Send**, a run, a flow or a schedule, Apilix saves the new tokens wherever the old ones were written: collection, folder, request, open tabs and the request history of the open workspace. When a schedule has just run, leave the app open for half a minute so that its token is saved. Two cases to know:
 
 - **A refresh token held by a variable** (`{{refreshToken}}`) is never copied into the collection. The new one is only used until Apilix is closed; after that, put a valid one in the variable.
 - **The CLI and the MCP server** follow the new tokens while they run, but do not write them to your files. With such a provider, the next launch needs a new refresh token, and so does the app if the MCP server used the one it had saved.

@@ -4,7 +4,7 @@ const api = vi.hoisted(() => ({ sent: new Set<() => void>(), fetchRenewedTokens:
 vi.mock('../api', () => ({ ...api, onRequestsSent: (l: () => void) => { api.sent.add(l); return () => api.sent.delete(l); } }));
 
 import { announceRenewal, registerOAuthHolder, saveRenewedTokens } from './oauthRenewals';
-import { mayBeRenewed, oauthConfigsOf, renewCollections, renewConfig, withLatestTokens, withoutTokens } from './oauthTokens';
+import { mayBeRenewed, oauthConfigsOf, renewCollections, renewConfig, withLatestTokens, withoutTokens, onlyTokensChanged } from './oauthTokens';
 import { appReducer } from '../store';
 import type { AppCollection, AppState, OAuth2Config } from '../types';
 
@@ -51,6 +51,12 @@ describe('settings that share a refresh token', () => {
   it('even while their access token still holds, which a later one does not lose', () => {
     const later = tokens.expiresAt + 1000;
     expect(renewConfig(config({ expiresAt: later }), [{ from: config(), tokens }])).toMatchObject({ refreshToken: 'R2', accessToken: 'A0', expiresAt: later });
+  });
+
+  it('also when one writes the client with variables', () => {
+    const renewals = [{ from: config({ tokenUrl: '{{base}}/token' }), tokens }];
+    expect(renewConfig(config(), renewals)).toMatchObject(tokens);
+    expect(renewConfig(config({ clientId: 'other' }), renewals)).toMatchObject({ refreshToken: 'R1' });
   });
 
   it('follow the same tokens given for longer', () => {
@@ -109,6 +115,18 @@ describe('withLatestTokens', () => {
     const other = [{ ...collection(), item: [], auth: auth(config({ clientId: 'new', tokensAt: 9 })) }];
     const before = [collection()];
     expect(withLatestTokens(before, other)[0]).toBe(before);
+  });
+});
+
+describe('onlyTokensChanged', () => {
+  it('is true for a renewal alone', () => {
+    const data = (collections: AppCollection[], more = {}) => ({ collections, environments: [], ...more }) as never;
+    const renewed = renewCollections([collection()], [{ from: config(), tokens }]);
+    expect(onlyTokensChanged(data([collection()]), data(renewed))).toBe(true);
+    expect(onlyTokensChanged(data([collection()]), data(renewed, { environments: [1] }))).toBe(false);
+    expect(onlyTokensChanged(data([collection()]), data([{ ...renewed[0], item: [] }]))).toBe(false);
+    const same = [collection()];
+    expect(onlyTokensChanged(data(same), data(same))).toBe(false);
   });
 });
 
