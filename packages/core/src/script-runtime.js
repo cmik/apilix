@@ -54,7 +54,8 @@ const plainHeaders = (headers) => {
  *
  * deps = { collectionItems, executeRequestFn, context, requestId, iteration, schemaRegistry, schemaCheck,
  *          allowedDomains, blockedSink, tlsConfig, untrustedSink, secretKeys, childDepth, maxChildDepth, dbQueryFn, dbMongoQueryFn,
- *          flowResponses }
+ *          flowResponses, cookieJar, over }
+ * cookieJar: `{ cookies }`, kept up to date with what the requests run by the script receive. over: see sandbox/host.js.
  * flowResponses: given for the Script block of a flow, `[{ id, label, response }]`: the script also gets `apx.flow`, where the
  *          variables are those of `context.dataRow`, and what it does to them comes back as `flow: { set, removed }`.
  */
@@ -150,6 +151,15 @@ async function runScript(code, response, variables, deps) {
     const collVars = unseal(changed.collectionVariables);
     const globals = unseal(changed.globals);
     const unscoped = omit(unseal(changed.variables), (k) => [env, collVars, globals].some(scope => Object.hasOwn(scope, k)));
+    // in a flow they go to the environment that has the name, or to the flow (as flow-runner.js keeps them)
+    const toFlow = {};
+    if (flowResponses) {
+      for (const [k, v] of Object.entries(unscoped)) {
+        if (variableNameError(k) !== null) continue;
+        delete unscoped[k];
+        if (Object.hasOwn(execContext.environment || {}, k) && !Object.hasOwn(execContext.dataRow || {}, k)) env[k] = v; else toFlow[k] = v;
+      }
+    }
 
     const gone = removedIn(changed.removed);
     const childEnv = { ...without(execContext.environment, gone.environment), ...env };
@@ -161,9 +171,9 @@ async function runScript(code, response, variables, deps) {
       environment: childEnv,
       collectionVariables: childCollVars,
       globals: childGlobals,
-      dataRow: { ...without(execContext.dataRow || {}, flow.removed), ...flow.set },
+      dataRow: { ...without(execContext.dataRow || {}, flow.removed), ...flow.set, ...toFlow },
       collVars: execContext.collVars || [],
-      cookies: execContext.cookies || {},
+      cookies: (deps.cookieJar ? deps.cookieJar.cookies : execContext.cookies) || {},
       collectionItems: deps.collectionItems || [],
       childDepth: depth + 1,
       mockBase: execContext.mockBase || null,
@@ -180,6 +190,7 @@ async function runScript(code, response, variables, deps) {
       ...(deps.writtenSink ? { writtenSink: deps.writtenSink } : {}),
     });
 
+    if (deps.cookieJar && result && result.updatedCookies) deps.cookieJar.cookies = result.updatedCookies;
     for (const host of (result && result.blockedHosts) || []) blockedSink.add(host);
     for (const { host, reason } of (result && result.untrustedHosts) || []) untrustedSink.set(host, reason);
 
@@ -230,6 +241,7 @@ async function runScript(code, response, variables, deps) {
 
   const sandbox = createSandbox({
     kind: 'apx',
+    ...(typeof deps.over === 'function' ? { over: deps.over } : {}),
     input: {
       variables: visible(variables),
       environment: visible(execContext.environment),

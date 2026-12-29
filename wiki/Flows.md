@@ -127,6 +127,7 @@ apx.test('not too many', () => apx.expect(late.length).to.be.below(10));
 - The block goes on by **success**, or by **failure** when the script throws an error or a `apx.test` fails.
 - **Collection** decides what the script may do: it uses the variables, allowed domains and protected secrets of that collection, and `apx.executeRequest()` runs its requests. **Without a collection, it has no network, no database and no secret variable.**
 - A script can compute for 5 seconds at a stretch; the time it waits for an answer does not count. Its tests and its `console.log` are in the results.
+- **Stop** and the time limit of the flow end the script at its next request. The cookies of the requests it runs with `apx.executeRequest()` stay in the flow; those of `apx.sendRequest()` do not.
 - `apx.variables.set()` changes the variable of the environment of this name when there is one, otherwise a variable of the flow.
 - A script that comes with an imported workspace or a sync does not run before you have read it: the flow says so, with **Review**. A script you already use needs a new review when a sync gives it another collection.
 

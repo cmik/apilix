@@ -1538,8 +1538,8 @@ async function runFlowCommand(args, io) {
   const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
   // those of a collection are for its own requests, as with "apilix run"
   const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, (f.allowScriptSecretsOf || []).includes(c._id) ? [] : [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
-  // a script that goes by no collection: kept from every secret, even those the collections may read
-  if (!f.allowScriptSecrets && hasLooseScript(flow, flows)) secretKeys[''] = [...new Set([...secretVariableNames(environmentJson, globalsJson, {}), ...secretGlobals])];
+  // a script that goes by no collection: kept from every secret, even those the collections may read (a block can copy them into the flow)
+  if (!f.allowScriptSecrets && hasLooseScript(flow, flows)) secretKeys[''] = [...new Set([...[{}, ...workspace.collections].flatMap((c) => secretVariableNames(environmentJson, globalsJson, c || {})), ...secretGlobals])];
   // each query brings the variables of the moment
   const sqlApi = createCliDbQueryFn(databases);
   const mongoApi = createCliMongoQueryFn(databases);

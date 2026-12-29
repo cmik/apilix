@@ -46,6 +46,10 @@ describe('the flows that use a request', () => {
     const sources = { flows: [], collections: [col('a'), col('b')], environments: [environment], activeEnvironmentId: 'e', globalVariables: {}, globalVariableMeta: {}, collectionVariables: {}, cookieJar: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn', settings: { scriptSecretsAllowed: ['b'] } } as never;
     expect(buildFlowPayload(scripted('b'), sources).secretKeys).toEqual({ b: [] });
     expect(buildFlowPayload(scripted(''), sources).secretKeys).toEqual({ '': ['apiKey'] });
+    // the secrets of a collection that may read them are kept from it too: a block can copy them into the flow
+    const own = { ...(sources as object), collections: [{ ...col('b'), variable: [{ key: 'pw', type: 'secret', value: '' }] }] } as never;
+    const both = { ...scripted(''), nodes: [...scripted('').nodes, { ...scripted('b').nodes[0], id: 'y' }] };
+    expect(buildFlowPayload(both, own).secretKeys).toEqual({ b: [], '': ['apiKey', 'pw'] });
     expect(ids(flowsLosing([scripted('b')], [col('b')], new Set(['b'])))).toEqual(['s']);
     expect(ids(flowsLosing([scripted('b')], [col('b')], new Set(['r1'])))).toEqual([]);
   });

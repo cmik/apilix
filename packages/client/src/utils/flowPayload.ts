@@ -40,8 +40,8 @@ export function buildFlowPayload(flow: ApilixFlow, sources: FlowRunSources, inpu
     databases: sources.databases ?? [],
     schemas: sources.responseSchemas,
     schemaMode: sources.schemaRunMode,
-    // '': for the scripts that go by no collection
-    secretKeys: Object.fromEntries([...collections.map(c => [c._id, scriptSecretKeys(sources, c._id, environment, c.variable)]), ...(hasLooseScript(flow, sources.flows) ? [['', scriptSecretKeys(sources, undefined, environment)]] : [])]),
+    // '': for the scripts that go by no collection, kept from the secrets of every one (a block can copy them into the flow)
+    secretKeys: Object.fromEntries([...collections.map(c => [c._id, scriptSecretKeys(sources, c._id, environment, c.variable)]), ...(hasLooseScript(flow, sources.flows) ? [['', scriptSecretKeys(sources, undefined, environment, collections.flatMap(c => c.variable ?? []))]] : [])]),
     allowedDomains: Object.fromEntries(collections.map(c => [c._id, allowedDomainsFor(sources.settings, c._id) ?? null])),
   };
 }

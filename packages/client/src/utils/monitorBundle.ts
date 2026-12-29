@@ -142,7 +142,8 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       if (Object.keys(found.inputs).length > 0) target.inputs = found.inputs;
       if (found.environment) target.environment = envFile(found.environment);
       const readers = collections.filter(c => scriptsReadSecrets([c]));
-      if (readers.length > 0) target.allowScriptSecrets = readers.length === collections.length && !hasLooseScript(found.flow, ctx.flows ?? []) ? true : readers.map(c => c._id);
+      if (ctx.settings?.protectScriptSecrets === false) target.allowScriptSecrets = true; // a script without a collection reads them too
+      else if (readers.length > 0) target.allowScriptSecrets = readers.length === collections.length && !hasLooseScript(found.flow, ctx.flows ?? []) ? true : readers.map(c => c._id);
       finish(target, s, webhooks);
       targets.push(target);
       continue;

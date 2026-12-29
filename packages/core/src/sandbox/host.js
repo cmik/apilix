@@ -134,9 +134,10 @@ function specialTypes() {
  * @param {object} options.input               What that API is built from
  * @param {object} [options.now]               Handlers that answer at once: { name(...args) => value }
  * @param {object} [options.later]             Handlers that take time: { name(...args) => promise }
+ * @param {Function} [options.over]             Why nothing more may be asked of the app, or null: the script is then cut short
  * @param {object} [options.texts]             Large texts read on demand: { name() => string }
  */
-function createSandbox({ kind, input, now = {}, later = {}, texts = {} }) {
+function createSandbox({ kind, input, now = {}, later = {}, texts = {}, over = () => null }) {
   installRejectionHandler();
   const platform = platformHandlers();
   const answers = Object.assign(Object.create(null), platform.now, now);
@@ -170,7 +171,8 @@ function createSandbox({ kind, input, now = {}, later = {}, texts = {} }) {
     const task = (async () => {
       let text;
       try {
-        if (ended || typeof name !== 'string' || !tasks[name]) throw new Error('Not available');
+        if (stopped === null) stopped = over();
+        if (ended || stopped !== null || typeof name !== 'string' || !tasks[name]) throw new Error('Not available');
         text = reply(await tasks[name](...unpackArgs(packed)));
       } catch (e) { text = codec.pack(errorReply(e)); }
       if (!ended && stopped === null) { guest.settle(id, text); goOn(); }

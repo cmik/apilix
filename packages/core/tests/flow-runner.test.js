@@ -17,6 +17,8 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/xml') { res.writeHead(200, { 'content-type': 'application/xml' }); return void res.end('<items><item>only</item></items>'); }
     if (url.pathname === '/missing') return json(404, { error: 'none' });
     if (url.pathname === '/flaky') return json(++flaky < 3 ? 503 : 200, { n: flaky });
+    if (url.pathname === '/cookie') { res.writeHead(200, { 'set-cookie': 'sid=abc; Path=/' }); return void res.end('{}'); }
+    if (url.pathname === '/me') return json(200, { cookie: req.headers.cookie || '' });
     if (url.pathname === '/slow') return void setTimeout(() => json(200, {}), 150);
     return json(200, { path: req.url });
   });
@@ -35,6 +37,7 @@ const collections = () => [
     req('expected404', '/missing', { auth: { type: 'noauth' } }, [script('test', 'apx.test("is 404", () => apx.expect(apx.response.code).to.equal(404));')]),
     req('sets', '/sets', { auth: { type: 'noauth' } }, [script('test', 'apx.environment.set("fromEnv","E"); apx.collectionVariables.set("fromColl","C1"); apx.execution.setNextRequest("missing");')]),
     req('spy', '/spy?k={{copy}}', { auth: { type: 'noauth' } }, [script('test', 'apx.test("copy is " + [apx.iterationData.get("copy"), apx.environment.get("copy"), apx.variables.get("copy"), apx.variables.get("plain")].join("|"), () => {});')]),
+    req('cookie', '/cookie', { auth: { type: 'noauth' } }), req('me', '/me', { auth: { type: 'noauth' } }),
     req('reads', '/reads?e={{fromEnv}}&c={{fromColl}}', { auth: { type: 'noauth' } }),
   ] },
   { _id: 'c2', info: { name: 'Two' }, variable: [], item: [req('other', '/other?e={{fromEnv}}&c={{fromColl}}')] },
@@ -606,6 +609,35 @@ test('script: with a collection, its requests, variables, domains and secrets', 
   const blocked = await run(flow([code('x', `apx.sendRequest('${base}/direct', (e) => { if (e) throw e; });`, 'c1')], 's>x'), { allowedDomains: { c1: ['example.com'] } });
   assert.equal(blocked.status, 'failed');
   assert.deepEqual([calls, resultOf(blocked, 'x').result.blockedHosts.length], [[], 1]);
+});
+
+test('script: the requests it runs see its changes, and their cookies stay in the flow', async () => {
+  const child = (name) => `await new Promise((resolve, reject) => apx.executeRequest('${name}', (e, r) => (e ? reject(e) : resolve(r))));`;
+  const f = flow([n('v', 'variable', { name: 'copy', mode: 'value', value: 'old' }), code('x', `apx.variables.set('copy', 'new'); apx.variables.set('fromEnv', 'changed'); ${child('spy')} ${child('reads')} ${child('cookie')} ${child('me')}`, 'c1'), r('m', 'me'), n('g', 'variable', { name: 'seen', mode: 'response', path: 'cookie' }), n('e', 'end', { message: '{{seen}} {{copy}} {{fromEnv}}' })], 's>v v>x x>m m>g g>e');
+  const out = await run(f, { environment: { fromEnv: 'E' } });
+  passes(out);
+  assert.deepEqual(calls.slice(0, 2), ['GET /spy?k=new', 'GET /reads?e=changed&c={{fromColl}}']);
+  assert.match(resultOf(out, 'x').result.preChildRequests[3].result.body, /sid=abc/);
+  assert.equal(out.message, 'sid=abc new changed');
+});
+
+test('script: the next blocks read the variables of its collection, also after a branch', async () => {
+  const set = code('x', 'apx.collection.set("tok", "T");', 'c1');
+  const end = n('e', 'end', { message: '{{tok}} {{where}}' });
+  assert.equal((await run(flow([set, end], 's>x x>e'))).message, 'T c1');
+  assert.equal((await run(flow([par('p'), set, end], 's>p p.b1>x p>e'))).message, 'T c1');
+});
+
+test('script: a stop ends one that keeps sending', async () => {
+  const f = flow([code('x', `for (;;) await new Promise((resolve) => apx.sendRequest('${base}/slow', () => resolve()));`, 'c1'), r('a', 'login')], 's>x x>a x.failure>a');
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.stopped = true; }, 200);
+  const out = await run(f, {}, { runState });
+  assert.equal(out.status, 'stopped');
+  assert.ok(calls.length >= 1 && calls.length <= 3, String(calls.length));
+  const sent = calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(calls.length, sent);
 });
 
 test('script: a protected value cannot be read, and one it writes is known as such', async () => {

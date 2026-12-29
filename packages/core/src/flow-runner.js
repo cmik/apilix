@@ -417,7 +417,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
       around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden })),
       cookies: newCookies(before.cookies, cookies),
       responses: [...responses].filter(([key, result]) => before.responses.get(key) !== result),
-      ...(last !== before.last ? { last: { result: last, collection: lastCollection } } : {}),
+      ...(last !== before.last ? { last } : {}),
+      ...(lastCollection !== before.lastCollection || last !== before.last ? { lastCollection } : {}),
     });
 
     /**
@@ -454,7 +455,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); });
         cookies = mergeCookies(cookies, c.cookies);
         for (const [key, result] of c.responses) responses.set(key, result);
-        if (c.last) { last = c.last.result; lastCollection = c.last.collection; }
+        if (c.last) last = c.last;
+        if (c.lastCollection) lastCollection = c.lastCollection;
       }
       return {
         add(index, by, changes) { ready.set(index, { by, changes }); while (ready.has(next)) { bring(ready.get(next)); ready.delete(next); next++; } },
@@ -597,15 +599,19 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const response = (r) => ({ code: r.status, status: r.statusText, responseTime: r.responseTime, headers: r.headers || {}, body: r.error ? '' : received(r), get jsonData() { try { return parseJson(this.body); } catch { return this.body; } } });
         const untrustedSink = new Map();
         const writtenSink = newSink(); // for the requests it sends
+        const cookieJar = { cookies };
+        const over = () => (halt.stopped || outOfTime() ? 'The flow ended before the script did' : null);
         const { schemaRegistry: registry, schemaCheck: check, secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, iteration, collectionItems } = context;
         const from = Date.now();
         const r = await runScript(script, last ? response(last) : null, vars, {
           collectionItems, executeRequestFn: executeRequest, context, requestId: node.id, iteration, schemaRegistry: registry, schemaCheck: check,
-          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, ...scriptLimits(),
+          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, ...scriptLimits(),
           flowResponses: [...responses].map(([key, result]) => ({ id: key, label: nodeLabel(graph.nodes.get(key)), response: response(result) })),
         });
         takeEnvironment({ ...without(environment, r.removed.environment), ...r.updatedEnvMutations }, kept);
         takeGlobals({ ...without(globals, r.removed.globals), ...r.updatedGlobalMutations });
+        cookies = cookieJar.cookies;
+        if (collectionId) lastCollection = collectionId; // {{variables}} of the next blocks: those of this collection
         const notes = [];
         if (collectionId) takeCollectionVariables(collectionId, { ...without(collectionVariables.get(collectionId), r.removed.collectionVariables), ...r.updatedCollVarMutations });
         else if (Object.keys(r.updatedCollVarMutations).length > 0) notes.push('Collection variables are not kept: the block has no collection');
