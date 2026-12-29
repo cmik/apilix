@@ -250,13 +250,13 @@ function buildFlowJUnitReport({ flowName, run }) {
   const last = run.steps[run.steps.length - 1];
   const cases = steps.map(step => {
     // the limits of a flow can stop it after a request that went well
-    const fatal = run.status === 'failed' && step === last && !step.ok;
+    const fatal = run.status === 'failed' && step.step === run.failedStep;
     return {
-      name: `[request] ${step.label}${step.loops.length > 0 ? ` (${step.loops.map(l => l.turn).join('.')})` : ''}`,
+      name: `[request] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? `branch ${l.branch}`).join('.')})` : ''}`,
       classname: `flow.${flowName}`,
       timeMs: step.durationMs,
       failureMessage: fatal ? (step.message || 'Failed') : '',
-      systemOut: !fatal && !step.ok ? `Failed (${step.message})${step === last ? '' : ', the flow went on by the failure path'}` : '',
+      systemOut: !fatal && !step.ok ? `Failed (${step.message})${step === last ? '' : ', it did not decide the end of the flow'}` : '',
     };
   });
   const failed = run.status !== 'passed';

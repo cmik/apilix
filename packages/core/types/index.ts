@@ -1169,7 +1169,7 @@ export interface WorkspaceData {
   flows?: ApilixFlow[];
 }
 
-export type FlowNodeType = 'start' | 'request' | 'condition' | 'loop' | 'variable' | 'delay' | 'end';
+export type FlowNodeType = 'start' | 'request' | 'condition' | 'loop' | 'parallel' | 'variable' | 'delay' | 'end';
 
 /** A block of a flow. `data` depends on the type: see `@apilix/core/flow-model`, which checks it before any use. */
 export interface FlowNode {
@@ -1182,7 +1182,7 @@ export interface FlowNode {
   data: Record<string, any>;
 }
 
-/** Leaves the output `out` of a block (`next`, `success`, `failure`, `true`, `false`, `each`, `done`). */
+/** Leaves the output `out` of a block (`next`, `success`, `failure`, `true`, `false`, `each`, `done`, `b1` to `b8`). */
 export interface FlowEdge { id: string; from: string; out: string; to: string }
 
 export interface ApilixFlow {

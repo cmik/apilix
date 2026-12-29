@@ -42,7 +42,7 @@ const collections = () => [
 const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
 const r = (id, requestId, more = {}, collectionId = 'c1') => n(id, 'request', { collectionId, requestId, name: requestId, ...more });
 /** "a>b" is the first output of a, "a.failure>b" a named one. */
-const FIRST = { start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
+const FIRST = { parallel: 'done', start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
 const flow = (nodes, text) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), ...nodes], edges: text.split(' ').filter(Boolean).map((l) => {
   const [left, to] = l.split('>'); const [from, out] = left.split('.');
   return { id: l, from, out: out || FIRST[[n('s', 'start'), ...nodes].find((x) => x.id === from).type], to };
@@ -59,7 +59,7 @@ test('a value of a response goes into the next requests; inherited authenticatio
   assert.deepEqual(calls, ['GET /login', 'GET /order/7?i=0&w=c1 [Bearer t0k]', 'GET /order/8?i=1&w=c1 [Bearer t0k]']);
   assert.equal(trail(out), 's:next a:success v:next l:each o:success l:each o:success l:done e');
   assert.match(out.steps[3].notes[0], /3 turns asked, limited to 2/);
-  assert.deepEqual(out.steps[4].loops, [{ nodeId: 'l', turn: 1, of: 2 }]);
+  assert.deepEqual(out.steps[4].path, [{ nodeId: 'l', turn: 1, of: 2 }]);
 });
 
 test('a long id keeps all its digits', async () => {
@@ -104,7 +104,7 @@ test('what scripts write goes on: environment everywhere, collection variables i
 test('nested loops: the end of a path goes back to the innermost loop, which starts afresh next time', async () => {
   const out = await run(flow([n('l', 'loop', { mode: 'count', count: '2', itemVar: 'i', indexVar: 'ii' }), n('m', 'loop', { mode: 'variable', variable: 'list', itemVar: 'j', indexVar: 'jj' }), r('o', 'reads'), n('v', 'variable', { name: 'list', value: '["x","y"]' })], 's>v v>l l>m m>o'));
   assert.equal(out.steps.filter((s) => s.nodeId === 'o').length, 4);
-  assert.deepEqual(out.steps.filter((s) => s.nodeId === 'o').map((s) => s.loops.map((x) => x.turn).join('.')), ['1.1', '1.2', '2.1', '2.2']);
+  assert.deepEqual(out.steps.filter((s) => s.nodeId === 'o').map((s) => s.path.map((x) => x.turn).join('.')), ['1.1', '1.2', '2.1', '2.2']);
   assert.equal(out.status, 'passed');
 });
 
@@ -266,9 +266,181 @@ test('a secret in what is compared or counted is not told; the next items of a l
 
 test('JUnit: a request that went well is not a failure when a limit stops the flow after it', () => {
   const { buildFlowJUnitReport } = require('../src/runner-reporters');
-  const step = (ok) => ({ step: 1, label: 'Poll', loops: [], ok, durationMs: 1, message: ok ? undefined : 'status 500', result: {} });
+  const step = (ok) => ({ step: 1, label: 'Poll', path: [], ok, durationMs: 1, message: ok ? undefined : 'status 500', result: {} });
   const limited = buildFlowJUnitReport({ flowName: 'F', run: { status: 'failed', message: 'stopped after 1000 steps', durationMs: 1, steps: [step(true)] } });
   assert.match(limited, /tests="2" failures="1"/);
   const stopped = buildFlowJUnitReport({ flowName: 'F', run: { status: 'stopped', message: 'Stopped', durationMs: 1, steps: [step(false)] } });
   assert.doesNotMatch(stopped, /went on/);
 });
+
+// ─── at the same time ────────────────────────────────────────────────────────
+
+/** How long the server takes, by what a request asks for. */
+const WAITS = new Map([5, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
+const slowServer = () => {
+  let now = 0;
+  const seen = { most: 0, urls: [] };
+  const srv = http.createServer((q, res) => {
+    seen.urls.push(q.url); now++; seen.most = Math.max(seen.most, now);
+    const ms = WAITS.get(new URL(q.url, 'http://x').searchParams.get('ms')) ?? 60;
+    setTimeout(() => { now--; const name = q.url.split('/')[1].split('?')[0]; res.writeHead(name === 'bad' ? 500 : 200, { 'content-type': 'application/json', 'set-cookie': `${name}=1; Path=/` }); res.end(JSON.stringify({ name, items: ['a', 'b', 'old-secret'] })); }, ms);
+  });
+  return { srv, seen };
+};
+const withSlow = async (fn) => {
+  const { srv, seen } = slowServer();
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const one = (id, path, exec) => ({ id, name: id, request: { method: 'GET', url: { raw: `${url}${path}` } }, ...(exec ? { event: [script('test', exec)] } : {}) });
+  const go = (f, items, payload = {}, options) => executePreparedFlowRun(prepareFlowRun({ flow: f, collections: [{ _id: 'c1', info: { name: 'S' }, item: items }], ...payload }), options);
+  try { await fn({ one, go, seen }); } finally { srv.closeAllConnections(); srv.close(); }
+};
+const par = (id, data = {}) => n(id, 'parallel', data);
+
+test('parallel: branches overlap, then the flow goes on once, with what they changed', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([n('v', 'variable', { name: 'x', mode: 'value', value: 'start' }), par('p', { branches: 3 }), r('a', 'a'), n('va', 'variable', { name: 'x', mode: 'value', value: 'from a, was {{x}}' }), r('b', 'b'), n('vb', 'variable', { name: 'y', mode: 'response', path: 'name' }), n('t', 'variable', { name: 'x', mode: 'value', value: 'third, was {{x}}' }), r('z', 'z')],
+    's>v v>p p.b1>a a>va p.b2>b b>vb p.b3>t p>z');
+  const out = await go(f, [one('a', '/a?ms=150', 'apx.environment.set("ea", "1"); apx.globals.unset("g");'), one('b', '/b?ms=100', 'apx.environment.set("eb", "2");'), one('z', '/z?x={{x}}&y={{y}}&e={{ea}}{{eb}}&g={{g}}')], { globals: { g: 'G' } });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.most, 2);
+  // branch 3 is the last in order: it wins, although it ended first
+  assert.equal(decodeURIComponent(seen.urls[2]), '/z?x=third, was start&y=b&e=12&g={{g}}');
+  const p = out.steps.find((s) => s.nodeId === 'p');
+  assert.deepEqual([p.out, p.notes], ['done', ['"x" is given different values by several branches: the one of branch 3 is kept']]);
+  assert.deepEqual(out.steps.map((s) => s.step), out.steps.map((_, i) => i + 1));
+  assert.deepEqual(out.steps.find((s) => s.nodeId === 'b').path, [{ nodeId: 'p', branch: 2, step: 3 }]);
+}));
+
+test('parallel: cookies of every branch are kept, and the last response is that of the last branch', () => withSlow(async ({ one, go }) => {
+  const events = [];
+  const f = flow([par('p'), r('a', 'a'), r('b', 'b'), n('v', 'variable', { name: 'who', mode: 'response', path: 'name' }), n('w', 'variable', { name: 'a', mode: 'response', from: 'a', path: 'name' }), r('z', 'z', {}), n('e', 'end', { message: '{{who}} {{a}}' })], 's>p p.b1>a p.b2>b p>v v>w w>z z>e');
+  const out = await go(f, [one('a', '/a?ms=120'), one('b', '/b?ms=10'), { ...one('z', '/z'), request: { ...one('z', '/z').request } }], {}, { onEvent: (e, d) => events.push([e, d]) });
+  assert.equal(out.message, 'b a');
+  const sent = out.steps.find((s) => s.nodeId === 'z').result.requestHeaders || {};
+  assert.match(String(sent.Cookie || sent.cookie), /a=1.*b=1|b=1.*a=1/);
+  assert.deepEqual(events.find(([e, d]) => e === 'step-start' && d.type === 'parallel')[1].outs, ['b1', 'b2']);
+}));
+
+test('parallel: a branch that fails stops the others, or not; its failure output', () => withSlow(async ({ one, go, seen }) => {
+  const items = [one('bad', '/bad?ms=10'), one('a', '/a?ms=80'), one('b', '/b'), one('z', '/z')];
+  const links = 's>p p.b1>x p.b2>a a>b p>z';
+  const blocks = (data) => [par('p', data), r('x', 'bad'), r('a', 'a'), r('b', 'b'), r('z', 'z')];
+  const stop = await go(flow(blocks({}), links), items);
+  assert.equal(stop.status, 'failed');
+  assert.equal(stop.message, '"Parallel" failed: branch 1: "bad" failed: status 500');
+  assert.equal(stop.steps.find((s) => s.step === stop.failedStep).nodeId, 'x');
+  assert.deepEqual(seen.urls.map((u) => u.slice(1, 2)), ['b', 'a']);
+  seen.urls.length = 0;
+  const wait = await go(flow(blocks({ onFailure: 'wait' }), links), items);
+  assert.equal(wait.status, 'failed');
+  assert.equal(seen.urls.length, 3);
+  const handled = await go(flow(blocks({}), 's>p p.b1>x p.b2>a a>b p.failure>z'), items);
+  assert.equal(handled.status, 'passed');
+}));
+
+test('parallel: a success at the end of one branch does not hide the failure of another', () => withSlow(async ({ one, go }) => {
+  const f = flow([par('p', { onFailure: 'wait' }), r('x', 'bad'), n('d', 'delay', { ms: 120 }), n('e', 'end')], 's>p p.b1>x p.b2>d d>e');
+  const out = await go(f, [one('bad', '/bad?ms=5')]);
+  assert.deepEqual([out.status, out.message, out.steps.find((s) => s.step === out.failedStep).nodeId], ['failed', 'branch 1: "bad" failed: status 500', 'x']);
+}));
+
+test('parallel: a value set again to what it was counts as a change', async () => {
+  const set = (id, value) => n(id, 'variable', { name: 'x', mode: 'value', value });
+  const f = flow([set('v', 'start'), par('p'), set('a', 'one'), set('b', 'start'), n('e', 'end', { message: '{{x}}' })], 's>v v>p p.b1>a p.b2>b p>e');
+  const out = await run(f);
+  assert.equal(out.message, 'start');
+  assert.match(out.steps.find((s) => s.nodeId === 'p').notes[0], /"x" is given different values/);
+});
+
+test('turns at the same time: an item is compared with the secrets this turn sees', () => withSlow(async ({ one, go }) => {
+  const f = flow([r('i', 'list'), n('l', 'loop', { mode: 'list', path: 'items', together: 2 }), r('a', 'a')], 's>i i>l l>a');
+  const out = await go(f, [one('list', '/list'), one('a', '/a?ms=20', 'if (apx.iterationData.get("item") === "a") apx.environment.set("pass", "another"); apx.test("item " + apx.iterationData.get("item"), () => {});')], { environment: { pass: 'old-secret' }, secretKeys: ['pass'] });
+  assert.deepEqual(out.steps.filter((s) => s.nodeId === 'a').map((s) => s.result.testResults[0].name).sort(), ['item a', 'item b', 'item undefined']);
+}));
+
+test('parallel: an End block ends the whole flow; a link back to the block ends the branch', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([par('p'), n('e', 'end', { status: 'failure', message: 'enough' }), r('a', 'a'), r('b', 'b'), r('z', 'z')], 's>p p.b1>e p.b2>a a>b p>z');
+  const out = await go(f, [one('a', '/a'), one('b', '/b'), one('z', '/z')]);
+  assert.deepEqual([out.status, out.message, seen.urls.length <= 1], ['failed', 'enough', true]);
+  seen.urls.length = 0;
+  const back = await go(flow([par('p'), r('a', 'a'), r('b', 'b'), r('z', 'z')], 's>p p.b1>a a>p p.b2>b p>z'), [one('a', '/a'), one('b', '/b'), one('z', '/z')]);
+  assert.deepEqual([back.status, seen.urls.length], ['passed', 3]);
+}));
+
+test('a loop does several turns at the same time, each with its own item', () => withSlow(async ({ one, go, seen }) => {
+  const loop = (more) => n('l', 'loop', { mode: 'variable', variable: 'ids', together: 3, ...more });
+  const f = (more) => flow([n('i', 'variable', { name: 'ids', mode: 'value', value: '[10,20,30,40,50]' }), loop(more), r('a', 'a'), n('v', 'variable', { name: 'seen', mode: 'value', value: '{{seen}}{{item}}' }), r('z', 'z')], 's>i i>l l>a a>v l.done>z');
+  const items = [one('a', '/a?i={{item}}&n={{index}}', 'apx.test("turn " + apx.info.iteration, () => {});'), one('z', '/z?s={{seen}}')];
+  const out = await go(f(), items);
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.most, 3);
+  assert.deepEqual(seen.urls.slice(0, 5).sort(), ['/a?i=10&n=0', '/a?i=20&n=1', '/a?i=30&n=2', '/a?i=40&n=3', '/a?i=50&n=4']);
+  assert.equal(decodeURIComponent(seen.urls[5]), '/z?s={{seen}}50'); // each turn starts from the same variables, the last one wins
+  const ends = out.steps.filter((s) => s.nodeId === 'l');
+  assert.deepEqual([ends.length, ends[0].out, ends[0].message, ends[0].notes.length, ends[5].message], [6, 'done', '5 turns, 3 at the same time', 1, 'turn 5 of 5']);
+}));
+
+test('a turn that fails stops the loop and the flow; a stop and a pause reach every lane', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([n('l', 'loop', { mode: 'count', count: '20', together: 2 }), r('x', 'bad')], 's>l l>x');
+  const out = await go(f, [one('bad', '/bad')]);
+  assert.deepEqual([out.status, out.message, seen.urls.length], ['failed', '"bad" failed: status 500', 2]);
+  seen.urls.length = 0;
+  const runState = { paused: false, stopped: false };
+  const g = flow([n('l', 'loop', { mode: 'count', count: '200', together: 10 }), r('a', 'a')], 's>l l>a');
+  setTimeout(() => { runState.stopped = true; }, 90);
+  const stopped = await go(g, [one('a', '/a')], {}, { runState });
+  assert.equal(stopped.status, 'stopped');
+  assert.ok(seen.urls.length <= 20);
+}));
+
+test('never more than ten requests at once, and the limit of steps counts every lane', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([par('p', { branches: 3 }), ...['1', '2', '3'].flatMap((i) => [n(`l${i}`, 'loop', { mode: 'count', count: '12', together: 10 }), r(`a${i}`, 'a')])], 's>p p.b1>l1 l1>a1 p.b2>l2 l2>a2 p.b3>l3 l3>a3');
+  const out = await go(f, [one('a', '/a?ms=20')]);
+  assert.deepEqual([out.status, seen.urls.length, seen.most], ['passed', 36, 10]);
+  const circle = await go(flow([par('p'), n('x', 'variable', { name: 'x', mode: 'value' }), n('y', 'variable', { name: 'y', mode: 'value' })], 's>p p.b1>x x>y y>x'), [], {}, { maxSteps: 50 });
+  assert.match(circle.message, /stopped after 50 steps/);
+}));
+
+test('a protected value stays protected in a branch and after it', () => withSlow(async ({ one, go }) => {
+  const spy = 'apx.test("sees " + [apx.iterationData.get("copy"), apx.environment.get("copy")].join("|"), () => {});';
+  const f = flow([par('p'), n('c', 'variable', { name: 'copy', mode: 'value', value: '{{pass}}' }), r('a', 'a'), r('b', 'b')], 's>p p.b1>c c>a p>b');
+  const out = await go(f, [one('a', '/a', spy), one('b', '/b', spy)], { environment: { pass: 'pa55-word' }, secretKeys: ['pass'] });
+  assert.deepEqual(out.steps.filter((s) => s.result).map((s) => s.result.testResults[0].name), ['sees |', 'sees |']);
+}));
+
+test('parallel: a script that sets a variable to the value it had already wrote it', () => withSlow(async ({ one, go }) => {
+  const sets = (value) => `apx.environment.set("x","${value}"); apx.globals.set("g","${value}"); apx.collectionVariables.set("c","${value}");`;
+  const f = flow([par('p'), r('a', 'a'), r('b', 'b'), n('e', 'end', { message: '{{x}} {{g}} {{c}} {{loose}}' })], 's>p p.b1>a p.b2>b p>e');
+  const values = { environment: { x: 'ok', loose: 'ok' }, globals: { g: 'ok' }, collectionVariables: { c1: { c: 'ok' } } };
+  const out = await go(f, [one('a', '/a?ms=5', `${sets('failed')} apx.variables.set("loose","failed");`), one('b', '/b?ms=5', `${sets('ok')} apx.variables.set("loose","ok");`)], values);
+  assert.equal(out.message, 'ok ok ok ok');
+  assert.equal(out.steps.find((s) => s.nodeId === 'p').notes.length, 4);
+  // also when a request the script sends does it
+  const child = await go(f, [one('a', '/a?ms=5', sets('failed')), one('b', '/b?ms=5', 'apx.executeRequest("c", () => {});'), one('c', '/c?ms=5', sets('ok'))], values);
+  assert.equal(child.message, 'ok ok ok ok');
+}));
+
+test('loop: a turn that goes to a block further out ends the loop, one turn at a time or several', () => withSlow(async ({ one, go, seen }) => {
+  for (const together of [1, 3]) {
+    seen.urls.length = 0;
+    const f = flow([n('o', 'loop', { mode: 'count', count: '2', itemVar: 'i', indexVar: 'k' }), n('l', 'loop', { mode: 'count', count: '9', together }), r('a', 'a'), r('none', 'none'), n('e', 'end', { message: 'over' })], 's>o o>l l>a a>o l.done>none o.done>e');
+    const out = await go(f, [one('a', '/a?ms=20'), one('none', '/none?ms=5')]);
+    assert.deepEqual([out.status, out.message], ['passed', 'over']);
+    assert.equal(seen.urls.filter((u) => u.startsWith('/a')).length, 2 * together);
+    assert.ok(!seen.urls.some((u) => u.startsWith('/none')));
+  }
+}));
+
+test('a pause holds an attempt that waits for its turn', () => withSlow(async ({ one, go, seen }) => {
+  const runState = { paused: false, stopped: false };
+  const f = flow([par('p', { onFailure: 'wait' }), r('x', 'bad', { retries: 1, retryDelay: 20 }), n('l', 'loop', { mode: 'count', count: '10', together: 10 }), r('a', 'a')], 's>p p.b1>x p.b2>l l>a');
+  const going = go(f, [one('bad', '/bad?ms=5'), one('a', '/a?ms=150')], {}, { runState });
+  const bad = () => seen.urls.filter((u) => u.startsWith('/bad')).length;
+  await new Promise((r2) => setTimeout(r2, 100));
+  runState.paused = true;
+  await new Promise((r2) => setTimeout(r2, 400));
+  assert.equal(bad(), 1);
+  runState.paused = false;
+  assert.equal((await going).status, 'failed');
+  assert.equal(bad(), 2);
+}));

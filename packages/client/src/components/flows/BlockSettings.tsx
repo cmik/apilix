@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_RETRIES, MAX_RULES, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
+import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
 import type { AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
@@ -71,6 +71,13 @@ export default function BlockSettings(props: BlockSettingsProps) {
       {node.type === 'request' && <RequestFields {...props} />}
       {node.type === 'condition' && <ConditionFields {...props} />}
       {node.type === 'loop' && <LoopFields {...props} />}
+      {node.type === 'parallel' && (
+        <>
+          <NumberField label="Branches" value={node.data.branches ?? 2} min={2} max={MAX_BRANCHES} hint="A branch ends at the end of its path. The links of a branch that is removed go with it." onChange={branches => onPatch({ branches }, 'branches')} />
+          <Field label="When a branch fails"><select className={fieldClass} value={node.data.onFailure === 'wait' ? 'wait' : 'stop'} onChange={e => onPatch({ onFailure: e.target.value }, 'onFailure')}><option value="stop">stop the others</option><option value="wait">let the others finish</option></select></Field>
+          <p className="text-[11px] text-slate-500">Each branch starts with the same variables and does not see what the others change. When all are done, their changes are kept; if several change the same variable, the last branch in order wins and the step says so.</p>
+        </>
+      )}
       {node.type === 'variable' && <VariableFields {...props} />}
       {node.type === 'delay' && <NumberField label="Wait (milliseconds)" value={node.data.ms ?? 1000} min={0} max={MAX_WAIT_MS} onChange={ms => onPatch({ ms }, 'ms')} />}
       {node.type === 'end' && (
@@ -189,6 +196,7 @@ function LoopFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: Block
       {mode === 'variable' && <Field label="Variable" hint="Its value is a JSON list"><input className={`${fieldClass} font-mono`} value={str(d.variable)} placeholder="ids" onChange={e => onPatch({ variable: e.target.value }, 'variable')} /></Field>}
       {mode === 'count' && <Field label="Times"><VarInput className={fieldClass} value={str(d.count)} variableSuggestions={suggestions} placeholder="3 or {{count}}" onChange={count => onPatch({ count }, 'count')} /></Field>}
       <NumberField label="At most" value={d.max ?? 100} min={1} max={MAX_LOOP} hint="Turns, whatever the length of the list" onChange={max => onPatch({ max }, 'max')} />
+      <NumberField label="Turns at the same time" value={d.together ?? 1} min={1} max={MAX_TOGETHER} hint={Number(d.together) > 1 ? 'Each turn starts with the same variables and does not see what the others change' : '1: one after the other'} onChange={together => onPatch({ together }, 'together')} />
       <div className="grid grid-cols-2 gap-2">
         <Field label="Item"><input className={`${fieldClass} font-mono`} value={str(d.itemVar)} placeholder="item" onChange={e => onPatch({ itemVar: e.target.value }, 'itemVar')} /></Field>
         <Field label="Position"><input className={`${fieldClass} font-mono`} value={str(d.indexVar)} placeholder="index" onChange={e => onPatch({ indexVar: e.target.value }, 'indexVar')} /></Field>

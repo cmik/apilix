@@ -79,8 +79,10 @@ const MARK = { true: '✓', false: '✗' };
 /** One line per block, indented in the loops. Values of variables are not printed. */
 function formatStep(step, chalk) {
   const status = step.result && !step.result.error && step.result.status !== undefined ? ` ${step.result.status}` : '';
+  const branch = step.path.filter((p) => p.branch).map((p) => p.branch).join('.');
+  const where = branch ? ` [branch ${branch}]` : '';
   const told = step.type === 'condition' ? ` → ${step.out}` : step.message ? `  ${step.message}` : '';
-  const line = `${'  '.repeat(step.loops.length)}${MARK[step.ok]} ${step.label}${status}${told}${step.type === 'request' || step.type === 'delay' ? `  (${step.durationMs} ms)` : ''}`;
+  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${step.type === 'request' || step.type === 'delay' ? `  (${step.durationMs} ms)` : ''}`;
   return step.ok ? line : chalk.red(line);
 }
 

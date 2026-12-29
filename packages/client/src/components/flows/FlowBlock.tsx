@@ -1,8 +1,7 @@
 import { memo, useSyncExternalStore } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { nodeLabel } from '@apilix/core/flow-model';
+import { nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
-import { outputsOf } from '../../utils/flowEdit';
 import { getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
 import { BLOCKS, BlockIcon, blockSummary, OUTPUT_LABEL } from './flowUi';
 
@@ -31,7 +30,7 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
         <span className="min-w-0 flex-1 truncate" title={summary}>{name === kind?.label ? summary : `${kind?.label ?? 'Unknown block'}${summary ? ` · ${summary}` : ''}`}</span>
         {run && run.count > 0 && <span className={`shrink-0 tabular-nums ${run.state === 'failed' ? 'text-red-400' : 'text-slate-400'}`}>{run.status !== undefined ? `${run.status} · ` : ''}{run.ms} ms{run.count > 1 ? ` · ×${run.count}` : ''}</span>}
       </div>
-      {outputsOf(node.type).map(out => (
+      {outputsOf(node).map(out => (
         <div key={out} className={`relative h-5 pr-3 text-right text-[10px] leading-5 ${OUTPUT_TONE[out] ?? 'text-slate-400'} ${OUTPUT_LABEL[out] ? 'border-t border-slate-700/60' : '-mt-5'}`}>
           {OUTPUT_LABEL[out]}
           <Handle type="source" id={out} position={Position.Right} isConnectable={isConnectable} className={HANDLE} aria-label={`Output ${OUTPUT_LABEL[out] || out}`} />

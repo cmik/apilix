@@ -4,7 +4,7 @@ import '@xyflow/react/dist/base.css';
 import { checkFlow, MAX_NODES, nodeLabel } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
-import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, outputsOf, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
+import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
@@ -22,7 +22,7 @@ import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'variable', 'delay', 'end'];
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;

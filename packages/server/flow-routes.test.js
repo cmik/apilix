@@ -146,6 +146,15 @@ test('a connection sees the variables as the request does: a protected flow vari
   assert.equal(outcome(removed).message.includes('again'), true, outcome(removed).message);
 });
 
+test('turns at the same time on a connection whose file holds a variable', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-flow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const events = await run(flow([n('v', 'variable', { name: 'names', value: '["a","b","c","d","e","f"]' }), n('l', 'loop', { mode: 'variable', variable: 'names', together: 3 }), req('sql')], [e('s', 'next', 'v'), e('v', 'next', 'l'), e('l', 'each', 'sql')]),
+    { databases: [{ _id: 'db', name: 'Lite', type: 'sqlite', filePath: path.join(dir, '{{item}}.sqlite') }] });
+  assert.equal(outcome(events).status, 'passed', outcome(events).message);
+  assert.equal(events.filter(([name, d]) => name === 'step-end' && d.type === 'request').length, 6);
+});
+
 test('names that are not texts are refused; a wait sends something', async (t) => {
   for (const extra of [{ secretKeys: [{ key: 'src' }] }, { secretKeys: { c: [1] } }, { allowedDomains: [null] }]) {
     assert.equal((await post('/flow/run', { flow: flow([], []), collections: [], ...extra })).status, 400, JSON.stringify(extra));

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { isActive, type FlowRun, type FlowStep } from '../../utils/flowRun';
+import { branchOf, isActive, orderSteps, type FlowRun, type FlowStep } from '../../utils/flowRun';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
 import { BlockIcon, BLOCKS, buttonClass, ICON, OUTPUT_LABEL, Svg } from './flowUi';
@@ -31,7 +31,7 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
       <div className="flex flex-wrap items-center gap-2">
         <span className={BLOCKS[step.type]?.text}><BlockIcon type={step.type} /></span>
         <h3 className="font-semibold text-slate-200">{step.label}</h3>
-        {step.loops.length > 0 && <span className="text-[11px] text-slate-500">turn {step.loops.map(l => `${l.turn} of ${l.of}`).join(', ')}</span>}
+        {step.path.length > 0 && <span className="text-[11px] text-slate-500">{step.path.map(l => (l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ')}</span>}
         {onOpenRequest && <button type="button" className={`${buttonClass} ml-auto`} onClick={onOpenRequest}>Open in the request builder</button>}
       </div>
       {step.message && <p className={step.ok ? 'text-slate-300' : 'text-red-400'}>{mask(step.message)}</p>}
@@ -83,8 +83,9 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
   useEffect(() => { if (focusNode && run.steps.find(s => s.step === chosen)?.nodeId !== focusNode) { const last = [...run.steps].reverse().find(s => s.nodeId === focusNode); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
   useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, active, chosen]);
-  const failed = !active ? run.steps.find(s => !s.ok && s.step === run.steps.length) : undefined;
+  const failed = !active ? run.steps.find(s => s.step === run.failedStep) : undefined;
   const step = run.steps.find(s => s.step === chosen) ?? failed ?? run.steps[run.steps.length - 1];
+  const ordered = useMemo(() => orderSteps(run.steps), [run.steps]);
   // the request that was sent: the block may send another one since
   const sent = step?.result?.requestId && step.result.collectionId ? { collectionId: step.result.collectionId, requestId: step.result.requestId } : null;
   const byCollection = useMemo(() => {
@@ -107,15 +108,18 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
       <UntrustedCertificateNotice hosts={run.steps.flatMap(s => s.result?.untrustedHosts ?? [])} />
       <div className="flex min-h-0 flex-1">
         <ol ref={listRef} className="w-2/5 max-w-md overflow-y-auto border-r border-slate-700 py-1" aria-label="Steps">
-          {run.steps.map(s => (
-            <li key={s.step}>
+          {ordered.map((s, i) => (
+            <Fragment key={s.step}>
+            {branchOf(s) && (i === 0 || branchOf(ordered[i - 1]) !== branchOf(s)) && <li className="px-3 pt-1 text-[10px] font-medium text-slate-400" style={{ paddingLeft: 12 + Math.min(s.path.length - 1, 5) * 12 }}>Branch {branchOf(s)}</li>}
+            <li>
               <button type="button" aria-current={s === step} className={`flex w-full items-center gap-2 px-3 py-0.5 text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(s.nodeId); }}>
-                <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={{ marginLeft: Math.min(s.loops.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
+                <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={{ marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
                 <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
-                <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{s.type === 'loop' && <span className="text-slate-400"> · {s.message}</span>}{s.loops.length > 0 && <span className="text-slate-500"> ({s.loops.map(l => l.turn).join('.')})</span>}</span>
+                <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {mask(s.message ?? '')}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
                 <span className="shrink-0 tabular-nums text-[10px] text-slate-500">{typeof s.result?.status === 'number' && s.result.status > 0 ? `${s.result.status} · ` : ''}{s.durationMs} ms</span>
               </button>
             </li>
+            </Fragment>
           ))}
         </ol>
         <div className="min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>

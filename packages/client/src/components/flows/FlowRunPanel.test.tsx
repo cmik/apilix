@@ -12,7 +12,7 @@ vi.mock('../../store', () => ({ useApp: () => ({ state: { settings: ctx.settings
 import FlowRunPanel, { pretty } from './FlowRunPanel';
 
 afterEach(cleanup);
-const step = (n: number, body: string): FlowStep => ({ step: n, nodeId: 'a', type: 'request', label: 'Get', loops: [{ nodeId: 'l', turn: n, of: 3 }], out: 'success', ok: true, durationMs: 1, result: { requestId: `r${n}`, collectionId: 'c', name: 'Get', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null, ...(n === 1 ? { blockedHosts: ['x.io'] } : {}) } as unknown as FlowStep['result'] });
+const step = (n: number, body: string): FlowStep => ({ step: n, nodeId: 'a', type: 'request', label: 'Get', path: [{ nodeId: 'l', turn: n, of: 3 }], out: 'success', ok: true, durationMs: 1, result: { requestId: `r${n}`, collectionId: 'c', name: 'Get', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null, ...(n === 1 ? { blockedHosts: ['x.io'] } : {}) } as unknown as FlowStep['result'] });
 const run: FlowRun = { status: 'passed', message: '', runId: 'R', startedAt: 1, durationMs: 1, steps: [step(1, 'one'), step(2, 'two'), step(3, 'three')], nodes: new Map(), taken: new Set() };
 
 describe('the results of a run', () => {
@@ -32,7 +32,7 @@ describe('the results of a run', () => {
   });
 
   it('secret values are masked, unless the user chose to see them', () => {
-    const one = { ...run, message: 'no s3cret-key', steps: [step(1, 'body s3cret-key')] };
+    const one = { ...run, message: 'no s3cret-key', steps: [{ ...step(1, ''), type: 'parallel' as const, result: undefined, message: 'branch 1: no s3cret-key' }, step(2, 'body s3cret-key')] };
     const page = <FlowRunPanel run={one} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
     const { container, unmount } = render(page);
     expect(container.innerHTML).not.toContain('s3cret-key');

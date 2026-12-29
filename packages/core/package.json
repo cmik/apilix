@@ -178,6 +178,10 @@
       "require": "./src/docs/index.js",
       "default": "./src/docs/index.js"
     },
+    "./pool-leases": {
+      "require": "./src/pool-leases.js",
+      "default": "./src/pool-leases.js"
+    },
     "./mongo-engine": {
       "require": "./src/mongo-engine.js",
       "default": "./src/mongo-engine.js"

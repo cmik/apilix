@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { MAX_BRANCHES } from '@apilix/core/flow-model';
 import type { FlowNode, FlowNodeType } from '../../types';
 
 /** How each kind of block looks and is explained. */
@@ -7,12 +8,13 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
   request: { label: 'Request', help: 'Send a request of a collection', dot: 'bg-orange-500', text: 'text-orange-400', icon: <path d="M4 12h14m-6-6 6 6-6 6" /> },
   condition: { label: 'Condition', help: 'Go one way or the other, after the response or a variable', dot: 'bg-sky-500', text: 'text-sky-300', icon: <path d="M4 12h6m0 0 8-6m-8 6 8 6" /> },
   loop: { label: 'Loop', help: 'Do the same thing for each item of a list, or a number of times', dot: 'bg-purple-500', text: 'text-purple-400', icon: <path d="M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5" /> },
+  parallel: { label: 'Parallel', help: 'Do several things at the same time, then go on when all are done', dot: 'bg-teal-500', text: 'text-teal-300', icon: <path d="M4 12h4m0 0V6h12M8 12h12M8 12v6h12" /> },
   variable: { label: 'Variable', help: 'Keep a value of a response, or any text, for the next blocks', dot: 'bg-amber-500', text: 'text-amber-300', icon: <path d="M8 4c-3 0-1 7-4 8 3 1 1 8 4 8m8-16c3 0 1 7 4 8-3 1-1 8-4 8" /> },
   delay: { label: 'Delay', help: 'Wait before going on', dot: 'bg-slate-500', text: 'text-slate-400', icon: <path d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /> },
   end: { label: 'End', help: 'Stop here, as a success or a failure', dot: 'bg-red-500', text: 'text-red-400', icon: <path d="M6 6h12v12H6z" /> },
 };
 
-export const OUTPUT_LABEL: Record<string, string> = { next: '', success: 'success', failure: 'failure', true: 'true', false: 'false', each: 'each item', done: 'when done' };
+export const OUTPUT_LABEL: Record<string, string> = { next: '', success: 'success', failure: 'failure', true: 'true', false: 'false', each: 'each item', done: 'when done', ...Object.fromEntries(Array.from({ length: MAX_BRANCHES }, (_, i) => [`b${i + 1}`, `branch ${i + 1}`])) };
 
 export function BlockIcon({ type, className = 'w-3.5 h-3.5' }: { type: string; className?: string }) {
   return (
@@ -43,7 +45,8 @@ export function blockSummary(node: FlowNode): string {
   switch (node.type) {
     case 'start': { const n = Array.isArray(d.inputs) ? d.inputs.filter((i: { name?: unknown }) => i?.name).length : 0; return n > 0 ? `${n} input${n > 1 ? 's' : ''}` : ''; }
     case 'condition': { const n = Array.isArray(d.rules) ? d.rules.length : 0; return `${n} rule${n === 1 ? '' : 's'}${n > 1 ? `, ${d.match === 'any' ? 'any' : 'all'}` : ''}`; }
-    case 'loop': return d.mode === 'count' ? `${str(d.count) || '1'} times` : d.mode === 'variable' ? `items of {{${str(d.variable)}}}` : `items of ${str(d.path) || 'the response'}`;
+    case 'loop': return `${d.mode === 'count' ? `${str(d.count) || '1'} times` : d.mode === 'variable' ? `items of {{${str(d.variable)}}}` : `items of ${str(d.path) || 'the response'}`}${Number(d.together) > 1 ? `, ${str(d.together)} at once` : ''}`;
+    case 'parallel': return d.onFailure === 'wait' ? 'waits for every branch' : 'stops at the first failure';
     case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${d.pick === 'header' ? `header ${str(d.header)}` : d.pick === 'json' || !d.pick ? str(d.path) || 'response' : str(d.pick)}` : ''}` : 'no name yet';
     case 'delay': return `${Number(d.ms ?? 1000) / 1000} s`;
     case 'end': return d.status === 'failure' ? 'failure' : 'success';

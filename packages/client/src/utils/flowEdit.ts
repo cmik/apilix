@@ -1,6 +1,6 @@
 // Changes of a flow made in the editor, as pure functions. They work on the flow as it is stored: what this version does
 // not know is left alone (see `checkFlow` in @apilix/core/flow-model for what keeps a flow from running).
-import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, NODE_TYPES, OUTPUTS } from '@apilix/core/flow-model';
+import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, outputsOf } from '@apilix/core/flow-model';
 import type { ApilixFlow, FlowEdge, FlowNode, FlowNodeType } from '../types';
 
 /** Set by the collection tree on a dragged request: `{ collectionId, requestId }`. */
@@ -25,7 +25,8 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   start: () => ({ inputs: [], environmentId: '' }),
   request: () => ({ collectionId: '', requestId: '', name: '', retries: 0, retryDelay: 1000 }),
   condition: () => ({ match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }] }),
-  loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, itemVar: 'item', indexVar: 'index' }),
+  loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, together: 1, itemVar: 'item', indexVar: 'index' }),
+  parallel: () => ({ branches: 2, onFailure: 'stop' }),
   variable: () => ({ name: '', mode: 'response', from: '', pick: 'json', path: '' }),
   delay: () => ({ ms: 1000 }),
   end: () => ({ status: 'success', message: '' }),
@@ -70,8 +71,6 @@ export function drawable(nodes: readonly unknown[]): FlowNode[] {
   return out;
 }
 
-export const outputsOf = (type: string): string[] => (NODE_TYPES.includes(type as FlowNodeType) ? OUTPUTS[type as FlowNodeType] : []);
-
 /** The links that can be drawn: both blocks are there. */
 export function drawableEdges(edges: readonly unknown[], nodes: readonly FlowNode[]): FlowEdge[] {
   const byId = new Map(nodes.map(n => [n.id, n]));
@@ -80,7 +79,7 @@ export function drawableEdges(edges: readonly unknown[], nodes: readonly FlowNod
   for (const raw of edges) {
     if (!isObject(raw) || typeof raw.from !== 'string' || typeof raw.to !== 'string' || typeof raw.out !== 'string') continue;
     const from = byId.get(raw.from);
-    if (!from || !byId.has(raw.to) || !outputsOf(from.type).includes(raw.out)) continue;
+    if (!from || !byId.has(raw.to) || !outputsOf(from).includes(raw.out)) continue;
     const id = typeof raw.id === 'string' && raw.id && !seen.has(raw.id) ? raw.id : `${raw.out} ${raw.from} ${out.length}`;
     seen.add(id);
     out.push({ id, from: raw.from, out: raw.out, to: raw.to });
@@ -93,7 +92,7 @@ const nodeOf = (g: FlowGraph, id: string) => g.nodes.find(n => isObject(n) && n.
 export function canConnect(g: FlowGraph, from: string, out: string, to: string): boolean {
   const a = nodeOf(g, from);
   const b = nodeOf(g, to);
-  return !!a && !!b && from !== to && b.type !== 'start' && outputsOf(a.type).includes(out);
+  return !!a && !!b && from !== to && b.type !== 'start' && outputsOf(a).includes(out);
 }
 
 /** Link an output to a block. An output has one link: the new one takes the place of the old. */
@@ -117,7 +116,7 @@ export function requestBefore(g: FlowGraph, id: string): string | null {
 /** The first output of a block that goes nowhere. */
 export function freeOutput(g: FlowGraph, id: string): string | null {
   const node = nodeOf(g, id);
-  return node ? outputsOf(node.type).find(out => !g.edges.some(e => e.from === id && e.out === out)) ?? null : null;
+  return node ? outputsOf(node).find(out => !g.edges.some(e => e.from === id && e.out === out)) ?? null : null;
 }
 
 export function addBlock<G extends FlowGraph>(g: G, node: FlowNode, after?: { id: string; out: string } | null): G {
@@ -135,8 +134,12 @@ export function placeAfter(g: FlowGraph, id: string | null): Point {
   return start;
 }
 
+/** The links of the outputs a block no longer has (a branch that was removed) go away. */
 export function patchData<G extends FlowGraph>(g: G, id: string, patch: Record<string, unknown>): G {
-  return { ...g, nodes: g.nodes.map(n => (n.id === id ? { ...n, data: { ...(isObject(n.data) ? n.data : {}), ...patch } } : n)) };
+  const nodes = g.nodes.map(n => (n.id === id ? { ...n, data: { ...(isObject(n.data) ? n.data : {}), ...patch } } : n));
+  if (!('branches' in patch)) return { ...g, nodes };
+  const outs = outputsOf(nodes.find(n => n.id === id));
+  return { ...g, nodes, edges: g.edges.filter(e => e.from !== id || outs.includes(e.out)) };
 }
 
 export function setLabel<G extends FlowGraph>(g: G, id: string, label: string): G {
@@ -197,7 +200,7 @@ export function arrange<G extends FlowGraph>(g: G): G {
   const edges = drawableEdges(g.edges, nodes);
   const next = new Map<string, string[]>();
   for (const n of nodes) {
-    const outs = outputsOf(n.type);
+    const outs = outputsOf(n);
     next.set(n.id, edges.filter(e => e.from === n.id).sort((a, b) => outs.indexOf(a.out) - outs.indexOf(b.out)).map(e => e.to));
   }
   // a link that goes back (a loop) does not push its target to the right: found by a walk without recursion

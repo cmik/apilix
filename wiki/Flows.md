@@ -1,6 +1,6 @@
 # Flows
 
-A flow chains requests on a canvas: read a value in one response and use it in the next, choose a path with a condition, repeat a part for each item of a list. No script is needed. Open **Flows** in the Activity Bar.
+A flow chains requests on a canvas: read a value in one response and use it in the next, choose a path with a condition, repeat a part for each item of a list, do several things at the same time. No script is needed. Open **Flows** in the Activity Bar.
 
 ![A flow after its run](images/flows-editor.png)
 
@@ -13,6 +13,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Build a Flow](#build-a-flow)
 - [The Blocks](#the-blocks)
 - [Variables](#variables)
+- [Several Things at the Same Time](#several-things-at-the-same-time)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
@@ -50,6 +51,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Request** | Sends a request of a collection, with its authentication, scripts, assertions and schemas. | success, failure |
 | **Condition** | Checks one or more rules on a response (status, header, JSON field, body, time: the same checks as the Assertions tab) or on a variable. | true, false |
 | **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
+| **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
 | **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
 | **Delay** | Waits. | next |
 | **End** | Ends the flow, as a success or a failure, with a message. | |
@@ -72,6 +74,19 @@ In a loop named `item`:
 | `{{index}}` | Its position, from 0 |
 
 In scripts, read them with `apx.variables.get("token")`.
+
+## Several Things at the Same Time
+
+**Parallel** starts all its branches together. A branch ends at the end of its path: do not join the branches on a block, which would run once for each; link that block to **when done**. An **End** block in a branch ends the whole flow.
+
+**Loop → Turns at the same time** (1 to 10) does the same with the turns of a loop.
+
+- A branch or a turn starts with the variables, cookies and responses known at that moment. It does not see what the others change.
+- When all are done, what each one changed is kept, in the order of the branches or of the turns. When several gave the same variable different values, the last in that order wins and the step says so. To add up values over the turns of a loop, do them one after the other.
+- When a branch fails, the others stop after the request being sent, and the flow goes on by **failure** if it is linked. **Let the others finish** waits for them first. A turn that fails stops the loop and the flow, as when they run one after the other.
+- At most 10 requests of a flow are sent at the same time; the others wait.
+
+In the results, the steps of a branch are shown together.
 
 ## Success, Failure and Attempts
 
@@ -146,6 +161,8 @@ A workspace export holds its flows; the export of a single collection does not.
 |---|---|
 | Blocks in a flow | 200 |
 | Turns of a loop | 100 by default, 500 at most |
+| Branches of a Parallel block | 2 to 8 |
+| Requests sent at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
 | Delay | 5 minutes |
