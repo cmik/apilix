@@ -1,6 +1,6 @@
 import type { AppState, WorkspaceData } from '../types';
 import { deepEqual } from './merge/workspaceDiffer';
-import { withLatestTokens } from './oauthTokens';
+import { takeLatestTokens, withLatestTokens } from './oauthTokens';
 
 /**
  * A sync works on the workspace as it was when it started and replaces it at the end. What was saved (or enabled)
@@ -33,5 +33,5 @@ export function assertUnchangedSince(workspaceId: string, data: WorkspaceData): 
  */
 export function withCurrentTokens(workspaceId: string, data: WorkspaceData): WorkspaceData {
   if (latest?.activeWorkspaceId !== workspaceId || !Array.isArray(data.collections)) return data;
-  return { ...data, collections: withLatestTokens(data.collections, latest.collections)[0] };
+  return { ...data, collections: takeLatestTokens(data.collections, latest.collections) };
 }

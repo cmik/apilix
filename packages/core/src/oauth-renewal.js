@@ -120,8 +120,8 @@ function latestOAuth2Tokens(config) {
   const entry = entries.get(keyOf('written', config, config.refreshToken));
   if (!entry) return null;
   const { accessToken, expiresAt } = entry.access.get(`written ${scopesOf(config)}`) || { accessToken: '', expiresAt: 0 };
-  // the same refresh token: only a newer access token counts (the user may have signed in again since)
-  if (entry.refreshToken === config.refreshToken && (!accessToken || accessToken === config.accessToken || config.expiresAt >= expiresAt)) return null;
+  // the same refresh token: only an access token that lasts longer counts (the user may have signed in again since)
+  if (entry.refreshToken === config.refreshToken && (!accessToken || (config.accessToken && !(config.expiresAt < expiresAt)))) return null;
   return { accessToken, refreshToken: entry.refreshToken, expiresAt, tokensAt: entry.tokensAt };
 }
 

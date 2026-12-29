@@ -1971,7 +1971,8 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
     // closed, or a preview that shows another request now; a request saved elsewhere meanwhile is still the same one
     if (!cached || !tab || (previewOf !== null && targetOf(tab) !== previewOf)) return false;
     const authOAuth2Config = change(cached.edit.authOAuth2Config);
-    if (authOAuth2Config.accessToken === cached.edit.authOAuth2Config.accessToken && authOAuth2Config.refreshToken === cached.edit.authOAuth2Config.refreshToken) return true; // saved already
+    const before = cached.edit.authOAuth2Config;
+    if ((['accessToken', 'refreshToken', 'expiresAt'] as const).every(k => authOAuth2Config[k] === before[k])) return true; // saved already
     cacheRef.current.set(tabId, { ...cached, edit: { ...cached.edit, authOAuth2Config }, dirty: true });
     if (tabId === activeTabIdRef.current) {
       setEditRaw(cur => cur && { ...cur, authOAuth2Config });

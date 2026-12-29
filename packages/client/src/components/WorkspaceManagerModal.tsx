@@ -1430,7 +1430,7 @@ function SyncTab() {
       };
       setSyncMetadata(nextMetadata);
       await writeSyncState(nextMetadata);
-      await StorageDriver.writeWorkspace(workspaceId, data);
+      await StorageDriver.writeWorkspace(workspaceId, withCurrentTokens(workspaceId, data));
       dispatch({ type: 'SET_SYNC_STATUS', payload: { workspaceId, status: 'idle' } });
       await logActivity('push', 'success', 'Push completed', remoteState.version ? `Version ${remoteState.version.slice(0, 8)}` : undefined);
       setStatus('ok'); setMsg('Pushed successfully');

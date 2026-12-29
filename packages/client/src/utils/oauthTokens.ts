@@ -43,7 +43,7 @@ export function renewConfig(config: OAuth2Config, renewals: OAuthRenewal[]): OAu
     next.accessToken = same.accessToken;
     next.expiresAt = same.expiresAt;
   }
-  if (next.refreshToken === config.refreshToken && next.accessToken === config.accessToken) return config;
+  if (next.refreshToken === config.refreshToken && next.accessToken === config.accessToken && next.expiresAt === config.expiresAt) return config;
   return { ...next, tokensAt: laterThan(config, related[0].tokens.tokensAt) };
 }
 
@@ -94,29 +94,33 @@ export const withoutTokens = (collections: AppCollection[]) =>
   changeCollections(collections, c => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined }));
 
 /**
- * Two versions of the same collections: where one side got the tokens of an OAuth setting later, both get them. Using a
- * workspace renews its tokens: that is not an edit, nor a conflict, and a token already used must not come back.
- * Where the settings differ otherwise (scopes...), only the refresh token follows, if it is for the same client.
+ * The collections, with the OAuth tokens that other versions of them got later. Using a workspace renews its tokens:
+ * that is not an edit, nor a conflict, and a token already used must not come back. Where the settings differ
+ * otherwise (scopes...), only the refresh token follows, if it is for the same client.
  */
-export function withLatestTokens(a: AppCollection[], b: AppCollection[]): [AppCollection[], AppCollection[]] {
-  const collect = (collections: AppCollection[]) => {
-    const found = new Map<string, OAuth2Config>();
-    changeCollections(collections, (c, path) => { found.set(path, c); return c; });
-    return found;
-  };
-  const withTokensOf = (others: Map<string, OAuth2Config>): Change => (config, path) => {
-    const other = others.get(path);
-    if (!other?.tokensAt || other.tokensAt <= (config.tokensAt ?? 0) || !sameChain(config, other)) return config;
-    const { accessToken, refreshToken, expiresAt, tokensAt } = other;
-    return sameButTokens(config, other) ? { ...config, accessToken, refreshToken, expiresAt, tokensAt } : { ...config, refreshToken, tokensAt };
-  };
-  const [inA, inB] = [collect(a), collect(b)];
-  return [changeCollections(a, withTokensOf(inB)), changeCollections(b, withTokensOf(inA))];
+export function takeLatestTokens(target: AppCollection[], ...versions: AppCollection[][]): AppCollection[] {
+  const found = versions.map(collections => {
+    const configs = new Map<string, OAuth2Config>();
+    changeCollections(collections, (c, path) => { configs.set(path, c); return c; });
+    return configs;
+  });
+  return changeCollections(target, (config, path) => {
+    const later = found.map(v => v.get(path)).filter((o): o is OAuth2Config => !!o?.tokensAt && o.tokensAt > (config.tokensAt ?? 0) && sameChain(config, o));
+    const same = later.filter(o => sameButTokens(config, o));
+    const [last] = (same.length ? same : later).sort((a, b) => b.tokensAt! - a.tokensAt!);
+    if (!last) return config;
+    const { accessToken, refreshToken, expiresAt, tokensAt } = last;
+    if (same.length) return { ...config, accessToken, refreshToken, expiresAt, tokensAt };
+    return config.refreshToken ? { ...config, refreshToken, tokensAt } : config;
+  });
 }
 
-/** Tokens of the same client. A refresh token typed by hand on one side only (`refreshTokenTypedAt`) is left to the user. */
+/** Two versions of the same collections, both with the latest tokens of the two. */
+export const withLatestTokens = (a: AppCollection[], b: AppCollection[]): [AppCollection[], AppCollection[]] => [takeLatestTokens(a, b), takeLatestTokens(b, a)];
+
+/** Tokens of the same client, for a user or for the application on both sides. A refresh token typed by hand on one side only (`refreshTokenTypedAt`) is left to the user. */
 const sameChain = (a: OAuth2Config, b: OAuth2Config) =>
-  clientOf(a) === clientOf(b) && a.refreshTokenTypedAt === b.refreshTokenTypedAt && isTemplate(a.refreshToken) === isTemplate(b.refreshToken);
+  clientOf(a) === clientOf(b) && (a.grantType === 'client_credentials') === (b.grantType === 'client_credentials') && a.refreshTokenTypedAt === b.refreshTokenTypedAt && isTemplate(a.refreshToken) === isTemplate(b.refreshToken);
 
 function sameButTokens(a: OAuth2Config, b: OAuth2Config): boolean {
   const rest = (c: OAuth2Config) => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined, codeVerifier: undefined });

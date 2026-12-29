@@ -19,7 +19,7 @@ import { countUndecryptableSecrets, looksLikeEncryptedBlob } from './storageDriv
 import { mergeWorkspaces, untested } from './merge/workspaceMerge';
 import { deepEqual } from './merge/workspaceDiffer';
 import { filledFrom, loadedShape } from './loadedShape';
-import { withLatestTokens } from './oauthTokens';
+import { takeLatestTokens, withLatestTokens } from './oauthTokens';
 import { receiveSynced, toWire } from './scriptQuarantine';
 import { StaleVersionError } from './sync/errors';
 import {
@@ -318,12 +318,12 @@ export async function pullForMerge(
 
 /**
  * The base and both sides with what is not synced as it is here, and the latest OAuth tokens of the two sides. The base
- * gets them as well: a request that was only sent here can still be changed or deleted by the other side.
+ * gets them as well: a request that was only sent on one side can still be changed or deleted on the other.
  */
 function sidesToMerge(baseData: WorkspaceData, localData: WorkspaceData, remoteData: WorkspaceData, syncConfig: SyncConfig): [WorkspaceData, WorkspaceData, WorkspaceData] {
   const [local, remote] = withLatestTokens(localData.collections, remoteData.collections);
   return [
-    { ...applyScopedLocalOverrides(baseData, localData, syncConfig), collections: withLatestTokens(baseData.collections, local)[0] },
+    { ...applyScopedLocalOverrides(baseData, localData, syncConfig), collections: takeLatestTokens(baseData.collections, local, remote) },
     { ...applyScopedLocalOverrides(localData, localData, syncConfig), collections: local },
     { ...applyScopedLocalOverrides(remoteData, localData, syncConfig), collections: remote },
   ];

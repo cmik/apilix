@@ -315,10 +315,30 @@ describe('scripts received by sync', () => {
       expect(deleted.mergeResult.merged.collections).toEqual([]);
     });
 
-    it('typed by hand here and renewed there: the user is asked', async () => {
+    it('nor the other way round: sent there, changed or deleted here', async () => {
       serve(data(there));
-      const typed = { ...here, refreshToken: 'typed', refreshTokenTypedAt: 5, tokensAt: undefined };
-      expect((await pullForMerge(cfg, data(typed))).mergeResult.conflicts.length).toBeGreaterThan(0);
+      const changed = await pullForMerge(cfg, data(oauth({ scopes: ['more'] })));
+      expect(changed.mergeResult.conflicts).toEqual([]);
+      expect(changed.mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R3' });
+      const deleted = await pullForMerge(cfg, makeData());
+      expect(deleted.mergeResult.conflicts).toEqual([]);
+      expect(deleted.mergeResult.merged.collections).toEqual([]);
+    });
+
+    it('typed by hand on one side and renewed on the other: the typed one is kept', async () => {
+      const typed = { ...oauth(), refreshToken: 'typed', refreshTokenTypedAt: 5 };
+      for (const [mine, theirs] of [[typed, there], [here, typed]]) {
+        serve(data(theirs));
+        const { mergeResult } = await pullForMerge(cfg, data(mine));
+        expect(mergeResult.conflicts).toEqual([]);
+        expect(mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ refreshToken: 'typed' });
+      }
+    });
+
+    it('typed by hand on both sides: the user is asked', async () => {
+      serve(data({ ...oauth(), refreshToken: 'theirs', refreshTokenTypedAt: 6 }));
+      const { mergeResult } = await pullForMerge(cfg, data({ ...oauth(), refreshToken: 'mine', refreshTokenTypedAt: 5 }));
+      expect(mergeResult.conflicts.length).toBeGreaterThan(0);
     });
 
     it('are not lost to the used ones of the remote', async () => {

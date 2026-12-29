@@ -53,6 +53,11 @@ describe('settings that share a refresh token', () => {
     expect(renewConfig(config({ expiresAt: later }), [{ from: config(), tokens }])).toMatchObject({ refreshToken: 'R2', accessToken: 'A0', expiresAt: later });
   });
 
+  it('follow the same tokens given for longer', () => {
+    const same = { ...tokens, accessToken: 'A0', refreshToken: 'R1' };
+    expect(renewConfig(config(), [{ from: config(), tokens: same }])).toMatchObject({ accessToken: 'A0', expiresAt: tokens.expiresAt });
+  });
+
   it('are told when the user refreshes one of them', () => {
     const apply = vi.fn();
     const off = registerOAuthHolder({ configs: () => [], apply });
@@ -87,6 +92,11 @@ describe('withLatestTokens', () => {
   it('gives only the refresh token to settings that differ by their scopes', () => {
     const scoped = [{ ...collection(), item: [], auth: auth(config({ scopes: ['more'] })) }];
     expect(withLatestTokens(scoped, renewed())[0][0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R2', accessToken: 'A0', expiresAt: 1 });
+  });
+
+  it('gives no refresh token of a user to settings that became those of the application', () => {
+    const app = [{ ...collection(), item: [], auth: auth(config({ grantType: 'client_credentials', refreshToken: undefined })) }];
+    expect(withLatestTokens(app, renewed())[0]).toBe(app);
   });
 
   it('takes collections as an old snapshot may hold them', () => {

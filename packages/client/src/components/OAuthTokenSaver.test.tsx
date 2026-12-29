@@ -32,3 +32,15 @@ it('saves the token of a workspace that was left while a run went on', async () 
   await act(async () => { h.sent.forEach(l => l()); });
   expect(h.fetchRenewedTokens).not.toHaveBeenCalled();
 });
+
+it('writes the token that was only in the store when the workspace was left', async () => {
+  const at = (oauth2: object) => [{ _id: 'c1', info: { name: 'C' }, item: [], auth: { type: 'oauth2', oauth2: { clientId: 'c', ...oauth2 } } }];
+  const base = { storageReady: true, tabs: [], requestHistory: [], workspaces: [{ id: 'a' }, { id: 'b' }] };
+  h.fetchRenewedTokens.mockResolvedValue([null]); // the test before left an answer
+  h.disk = { a: { collections: at({ refreshToken: 'R1' }), other: 1 } };
+  h.state = { ...base, activeWorkspaceId: 'a', collections: at({ refreshToken: 'R2', tokensAt: 5 }) };
+  const { rerender } = render(<OAuthTokenSaver />);
+  h.state = { ...base, activeWorkspaceId: 'b', collections: [] };
+  await act(async () => { rerender(<OAuthTokenSaver />); });
+  await vi.waitFor(() => expect(h.disk.a).toEqual({ collections: at({ refreshToken: 'R2', tokensAt: 5 }), other: 1 }));
+});

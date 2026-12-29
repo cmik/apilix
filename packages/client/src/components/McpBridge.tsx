@@ -2,7 +2,7 @@ import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
-import { withLatestTokens, withoutTokens } from '../utils/oauthTokens';
+import { takeLatestTokens, withoutTokens } from '../utils/oauthTokens';
 import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
@@ -130,7 +130,7 @@ interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[
 const revisionWithoutTokens = (doc: WorkspaceData) => revisionOf({ ...doc, collections: withoutTokens(doc.collections) });
 /** The tokens obtained since the document was read, or since the change that is undone, are kept. */
 const keepTokens = (doc: WorkspaceData, s: AppState): WorkspaceData =>
-  (Array.isArray(doc.collections) ? { ...doc, collections: withLatestTokens(doc.collections, s.collections)[0] } : doc);
+  (Array.isArray(doc.collections) ? { ...doc, collections: takeLatestTokens(doc.collections, s.collections) } : doc);
 
 interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
 interface Trashed { workspace: Workspace; data: WorkspaceData }

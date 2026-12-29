@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useApp } from '../store';
 import { registerOAuthHolder, saveRenewedTokens } from '../utils/oauthRenewals';
-import { oauthConfigsOf, renewCollections, renewConfig, type OAuthRenewal } from '../utils/oauthTokens';
+import { oauthConfigsOf, renewCollections, renewConfig, takeLatestTokens } from '../utils/oauthTokens';
 import * as StorageDriver from '../utils/storageDriver';
-import type { OAuth2Config } from '../types';
+import type { AppCollection, OAuth2Config } from '../types';
 
 /** Saves in the collections the OAuth tokens renewed while requests were sent. Always mounted, renders nothing. */
 export default function OAuthTokenSaver() {
@@ -14,25 +14,28 @@ export default function OAuthTokenSaver() {
   const left = useRef(new Map<string, OAuth2Config[]>());
   const shown = useRef(state);
 
+  /** Change the collections of a workspace that is not open, in its file. */
+  const changeClosed = useCallback(async (id: string, change: (collections: AppCollection[]) => AppCollection[]) => {
+    const isClosed = () => latest.current.activeWorkspaceId !== id && latest.current.workspaces.some(w => w.id === id);
+    const data = isClosed() ? await StorageDriver.readWorkspace(id) : null;
+    if (!data) return;
+    const collections = change(data.collections);
+    if (collections !== data.collections && isClosed()) await StorageDriver.writeWorkspace(id, { ...data, collections });
+  }, []);
+
   useEffect(() => {
     const before = shown.current;
     shown.current = state;
     if (before.activeWorkspaceId === state.activeWorkspaceId) return;
     left.current.delete(state.activeWorkspaceId);
-    if (before.storageReady && before.activeWorkspaceId) left.current.set(before.activeWorkspaceId, oauthConfigsOf(before.collections));
-    void saveRenewedTokens();
-  }, [state]);
+    if (before.storageReady && before.activeWorkspaceId) {
+      left.current.set(before.activeWorkspaceId, oauthConfigsOf(before.collections));
+      // a token saved in the store just before it was left may not be in its file yet
+      changeClosed(before.activeWorkspaceId, c => takeLatestTokens(c, before.collections)).catch(() => {}).finally(() => { void saveRenewedTokens(); });
+    }
+  }, [state, changeClosed]);
 
   useEffect(() => {
-    const isClosed = (id: string) => latest.current.activeWorkspaceId !== id && latest.current.workspaces.some(w => w.id === id);
-
-    async function saveInClosed(id: string, renewals: OAuthRenewal[]) {
-      const data = isClosed(id) ? await StorageDriver.readWorkspace(id) : null;
-      if (!data) return;
-      const collections = renewCollections(data.collections, renewals);
-      if (collections !== data.collections && isClosed(id)) await StorageDriver.writeWorkspace(id, { ...data, collections });
-    }
-
     return registerOAuthHolder({
       configs: () => {
         const { storageReady, collections, tabs, requestHistory } = latest.current;
@@ -44,11 +47,11 @@ export default function OAuthTokenSaver() {
         for (const [id, configs] of left.current) {
           const next = configs.map(c => renewConfig(c, renewals));
           if (next.every((c, i) => c === configs[i])) continue;
-          saveInClosed(id, renewals).then(() => left.current.has(id) && left.current.set(id, next), () => { /* asked again at the next look */ });
+          changeClosed(id, c => renewCollections(c, renewals)).then(() => left.current.has(id) && left.current.set(id, next), () => { /* asked again at the next look */ });
         }
       },
     });
-  }, [dispatch]);
+  }, [dispatch, changeClosed]);
 
   return null;
 }
