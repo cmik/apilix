@@ -111,6 +111,7 @@ test('flows: listed, found by the request they use, read without credentials', a
     edges: [{ id: '1', from: 's', out: 'next', to: 'a' }, { id: '2', from: 'a', out: 'success', to: 'c' }] },
     { id: 'f2', name: 'Lost', version: 1, nodes: [n('s', 'start'), n('a', 'request', { collectionId: 'c1', requestId: 'gone', name: 'Old' })], edges: [{ id: '1', from: 's', out: 'next', to: 'a' }] },
     { id: 'f3', name: 'Later', version: 9, nodes: [], edges: [] },
+    { id: 'f4', name: 'Calls', version: 1, nodes: [n('s', 'start'), n('x', 'flow', { flowId: 'f1', name: 'Checkout', inputs: [{ name: 'password', value: 'Inn3rGiven' }] }), n('y', 'flow', { flowId: 'f2', name: 'Lost' }), n('e', 'end', { values: [{ name: 'apiKey', value: 'Out9iven' }] })], edges: [{ id: '1', from: 's', out: 'next', to: 'x' }, { id: '2', from: 'x', out: 'success', to: 'y' }, { id: '3', from: 'y', out: 'success', to: 'e' }] },
     null,
   ];
   const { s, done } = await setup(['--allow', 'workspaces:read', '--allow', 'requests:read'], doc);
@@ -121,21 +122,32 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.ok(!schemas.text.includes('prodSecret'));
     assert.equal(ok(schemas).schemas[0].schema.minLength, 1000);
     const all = ok(listed).flows;
-    assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false]]);
+    assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false], ['Calls', false]]);
     assert.deepEqual(all[0].requests, [{ block: 'a', collection: C, request: 'r1', name: 'Get it' }]);
     assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request: 'Old name' })).flows, []);
-    for (const request of ['r1', 'get it']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => f.id), ['f1']);
+    for (const request of ['r1', 'get it']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => [f.id, f.through]), [['f1', undefined], ['f4', ['f1']]]);
     const r = await s.call('get_flow', { workspace: FILE, flow: 'checkout' });
     const { flow } = ok(r);
     assert.deepEqual(flow.blocks[1], { id: 'a', type: 'request', label: 'Old name', collection: C, request: 'r1', name: 'Get it', settings: { retries: 1, retryDelay: 1000 }, outputs: { success: 'c' } });
     assert.equal(flow.blocks[0].settings.inputs[1].value, 'ada');
     for (const secret of ['hunter2', 'globalSecret', 'prodSecret', 'letmein', '12345678', 'Sup3r', '"abc"', 'zyx98', 's3sam3', 'tenantValue99', 'Descr1ption']) assert.ok(!r.text.includes(secret), secret);
+    const calls = await s.call('get_flow', { workspace: FILE, flow: 'f4' });
+    assert.deepEqual([ok(calls).flow.blocks[1].settings.flowId, ok(calls).flow.problems.map((p) => p.block)], ['f1', ['y']]);
+    assert.match(ok(calls).flow.problems[0].message, /The flow "Lost" cannot run/);
+    for (const secret of ['Inn3rGiven', 'Out9iven']) assert.ok(!calls.text.includes(secret), secret);
     const { maskFlow, maskList, publicFlow } = require('../src/flow-ops');
     const { createRedactor } = require('../src/redact');
     const gone = { collections: [], flows: [{ id: 'g', name: 'G', version: 1, edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: `https://bob:Cut0ff${'x'.repeat(90)}@h/` } }] }] };
     const { problems } = publicFlow(gone, 'w', 'g');
     assert.ok(problems.some((p) => p.message.endsWith('uses a request that no longer exists')), JSON.stringify(problems));
     assert.ok(!JSON.stringify(maskFlow(publicFlow(gone, 'w', 'g'), createRedactor())).includes('Cut0ff'));
+    // a URL cut in a name that a message quotes: an input that is not there, a flow that cannot run
+    const cut = `https://bob:Cut0ff${'x'.repeat(130)}@h/`;
+    const inner = (name) => ({ id: 'i', name, version: 1, edges: [], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'b', type: 'request', x: 0, y: 0, data: {} }] });
+    const calling = { collections: [], flows: [{ id: 'g', name: 'G', version: 1, edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'a', type: 'flow', x: 0, y: 0, data: { flowId: 'i', name: 'I', inputs: [{ name: cut, value: '1' }] } }] }, inner(cut)] };
+    const quoted = publicFlow(calling, 'w', 'g').problems.map((p) => p.message).join(' ');
+    assert.match(quoted, /gives a value to <url>/);
+    assert.ok(!quoted.includes('Cut0ff'), quoted);
     // the names of requests and the problems that quote them
     const url = 'https://bob:Nam3dUrl@staging.example.com/login';
     const redactor = createRedactor();

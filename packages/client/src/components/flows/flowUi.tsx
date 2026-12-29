@@ -9,6 +9,7 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
   condition: { label: 'Condition', help: 'Go one way or the other, after the response or a variable', dot: 'bg-sky-500', text: 'text-sky-300', icon: <path d="M4 12h6m0 0 8-6m-8 6 8 6" /> },
   loop: { label: 'Loop', help: 'Do the same thing for each item of a list, or a number of times', dot: 'bg-purple-500', text: 'text-purple-400', icon: <path d="M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5" /> },
   parallel: { label: 'Parallel', help: 'Do several things at the same time, then go on when all are done', dot: 'bg-teal-500', text: 'text-teal-300', icon: <path d="M4 12h4m0 0V6h12M8 12h12M8 12v6h12" /> },
+  flow: { label: 'Flow', help: 'Run another flow of this workspace, and use the values it returns', dot: 'bg-indigo-500', text: 'text-indigo-300', icon: <path d="M4 4h6v6H4zM14 14h6v6h-6zM7 10v4a3 3 0 0 0 3 3h4" /> },
   variable: { label: 'Variable', help: 'Keep a value of a response, or any text, for the next blocks', dot: 'bg-amber-500', text: 'text-amber-300', icon: <path d="M8 4c-3 0-1 7-4 8 3 1 1 8 4 8m8-16c3 0 1 7 4 8-3 1-1 8-4 8" /> },
   delay: { label: 'Delay', help: 'Wait before going on', dot: 'bg-slate-500', text: 'text-slate-400', icon: <path d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /> },
   end: { label: 'End', help: 'Stop here, as a success or a failure', dot: 'bg-red-500', text: 'text-red-400', icon: <path d="M6 6h12v12H6z" /> },
@@ -49,7 +50,7 @@ export function blockSummary(node: FlowNode): string {
     case 'parallel': return d.onFailure === 'wait' ? 'waits for every branch' : 'stops at the first failure';
     case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${d.pick === 'header' ? `header ${str(d.header)}` : d.pick === 'json' || !d.pick ? str(d.path) || 'response' : str(d.pick)}` : ''}` : 'no name yet';
     case 'delay': return `${Number(d.ms ?? 1000) / 1000} s`;
-    case 'end': return d.status === 'failure' ? 'failure' : 'success';
+    case 'end': { const n = Array.isArray(d.values) ? d.values.filter((v: { name?: unknown }) => v?.name).length : 0; return `${d.status === 'failure' ? 'failure' : 'success'}${n > 0 ? `, returns ${n} value${n > 1 ? 's' : ''}` : ''}`; }
     default: return '';
   }
 }

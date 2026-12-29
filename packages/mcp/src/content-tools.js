@@ -111,7 +111,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
     {
       name: 'list_flows',
       title: 'List flows',
-      description: 'The flows of a workspace: chains of requests with conditions, loops and variables, made in the app. Each comes with the requests it sends. Give `request` (an id or a name) for the flows that use one, for example before changing or deleting it.' + UNTRUSTED,
+      description: 'The flows of a workspace: chains of requests with conditions, loops and variables, made in the app. Each comes with the requests it sends. Give `request` (an id or a name) for the flows that use one, for example before changing or deleting it; `through` names the flows by which a flow sends it.' + UNTRUSTED,
       inputSchema: { type: 'object', additionalProperties: false, required: ['workspace'], properties: { workspace: WORKSPACE_ID, request: { type: 'string', minLength: 1, maxLength: 200, description: 'Only the flows that send this request (id or name).' } } },
       annotations: READ_ONLY,
       async handler(args, ctx) {

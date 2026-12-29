@@ -14,6 +14,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [The Blocks](#the-blocks)
 - [Variables](#variables)
 - [Several Things at the Same Time](#several-things-at-the-same-time)
+- [A Flow in a Flow](#a-flow-in-a-flow)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
@@ -52,9 +53,10 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Condition** | Checks one or more rules on a response (status, header, JSON field, body, time: the same checks as the Assertions tab) or on a variable. | true, false |
 | **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
 | **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
+| **Flow** | Runs another flow of the workspace. See [A Flow in a Flow](#a-flow-in-a-flow). | success, failure |
 | **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
 | **Delay** | Waits. | next |
-| **End** | Ends the flow, as a success or a failure, with a message. | |
+| **End** | Ends the flow, as a success or a failure, with a message and the **outputs** it gives back to a flow that runs it. | |
 
 - A block that reads a response can name the request block it comes from, or take the last response received. After a run, the fields of that response are suggested.
 - A path is written like `data.items[0].id`; `$` is the whole body. An XML response is read as in the [Assertions tab](Scripting).
@@ -87,6 +89,19 @@ In scripts, read them with `apx.variables.get("token")`.
 - At most 10 requests of a flow are sent at the same time; the others wait.
 
 In the results, the steps of a branch are shown together.
+
+## A Flow in a Flow
+
+A part used in several flows (signing in, creating a customer) can be a flow of its own. The **Flow** block runs it.
+
+- Its **inputs** are those of the Start block of that flow; one left empty keeps the value it has there.
+- It sees its inputs, not the variables, loops and responses of the flow that runs it. In return, only the **outputs** of its End block come back, as variables: an output `token` is read as `{{token}}`. An output that this run of the flow did not give (another End block, a failure) is removed: it does not keep the value of an earlier run.
+- The environment, the globals, the variables of the collections and the cookies are common: what one changes, the other sees. The environment chosen in the Start block of the flow that is run is not used.
+- **success** or **failure** follows the end of that flow. Its End block ends that flow only.
+- A flow cannot run itself, directly or through others, and flows can run each other on 5 levels at most: this is said before anything is sent.
+- The limits of steps, time and requests at once are those of the whole run.
+
+In the results, its steps can be folded under the block. Before a flow is deleted, the flows that run it are named.
 
 ## Success, Failure and Attempts
 

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
-import type { AppCollection, AppEnvironment, FlowNode } from '../../types';
+import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
 import type { VariableSuggestion } from '../../utils/variableAutocomplete';
+import { drawable } from '../../utils/flowEdit';
+import { flowOutputs } from '../../utils/flowOutputs';
+import { flowInputs } from '../../utils/schedules';
 import { jsonPaths } from '../../utils/jsonPaths';
 import VarInput from '../VarInput';
 import { BLOCKS, BlockIcon, buttonClass, fieldClass, ICON, Svg } from './flowUi';
@@ -16,6 +19,8 @@ export interface BlockSettingsProps {
   requestBlocks: FlowNode[];
   collections: AppCollection[];
   environments: AppEnvironment[];
+  /** The other flows of the workspace, those a Flow block can run. */
+  flows: ApilixFlow[];
   suggestions: VariableSuggestion[];
   problems: string[];
   readOnly?: boolean;
@@ -24,6 +29,7 @@ export interface BlockSettingsProps {
   onPatch: (patch: Data, key: string) => void;
   onLabel: (label: string) => void;
   onOpenRequest: (collectionId: string, requestId: string) => void;
+  onOpenFlow: (id: string) => void;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
@@ -78,22 +84,75 @@ export default function BlockSettings(props: BlockSettingsProps) {
           <p className="text-[11px] text-slate-500">Each branch starts with the same variables and does not see what the others change. When all are done, their changes are kept; if several change the same variable, the last branch in order wins and the step says so.</p>
         </>
       )}
+      {node.type === 'flow' && <FlowFields {...props} />}
       {node.type === 'variable' && <VariableFields {...props} />}
       {node.type === 'delay' && <NumberField label="Wait (milliseconds)" value={node.data.ms ?? 1000} min={0} max={MAX_WAIT_MS} onChange={ms => onPatch({ ms }, 'ms')} />}
       {node.type === 'end' && (
         <>
           <Field label="The flow ends as"><select className={fieldClass} value={node.data.status === 'failure' ? 'failure' : 'success'} onChange={e => onPatch({ status: e.target.value }, 'status')}><option value="success">a success</option><option value="failure">a failure</option></select></Field>
           <Field label="Message"><VarInput className={fieldClass} value={str(node.data.message)} variableSuggestions={props.suggestions} maxLength={500} placeholder="Optional, may hold {{variables}}" onChange={message => onPatch({ message }, 'message')} /></Field>
+          <ValueRows title="Outputs" help="What a flow that runs this one gets back: the only values it sees." what="output" rows={list(node.data.values)} suggestions={props.suggestions} onChange={(values, key) => onPatch({ values }, key)} />
         </>
       )}
     </fieldset>
   );
 }
 
+/** Names and their values, one per line. */
+function ValueRows({ title, help, what, rows, suggestions, onChange }: { title: string; help: ReactNode; what: string; rows: Data[]; suggestions: VariableSuggestion[]; onChange: (rows: Data[], key: string) => void }) {
+  const set = (i: number, patch: Data, key: string) => onChange(rows.map((x, n) => (n === i ? { ...x, ...patch } : x)), `${what} ${i} ${key}`);
+  const label = what[0].toUpperCase() + what.slice(1);
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] font-medium text-slate-400">{title}</p>
+      <p className="text-[11px] text-slate-500">{help}</p>
+      {rows.map((row, i) => (
+        <div key={i} className="flex items-center gap-1">
+          <input aria-label={`${label} name`} className={`${fieldClass} font-mono`} placeholder="name" value={str(row.name)} onChange={e => set(i, { name: e.target.value }, 'name')} />
+          <VarInput aria-label={`${label} value`} className={fieldClass} placeholder="value" value={str(row.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} />
+          <button type="button" aria-label={`Remove ${what}`} className="shrink-0 p-1 text-slate-500 hover:text-red-400" onClick={() => onChange(rows.filter((_, n) => n !== i), '')}><Svg d={ICON.close} className="w-3 h-3" /></button>
+        </div>
+      ))}
+      <button type="button" className={buttonClass} disabled={rows.length >= MAX_INPUTS} onClick={() => onChange([...rows, { name: '', value: '' }], '')}>Add an {what}</button>
+    </div>
+  );
+}
+
+function FlowFields({ node, flows, suggestions, onPatch, onOpenFlow }: BlockSettingsProps) {
+  const flowId = str(node.data.flowId);
+  const chosen = flows.find(f => f.id === flowId);
+  const given = list(node.data.inputs);
+  const inputs = flowInputs(chosen);
+  const lost = given.filter(g => str(g.name) && !inputs.some(i => i.name === g.name));
+  const outputs = flowOutputs(chosen);
+  const set = (name: string, value: string) => onPatch({ inputs: value === '' ? given.filter(g => g.name !== name) : given.some(g => g.name === name) ? given.map(g => (g.name === name ? { ...g, value } : g)) : [...given, { name, value }] }, `input ${name}`);
+  return (
+    <>
+      <Field label="Flow to run">
+        <select className={fieldClass} value={flowId} onChange={e => { const f = flows.find(x => x.id === e.target.value); onPatch({ flowId: e.target.value, name: f?.name ?? '', inputs: given.filter(g => flowInputs(f).some(i => i.name === g.name)) }, ''); }}>
+          <option value="">Choose…</option>
+          {flowId && !chosen && <option value={flowId}>(no longer exists)</option>}
+          {flows.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </select>
+      </Field>
+      {flows.length === 0 && <p className="text-[11px] text-slate-500">There is no other flow in this workspace yet.</p>}
+      {chosen && <button type="button" className={buttonClass} onClick={() => onOpenFlow(chosen.id)}>Open this flow</button>}
+      {(inputs.length > 0 || lost.length > 0) && (
+        <div className="space-y-2">
+          <p className="text-[11px] font-medium text-slate-400">Inputs</p>
+          {inputs.map(i => <Field key={i.name} label={i.name}><VarInput aria-label={`Input ${i.name}`} className={fieldClass} value={str(given.find(g => g.name === i.name)?.value)} variableSuggestions={suggestions} placeholder={i.value || 'as in its Start block'} onChange={value => set(i.name, value)} /></Field>)}
+          {lost.map(g => <p key={str(g.name)} className="flex items-center gap-2 text-[11px] text-amber-300"><span className="min-w-0 flex-1 truncate">{str(g.name)}: no longer an input</span><button type="button" className={buttonClass} onClick={() => onPatch({ inputs: given.filter(x => x !== g) }, '')}>Remove</button></p>)}
+        </div>
+      )}
+      {chosen && <p className="text-[11px] text-slate-500">{outputs.length > 0 ? <>Gives back {outputs.map((o, i) => <span key={o}>{i > 0 && ', '}<code>{`{{${o}}}`}</code></span>)}.</> : 'Gives nothing back: add outputs to its End block.'} It sees its inputs, not the variables of this flow.</p>}
+      {chosen && str(drawable(chosen.nodes).find(n => n.type === 'start')?.data.environmentId) && <p className="text-[11px] text-slate-500">The environment of its Start block is not used here: it runs with the one of this flow.</p>}
+    </>
+  );
+}
+
 function StartFields({ node, environments, suggestions, onPatch }: BlockSettingsProps) {
   const inputs = list(node.data.inputs);
   const environmentId = str(node.data.environmentId);
-  const set = (i: number, patch: Data, key: string) => onPatch({ inputs: inputs.map((x, n) => (n === i ? { ...x, ...patch } : x)) }, `input ${i} ${key}`);
   return (
     <>
       <Field label="Environment">
@@ -103,18 +162,7 @@ function StartFields({ node, environments, suggestions, onPatch }: BlockSettings
           {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
         </select>
       </Field>
-      <div className="space-y-1.5">
-        <p className="text-[11px] font-medium text-slate-400">Inputs</p>
-        <p className="text-[11px] text-slate-500">Values every block can use as {'{{name}}'}. In a terminal: <code>--var name=value</code>.</p>
-        {inputs.map((input, i) => (
-          <div key={i} className="flex items-center gap-1">
-            <input aria-label="Input name" className={`${fieldClass} font-mono`} placeholder="name" value={str(input.name)} onChange={e => set(i, { name: e.target.value }, 'name')} />
-            <VarInput aria-label="Input value" className={fieldClass} placeholder="value" value={str(input.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} />
-            <button type="button" aria-label="Remove input" className="shrink-0 p-1 text-slate-500 hover:text-red-400" onClick={() => onPatch({ inputs: inputs.filter((_, n) => n !== i) }, '')}><Svg d={ICON.close} className="w-3 h-3" /></button>
-          </div>
-        ))}
-        <button type="button" className={buttonClass} disabled={inputs.length >= MAX_INPUTS} onClick={() => onPatch({ inputs: [...inputs, { name: '', value: '' }] }, '')}>Add an input</button>
-      </div>
+      <ValueRows title="Inputs" help={<>Values every block can use as {'{{name}}'}. In a terminal: <code>--var name=value</code>.</>} what="input" rows={inputs} suggestions={suggestions} onChange={(rows, key) => onPatch({ inputs: rows }, key)} />
     </>
   );
 }

@@ -1548,6 +1548,7 @@ async function runFlowCommand(args, io) {
   try {
     const prepared = prepareFlowRun({
       flow,
+      flows,
       collections: workspace.collections,
       ...(f.environment || f.env !== undefined ? {} : { environments: workspace.environments || [] }),
       environment: env.vars,

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { branchOf, isActive, orderSteps, type FlowRun, type FlowStep } from '../../utils/flowRun';
+import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep } from '../../utils/flowRun';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
 import { BlockIcon, BLOCKS, buttonClass, ICON, OUTPUT_LABEL, Svg } from './flowUi';
@@ -31,11 +31,12 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
       <div className="flex flex-wrap items-center gap-2">
         <span className={BLOCKS[step.type]?.text}><BlockIcon type={step.type} /></span>
         <h3 className="font-semibold text-slate-200">{step.label}</h3>
-        {step.path.length > 0 && <span className="text-[11px] text-slate-500">{step.path.map(l => (l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ')}</span>}
+        {step.path.length > 0 && <span className="text-[11px] text-slate-500">{step.path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ')}</span>}
         {onOpenRequest && <button type="button" className={`${buttonClass} ml-auto`} onClick={onOpenRequest}>Open in the request builder</button>}
       </div>
       {step.message && <p className={step.ok ? 'text-slate-300' : 'text-red-400'}>{mask(step.message)}</p>}
       {step.value && <Section title={`{{${step.value.name}}}`}><pre className="whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-slate-200">{mask(step.value.text) || '(empty)'}</pre></Section>}
+      {step.returned && <Section title="Given back"><dl className="space-y-0.5 font-mono text-[11px]">{step.returned.map(v => <div key={v.name} className="break-all"><dt className="inline text-slate-400">{v.name}: </dt><dd className="inline text-slate-200">{mask(v.text) || '(empty)'}</dd></div>)}</dl></Section>}
       {step.rules && <Section title={`Rules: ${step.out}`}><ul className="space-y-0.5">{step.rules.map((rule, i) => <li key={i} className={rule.passed ? 'text-emerald-400' : 'text-red-400'}>{rule.passed ? '✓' : '✗'} {mask(rule.name)}{rule.error && <span className="text-slate-400"> — {mask(rule.error)}</span>}</li>)}</ul></Section>}
       {step.notes?.map(n => <p key={n} className="text-amber-300">{n}</p>)}
       {r && (
@@ -79,13 +80,16 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const active = isActive(run);
-  useEffect(() => { setChosen(null); }, [run.startedAt]);
-  useEffect(() => { if (focusNode && run.steps.find(s => s.step === chosen)?.nodeId !== focusNode) { const last = [...run.steps].reverse().find(s => s.nodeId === focusNode); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt]);
+  useEffect(() => { if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
   useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, active, chosen]);
   const failed = !active ? run.steps.find(s => s.step === run.failedStep) : undefined;
   const step = run.steps.find(s => s.step === chosen) ?? failed ?? run.steps[run.steps.length - 1];
-  const ordered = useMemo(() => orderSteps(run.steps), [run.steps]);
+  // the steps of a flow it runs can be folded under the block that runs it
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
+  const all = useMemo(() => orderSteps(run.steps), [run.steps]);
+  const ordered = useMemo(() => (folded.size === 0 ? all : all.filter(s => !s.path.some(p => p.flow !== undefined && p.step !== undefined && folded.has(p.step)))), [all, folded]);
   // the request that was sent: the block may send another one since
   const sent = step?.result?.requestId && step.result.collectionId ? { collectionId: step.result.collectionId, requestId: step.result.requestId } : null;
   const byCollection = useMemo(() => {
@@ -111,9 +115,10 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
           {ordered.map((s, i) => (
             <Fragment key={s.step}>
             {branchOf(s) && (i === 0 || branchOf(ordered[i - 1]) !== branchOf(s)) && <li className="px-3 pt-1 text-[10px] font-medium text-slate-400" style={{ paddingLeft: 12 + Math.min(s.path.length - 1, 5) * 12 }}>Branch {branchOf(s)}</li>}
-            <li>
-              <button type="button" aria-current={s === step} className={`flex w-full items-center gap-2 px-3 py-0.5 text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(s.nodeId); }}>
-                <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={{ marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
+            <li className="flex items-center">
+              {s.type === 'flow' && <button type="button" aria-label={`Steps of ${s.label}`} aria-expanded={!folded.has(s.step)} className="shrink-0 pl-2 text-[10px] text-slate-400 hover:text-slate-100" style={{ marginLeft: Math.min(s.path.length, 5) * 12 }} onClick={() => setFolded(was => { const next = new Set(was); if (!next.delete(s.step)) next.add(s.step); return next; })}>{folded.has(s.step) ? '▸' : '▾'}</button>}
+              <button type="button" aria-current={s === step} className={`flex min-w-0 flex-1 items-center gap-2 py-0.5 pr-3 ${s.type === 'flow' ? 'pl-1' : 'pl-3'} text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(blockOf(s)); }}>
+                <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={s.type === 'flow' ? undefined : { marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
                 <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
                 <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {mask(s.message ?? '')}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
                 <span className="shrink-0 tabular-nums text-[10px] text-slate-500">{typeof s.result?.status === 'number' && s.result.status > 0 ? `${s.result.status} · ` : ''}{s.durationMs} ms</span>

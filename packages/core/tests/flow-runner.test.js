@@ -42,7 +42,7 @@ const collections = () => [
 const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
 const r = (id, requestId, more = {}, collectionId = 'c1') => n(id, 'request', { collectionId, requestId, name: requestId, ...more });
 /** "a>b" is the first output of a, "a.failure>b" a named one. */
-const FIRST = { parallel: 'done', start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
+const FIRST = { flow: 'success', parallel: 'done', start: 'next', request: 'success', condition: 'true', loop: 'each', variable: 'next', delay: 'next' };
 const flow = (nodes, text) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), ...nodes], edges: text.split(' ').filter(Boolean).map((l) => {
   const [left, to] = l.split('>'); const [from, out] = left.split('.');
   return { id: l, from, out: out || FIRST[[n('s', 'start'), ...nodes].find((x) => x.id === from).type], to };
@@ -444,3 +444,82 @@ test('a pause holds an attempt that waits for its turn', () => withSlow(async ({
   assert.equal((await going).status, 'failed');
   assert.equal(bad(), 2);
 }));
+
+// ─── a flow that runs another one ────────────────────────────────────────────
+
+const sub = (id, nodes, text) => ({ ...flow(nodes, text), id, name: `Sub ${id}` });
+const f_ = (id, flowId, inputs = {}) => n(id, 'flow', { flowId, name: `Sub ${flowId}`, inputs: Object.entries(inputs).map(([name, value]) => ({ name, value })) });
+const withInputs = (g, inputs) => ({ ...g, nodes: g.nodes.map((x) => (x.type === 'start' ? { ...x, data: { inputs: Object.entries(inputs).map(([name, value]) => ({ name, value })) } } : x)) });
+
+test('sub-flow: it sees its inputs and gives back what its End block returns; the environment is common', async () => {
+  const signIn = withInputs(sub('in', [r('a', 'login'), r('b', 'sets'), n('v', 'variable', { name: 'token', mode: 'response', from: 'a', path: 'token' }), n('own', 'variable', { name: 'own', mode: 'value', value: '{{who}} {{outer}} {{plus}}' }), n('e', 'end', { message: 'hello', values: [{ name: 'session', value: '{{token}}-{{who}}' }, { name: 'seen', value: '{{own}}' }] })], 's>a a>b b>v v>own own>e'), { who: 'nobody', plus: 'default' });
+  const main = flow([n('o', 'variable', { name: 'outer', mode: 'value', value: 'X' }), f_('a', 'in', { who: 'ada {{outer}}' }), n('w', 'variable', { name: 'all', mode: 'value', value: '{{session}}|{{seen}}|{{own}}|{{token}}|{{fromEnv}}' }), n('e', 'end', { message: '{{all}}' })], 's>o o>a a>w w>e');
+  const out = await run(main, { flows: [signIn, main] });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(out.message, 't0k-ada X|ada X {{outer}} default|{{own}}|{{token}}|E');
+  const step = out.steps.find((s) => s.type === 'flow');
+  assert.deepEqual([step.out, step.message, step.returned[0]], ['success', 'hello', { name: 'session', text: 't0k-ada X' }]);
+  assert.deepEqual(out.steps.find((s) => s.type === 'request').path, [{ nodeId: 'a', flow: 'Sub in', step: 3 }]);
+});
+
+test('sub-flow: its failure takes the failure output; an End block ends only the flow it is in', async () => {
+  const bad = sub('bad', [r('x', 'missing')], 's>x');
+  const says = sub('says', [par('p'), n('e', 'end', { status: 'failure', message: 'no stock', values: [{ name: 'why', value: 'empty' }] }), n('d', 'delay', { ms: 20 })], 's>p p.b1>d d>e');
+  const out = await run(flow([f_('a', 'bad')], 's>a'), { flows: [bad] });
+  assert.deepEqual([out.status, out.message, out.steps.find((s) => s.step === out.failedStep).nodeId], ['failed', '"Sub bad" failed: "missing" failed: status 404', 'x']);
+  const handled = await run(flow([f_('a', 'says'), n('e', 'end', { message: 'went on: {{why}}' })], 's>a a.failure>e'), { flows: [says] });
+  assert.deepEqual([handled.status, handled.message], ['passed', 'went on: empty']);
+});
+
+test('sub-flow: an output that is not given does not keep the value of the call before', async () => {
+  const pick = withInputs(sub('pick', [n('c', 'condition', { rules: [{ on: 'variable', name: 'i', op: 'equals', value: '0' }] }), n('e', 'end', { values: [{ name: 'o', value: 'first' }] }), n('z', 'end', {})], 's>c c.true>e c.false>z'), { i: '' });
+  const show = n('v', 'variable', { name: 'seen{{index}}', mode: 'value', value: '{{o}}' });
+  for (const together of [1, 2]) {
+    const main = flow([n('l', 'loop', { mode: 'count', count: '2', together }), f_('a', 'pick', { i: '{{index}}' }), { ...show, data: { ...show.data, name: 'seen' } }, n('e', 'end', { message: '{{seen}}' })], 's>l l>a a>v l.done>e');
+    const out = await run(main, { flows: [pick] });
+    assert.deepEqual([out.status, out.message], ['passed', '{{o}}'], `together ${together}`);
+  }
+  // nor when it fails
+  const bad = sub('bad', [r('x', 'missing'), n('e', 'end', { values: [{ name: 'o', value: 'x' }] })], 's>x x>e');
+  const out = await run(flow([n('v', 'variable', { name: 'o', mode: 'value', value: 'old' }), f_('a', 'bad'), n('e', 'end', { message: '[{{o}}]' })], 's>v v>a a.failure>e'), { flows: [bad] });
+  assert.equal(out.message, '[{{o}}]');
+});
+
+test('sub-flow: a branch that failed does not lose the outputs of the End block another one reaches', async () => {
+  const half = sub('half', [n('p', 'parallel', { branches: 2, onFailure: 'wait' }), r('x', 'missing'), n('d', 'delay', { ms: 60 }), n('e', 'end', { values: [{ name: 'o', value: 'out' }] })], 's>p p.b1>x p.b2>d d>e');
+  const out = await run(flow([f_('a', 'half'), n('e', 'end', { message: '[{{o}}]' })], 's>a a.failure>e'), { flows: [half] });
+  assert.deepEqual([out.status, out.message, out.steps.find((s) => s.type === 'flow').out], ['passed', '[out]', 'failure']);
+});
+
+test('sub-flow: several at once, in loops, and the same ids of blocks as the flow that runs it', () => withSlow(async ({ one, go, seen }) => {
+  const get = withInputs(sub('get', [n('l', 'loop', { mode: 'count', count: '2' }), r('a', 'a')], 's>l l>a'), { id: '' });
+  const main = flow([n('l', 'loop', { mode: 'count', count: '3', together: 3 }), f_('a', 'get', { id: '{{item}}' }), r('z', 'z')], 's>l l>a l.done>z');
+  const out = await go(main, [one('a', '/a?i={{id}}&n={{item}}'), one('z', '/z')], { flows: [get] });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.most, 3);
+  assert.deepEqual(seen.urls.slice(0, 6).sort(), ['/a?i=1&n=1', '/a?i=1&n=2', '/a?i=2&n=1', '/a?i=2&n=2', '/a?i=3&n=1', '/a?i=3&n=2']);
+}));
+
+test('sub-flow: a protected value stays protected on the way in and on the way out', async () => {
+  const spy = 'apx.test("sees " + [apx.iterationData.get("k"), apx.environment.get("k"), apx.iterationData.get("back")].join("|"), () => {});';
+  const cols = collections();
+  cols[0].item.push(req('peek', '/peek?k={{k}}{{back}}', { auth: { type: 'noauth' } }, [script('test', spy)]));
+  const inner = withInputs(sub('in', [r('p', 'peek'), n('e', 'end', { values: [{ name: 'back', value: '{{k}}' }] })], 's>p p>e'), { k: '' });
+  const out = await executePreparedFlowRun(prepareFlowRun({ flow: flow([f_('a', 'in', { k: '{{pass}}' }), r('b', 'peek')], 's>a a>b'), flows: [inner], collections: cols, environment: { pass: 'pa55-word' }, secretKeys: ['pass'] }));
+  assert.equal(out.status, 'passed', out.message);
+  assert.deepEqual(calls, ['GET /peek?k=pa55-word{{back}}', 'GET /peek?k={{k}}pa55-word']);
+  assert.deepEqual(out.steps.filter((s) => s.result).map((s) => s.result.testResults[0].name), ['sees ||', 'sees ||']);
+  assert.deepEqual(out.steps.find((s) => s.type === 'flow').returned, [{ name: 'back', text: '••••••' }]);
+});
+
+test('sub-flow: a stop reaches it, and its steps count in the limit of the run', async () => {
+  const circle = sub('c', [n('x', 'variable', { name: 'x', mode: 'value' }), n('y', 'variable', { name: 'y', mode: 'value' })], 's>x x>y y>x');
+  const out = await run(flow([f_('a', 'c'), n('b', 'end')], 's>a a.failure>b'), { flows: [circle] }, { maxSteps: 40 });
+  assert.match(out.message, /stopped after 40 steps/);
+  const slow = sub('w', [n('d', 'delay', { ms: 5000 })], 's>d');
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.stopped = true; }, 60);
+  const stopped = await run(flow([f_('a', 'w')], 's>a'), { flows: [slow] }, { runState });
+  assert.equal(stopped.status, 'stopped');
+  assert.throws(() => prepareFlowRun({ flow: flow([f_('a', 'none')], 's>a'), collections: [] }), /uses a flow that no longer exists \("Sub none"\)/);
+});

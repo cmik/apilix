@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type { ApilixFlow, AppCollection } from '../types';
-import { flowsLosing, flowsUsing, searchFlows } from './flowUse';
+import { buildFlowPayload } from './flowPayload';
+import { flowOutputs } from './flowOutputs';
+import { flowsLosing, flowsUsing, searchFlows, withCallers } from './flowUse';
 
 const col = (id: string): AppCollection => ({ _id: id, info: { name: id, schema: '' }, item: [{ id: 'dir', name: 'Dir', item: [{ id: 'r1', name: 'Login', request: { method: 'GET' } }] }, { id: 'r2', name: 'Items', request: { method: 'GET' } }] }) as unknown as AppCollection;
 const flow = (id: string, name: string, ...uses: Array<[string, string]>): ApilixFlow => ({ id, name, version: 1, edges: [], nodes: [null as never, ...uses.map(([collectionId, requestId], i) => ({ id: `n${i}`, type: 'request' as const, x: 0, y: 0, data: { collectionId, requestId, name: 'Old name' } }))] });
@@ -18,6 +20,19 @@ describe('the flows that use a request', () => {
     expect(ids(searchFlows(flows, 'login check', nameOf))).toEqual(['1']);
     expect(ids(searchFlows(flows, 'old name', nameOf))).toEqual(['1']); // one that is gone keeps the name it had
     expect(ids(searchFlows(flows, ' ', nameOf))).toEqual(['1', '2', '3']);
+  });
+  it('the flows that run such a flow count too, and a run takes the flows and the collections it needs', () => {
+    const runs = (id: string, ...uses: string[]): ApilixFlow => ({ id, name: id, version: 1, edges: [], nodes: uses.map((flowId, i) => ({ id: `n${i}`, type: 'flow' as const, x: 0, y: 0, data: { flowId, name: flowId } })) });
+    const all = [...flows, runs('4', '2'), runs('5', '4', '3'), runs('6', '6')];
+    expect(ids(flowsUsing(all, { collectionId: 'b', requestId: 'r1' }))).toEqual(['2', '4', '5']);
+    expect(ids(flowsLosing(all, [col('b')], new Set(['r1'])))).toEqual(['2', '4', '5']);
+    expect(ids(withCallers(all, [all[5]]))).toEqual(['6']);
+    const payload = buildFlowPayload(all[4], { flows: all, collections: [col('a'), col('b')], environments: [], activeEnvironmentId: null, globalVariables: {}, globalVariableMeta: {}, collectionVariables: {}, cookieJar: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn' } as never);
+    expect(ids(payload.flows as ApilixFlow[]).sort()).toEqual(['2', '3', '4']);
+    expect((payload.collections as AppCollection[]).map(c => c._id)).toEqual(['b']);
+    expect(Object.keys(payload.allowedDomains as object)).toEqual(['b']);
+    const end = (values: unknown, id = 'e') => ({ id, type: 'end' as const, x: 0, y: 0, data: { values } });
+    expect(flowOutputs({ ...flows[0], nodes: [end([{ name: ' token ' }, null, { name: '' }]), end([{ name: 'token' }, { name: 'id' }], 'e2'), end('x', 'e3')] } as never)).toEqual(['token', 'id']);
   });
   it('before a deletion: a request, a folder with what it holds, a collection', () => {
     expect(ids(flowsLosing(flows, [col('a')], new Set(['dir'])))).toEqual(['1']);

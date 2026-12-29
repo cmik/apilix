@@ -6,8 +6,8 @@
 //   { id, name, description?, version: 1, nodes: [{ id, type, x, y, label?, data }], edges: [{ id, from, out, to }] }
 //
 // An edge leaves a named output of a block (`out`, see OUTPUTS). An output leads to one block at most: blocks run one
-// after the other, but for the branches of a Parallel block. Flows come from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps
-// the sizes. Pure functions, no Node API: the client shares them.
+// after the other, but for the branches of a Parallel block. A Flow block runs another flow of the workspace. Flows come
+// from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps the sizes. Pure functions, no Node API: the client shares them.
 
 const { sanitizeAssertion, parsePath, OPS } = require('./assertions');
 
@@ -26,9 +26,10 @@ const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the
 const DEFAULT_LOOP = 100;
 const MAX_TOGETHER = 10; // turns of a loop at the same time
 const MAX_BRANCHES = 8;
+const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'variable', 'delay', 'end'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
@@ -36,6 +37,7 @@ const OUTPUTS = {
   condition: ['true', 'false'],
   loop: ['each', 'done'],
   parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
+  flow: ['success', 'failure'],
   variable: ['next'],
   delay: ['next'],
   end: [],
@@ -155,21 +157,31 @@ function cleanRule(raw, say, n) {
   return { on: 'response', from: id(r.from) || '', assertion };
 }
 
+/** Names and values: the inputs of a flow, or what it returns. `what` names one of them ("input"). */
+function cleanValues(list, say, what) {
+  const out = [];
+  const names = new Set();
+  if (Array.isArray(list) && list.length > MAX_INPUTS) say(`has more than ${MAX_INPUTS} ${what}s`);
+  for (const raw of (Array.isArray(list) ? list : []).slice(0, MAX_INPUTS)) {
+    if (!isObject(raw) || (!raw.name && !raw.value)) continue; // the empty line of a form
+    const nameError = variableNameError(raw.name);
+    if (nameError) { say(`an ${what} ${nameError}`); continue; }
+    const name = raw.name.trim();
+    if (names.has(name)) { say(`the ${what} "${name}" is there twice`); continue; }
+    names.add(name);
+    out.push({ name, value: value(raw.value, MAX_VALUE, say, `has an ${what} "${name}"`) });
+  }
+  return out;
+}
+
 const CLEAN = {
   start(d, say) {
-    const inputs = [];
-    const names = new Set();
-    if (Array.isArray(d.inputs) && d.inputs.length > MAX_INPUTS) say(`has more than ${MAX_INPUTS} inputs`);
-    for (const raw of (Array.isArray(d.inputs) ? d.inputs : []).slice(0, MAX_INPUTS)) {
-      if (!isObject(raw) || (!raw.name && !raw.value)) continue; // the empty line of a form
-      const nameError = variableNameError(raw.name);
-      if (nameError) { say(`an input ${nameError}`); continue; }
-      const name = raw.name.trim();
-      if (names.has(name)) { say(`the input "${name}" is there twice`); continue; }
-      names.add(name);
-      inputs.push({ name, value: value(raw.value, MAX_VALUE, say, `has an input "${name}"`) });
-    }
-    return { inputs, environmentId: id(d.environmentId) || '' };
+    return { inputs: cleanValues(d.inputs, say, 'input'), environmentId: id(d.environmentId) || '' };
+  },
+  flow(d, say) {
+    const flowId = id(d.flowId) || '';
+    if (!flowId) say('has no flow');
+    return { flowId, name: text(d.name, 200), inputs: cleanValues(d.inputs, say, 'input') };
   },
   request(d, say, ctx) {
     const collectionId = id(d.collectionId) || '';
@@ -218,24 +230,70 @@ const CLEAN = {
   delay(d) {
     return { ms: whole(d.ms, 0, MAX_WAIT_MS, 1000) };
   },
-  end(d) {
-    return { status: d.status === 'failure' ? 'failure' : 'success', message: text(d.message, 500) };
+  end(d, say) {
+    return { status: d.status === 'failure' ? 'failure' : 'success', message: text(d.message, 500), values: cleanValues(d.values, say, 'output') };
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', variable: 'Variable', delay: 'Delay', end: 'End' };
 
-/** The name a block goes by: its label, the name of its request, or its kind. */
+/** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
   const own = typeof node.label === 'string' ? node.label.trim() : '';
-  const request = node.type === 'request' && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
+  const request = (node.type === 'request' || node.type === 'flow') && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
   return own || request || TYPE_LABEL[node.type] || 'Block';
+}
+
+/** The names of the inputs of a flow as it is stored. */
+function inputNames(raw) {
+  const start = isObject(raw) && Array.isArray(raw.nodes) ? raw.nodes.find((n) => isObject(n) && n.type === 'start') : undefined;
+  const inputs = start && isObject(start.data) && Array.isArray(start.data.inputs) ? start.data.inputs : [];
+  return inputs.filter((i) => isObject(i) && typeof i.name === 'string' && i.name.trim()).map((i) => i.name.trim());
+}
+
+/**
+ * The flows a flow runs, and those they run: each once, as they are stored, without the flow itself.
+ * `problems` name the block of the flow that leads to them.
+ * @returns {{ flows: object[], via: Map<string, string>, problems: Array<{ nodeId: string, message: string }> }}
+ */
+function subFlows(flow, flows) {
+  const byId = new Map(readFlows(flows).map((f) => [f.id, f]));
+  const problems = [];
+  const via = new Map(); // flow id -> the block of `flow` that leads to it
+  const nameOf = (f) => text(f.name, MAX_NAME).trim() || 'Untitled flow';
+  let level = [{ flow, ids: [flow.id], names: [nameOf(flow)] }];
+  for (let depth = 1; level.length > 0; depth++) {
+    const next = new Map();
+    for (const at of level) {
+      for (const n of Array.isArray(at.flow.nodes) ? at.flow.nodes : []) {
+        if (!isObject(n) || n.type !== 'flow' || !isObject(n.data) || !id(n.data.flowId)) continue;
+        const nodeId = at.nodeId || n.id;
+        const where = at.nodeId ? `the flow "${at.names[at.names.length - 1]}"` : `"${nodeLabel(n)}"`;
+        const child = byId.get(n.data.flowId);
+        if (!child) { problems.push({ nodeId, message: `${where} uses a flow that no longer exists${typeof n.data.name === 'string' && n.data.name ? ` ("${n.data.name.slice(0, 80)}")` : ''}` }); continue; }
+        if (at.ids.includes(child.id)) { problems.push({ nodeId, message: `The flows run each other in circles: ${[...at.names, nameOf(child)].map((x) => `"${x}"`).join(' → ')}` }); continue; }
+        const known = new Set(inputNames(child));
+        const lost = (Array.isArray(n.data.inputs) ? n.data.inputs : []).find((i) => isObject(i) && typeof i.name === 'string' && i.name.trim() && !known.has(i.name.trim()));
+        if (lost) problems.push({ nodeId, message: `${where} gives a value to "${lost.name.trim().slice(0, 80)}", which is not an input of the flow "${nameOf(child)}"` });
+        if (!next.has(child.id)) next.set(child.id, { flow: child, nodeId, ids: [...at.ids, child.id], names: [...at.names, nameOf(child)] });
+      }
+    }
+    if (next.size > 0 && depth > MAX_FLOW_LEVELS) {
+      problems.push({ nodeId: [...next.values()][0].nodeId, message: `Flows can run each other on ${MAX_FLOW_LEVELS} levels at most` });
+      break;
+    }
+    for (const [key, at] of next) if (!via.has(key)) via.set(key, at.nodeId);
+    level = [...next.values()];
+  }
+  const seen = new Set();
+  return { flows: [...via.keys()].map((key) => byId.get(key)), via, problems: problems.filter((p) => { const key = `${p.nodeId} ${p.message}`; return !seen.has(key) && seen.add(key); }).slice(0, 20) };
 }
 
 /**
  * A flow rebuilt from trusted pieces, and what keeps it from running.
  * @param {unknown} raw
- * @param {{ collections?: object[], environments?: object[] }} [context] when given, the requests and the environment must exist in it
+ * @param {{ collections?: object[], environments?: object[], flows?: object[], checked?: Map }} [context] when given, the
+ *   requests, the environment and the flows it runs must exist in it. `checked`: kept from one call to the next, for a list of flows
  * @returns {{ flow: object|null, issues: Array<{ level: 'error'|'warning', nodeId?: string, message: string }> }}
  *   `flow` is null when the value is not a flow this version can read. A flow with an `error` must not be run.
  */
@@ -287,6 +345,17 @@ function checkFlow(raw, context = {}) {
     // a value can only be read in the response of a request block of this flow
     const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
     if (sources.some((s) => s && (!byId.get(s) || byId.get(s).type !== 'request'))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
+  }
+  if (Array.isArray(context.flows) && nodes.some((n) => n.type === 'flow')) {
+    const subs = subFlows({ id: raw.id, name: raw.name, nodes }, context.flows);
+    for (const p of subs.problems) problem(p.message, p.nodeId);
+    const checked = context.checked || new Map();
+    for (const f of subs.flows) {
+      // what it runs itself is already in `subs`
+      if (!checked.has(f.id)) checked.set(f.id, checkFlow(f, { collections: context.collections }).issues.find((i) => i.level === 'error') || null);
+      const wrong = checked.get(f.id);
+      if (wrong) problem(`The flow "${text(f.name, MAX_NAME).trim()}" cannot run: ${wrong.message}`, subs.via.get(f.id));
+    }
   }
   if (starts.length === 1) {
     const environmentId = starts[0].data.environmentId;
@@ -345,7 +414,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_RETRIES, MAX_WAIT_MS,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_RETRIES, MAX_WAIT_MS,
   NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
+  readFlows, checkFlow, subFlows, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
 };

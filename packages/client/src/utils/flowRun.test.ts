@@ -3,7 +3,7 @@ import type { ApilixFlow, AppCollection } from '../types';
 
 const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn() }));
 vi.mock('../api', () => api);
-import { applyFlowEvent, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
+import { applyFlowEvent, blockOf, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
 import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { jsonPaths } from './jsonPaths';
 
@@ -112,6 +112,13 @@ describe('things done at the same time', () => {
     expect(branchOf(at(3, 'a', [b(1), { nodeId: 'l', turn: 1, of: 2 }, { nodeId: 'q', branch: 3 }]))).toBe('1.3');
     // turns one after the other keep the order of the run
     expect(orderSteps([at(1, 'l'), at(2, 'x', [{ nodeId: 'l', turn: 1, of: 2 }]), at(3, 'l')]).map(s => s.step)).toEqual([1, 2, 3]);
+  });
+  it('the steps of a flow it runs leave the canvas alone, even when its blocks have the same ids', () => {
+    const inner = at(3, 'a', [{ nodeId: 'f', flow: 'Sign in', step: 2 }]);
+    let run = { status: 'running', startedAt: 0, steps: [], nodes: new Map(), taken: new Set() } as never as FlowRun;
+    run = applyFlowEvent(applyFlowEvent(run, 'step-start', inner), 'step-end', inner);
+    expect([run.steps.length, run.nodes.size, run.taken.size]).toEqual([1, 0, 0]);
+    expect([blockOf(inner), blockOf(at(4, 'a')), branchOf(at(5, 'x', [{ nodeId: 'p', branch: 2 }, { nodeId: 'f', flow: 'Sign in', step: 2 }]))]).toEqual(['f', 'a', '']);
   });
   it('a block run several times at once is running until the last one ends; the links of the branches are lit', () => {
     let run = { status: 'running', startedAt: 0, steps: [], nodes: new Map(), taken: new Set() } as never as FlowRun;
