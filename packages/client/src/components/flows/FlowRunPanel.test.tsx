@@ -12,7 +12,7 @@ vi.mock('../../store', () => ({ useApp: () => ({ state: { settings: ctx.settings
 import FlowRunPanel, { pretty } from './FlowRunPanel';
 
 afterEach(cleanup);
-const step = (n: number, body: string): FlowStep => ({ step: n, nodeId: 'a', type: 'request', label: 'Get', loops: [{ nodeId: 'l', turn: n, of: 3 }], out: 'success', ok: true, durationMs: 1, result: { requestId: `r${n}`, collectionId: 'c', name: 'Get', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null, ...(n === 1 ? { blockedHosts: ['x.io'] } : {}) } as unknown as FlowStep['result'] });
+const step = (n: number, body: string): FlowStep => ({ step: n, nodeId: 'a', type: 'request', label: 'Get', path: [{ nodeId: 'l', turn: n, of: 3 }], out: 'success', ok: true, durationMs: 1, result: { requestId: `r${n}`, collectionId: 'c', name: 'Get', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null, ...(n === 1 ? { blockedHosts: ['x.io'] } : {}) } as unknown as FlowStep['result'] });
 const run: FlowRun = { status: 'passed', message: '', runId: 'R', startedAt: 1, durationMs: 1, steps: [step(1, 'one'), step(2, 'two'), step(3, 'three')], nodes: new Map(), taken: new Set() };
 
 describe('the results of a run', () => {

@@ -6,7 +6,7 @@
 //   { id, name, description?, version: 1, nodes: [{ id, type, x, y, label?, data }], edges: [{ id, from, out, to }] }
 //
 // An edge leaves a named output of a block (`out`, see OUTPUTS). An output leads to one block at most: blocks run one
-// after the other. Flows come from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps
+// after the other, but for the branches of a Parallel block. Flows come from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps
 // the sizes. Pure functions, no Node API: the client shares them.
 
 const { sanitizeAssertion, parsePath, OPS } = require('./assertions');
@@ -24,19 +24,29 @@ const MAX_RETRIES = 10;
 const MAX_WAIT_MS = 5 * 60 * 1000;
 const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the loops themselves not counted
 const DEFAULT_LOOP = 100;
+const MAX_TOGETHER = 10; // turns of a loop at the same time
+const MAX_BRANCHES = 8;
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'variable', 'delay', 'end'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
   request: ['success', 'failure'],
   condition: ['true', 'false'],
   loop: ['each', 'done'],
+  parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
   variable: ['next'],
   delay: ['next'],
   end: [],
 };
+/** The outputs of one block: those of its kind, less the branches it does not have. */
+function outputsOf(node) {
+  if (!node || !Object.prototype.hasOwnProperty.call(OUTPUTS, node.type)) return [];
+  if (node.type !== 'parallel') return OUTPUTS[node.type];
+  const count = whole(isObject(node.data) ? node.data.branches : undefined, 2, MAX_BRANCHES, 2);
+  return OUTPUTS.parallel.filter((out) => !out.startsWith('b') || Number(out.slice(1)) <= count);
+}
 /** Where a value is read in a response. */
 const PICKS = ['json', 'header', 'status', 'body'];
 const VALUELESS = new Set(['exists', 'not-exists']);
@@ -178,7 +188,7 @@ const CLEAN = {
   },
   loop(d, say) {
     if (d.mode !== undefined && !['list', 'count', 'variable'].includes(d.mode)) say('does not say what to go through');
-    const out = { mode: ['count', 'variable'].includes(d.mode) ? d.mode : 'list', max: whole(d.max, 1, MAX_LOOP, DEFAULT_LOOP) };
+    const out = { mode: ['count', 'variable'].includes(d.mode) ? d.mode : 'list', max: whole(d.max, 1, MAX_LOOP, DEFAULT_LOOP), together: whole(d.together, 1, MAX_TOGETHER, 1) };
     for (const [key, fallback] of [['itemVar', 'item'], ['indexVar', 'index']]) {
       const name = typeof d[key] === 'string' && d[key].trim() ? d[key] : fallback;
       const nameError = variableNameError(name);
@@ -195,6 +205,9 @@ const CLEAN = {
     if (out.mode === 'count' && !out.count) say('has no number of turns');
     return out;
   },
+  parallel(d) {
+    return { branches: whole(d.branches, 2, MAX_BRANCHES, 2), onFailure: d.onFailure === 'wait' ? 'wait' : 'stop' };
+  },
   variable(d, say) {
     const nameError = variableNameError(d.name);
     if (nameError) say(nameError);
@@ -210,7 +223,7 @@ const CLEAN = {
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', variable: 'Variable', delay: 'Delay', end: 'End' };
 
 /** The name a block goes by: its label, the name of its request, or its kind. */
 function nodeLabel(node) {
@@ -261,7 +274,7 @@ function checkFlow(raw, context = {}) {
   for (const e of raw.edges.slice(0, MAX_EDGES)) {
     const from = isObject(e) ? byId.get(e.from) : undefined;
     const to = isObject(e) ? byId.get(e.to) : undefined;
-    if (!from || !to || !OUTPUTS[from.type].includes(e.out) || to.type === 'start') { problem('A link does not join two blocks', from && from.id); continue; }
+    if (!from || !to || !outputsOf(from).includes(e.out) || to.type === 'start') { problem('A link does not join two blocks', from && from.id); continue; }
     const key = `${e.out} ${from.id}`;
     if (taken.has(key)) { problem(`"${nodeLabel(from)}" has two links on the same output`, from.id); continue; }
     taken.add(key);
@@ -285,6 +298,25 @@ function checkFlow(raw, context = {}) {
     for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
     for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
     for (const n of nodes) if (!reached.has(n.id)) problem(`"${nodeLabel(n)}" is not linked to the start: it will not run`, n.id, 'warning');
+    for (const n of nodes) {
+      if (n.type !== 'parallel' || !reached.has(n.id)) continue;
+      const branches = edges.filter((e) => e.from === n.id && e.out.startsWith('b'));
+      if (branches.length === 0) problem(`"${nodeLabel(n)}" has no branch`, n.id, 'warning');
+      // the usual mistake: joining the branches on the next block, which then runs once for each
+      const seen = new Set();
+      const before = new Set([n.id]); // a link to one of these goes back: it ends the branch
+      for (const at of before) for (const e of edges) if (e.to === at) before.add(e.from);
+      let joined;
+      for (const { to: first } of branches) {
+        const mine = new Set(before.has(first) ? [] : [first]);
+        for (const at of mine) {
+          if (seen.has(at) && !joined && byId.get(at).type !== 'end') joined = at;
+          for (const to of next.get(at) || []) if (!before.has(to)) mine.add(to);
+        }
+        for (const at of mine) seen.add(at);
+      }
+      if (joined) problem(`"${nodeLabel(byId.get(joined))}" is reached by several branches of "${nodeLabel(n)}": it runs once for each. To run it once, link it to "when done" instead`, joined, 'warning');
+    }
     if (reached.size === 1) problem('Nothing is linked to the Start block', starts[0].id, 'warning');
   }
 
@@ -313,7 +345,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_RETRIES, MAX_WAIT_MS,
-  NODE_TYPES, OUTPUTS, PICKS, TYPE_LABEL,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_RETRIES, MAX_WAIT_MS,
+  NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
   readFlows, checkFlow, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
 };

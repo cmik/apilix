@@ -100,6 +100,19 @@ describe('flow editing', () => {
     expect(g.nodes.some(b => b.x === at.x && b.y === at.y)).toBe(false);
   });
 
+  it('the branches of a Parallel block: links go with a removed branch, the next free output is used', () => {
+    let g: FlowGraph = newFlow('P');
+    const p = newNode('parallel', { x: 0, y: 0 }, { branches: 3 });
+    g = addBlock(g, p, { id: g.nodes[0].id, out: 'next' });
+    for (let i = 0; i < 3; i++) g = addBlock(g, newNode('delay', { x: 0, y: 0 }), { id: p.id, out: freeOutput(g, p.id)! });
+    expect(g.edges.slice(1).map(e => e.out)).toEqual(['b1', 'b2', 'b3']);
+    expect(canConnect(g, p.id, 'b4', g.nodes[2].id)).toBe(false);
+    const less = patchData(g, p.id, { branches: 2 });
+    expect(less.edges.map(e => e.out)).toEqual(['next', 'b1', 'b2']);
+    expect(patchData(g, p.id, { onFailure: 'wait' }).edges).toBe(g.edges);
+    expect(freeOutput(less, p.id)).toBe('done');
+  });
+
   it('names', () => {
     const flow = { ...newFlow('A'), description: 'kept' };
     const copy = duplicateFlow(flow, [flow]);

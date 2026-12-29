@@ -2161,4 +2161,4 @@ async function executeRequest(item, context) {
   return typeof wire === 'string' ? withWireText(checked, wire) : checked; // spreading left it behind
 }
 
-module.exports = { executeRequest, WIRE_TEXT, buildVariables, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };
+module.exports = { executeRequest, WIRE_TEXT, buildVariables, mergeCookies, flattenItems, flattenItemsWithScripts, setExecutorConfig, resolveVariables, buildBody, buildProxyOption, buildAgentExtra, applyAuth, resolveHeaderPairs, resolveParamPairs, executeMongoTest, executeMongoIntrospect, buildMongoDbApi, extractMongoConnection };

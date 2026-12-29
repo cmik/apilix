@@ -3,7 +3,7 @@ import type { ApilixFlow, AppCollection } from '../types';
 
 const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn() }));
 vi.mock('../api', () => api);
-import { applyFlowEvent, clearFlowRun, getFlowRun, isActive, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowStep } from './flowRun';
+import { applyFlowEvent, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
 import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { jsonPaths } from './jsonPaths';
 
@@ -15,7 +15,7 @@ const sources = {
   activeEnvironmentId: 'dev', globalVariables: { g: '1' }, globalVariableMeta: {}, collectionVariables: { c1: { v: '1' }, c2: { v: '2' } }, cookieJar: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
   settings: { allowedDomains: { c1: ['a.io'] } },
 } as unknown as FlowRunSources;
-const step = (extra: Partial<FlowStep> = {}): FlowStep => ({ step: 1, nodeId: 'a', type: 'request', label: 'A', loops: [], out: 'success', ok: true, durationMs: 5, ...extra });
+const step = (extra: Partial<FlowStep> = {}): FlowStep => ({ step: 1, nodeId: 'a', type: 'request', label: 'A', path: [], out: 'success', ok: true, durationMs: 5, ...extra });
 const result = (body: string) => ({ name: 'A', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null });
 
 beforeEach(() => { resetFlowRuns(); vi.clearAllMocks(); });
@@ -52,7 +52,7 @@ describe('a run', () => {
     await startFlowRun('k', {}, log);
     const run = getFlowRun('k')!;
     expect([run.status, run.message, run.steps.length]).toEqual(['failed', 'no', 2]);
-    expect(run.nodes.get('a')).toEqual({ state: 'failed', count: 2, ms: 5, status: 500 });
+    expect(run.nodes.get('a')).toEqual({ state: 'failed', active: 0, count: 2, ms: 5, status: 500 });
     expect([...run.taken]).toEqual(['success a', 'failure a']);
     expect(log).toHaveBeenCalledTimes(2);
     clearFlowRun('k');
@@ -98,6 +98,31 @@ describe('a run', () => {
     let run = { status: 'running', startedAt: 0, steps: [], nodes: new Map(), taken: new Set() } as never;
     for (const out of ['each', 'each', 'done']) run = applyFlowEvent(run, 'step-end', step({ type: 'loop', nodeId: 'l', out })) as never;
     expect((run as unknown as { nodes: Map<string, { count: number }> }).nodes.get('l')!.count).toBe(2);
+  });
+});
+
+describe('things done at the same time', () => {
+  const at = (n: number, nodeId: string, path: FlowStep['path'] = [], extra: Partial<FlowStep> = {}) => step({ step: n, nodeId, path, ...extra });
+  it('steps are read branch by branch, under the block that started them', () => {
+    const b = (branch: number) => ({ nodeId: 'p', branch, step: 2 });
+    const t = (turn: number, s: number) => ({ nodeId: 'l', turn, of: 2, step: s });
+    // as they end: the block that started the branches is the last
+    const ended = [at(1, 's'), at(4, 'b', [b(2)]), at(3, 'a', [b(1)]), at(5, 'b2', [b(2)]), at(6, 'a2', [b(1)]), at(2, 'p'), at(8, 'l'), at(9, 'l'), at(11, 'y', [t(2, 9)]), at(10, 'x', [t(1, 8)]), at(12, 'x2', [t(1, 8)]), at(7, 'l'), at(13, 'e')];
+    expect(orderSteps(ended).map(s => s.nodeId)).toEqual(['s', 'p', 'a', 'a2', 'b', 'b2', 'l', 'l', 'x', 'x2', 'l', 'y', 'e']);
+    expect(branchOf(at(3, 'a', [b(1), { nodeId: 'l', turn: 1, of: 2 }, { nodeId: 'q', branch: 3 }]))).toBe('1.3');
+    // turns one after the other keep the order of the run
+    expect(orderSteps([at(1, 'l'), at(2, 'x', [{ nodeId: 'l', turn: 1, of: 2 }]), at(3, 'l')]).map(s => s.step)).toEqual([1, 2, 3]);
+  });
+  it('a block run several times at once is running until the last one ends; the links of the branches are lit', () => {
+    let run = { status: 'running', startedAt: 0, steps: [], nodes: new Map(), taken: new Set() } as never as FlowRun;
+    run = applyFlowEvent(run, 'step-start', { nodeId: 'p', type: 'parallel', outs: ['b1', 'b2'] });
+    expect([...run.taken]).toEqual(['b1 p', 'b2 p']);
+    run = applyFlowEvent(applyFlowEvent(run, 'step-start', at(3, 'a')), 'step-start', at(4, 'a'));
+    run = applyFlowEvent(run, 'step-end', at(3, 'a'));
+    expect(run.nodes.get('a')!.state).toBe('running');
+    run = applyFlowEvent(run, 'step-end', at(4, 'a'));
+    expect(run.nodes.get('a')).toMatchObject({ state: 'ok', count: 2 });
+    expect(applyFlowEvent(run, 'flow-end', { status: 'failed', message: 'm', durationMs: 1, failedStep: 3 }).failedStep).toBe(3);
   });
 });
 

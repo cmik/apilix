@@ -11,7 +11,8 @@ export interface FlowStep {
   nodeId: string;
   type: FlowNodeType;
   label: string;
-  loops: Array<{ nodeId: string; turn: number; of: number }>;
+  /** The loops and branches it ran in, outermost first; `step`: what started it, when others ran at the same time. */
+  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; step?: number }>;
   out: string | null;
   ok: boolean;
   durationMs: number;
@@ -24,7 +25,7 @@ export interface FlowStep {
   bodyDropped?: boolean;
 }
 
-export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number }
+export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number }
 
 export interface FlowRun {
   status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
@@ -32,7 +33,10 @@ export interface FlowRun {
   runId: string | null;
   startedAt: number;
   durationMs: number;
+  /** As they ended. */
   steps: FlowStep[];
+  /** The step that made the flow fail. */
+  failedStep?: number;
   nodes: ReadonlyMap<string, NodeRun>;
   /** The outputs the run went through: "success b1". */
   taken: ReadonlySet<string>;
@@ -75,28 +79,42 @@ export function trimBodies(steps: FlowStep[], max = MAX_KEPT_BODIES): FlowStep[]
   });
 }
 
+/** The steps as they are read: those of a branch, or of a turn that ran with others, together under what started them. */
+export function orderSteps(steps: readonly FlowStep[]): FlowStep[] {
+  const keys = new Map(steps.map(s => [s, [...s.path.flatMap(p => (p.step ? [p.step, p.branch ?? p.turn ?? 0] : [])), s.step]]));
+  return [...steps].sort((a, b) => {
+    const [x, y] = [keys.get(a)!, keys.get(b)!];
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return x.length - y.length;
+  });
+}
+
+/** "2", "1.3": the branches a step ran in; '' outside of any. */
+export const branchOf = (step: FlowStep): string => step.path.filter(p => p.branch).map(p => p.branch).join('.');
+
 /** A run with one more event of the server. */
 export function applyFlowEvent(run: FlowRun, event: string, data: unknown): FlowRun {
   const now = { ...run, durationMs: Date.now() - run.startedAt };
   if (event === 'run-id') return { ...now, runId: (data as { runId: string }).runId };
   if (event === 'step-start') {
-    const { nodeId } = data as FlowStep;
+    const { nodeId, outs } = data as FlowStep & { outs?: string[] };
     const was = run.nodes.get(nodeId);
-    return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0 }) };
+    return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1 }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
   }
   if (event === 'step-end') {
     const step = data as FlowStep;
     const was = run.nodes.get(step.nodeId);
+    const active = Math.max(0, (was?.active ?? 0) - 1);
     return {
       ...now,
       steps: trimBodies([...run.steps, step]),
-      nodes: new Map(run.nodes).set(step.nodeId, { state: step.ok ? 'ok' : 'failed', count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof step.result?.status === 'number' && step.result.status > 0 ? { status: step.result.status } : {}) }),
+      nodes: new Map(run.nodes).set(step.nodeId, { state: active > 0 ? 'running' : step.ok ? 'ok' : 'failed', active, count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof step.result?.status === 'number' && step.result.status > 0 ? { status: step.result.status } : {}) }),
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }
   if (event === 'flow-end') {
-    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number };
-    return { ...now, status: end.status, message: end.message, durationMs: end.durationMs };
+    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number };
+    return { ...now, failedStep: end.failedStep, status: end.status, message: end.message, durationMs: end.durationMs };
   }
   if (event === 'error') return { ...now, status: 'failed', message: (data as { error: string }).error };
   return run;

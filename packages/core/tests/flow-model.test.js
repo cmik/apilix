@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkFlow, readFlows, findFlow, flowContent, MAX_NODES } = require('../src/flow-model');
+const { checkFlow, readFlows, findFlow, flowContent, outputsOf, MAX_NODES } = require('../src/flow-model');
 
 const collections = [{ _id: 'c1', item: [{ id: 'dir', name: 'Folder', item: [{ id: 'r1', name: 'Login', request: {} }] }] }];
 const node = (id, type, data = {}, more = {}) => ({ id, type, x: 0, y: 0, data, ...more });
@@ -23,7 +23,7 @@ test('a complete flow has no issue and keeps its content', () => {
   assert.deepEqual(issues, []);
   assert.deepEqual(clean.nodes[0].data, { inputs: [{ name: 'user', value: 'ada' }], environmentId: '' });
   assert.equal(clean.nodes[2].data.rules.length, 2);
-  assert.deepEqual(clean.nodes[3].data, { mode: 'list', max: 5, itemVar: 'item', indexVar: 'index', from: 'a', pick: 'json', path: 'items' });
+  assert.deepEqual(clean.nodes[3].data, { mode: 'list', max: 5, together: 1, itemVar: 'item', indexVar: 'index', from: 'a', pick: 'json', path: 'items' });
   assert.equal(clean.edges.length, 6);
 });
 
@@ -121,4 +121,23 @@ test('a list of statuses with one that cannot be read is a problem, not a shorte
   assert.deepEqual(issues('200, 201,'), []);
   assert.deepEqual(issues([200, '404']), []);
   assert.match(issues('200, {{code}}').join(), /not a number from 100 to 599: \{\{code\}\}/);
+});
+
+test('parallel: its outputs follow its branches; joining them on a block is told', () => {
+  assert.deepEqual(outputsOf({ type: 'parallel', data: { branches: 3 } }), ['b1', 'b2', 'b3', 'done', 'failure']);
+  assert.deepEqual(outputsOf({ type: 'parallel', data: null }), ['b1', 'b2', 'done', 'failure']);
+  assert.deepEqual(outputsOf({ type: '__proto__' }), []);
+  const nodes = [node('s', 'start'), node('p', 'parallel', {}), node('a', 'delay'), node('b', 'delay'), node('z', 'delay'), node('e', 'end')];
+  const base = [link('s', 'next', 'p'), link('p', 'b1', 'a'), link('p', 'b2', 'b')];
+  const told = (links, more = []) => checkFlow(flow([...nodes, ...more], [...base, ...links]), { collections }).issues.filter((i) => /several branches/.test(i.message)).map((i) => [i.nodeId, i.level]);
+  assert.deepEqual(told([link('a', 'next', 'z'), link('b', 'next', 'z'), link('z', 'next', 'e')]), [['z', 'warning']]);
+  assert.deepEqual(told([link('a', 'next', 'e'), link('b', 'next', 'e'), link('p', 'done', 'z')]), []);
+  // links that go back, to the block or to a loop around it
+  assert.deepEqual(told([link('a', 'next', 'p'), link('b', 'next', 'p'), link('p', 'done', 'z')]), []);
+  const loop = [link('l', 'each', 'p'), link('l', 'done', 'z'), link('a', 'next', 'l'), link('b', 'next', 'l')];
+  const inLoop = checkFlow(flow([...nodes, node('l', 'loop', { mode: 'count', count: '2' })], [link('s', 'next', 'l'), ...base.slice(1), ...loop]), { collections });
+  assert.deepEqual(inLoop.issues.filter((i) => /several branches/.test(i.message)), []);
+  // a link of a branch that is not there any more
+  const { flow: clean } = checkFlow(flow(nodes, [...base, link('p', 'b5', 'z')]), { collections });
+  assert.ok(!clean.edges.some((e) => e.out === 'b5'));
 });
