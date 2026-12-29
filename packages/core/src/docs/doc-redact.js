@@ -192,7 +192,7 @@ function redactAuthSchemesInText(text, prose) {
  * "Basic authentication" or "a Bearer token", in a comment or a name, is a sentence. What follows "Basic" for real is the
  * base64 of "user:password", never a plain word; a Bearer token can be anything, so its words are listed.
  */
-const BEARER_WORD = /^(?:auth|authentication|authorization|tokens?|scheme|header|headers|credentials?|is|was|required|missing|expired|invalid|for|in|and|or|not)[`)\]}.:!?]*$/i;
+const BEARER_WORD = /^(?:auth|authentication|authorization|tokens?|scheme|header|headers|credentials?|required|missing|expired|invalid|null|undefined|[a-z]{1,5})[`)\]}.:!?]*$/i;
 const PLAIN_WORD = /^(?:[A-Za-z]?[a-z]{1,14}|[A-Z]{1,15})[`)\]}.:!?]*$/;
 const noLiteral = (scheme, value) => (/^basic$/i.test(scheme) ? PLAIN_WORD : BEARER_WORD).test(value) || isVarRefOnly(value.replace(/^[`(]/, '').replace(/[`)\]]{1,20}$/, ''));
 

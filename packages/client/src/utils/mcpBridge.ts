@@ -221,8 +221,24 @@ const belowText = (items: any[] = []): string => { const n = countRequests(items
 const isScript = (n: any): boolean => n?.type === 'script' && !!n.data && typeof n.data === 'object';
 /** An id or a kind that is not a plain word is quoted: it must not pass for another line. */
 const plainId = (v: unknown): string => (typeof v === 'string' && /^[\w-]{1,200}$/.test(v) ? v : JSON.stringify(v) ?? 'undefined');
+const findRequest = (items: any[] = [], id: string, depth = 0): any => { for (const i of items) { const hit = i?.id === id && i.request ? i : Array.isArray(i?.item) && depth < 60 ? findRequest(i.item, id, depth + 1) : null; if (hit) return hit; } return null; };
+/** What the ids of a block stand for in this workspace: the ids say nothing to the user, and a name in the block could say anything. */
+function usesText(data: any, doc: Record<string, any>): string {
+  const named = (kind: string, hit: unknown, name: unknown) => `${kind} ${hit ? JSON.stringify(String(name ?? '')) : 'that does not exist'}`;
+  const col = (doc.collections ?? []).find((c: any) => c?._id === data?.collectionId);
+  const env = (doc.environments ?? []).find((e: any) => e?._id === data?.environmentId);
+  const req = data?.requestId ? findRequest(col?.item, data.requestId) : null;
+  const inner = (doc.flows ?? []).find((f: any) => f?.id === data?.flowId);
+  const uses = [
+    ...(data?.environmentId ? [named('environment', env, env?.name)] : []),
+    ...(data?.requestId ? [named('request', req, `${typeof req?.request === 'string' ? 'GET' : req?.request?.method ?? 'GET'} ${req?.name}`)] : []),
+    ...(data?.collectionId ? [named('collection', col, col?.info?.name)] : []),
+    ...(data?.flowId ? [named('flow', inner, inner?.name)] : []),
+  ];
+  return uses.length > 0 ? ` (uses ${uses.join(', ')})` : '';
+}
 /** A flow as text: a line for each block and each link, with everything they hold but the scripts and the ids of the links. */
-function flowText(flow: unknown): string {
+function flowText(flow: unknown, doc?: Record<string, any>): string {
   const { id: _id, name, nodes, edges, ...rest } = flowContent(flow) as Record<string, any>;
   // on one line each, and after what the flow does: a text must not pass for a block
   const texts = Object.entries(rest).filter(([k]) => k !== 'version').map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
@@ -231,7 +247,7 @@ function flowText(flow: unknown): string {
     if (!n || typeof n !== 'object') { lines.push(JSON.stringify(n)); continue; }
     const { id, type, data, ...more } = n;
     const shown = isScript(n) ? { ...data, script: undefined } : data;
-    lines.push(`[${plainId(id)}] ${plainId(type)}: ${JSON.stringify(shown)}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
+    lines.push(`[${plainId(id)}] ${plainId(type)}: ${JSON.stringify(shown)}${doc ? usesText(data, doc) : ''}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
   }
   for (const e of edges) lines.push(e && typeof e === 'object' ? `${plainId(e.from)} (${plainId(e.out)}) → ${plainId(e.to)}` : JSON.stringify(e));
   return [...lines, ...texts].join('\n');
@@ -355,7 +371,8 @@ export function sensitiveChanges(
   for (const now of readFlows(nxt.flows)) {
     const was = flowsBefore.find((f) => f.id === now.id);
     const name = `Flow "${was?.name ?? now.name}"`;
-    cmp(was ? name : `New flow "${now.name}"`, was ? flowText(was) : null, flowText(now));
+    // compared without the names: renaming a request does not change the flow
+    if (!was || flowText(was) !== flowText(now)) cmp(was ? name : `New flow "${now.name}"`, was ? flowText(was, cur) : null, flowText(now, nxt));
     const before = scriptBlocks(was);
     const after = scriptBlocks(now);
     for (const id of new Set([...after.keys(), ...before.keys()])) {

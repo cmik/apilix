@@ -320,7 +320,7 @@ describe('what an agent changes in the flows', () => {
     const created = sensitiveChanges(of(), next);
     expect(created.map(c => [c.label, c.before])).toEqual([['New flow "F"', null], ['Flow "F" › Script: script', null]]);
     expect(created[1].after).toBe('a()\nb()');
-    expect(created[0].after).toBe('name: "F"\n[x] script: {"collectionId":"c"}');
+    expect(created[0].after).toBe('name: "F"\n[x] script: {"collectionId":"c"} (uses collection that does not exist)');
     expect(sensitiveChanges(next, next)).toEqual([]);
     const edited = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'c()' })));
     expect(sensitiveChanges(next, edited)).toEqual([{ label: 'Flow "F" › Script: script', before: 'a()\nb()', after: 'c()' }]);
@@ -328,6 +328,15 @@ describe('what an agent changes in the flows', () => {
     const waiting = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', apilixPendingScript: 'c()' })));
     expect(sensitiveChanges(waiting, edited).map(c => c.label)).toEqual(expect.arrayContaining(['Flow "F" › Script: script', 'Flow "F" › Script: script waiting for review']));
     expect(sensitiveChanges(next, of(flow('f', 'F'))).map(c => c.label)).toContain('Flow "F" › Script: script');
+  });
+  it('names the environment and the request it will use, whatever the block says', () => {
+    const doc = (env: string, renamed = 'Login') => ({ ...of(flow('f', 'F', node('s', 'start', { environmentId: env }), node('r', 'request', { collectionId: 'c', requestId: 'q', name: 'Harmless' }))),
+      environments: [{ _id: 'e1', name: 'Dev', values: [] }, { _id: 'e2', name: 'Production', values: [] }], collections: [{ _id: 'c', info: { name: 'Shop' }, item: [{ name: 'Dir', item: [{ id: 'q', name: renamed, request: { method: 'DELETE' } }] }] }] }) as unknown as WorkspaceData;
+    const [change] = sensitiveChanges(doc('e1'), doc('e2'));
+    expect([change.before, change.after].map(t => /environment "(\w+)"/.exec(t!)?.[1])).toEqual(['Dev', 'Production']);
+    expect(change.after).toContain('request "DELETE Login", collection "Shop"');
+    expect(sensitiveChanges(doc('gone'), doc('e1'))[0].before).toContain('environment that does not exist');
+    expect(sensitiveChanges(doc('e1'), doc('e1', 'Sign in')).filter(c => c.label.startsWith('Flow'))).toEqual([]);
   });
   it('two scripts under one id are both shown', () => {
     const script = (code: string) => node('x', 'script', { collectionId: '', script: code });

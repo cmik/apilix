@@ -85,7 +85,7 @@ function restore(given, shown, real, where, merge) {
 }
 
 /** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
-const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|credential|cookie|private[-_]?key/i;
+const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|access[-_ ]?key|(client|sign(ing)?|encryption)[-_ ]?key|credential|cookie|private[-_]?key/i;
 const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
 /** The value of these is a word of the comparison ("string", "uuid"). */
 const isKind = (check) => /^(type|format|class)$/.test(check.op) && /^[a-z0-9-]{1,12}$/i.test(String(check.value));
@@ -94,17 +94,22 @@ const isKind = (check) => /^(type|format|class)$/.test(check.op) && /^[a-z0-9-]{
 const ABOUT = /(token|secret|cookie)[-_]?(type|name|count|length|expir\w*)$/i;
 const NOT_A_SECRET = /^(true|false|null|bearer|basic|mac|jwt|httponly|secure|samesite(=\w{1,6})?|path=\/)$/i;
 /** A value under a name that says it is a credential. */
-const underName = (name, value) => CREDENTIAL_NAME.test(String(name)) && !ABOUT.test(String(name)) && typeof value === 'string' && value !== '' && !NOT_A_SECRET.test(value) && coreRedact.redactValue(value, false) !== value;
+const isCredentialName = (name) => CREDENTIAL_NAME.test(name)
+  // "pass", "userPw", "bearer", "signature"...: what is masked when read, but for the words that mean other things too ("countryCode", "sort_key")
+  || coreRedact.isSensitiveName(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter((w) => !/^(code|key)$/i.test(w)).join(' '));
+const underName = (name, value) => isCredentialName(String(name)) && !ABOUT.test(String(name)) && typeof value === 'string' && value !== '' && !NOT_A_SECRET.test(value) && coreRedact.redactValue(value, false) !== value;
 
 /** A JSON or a form with a password in it. */
 function bodyHolds(text) {
-  if (!CREDENTIAL_NAME.test(text)) return false;
   let parsed;
-  try { parsed = JSON.parse(text); } catch { return String(coreRedact.redactBodyText(text, false)).includes(PLACEHOLDER); }
+  try { parsed = JSON.parse(text); } catch {
+    if (/^[^\s=&<{[]+=[^\n]*$/.test(text.trim())) return text.trim().split('&').some((pair) => { const at = pair.indexOf('='); return at > 0 && underName(coreRedact.safeDecode(pair.slice(0, at)), pair.slice(at + 1)); });
+    return isCredentialName(text) && String(coreRedact.redactBodyText(text, false)).includes(PLACEHOLDER);
+  }
   const walk = (v, name, depth) => {
     if (depth > 60) return true;
     if (Array.isArray(v)) return v.some((x) => walk(x, name, depth + 1));
-    if (isPlain(v)) return Object.entries(v).some(([k, x]) => walk(x, CREDENTIAL_NAME.test(k) ? k : name, depth + 1));
+    if (isPlain(v)) return Object.entries(v).some(([k, x]) => walk(x, isCredentialName(k) ? k : name, depth + 1));
     return name !== '' && v !== null && underName(name, String(v));
   };
   return walk(parsed, '', 0);
@@ -304,7 +309,8 @@ const subFlowIds = (flow, doc) => new Set(subFlows(flow, doc.flows).flows.map((f
 function finish(workspace, doc, next, old, changes, ignored) {
   const at = old ? doc.flows.findIndex((f) => isPlain(f) && f.id === old.id) : doc.flows.length;
   doc.flows[at] = next;
-  const keyOf = (i, flow) => `${i.nodeId || ''} ${bare(i.message, flow.nodes.find((n) => isPlain(n) && n.id === i.nodeId))}`;
+  // a message can quote the name of this flow, which can change
+  const keyOf = (i, flow) => `${i.nodeId || ''} ${bare(i.message, flow.nodes.find((n) => isPlain(n) && n.id === i.nodeId)).split(`"${String(flow.name).trim()}"`).join('""')}`;
   const before = new Map();
   for (const i of old ? errorsOf(old, workspace) : []) before.set(keyOf(i, old), (before.get(keyOf(i, old)) || 0) + 1);
   const { issues } = checkFlow(next, context(doc));

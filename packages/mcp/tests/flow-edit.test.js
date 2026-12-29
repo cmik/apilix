@@ -275,9 +275,9 @@ test('a flow sent back as it was shown keeps an environment and a collection tha
 
 test('a plain value under "countryCode" or "sort_key" can be written, a password cannot', () => {
   const one = (inputs) => () => create(workspace(), { name: 'F', blocks: [start({}, { settings: { inputs } })] });
-  const fine = [{ name: 'countryCode', value: 'FR' }, { name: 'sort_key', value: 'name' }, { name: 'payload', value: '{"name":"Ada","email":"ada@example.com"}' }, { name: 'body', value: '{"code":"FR","key":"a","token":"{{tok}}"}' }];
+  const fine = [{ name: 'countryCode', value: 'FR' }, { name: 'sort_key', value: 'name' }, { name: 'form', value: 'code=FR&key=a' }, { name: 'passenger', value: 'Ada' }, { name: 'payload', value: '{"name":"Ada","email":"ada@example.com"}' }, { name: 'body', value: '{"code":"FR","key":"a","token":"{{tok}}"}' }];
   assert.deepEqual(one(fine)().doc.flows[0].nodes[0].data.inputs, fine);
-  for (const [name, value] of [['userPassword', 'hunter2'], ['passphrase', 'correct-horse-battery'], ['body', '{"a":{"password":"hunter2"}}'], ['body', '{"tokens":["abc"]}'], ['body', 'user=ada&password=hunter2'], ['url', '{{baseUrl}}/items?ids=1,2&token=abc123456']]) {
+  for (const [name, value] of [['userPassword', 'hunter2'], ['passphrase', 'correct-horse-battery'], ['accessKey', 'AKIAIOSFODNN7EXAMPLE'], ['aws_access_key_id', 'AKIA1'], ['pass', 'hunter2-hunter2'], ['userPw', 'abc'], ['X-Signature', 'abc'], ['pin', '4821'], ['body', 'a=1&pass=hunter2'], ['body', '{"a":{"password":"hunter2"}}'], ['body', '{"tokens":["abc"]}'], ['body', 'user=ada&password=hunter2'], ['url', '{{baseUrl}}/items?ids=1,2&token=abc123456']]) {
     refused(one([{ name, value }]), /literal credential/);
   }
 });
@@ -308,4 +308,10 @@ test('what a newer app stored in a block stays, and a flow does not take the nam
   assert.equal('label' in patch(doc, { flow: 'f', blocks: [{ id: 'd', label: '' }] }).doc.flows[0].nodes[1], false);
   refused(() => patch(doc, { flow: 'f', name: ' G ' }), /already exists/);
   assert.equal(patch(doc, { flow: 'f', name: 'H' }).doc.flows[0].name, 'H');
+});
+
+test('a flow that already runs in circles can be renamed', () => {
+  const calls = (id, name, to) => ({ ...stored([{ id: 'c', type: 'flow', data: { flowId: to, name: to, inputs: [] } }], { edges: [{ id: 'e', from: 's', out: 'next', to: 'c' }] }), id, name });
+  const doc = workspace([calls('a', 'A', 'b'), calls('b', 'B', 'a')]);
+  assert.equal(patch(doc, { flow: 'a', name: 'New' }).doc.flows[0].name, 'New');
 });

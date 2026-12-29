@@ -40,6 +40,7 @@ async function fakeApp(onApply) {
         if (p.baseRevision !== ops.revisionOf(state.doc)) { const e = new Error('The workspace changed'); e.code = 'ECONFLICT'; throw e; }
         if (onApply) onApply(p);
         state.doc = p.doc;
+        if (state.noFlows) { state.doc = { ...p.doc }; delete state.doc.flows; }
         return { applied: true };
       }
       throw new Error('unknown');
@@ -425,5 +426,18 @@ test('--app: reads and failures are reported to the app journal, applied changes
     await until(2);
     assert.deepEqual(app.state.logs.map((l) => [l.tool, l.outcome, l.workspaceId]), [['list_workspaces', 'ok', 'w1'], ['get_request', 'failed', 'w1']]);
     assert.ok(!JSON.stringify(app.state.logs).includes('nope'), 'no argument is reported');
+  } finally { await s.close(); await app.close(); }
+});
+
+test('--app: an app too old to keep flows does not pass for one that saved them', async () => {
+  const app = await fakeApp();
+  app.state.noFlows = true;
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'flows:read,write']);
+  try {
+    await s.initialize();
+    const [w] = ok(await s.call('list_workspaces', {})).workspaces;
+    const r = await s.call('upsert_flow', { workspace: w.id, revision: w.revision, name: 'F', blocks: [{ id: 's', type: 'start', outputs: {} }] });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /too old to keep flows/);
   } finally { await s.close(); await app.close(); }
 });
