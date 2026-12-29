@@ -341,6 +341,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         schemaRegistry, schemaCheck,
         secretKeys: [...secretsOf(collectionId), ...Object.keys(kept)],
         allowedDomains: domainsOf(collectionId),
+        ...(options.signal ? { signal: options.signal } : {}), // web version: Stop also ends the request being sent
       };
       return { context, kept };
     };
@@ -605,7 +606,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const from = Date.now();
         const r = await runScript(script, last ? response(last) : null, vars, {
           collectionItems, executeRequestFn: executeRequest, context, requestId: node.id, iteration, schemaRegistry: registry, schemaCheck: check,
-          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, ...scriptLimits(),
+          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, signal: options.signal, ...scriptLimits(),
           flowResponses: [...responses].map(([key, result]) => ({ id: key, label: nodeLabel(graph.nodes.get(key)), response: response(result) })),
         });
         takeEnvironment({ ...without(environment, r.removed.environment), ...r.updatedEnvMutations }, kept);

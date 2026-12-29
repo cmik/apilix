@@ -360,6 +360,7 @@ async function runCollectionOnServer(payload: RunPayload, csvFile: File | undefi
  * Pause, resume and stop: `pauseRun`, `resumeRun`, `stopRun` with the id of the `run-id` event.
  */
 export async function runFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
+  if (isWebOnly()) return (await import('./light/webRunner')).runFlowInBrowser(payload, onEvent, signal);
   try {
     await readFlowStream(payload, onEvent, signal);
   } finally {

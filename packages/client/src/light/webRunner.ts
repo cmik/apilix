@@ -15,6 +15,36 @@ export function pauseWebRun(runId: string) { const s = runStates.get(runId); if 
 export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = false; }
 export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } runAborts.get(runId)?.abort(); }
 
+/**
+ * A flow in the browser, with the flow runner of @apilix/core. Same events as the server's /flow/run. They are handed over
+ * together, a few times per frame: blocks that send nothing follow each other faster than the page can draw.
+ */
+export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, cancel?: AbortSignal): Promise<void> {
+  const { prepareFlowRun, executePreparedFlowRun } = await import('@apilix/core/flow-runner');
+  const prepared = prepareFlowRun({ ...payload, databases: [], mongoConnections: {} });
+  const { runId } = prepared;
+  runStates.set(runId, { paused: false, stopped: false });
+  runAborts.set(runId, new AbortController());
+  const stop = () => stopWebRun(runId);
+  if (cancel?.aborted) stop(); else cancel?.addEventListener('abort', stop);
+  let waiting: Array<[string, unknown]> = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => { clearTimeout(timer); timer = undefined; const now = waiting; waiting = []; for (const [event, data] of now) onEvent(event, data); };
+  try {
+    await executePreparedFlowRun(prepared, {
+      runState: runStates.get(runId), collectSteps: false, signal: runAborts.get(runId)!.signal,
+      onEvent: (event: string, data: unknown) => { waiting.push([event, data]); timer ??= setTimeout(flush, 8); },
+    });
+  } catch (err) {
+    waiting.push(['error', { error: err instanceof Error ? err.message : String(err) }]);
+  } finally {
+    flush();
+    cancel?.removeEventListener('abort', stop);
+    runAborts.delete(runId);
+    runStates.delete(runId);
+  }
+}
+
 export function dispatchRunEvent(callbacks: RunStreamCallbacks, event: string, parsed: any) {
   switch (event) {
     case 'run-id': callbacks.onRunId?.(parsed.runId); break;

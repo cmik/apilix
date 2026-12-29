@@ -1,10 +1,12 @@
 /**
  * Stand-in for packages/core/src/request-engine.js when the real collection runner is bundled for the browser
- * (light mode): the same two names the runner uses, backed by the browser engine.
+ * (light mode), with the flow runner: the names they use, backed by the browser engine.
  */
 import { flattenItems, flattenItemsWithScripts } from '@apilix/core/flatten-items';
 import { executeInBrowser } from '../webEngine';
 import type { ExecutePayload } from '../../api';
+import { webSettings } from '../webSettings';
+import { WIRE_TEXT } from '../wireText';
 
 interface RunnerContext {
   environment?: Record<string, string>;
@@ -21,6 +23,10 @@ interface RunnerContext {
   secretKeys?: string[];
   allowedDomains?: string[] | null;
   schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null;
+  /** The names scripts write, by scope (flows). */
+  writtenSink?: Record<'environment' | 'collectionVariables' | 'globals', Set<string>>;
+  /** Stops the request being sent. A flow has its own; the Runner uses the one of `setRunSignal`. */
+  signal?: AbortSignal;
 }
 
 // The Runner stops the request in flight through the signal of the run it is executing (set by webRunner).
@@ -40,8 +46,19 @@ export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerCo
     schemas: ctx.schemaRegistry,
     secretKeys: ctx.secretKeys,
     allowedDomains: ctx.allowedDomains ?? undefined,
-  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, signal: runSignal });
+  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, writtenSink: ctx.writtenSink, signal: ctx.signal ?? runSignal });
 }
 
-export { flattenItems, flattenItemsWithScripts };
-export default { executeRequest, flattenItems, flattenItemsWithScripts };
+/** As in request-engine.js: the last one wins. */
+export function buildVariables(environment: Vars, collectionVariables: Vars, globals: Vars, dataRow: Vars, collVars?: Array<{ key?: string; value?: string; disabled?: boolean }>): Vars {
+  const defaults = Object.fromEntries((collVars ?? []).filter(v => v.key && !v.disabled).map(v => [v.key, v.value]));
+  return { ...defaults, ...globals, ...collectionVariables, ...environment, ...dataRow } as Vars;
+}
+type Vars = Record<string, string>;
+
+/** The browser keeps the cookies itself: the jar never changes. */
+export const mergeCookies = <T>(jar: T, _added: unknown): T => jar;
+export const scriptLimits = () => ({ maxChildDepth: webSettings.childRequestMaxDepth });
+
+export { flattenItems, flattenItemsWithScripts, WIRE_TEXT };
+export default { executeRequest, flattenItems, flattenItemsWithScripts, buildVariables, mergeCookies, scriptLimits, WIRE_TEXT };

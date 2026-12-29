@@ -4,6 +4,7 @@ import { readAssertions, evaluateAssertions } from '@apilix/core/assertions';
 import type { ExecutePayload, ExecuteResult } from '../api';
 import { runScriptInWorker, type ScriptOutcome } from './scriptRunner';
 import { webSettings } from './webSettings';
+import { WIRE_TEXT } from './wireText';
 
 /**
  * Browser engine of the light mode (prototype). Sends a plain HTTP request with fetch.
@@ -58,7 +59,7 @@ const scriptCode = (item: any, listen: string): string => {
   return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
 };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal } = {}): Promise<ExecuteResult> {
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal; writtenSink?: Record<'environment' | 'collectionVariables' | 'globals', Set<string>> } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -87,7 +88,10 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     for (const [k, v] of Object.entries(o.updatedVariables)) {
       if (tracked.has(k)) continue;
       if (originalEnvKeys.has(k)) env[k] = v; else coll[k] = v;
+      internal.writtenSink?.[originalEnvKeys.has(k) ? 'environment' : 'collectionVariables'].add(k);
     }
+    const written = { environment: o.updatedEnvMutations, collectionVariables: o.updatedCollVarMutations, globals: o.updatedGlobalMutations };
+    for (const scope of ['environment', 'collectionVariables', 'globals'] as const) for (const k of [...Object.keys(written[scope]), ...removed[scope]]) internal.writtenSink?.[scope].add(k);
     environment = env;
     collectionVariables = coll;
     globals = { ...without(globals, removed.globals), ...o.updatedGlobalMutations };
@@ -116,7 +120,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
       dataRow: ctx.dataRow, collVars: ctx.collVars, cookies: ctx.cookies, collectionItems: ctx.collectionItems, schemas: payload.schemas,
       secretKeys: ctx.secretKeys,
       allowedDomains: ctx.allowedDomains,
-    }, { childDepth: ctx.childDepth, schemaCheck: internal.schemaCheck });
+    }, { childDepth: ctx.childDepth, schemaCheck: internal.schemaCheck, writtenSink: internal.writtenSink, signal: internal.signal });
     // the schema linked to the child request is checked here: a function cannot go to the Worker. The mismatch is a
     // test of the child's result; it does not fail the calling request as it does on the server.
     if (internal.schemaCheck) {
@@ -142,7 +146,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   let preTests: Array<Record<string, unknown>> = [];
   const preCode = scriptCode(item, 'prerequest');
   if (preCode) {
-    const o = await runScriptInWorker(preCode, null, vars, scriptDeps(preCode), child);
+    const o = await runScriptInWorker(preCode, null, vars, scriptDeps(preCode), child, undefined, internal.signal);
     applyMutations(o);
     note(o.blockedHosts);
     scriptLogs = [...scriptLogs, ...o.consoleLogs];
@@ -304,7 +308,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     if (isText) { try { jsonData = JSON.parse(text); } catch { /* stays text */ } }
     const o = await runScriptInWorker(testCode,
       { code: res.status, status: res.statusText, responseTime, headers: resHeaders, body: shown, jsonData },
-      vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child);
+      vars, scriptDeps(testCode, { url, method, requestHeaders: { ...headers }, requestBody: requestBodyText }), child, undefined, internal.signal);
     applyMutations(o);
     note(o.blockedHosts);
     scriptLogs = [...scriptLogs, ...o.consoleLogs];
@@ -317,10 +321,12 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   if (assertions.length) {
     testResults = [...testResults, ...evaluateAssertions(assertions, { status: res.status, headers: resHeaders, responseTime, body: text }, { resolve: (t: string) => resolveVariables(t, vars) })];
   }
-  return {
+  const done = {
     protocol: 'http', status: res.status, statusText: res.statusText, responseTime, resolvedUrl: res.url || url,
     requestHeaders: headers, requestBody: requestBodyText,
     headers: resHeaders, body: shown, bodyBase64: isText && !isDownload ? undefined : btoa(bin), size: bytes.length,
     testResults, networkTimings: { dns: 0, tcp: 0, tls: 0, server: responseTime, total: responseTime }, redirectChain: [], testChildRequests, nextRequest, nextRequestById, error: null, ...common(),
   } as unknown as ExecuteResult;
+  // not enumerable: it must not double what is copied or saved
+  return Object.defineProperty(done, WIRE_TEXT, { value: text, enumerable: false });
 }

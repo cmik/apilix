@@ -1473,7 +1473,7 @@ export default function App() {
         {state.view === 'flows' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
-              <RequiresAgent feature="Flows" why="Flows are run by the server."><FlowsPanel /></RequiresAgent>
+              <FlowsPanel />
             </Suspense>
           </div>
         )}

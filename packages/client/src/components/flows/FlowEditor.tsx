@@ -6,6 +6,8 @@ import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
+import { webFlowNotes } from '../../light/flowLimits';
+import { useWebOnly } from '../../light/useWebOnly';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
@@ -58,7 +60,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   // what an undo or a sync took away is no longer selected
   const selected = useMemo<ReadonlySet<string>>(() => new Set(nodes.filter(n => chosenNodes.has(n.id)).map(n => n.id)), [nodes, chosenNodes]);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
-  const { issues } = useMemo(() => checkFlow(flow, { collections: state.collections, environments: state.environments, flows: state.flows }), [flow, state.collections, state.environments, state.flows]);
+  const webOnly = useWebOnly();
+  const issues = useMemo(() => [
+    ...checkFlow(flow, { collections: state.collections, environments: state.environments, flows: state.flows }).issues,
+    ...(webOnly ? webFlowNotes(flow, { collections: state.collections, flows: state.flows, cookieJar: state.cookieJar }) : []),
+  ], [flow, state.collections, state.environments, state.flows, state.cookieJar, webOnly]);
   const errors = issues.filter(i => i.level === 'error');
   const requests = useMemo(() => new Map(listRequests(state.collections).map(r => [`${r.collectionId} ${r.requestId}`, r])), [state.collections]);
 
