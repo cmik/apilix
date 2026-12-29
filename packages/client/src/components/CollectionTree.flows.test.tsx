@@ -18,7 +18,7 @@ function setup() {
   const dispatch = vi.fn();
   const flows = [{ id: 'f', name: 'Checkout', version: 1, edges: [], nodes: [{ id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r1' } }] }];
   mockedUseApp.mockReturnValue({
-    state: { collections: [collection], flows, tabs: [], activeTabId: null, activeRequest: null, response: null, collectionVariables: {}, globalVariables: {}, mockCollections: [], ai: { settings: { enabled: false } } },
+    state: { activeWorkspaceId: 'w', collections: [collection], flows, tabs: [], activeTabId: null, activeRequest: null, response: null, collectionVariables: {}, globalVariables: {}, mockCollections: [], ai: { settings: { enabled: false } } },
     dispatch, getEnvironmentVars: () => ({}), getCollectionVars: () => ({}),
   });
   render(<CollectionTree />);
@@ -32,7 +32,7 @@ describe('requests used by flows', () => {
     const dispatch = setup();
     openMenu('Login');
     fireEvent.click(screen.getByText('Used in 1 flow…'));
-    expect(getAskedRequest()).toEqual({ collectionId: 'c', requestId: 'r1', name: 'Login' });
+    expect(getAskedRequest()).toEqual({ workspaceId: 'w', collectionId: 'c', requestId: 'r1', name: 'Login' });
     expect(dispatch).toHaveBeenCalledWith({ type: 'SET_VIEW', payload: 'flows' });
   });
 

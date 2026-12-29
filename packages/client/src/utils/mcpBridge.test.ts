@@ -264,6 +264,10 @@ describe('flows that quote a secret', () => {
     const handed = redactDoc(data);
     expect(handed.flows![0]).toEqual(flow(`a ${PLACEHOLDER} b`)); // the ids are left alone
     expect(restoreSecrets(handed, data).flows).toEqual(data.flows);
+    // written otherwise, or as a number
+    const other = { ...data, environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'p@ss/9word', secret: true, enabled: true }, { key: 'p', value: '12345678', secret: true, enabled: true }] }], flows: [flow('https://x/?q=p%40ss%2F9word'), { ...flow(12345678 as never), id: 'n' }, { ...flow(`Basic ${btoa('bob:p@ss/9word')}`), id: 'b' }] } as unknown as WorkspaceData;
+    expect(redactDoc(other).flows!.map(f => f.nodes[0].data.value)).toEqual([`https://x/?q=${PLACEHOLDER}`, PLACEHOLDER, `Basic ${PLACEHOLDER}`]);
+    expect(restoreSecrets(redactDoc(other), other).flows).toEqual(other.flows);
     const edited = structuredClone(handed);
     edited.flows![0].name = 'New';
     expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });

@@ -67,18 +67,26 @@ describe('the list of flows', () => {
   it('shows the flows that use a request, asked from the collection tree', () => {
     const uses = flowOf({ id: 'g', name: 'Order', nodes: [{ id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: 'Login' } }] });
     render(<App flows={[flowOf(), uses]} />);
-    act(() => showFlowsUsing({ collectionId: 'c', requestId: 'r', name: 'Login' }));
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
     expect(screen.queryByText('Checkout')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
     expect(screen.getByText('Checkout')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'login' } });
     expect(screen.queryByText('Checkout')).toBeNull();
     expect(screen.getByText('Order')).toBeInTheDocument();
+    // with a flow open: its list first, then all of them; and nothing in another workspace
+    fireEvent.click(screen.getByText('Order'));
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    act(() => showFlowsUsing({ workspaceId: 'elsewhere', collectionId: 'c', requestId: 'r', name: 'Login' }));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
     // a search left behind hides nothing: neither what is asked next, nor the last flow
     fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'checkout' } });
-    act(() => showFlowsUsing({ collectionId: 'c', requestId: 'r', name: 'Login' }));
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
     expect(screen.getByText('Order')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'checkout' } });
     fireEvent.click(screen.getByLabelText('Delete Checkout'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(screen.getByText('Order')).toBeInTheDocument();

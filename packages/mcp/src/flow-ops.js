@@ -54,13 +54,14 @@ function publicFlow(doc, file, wanted) {
  */
 function maskFlow(flow, redactor) {
   const text = (v) => (typeof v === 'string' ? redactor.text(v, MAX_TEXT_SHOWN) : v);
-  const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.byName(String(name ?? ''), v)));
-  const lastOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean).pop();
+  // a value can also be a JSON or a form with a password in it
+  const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.body(redactor.byName(String(name ?? ''), v))));
+  const namesOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean);
   const rule = (r) => {
     const check = isObject(r.assertion) ? r.assertion : r;
     if (check.value === undefined) return r;
-    // the last name that says something: `password` for the path "$.user.password", or the variable itself
-    const value = [r.name, check.name, lastOf(check.path)].filter(Boolean).reduce((v, name) => named(name, v), check.value);
+    // `password` in the path "$.user.password", `tokens` in "tokens[0]", or the variable itself
+    const value = [r.name, check.name || 'value', ...namesOf(check.path)].filter(Boolean).reduce((v, name) => named(name, v), check.value);
     return r.assertion ? { ...r, assertion: { ...check, value } } : { ...r, value };
   };
   const settings = (d) => {
@@ -70,8 +71,11 @@ function maskFlow(flow, redactor) {
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  return redactor.scrubDeep({ ...flow, ...(flow.description ? { description: text(flow.description) } : {}), blocks: flow.blocks.map((b) => ({ ...b, label: text(b.label), settings: settings(b.settings) })) });
+  return redactor.scrubDeep({ ...flow, name: text(flow.name), ...(flow.description ? { description: text(flow.description) } : {}), blocks: flow.blocks.map((b) => ({ ...b, label: text(b.label), settings: settings(b.settings) })) });
 }
+
+/** The same for a list: names and descriptions. */
+const maskList = (flows, redactor) => redactor.scrubDeep(flows.map((f) => ({ ...f, name: redactor.text(f.name), ...(f.description ? { description: redactor.text(f.description, MAX_TEXT_SHOWN) } : {}) })));
 
 /** The variables of the workspace that are not in an environment, with their secret flag. */
 function sharedVariables(doc) {
@@ -80,10 +84,10 @@ function sharedVariables(doc) {
   for (const c of list(doc.collections)) {
     if (!isObject(c)) continue;
     const own = isObject(doc.collectionVariables) && isObject(doc.collectionVariables[c._id]) ? doc.collectionVariables[c._id] : {};
-    const secret = new Set(list(c.variable).filter((v) => isObject(v) && v.secret === true).map((v) => v.key));
+    const secret = new Set(list(c.variable).filter((v) => isObject(v) && (v.secret === true || v.type === 'secret')).map((v) => v.key));
     rows.push(...list(c.variable).filter(isObject), ...Object.entries(own).map(([key, value]) => ({ key, value, secret: secret.has(key) })));
   }
   return rows;
 }
 
-module.exports = { publicFlows, publicFlow, maskFlow, sharedVariables };
+module.exports = { publicFlows, publicFlow, maskFlow, maskList, sharedVariables };

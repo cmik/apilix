@@ -832,7 +832,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
       return uses === 0 ? [] : [{
         label: `Used in ${uses} flow${uses === 1 ? '' : 's'}…`,
         icon: IconFlow,
-        onClick: () => { showFlowsUsing({ collectionId, requestId: item.id!, name: item.name }); dispatch({ type: 'SET_VIEW', payload: 'flows' }); },
+        onClick: () => { showFlowsUsing({ workspaceId: state.activeWorkspaceId, collectionId, requestId: item.id!, name: item.name }); dispatch({ type: 'SET_VIEW', payload: 'flows' }); },
       }];
     })(),
     ...(item.id ? [{ label: 'Tags…', icon: IconTag, onClick: () => setShowTags(true) }] : []),

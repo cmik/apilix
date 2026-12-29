@@ -24,7 +24,13 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
     ctx.redactor.addEnvironment(flows.sharedVariables(f.doc));
     return f;
   }
-  const scrubbed = (ctx, value) => ctx.redactor.scrubDeep(value);
+  /** Texts and keys (a schema can have a secret as the name of a property), never the numbers: replacing in the JSON text would break it. */
+  const scrubKeys = (ctx, v, depth = 0) => {
+    if (!v || typeof v !== 'object' || depth > 60) return v;
+    if (Array.isArray(v)) return v.map((x) => scrubKeys(ctx, x, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [ctx.redactor.scrub(k), scrubKeys(ctx, x, depth + 1)]));
+  };
+  const scrubbed = (ctx, value) => scrubKeys(ctx, ctx.redactor.scrubDeep(value));
 
   return [
     {
@@ -110,7 +116,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       annotations: READ_ONLY,
       async handler(args, ctx) {
         const f = await readFlowsDoc(ctx, args.workspace);
-        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flows: scrubbed(ctx, flows.publicFlows(f.doc, f.id, args.request)) };
+        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flows: flows.maskList(flows.publicFlows(f.doc, f.id, args.request), ctx.redactor) };
       },
     },
     {

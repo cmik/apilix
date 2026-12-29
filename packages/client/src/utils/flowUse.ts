@@ -33,9 +33,10 @@ export function flowsLosing(flows: readonly ApilixFlow[], collections: readonly 
   return flows.filter(f => requestBlocks(f).some(n => lost.has(`${n.data.collectionId} ${n.data.requestId}`)));
 }
 
-// The request whose flows the page shows: asked from the collection tree, on whatever page the user is.
-let asked: RequestRef | null = null;
+// The request whose flows the page shows, in the workspace it was asked in: asked from the collection tree, on whatever page the user is.
+export interface AskedRequest extends RequestRef { workspaceId: string }
+let asked: AskedRequest | null = null;
 const listeners = new Set<() => void>();
-export function showFlowsUsing(ref: RequestRef | null): void { asked = ref; for (const l of listeners) l(); }
-export const getAskedRequest = (): RequestRef | null => asked;
+export function showFlowsUsing(ref: AskedRequest | null): void { asked = ref; for (const l of listeners) l(); }
+export const getAskedRequest = (): AskedRequest | null => asked;
 export function subscribeAskedRequest(l: () => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; }
