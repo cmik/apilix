@@ -16,6 +16,8 @@ set -eu
 echo "$*" >> "$FAKE/calls"
 case "$1 $2" in
   "api "*)
+    # As GitHub does: the short form does not find an annotated tag.
+    case "$2" in */commits/refs/tags/*) ;; *) [ -z "\${ANNOTATED:-}" ] || { echo "gh: No commit found for SHA (HTTP 422)" >&2; exit 1; } ;; esac
     if [ -n "\${MOVED:-}" ] && [ -f "$FAKE/state" ]; then echo moved; else echo "\${TAGGED:-built}"; fi ;;
   "release list") echo "\${LATEST:-}" ;;
   "release view")
@@ -47,7 +49,7 @@ function tempFolder(t) {
 
 const onGitHub = expectedFiles('9.9.9').map((name) => name.replaceAll(' ', '.')).sort();
 
-function publish(t, { state, lose, down, has = [], cut = [], tagged, latest, moved, unread } = {}) {
+function publish(t, { state, lose, down, has = [], cut = [], tagged, latest, moved, unread, annotated } = {}) {
   const dir = tempFolder(t);
   for (const d of ['bin', 'assets', 'files']) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
@@ -59,7 +61,7 @@ function publish(t, { state, lose, down, has = [], cut = [], tagged, latest, mov
   const run = spawnSync('bash', [path.join(root, 'scripts', 'publish-release.sh'), 'v9.9.9', path.join(dir, 'files'), 'built'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '', TAGGED: tagged || '', LATEST: latest || '', MOVED: moved ? '1' : '', UNREAD: unread ? '1' : '', GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_REPOSITORY: 'some/repo' },
+    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '', TAGGED: tagged || '', LATEST: latest || '', MOVED: moved ? '1' : '', UNREAD: unread ? '1' : '', ANNOTATED: annotated ? '1' : '', GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_REPOSITORY: 'some/repo' },
   });
   const stateFile = path.join(dir, 'state');
   return {
@@ -102,6 +104,12 @@ test('the release becomes public last, with every file', posix, (t) => {
   assert.deepEqual(r.assets, onGitHub);
   assert.match(r.calls.find((c) => c.startsWith('release create')), /--draft/);
   assert.match(r.calls.at(-1), /--draft=false --latest=true/);
+});
+
+test('an annotated tag is published like a simple one', posix, (t) => {
+  const r = publish(t, { annotated: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.state, 'public');
 });
 
 test('a file that GitHub did not receive leaves a draft', posix, (t) => {

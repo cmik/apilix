@@ -13,7 +13,8 @@ REPO="repos/${GITHUB_REPOSITORY:?}"
 
 check_tag() {
   local tagged
-  tagged="$(gh api "$REPO/commits/tags/$TAG" --jq .sha)"
+  # The full name of the ref: "tags/$TAG" is not found when the tag is annotated.
+  tagged="$(gh api "$REPO/commits/refs/tags/$TAG" --jq .sha)"
   if [ "$tagged" != "$COMMIT" ]; then
     echo "$TAG now points to $tagged, these files were built from $COMMIT: nothing is published." >&2
     exit 1
