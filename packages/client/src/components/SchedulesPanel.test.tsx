@@ -8,6 +8,7 @@ const state = {
   collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
   environments: [{ _id: 'e1', name: 'Prod', values: [] }],
   globalVariables: {}, collectionVariables: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
+  flows: [{ id: 'f1', name: 'Checkout', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'user', value: 'ada' }] } }, { id: 'n', type: 'request', x: 0, y: 0, data: { collectionId: 'c1', requestId: 'a', name: 'A' } }], edges: [] }],
 };
 const dispatch = vi.hoisted(() => vi.fn());
 vi.mock('../store', () => ({ useApp: () => ({ state, dispatch }), generateId: () => 'abc123' }));
@@ -51,6 +52,29 @@ describe('SchedulesPanel', () => {
     fireEvent.click(screen.getByText('Export for a server'));
     expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('Review the disabled scripts'));
     expect(saveFile).not.toHaveBeenCalled();
+  });
+
+  it('runs a flow with values for its inputs', () => {
+    render(<SchedulesPanel />);
+    fireEvent.click(screen.getByText('+ New schedule'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } });
+    fireEvent.change(screen.getByLabelText('Run'), { target: { value: 'flow' } });
+    expect(screen.queryByLabelText('Collection')).toBeNull();
+    expect(screen.queryByLabelText('Run preset')).toBeNull();
+    expect(screen.getByText('Create')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Flow'), { target: { value: 'f1' } });
+    expect(screen.getByLabelText('user')).toHaveAttribute('placeholder', 'ada');
+    fireEvent.change(screen.getByLabelText('user'), { target: { value: 'bob' } });
+    fireEvent.click(screen.getByText('Create'));
+    expect(stored()).toEqual([expect.objectContaining({ name: 'Buy', flowId: 'f1', collectionId: '', inputs: { user: 'bob' } })]);
+    expect(within(screen.getByTestId('schedule-detail')).getByText(/Checkout \(flow\) · every/)).toBeInTheDocument();
+    // an input that is gone keeps the schedule from being saved until it is removed
+    act(() => setSchedules(getScheduleSnapshot().schedules.map(s => ({ ...s, inputs: { old: '1' } }))));
+    fireEvent.click(screen.getByText('Edit'));
+    expect(screen.getByText('Save')).toBeDisabled();
+    fireEvent.click(screen.getByText('Remove'));
+    fireEvent.click(screen.getByText('Save'));
+    expect(stored()[0].inputs).toBeUndefined();
   });
 
   it('says so when there is nothing, and creates a schedule that is kept on this machine', () => {

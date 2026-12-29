@@ -6,6 +6,7 @@ import { duplicateFlow, freeName, newFlow } from '../utils/flowEdit';
 import { flowRunKey, getFlowRun, isActive, subscribeFlowRuns } from '../utils/flowRun';
 import { listRequests } from '../utils/flowRequests';
 import { flowsUsing, getAskedRequest, searchFlows, showFlowsUsing, subscribeAskedRequest } from '../utils/flowUse';
+import { getScheduleSnapshot } from '../utils/scheduleStore';
 import { useIsMobile } from '../utils/useIsMobile';
 import ConfirmModal from './ConfirmModal';
 import { buttonClass, ICON, primaryClass, Svg } from './flows/flowUi';
@@ -39,6 +40,7 @@ export default function FlowsPanel() {
 
   if (flow) return <Suspense fallback={<p className="p-4 text-xs text-slate-500">Loading the editor…</p>}><FlowEditor key={`${workspaceId} ${flow.id}`} flow={flow} onBack={() => open(null)} /></Suspense>;
 
+  const scheduled = deleting ? getScheduleSnapshot().schedules.filter(s => s.flowId === deleting.id) : [];
   const full = state.flows.length >= MAX_FLOWS;
   function create() {
     const made = newFlow(freeName('New flow', state.flows));
@@ -84,7 +86,7 @@ export default function FlowsPanel() {
         </ul>
       </div>
       {deleting && (
-        <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' It is running: the run goes on until its end.' : ''}`} confirmLabel="Delete"
+        <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' It is running: the run goes on until its end.' : ''}${scheduled.length > 0 ? ` No longer run by the schedule${scheduled.length === 1 ? '' : 's'} ${scheduled.map(s => `"${s.name}"`).join(', ')}.` : ''}`} confirmLabel="Delete"
           onConfirm={() => { dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
       )}
     </div>

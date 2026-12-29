@@ -70,6 +70,16 @@ function domainList(value, at, name) {
   return value;
 }
 
+/** The inputs of a flow: `{ name: value }`. */
+function flowInputs(value, at) {
+  if (value === undefined) return {};
+  if (!isObject(value)) throw new Error(`${at} must be an object of names and values`);
+  return Object.fromEntries(Object.entries(value).map(([name, v]) => {
+    if (!['string', 'number', 'boolean'].includes(typeof v)) throw new Error(`${at}.${name} must be a text or a number`);
+    return [name, String(v)];
+  }));
+}
+
 /**
  * Validate a monitor configuration (JSON or YAML text) and resolve its paths against `baseDir`.
  * @returns {{ outDir: string, keepReports: number, alerts: object, targets: object[] }}
@@ -98,9 +108,15 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
     const tags = t.tags === undefined ? undefined : (Array.isArray(t.tags) && t.tags.every(x => typeof x === 'string') ? t.tags : null);
     if (tags === null) throw new Error(`${at}.tags must be a list of text`);
     const file = (key) => { const v = str(t[key], `${at}.${key}`); return v === undefined ? undefined : abs(v); };
+    const flow = str(t.flow, `${at}.flow`);
+    if (flow !== undefined) {
+      for (const key of ['collection', 'collectionVars', 'csv', 'preset', 'tags']) if (t[key] !== undefined) throw new Error(`${at}.${key} is for a collection: this target runs a flow`);
+    } else for (const key of ['workspace', 'inputs']) if (t[key] !== undefined) throw new Error(`${at}.${key} is for a flow: name it in "flow"`);
     return {
       name,
-      collection: abs(str(t.collection, `${at}.collection`, true)),
+      ...(flow === undefined
+        ? { collection: abs(str(t.collection, `${at}.collection`, true)) }
+        : { flow, workspace: abs(str(t.workspace, `${at}.workspace`, true)), inputs: flowInputs(t.inputs, `${at}.inputs`) }),
       environment: file('environment'),
       globals: file('globals'),
       collectionVars: file('collectionVars'),
@@ -167,7 +183,7 @@ const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\
 /**
  * Run one target once: run it, keep its report, decide and send the alert, update the state.
  * @param {object} deps
- *   runRun(argv): Promise<{ exitCode, stderr }>   runs `apilix run`
+ *   runRun(argv): Promise<{ exitCode, stderr }>   runs `apilix run` or `apilix flow run`
  *   fetch, now(), log(line)
  */
 async function monitorTarget(config, target, state, deps) {
@@ -176,7 +192,8 @@ async function monitorTarget(config, target, state, deps) {
   await fs.mkdir(dir, { recursive: true });
   const reportFile = path.join(dir, `${stamp(now)}.json`);
 
-  const argv = ['run', target.collection, '--reporter', 'json', '--out', reportFile, '--no-color'];
+  const argv = [...(target.flow === undefined ? ['run', target.collection] : ['flow', 'run', target.workspace, `--flow=${target.flow}`]), '--reporter', 'json', '--out', reportFile, '--no-color'];
+  for (const [input, value] of Object.entries(target.inputs || {})) argv.push(`--var=${input}=${value}`);
   if (target.environment) argv.push('-e', target.environment);
   if (target.globals) argv.push('--globals', target.globals);
   if (target.collectionVars) argv.push('--collection-vars', target.collectionVars);
@@ -203,8 +220,13 @@ async function monitorTarget(config, target, state, deps) {
   if (exitCode !== 2) {
     try { report = JSON.parse(await fs.readFile(reportFile, 'utf8')); } catch { exitCode = 2; stderr = stderr || 'The report of the run could not be read'; }
   }
-  const outcome = summarizeOutcome(report, exitCode, firstError(stderr));
   await pruneReports(dir, config.keepReports);
+  if (isObject(report) && report.kind === 'flow' && report.status === 'stopped') {
+    // cut by Ctrl+C or SIGTERM: it says nothing about what it watches
+    deps.log(`${target.name}: stopped`);
+    return { status: 'stopped' };
+  }
+  const outcome = summarizeOutcome(report, exitCode, firstError(stderr));
 
   const before = state.targets[target.name];
   const { state: next, kind } = await settleOutcome(before, outcome, { name: target.name, now, alerts: target.alerts || config.alerts, fetch: deps.fetch, log: deps.log });

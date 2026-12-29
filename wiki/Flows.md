@@ -111,6 +111,15 @@ The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` 
 - SQLite requests do not run from the command line, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
 
+## Run a Flow on a Schedule
+
+In the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block) and can use another environment.
+
+- The **end of the flow** decides: a request that fails and goes on by its failure path sends no alert. The alert gives the message of the flow and its failed requests.
+- Your cookies are not sent. Without an environment in the schedule or in the Start block, none is used: not the one you have open.
+- A flow that has a problem, or lost an input the schedule gives, does not run, and the schedule says why.
+- **Export for a server** also takes flows: see [monitoring](Collection-Runner#monitoring-scheduled-runs-and-alerts).
+
 ## Find the Flows That Use a Request
 
 - In the collection tree, the menu of a request shows **Used in 2 flows…** and leads to them.
@@ -141,7 +150,7 @@ A workspace export holds its flows; the export of a single collection does not.
 | Duration of a run | 30 minutes |
 | Delay | 5 minutes |
 
-One request is sent at a time. A flow cannot call another flow, nor be used in a schedule. Flows are run by the local server: the [web version](Web-Version) needs the local agent.
+One request is sent at a time. A flow cannot call another flow. Flows are run by the local server: the [web version](Web-Version) needs the local agent.
 
 ## See Also
 

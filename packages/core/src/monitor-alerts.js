@@ -55,8 +55,41 @@ function clip(text, n) {
 }
 
 /**
+ * The run of a flow. A request that fails and goes on by its failure path is not a failure of the flow: only the end of
+ * the flow decides. When it failed, its last failed requests are named, with the reason the flow gives.
+ */
+function summarizeFlow(out, report) {
+  const sent = (Array.isArray(report.steps) ? report.steps : []).filter(s => isObject(s) && isObject(s.result));
+  out.requests = sent.length;
+  if (out.status === 'pass') return out;
+  const failed = sent.filter(s => s.ok === false);
+  out.failedRequests = failed.length;
+  const safe = redactReport({
+    iterations: [{ results: failed.slice(-MAX_FAILURES_IN_ALERT).map(s => s.result) }],
+    errors: [typeof report.message === 'string' ? report.message : ''],
+  }, false);
+  out.failures = safe.iterations[0].results.map(failureOf);
+  out.message = clip(safe.errors[0], 300) || 'The flow ended as a failure.';
+  return out;
+}
+
+/** One failed request, as an alert shows it. The report was masked already. */
+function failureOf(r) {
+  const tests = (Array.isArray(r.testResults) ? r.testResults : []).filter(t => isObject(t) && t.passed === false);
+  return {
+    request: clip(r.name, 120),
+    method: clip(r.method, 10),
+    url: clip(cutUrl(r.url), 200),
+    status: typeof r.status === 'number' ? r.status : undefined,
+    ...(r.error ? { error: clip(r.error, 200) } : {}),
+    ...(tests.length ? { failedTests: tests.slice(0, 5).map(t => clip(t.name, 120)) } : {}),
+  };
+}
+
+/**
  * What the alert says about a run. The report is masked first (credentials in messages, URLs, bodies),
  * query strings are dropped, and every text is clipped.
+ * @param {object} report    of a collection run, or of a flow (`kind: 'flow'`)
  * @param {number} exitCode  exit code of `apilix run`: 0 passed, 1 failures, 2 unusable input, 3 budget exceeded
  */
 function summarizeOutcome(report, exitCode, errorText) {
@@ -67,6 +100,7 @@ function summarizeOutcome(report, exitCode, errorText) {
     return out;
   }
   if (!isObject(report)) return out;
+  if (report.kind === 'flow') return summarizeFlow(out, report);
   const safe = redactReport(report, false);
   for (const it of Array.isArray(safe.iterations) ? safe.iterations : []) {
     for (const r of Array.isArray(it.results) ? it.results : []) {
@@ -75,15 +109,7 @@ function summarizeOutcome(report, exitCode, errorText) {
       if (!isResultFailed(r)) continue;
       out.failedRequests++;
       if (out.failures.length >= MAX_FAILURES_IN_ALERT) continue;
-      const tests = (Array.isArray(r.testResults) ? r.testResults : []).filter(t => isObject(t) && t.passed === false);
-      out.failures.push({
-        request: clip(r.name, 120),
-        method: clip(r.method, 10),
-        url: clip(cutUrl(r.url), 200),
-        status: typeof r.status === 'number' ? r.status : undefined,
-        ...(r.error ? { error: clip(r.error, 200) } : {}),
-        ...(tests.length ? { failedTests: tests.slice(0, 5).map(t => clip(t.name, 120)) } : {}),
-      });
+      out.failures.push(failureOf(r));
     }
   }
   if (status === 'fail' && out.failedRequests === 0) {

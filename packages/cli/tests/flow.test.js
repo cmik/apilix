@@ -103,3 +103,32 @@ test('flow run: another global of the workspace does not replace a value that ca
   assert.match(r.err, /1 secret value\(s\) are encrypted/);
   assert.ok(!hits.join().includes('dev-default'), hits.join());
 }));
+
+test('monitor: a target that runs a flow', () => setup(async ({ base, hits, dir }) => {
+  await fs.writeFile(path.join(dir, 'w.json'), JSON.stringify(workspace(base)));
+  const run = async (targets) => {
+    await fs.writeFile(path.join(dir, 'm.json'), JSON.stringify({ outDir: 'out', targets }));
+    const err = [];
+    const code = await runCli(['monitor', 'm.json', '--once'], { cwd: dir, stdout: { write: () => true }, stderr: { write: (c) => err.push(String(c)) } });
+    return { code, err: err.join('') };
+  };
+  const good = await run([{ name: 'ok', flow: 'Checkout', workspace: 'w.json', inputs: { user: '--x=1' } }]);
+  assert.equal(good.code, 0, good.err);
+  assert.equal(hits[0], '/login?u=--x=1&e=dev');
+  const bad = await run([{ name: 'broken', flow: 'f2', workspace: 'w.json' }]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /broken: fail \(1\/1 request\(s\) failed\)/);
+  for (const [target, why] of [[{ flow: 'x' }, /workspace is required/], [{ flow: 'x', workspace: 'w.json', preset: 'p' }, /preset is for a collection/], [{ collection: 'c.json', inputs: {} }, /inputs is for a flow/], [{ flow: 'x', workspace: 'w.json', inputs: { a: {} } }, /inputs\.a must be/]]) {
+    assert.match((await run([{ name: 't', ...target }])).err, why);
+  }
+}));
+
+test('flow run: the domains a workspace file gives to each collection', () => setup(async ({ base, hits, dir }) => {
+  const args = ['flow', 'run', 'w.json', '--flow', 'f1'];
+  assert.equal((await cli(dir, workspace(base, { allowedDomains: { c: ['api.example.com'] } }), args)).code, 1);
+  assert.equal(hits.length, 0);
+  assert.equal((await cli(dir, workspace(base, { allowedDomains: { c: ['api.example.com'] } }), [...args, '--allow-domain', '127.0.0.1'])).code, 0);
+  assert.equal((await cli(dir, workspace(base, { allowedDomains: { c: null } }), args)).code, 0);
+  assert.equal((await cli(dir, workspace(base, { allowedDomains: { c: null } }), [...args, '--allow-domain', 'other.test'])).code, 1);
+  assert.match((await cli(dir, workspace(base, { allowedDomains: { c: 'x' } }), args)).err, /must be a list of domains/);
+}));

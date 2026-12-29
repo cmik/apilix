@@ -4,6 +4,30 @@ const { prepareFlowRun, executePreparedFlowRun, InputError } = require('@apilix/
 
 const SCHEMA_MODES = ['off', 'warn', 'strict'];
 
+/** What is wrong in the shape of a payload, or null. Also for the flows of the schedules. */
+function flowPayloadProblem(body) {
+  if (body.schemaMode !== undefined && !SCHEMA_MODES.includes(body.schemaMode)) return "schemaMode must be 'off', 'warn' or 'strict'";
+  for (const key of ['collections', 'schemas', 'databases']) if (body[key] !== undefined && !Array.isArray(body[key])) return `${key} must be an array`;
+  // one list for the flow, or one per collection; anything else must not be read as "nothing to protect"
+  const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  const lists = (v, none) => texts(v) || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((l) => texts(l) || (none && l === null)));
+  if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return 'secretKeys must be an array of names, or one per collection id';
+  if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return 'allowedDomains must be an array of domains, or an array or null per collection id';
+  return null;
+}
+
+/** `prepareFlowRun` with the databases of the payload. */
+function prepareFlow(body, databaseFns) {
+  const databases = body.databases || [];
+  return prepareFlowRun({
+    ...body,
+    databases,
+    mongoConnections: body.mongoConnections || {},
+    // no variables here: each query brings those of the moment, and one a script removed must stay removed
+    ...databaseFns(databases, {}),
+  });
+}
+
 /**
  * POST /api/flow/run: run a flow, its steps streamed as server-sent events (run-id, step-start, step-end, flow-end, error).
  * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop.
@@ -12,27 +36,11 @@ const SCHEMA_MODES = ['off', 'warn', 'strict'];
 function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }) {
   app.post('/api/flow/run', async (req, res) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-    if (body.schemaMode !== undefined && !SCHEMA_MODES.includes(body.schemaMode)) {
-      return res.status(400).json({ error: "schemaMode must be 'off', 'warn' or 'strict'" });
-    }
-    for (const key of ['collections', 'schemas', 'databases']) {
-      if (body[key] !== undefined && !Array.isArray(body[key])) return res.status(400).json({ error: `${key} must be an array` });
-    }
-    // one list for the flow, or one per collection; anything else must not be read as "nothing to protect"
-    const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
-    const lists = (v, none) => texts(v) || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((l) => texts(l) || (none && l === null)));
-    if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return res.status(400).json({ error: 'secretKeys must be an array of names, or one per collection id' });
-    if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return res.status(400).json({ error: 'allowedDomains must be an array of domains, or an array or null per collection id' });
+    const problem = flowPayloadProblem(body);
+    if (problem) return res.status(400).json({ error: problem });
     let prepared;
     try {
-      const databases = body.databases || [];
-      prepared = prepareFlowRun({
-        ...body,
-        databases,
-        mongoConnections: body.mongoConnections || {},
-        // no variables here: each query brings those of the moment, and one a script removed must stay removed
-        ...databaseFns(databases, {}),
-      });
+      prepared = prepareFlow(body, databaseFns);
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
       console.error('Flow error:', err);
@@ -61,4 +69,4 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
   });
 }
 
-module.exports = { registerFlowRoutes };
+module.exports = { registerFlowRoutes, flowPayloadProblem, prepareFlow };

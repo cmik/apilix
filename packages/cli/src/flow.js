@@ -3,6 +3,7 @@
 /** Pieces of `apilix flow` that need no network: reading a workspace file, the inputs, the text of a run. */
 
 const { looksEncrypted } = require('@apilix/core/stored-secrets');
+const { normalizePattern } = require('@apilix/core/domain-allowlist');
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -53,6 +54,24 @@ function withoutEncrypted(vars, given = {}) {
   return { vars: out, count };
 }
 
+/**
+ * The domains each collection may call. A workspace exported for a server carries those chosen in the app
+ * (`allowedDomains: { [collectionId]: patterns }`); `given` (--allow-domain) is added to them, or stands alone.
+ */
+function flowDomains(workspace, given) {
+  const own = workspace.allowedDomains;
+  if (own === undefined) return given;
+  if (!isObject(own)) throw new Error('allowedDomains must be an object keyed by collection id');
+  const out = [];
+  for (const c of workspace.collections) {
+    if (!isObject(c) || typeof c._id !== 'string') continue;
+    const list = Object.prototype.hasOwnProperty.call(own, c._id) ? own[c._id] : null;
+    if (list !== null && !(Array.isArray(list) && list.every((d) => normalizePattern(d)))) throw new Error(`allowedDomains of "${c._id}" must be a list of domains`);
+    out.push([c._id, list === null ? given || null : [...list, ...(given || [])]]);
+  }
+  return Object.fromEntries(out);
+}
+
 const MARK = { true: '✓', false: '✗' };
 
 /** One line per block, indented in the loops. Values of variables are not printed. */
@@ -68,4 +87,4 @@ function formatOutcome(run, name, chalk) {
   return `Flow "${name}" ${word}: ${run.stepCount} step${run.stepCount === 1 ? '' : 's'}, ${run.durationMs} ms${run.message ? `. ${run.message}` : ''}`;
 }
 
-module.exports = { readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome };
+module.exports = { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome };

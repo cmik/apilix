@@ -230,6 +230,20 @@ targets:
         - urlEnv: SMOKE_WEBHOOK
 ```
 
+A target can run a [flow](Flows) of an exported workspace instead of a collection:
+
+```yaml
+targets:
+  - name: checkout
+    flow: Checkout             # its name or its id
+    workspace: ./workspace.json
+    inputs: { user: ada }      # optional: values for the inputs of the Start block
+    environment: ./prod.json   # optional: instead of the one of the Start block
+    every: 15m
+```
+
+`preset`, `tags`, `csv` and `collectionVars` are for collections only. When the workspace file has an `allowedDomains` object (`{ "<collection id>": ["api.example.com"] }`, as **Export for a server** writes it), each collection calls only its own domains.
+
 - `apilix monitor monitor.yaml` keeps running (Ctrl+C stops it); `--once` runs every target once and exits with code `1` when one fails, which suits cron or a CI schedule. `--out-dir` overrides `outDir`.
 - A target is **pass** (exit code 0), **fail** (failed tests or errors, or a budget exceeded) or **error** (the run could not be done: unreadable collection, bad preset). A fail that turns into an error is the same incident.
 - An alert whose webhook could not be reached is sent again at the next run, to that webhook only. The webhook URL is never printed.
@@ -238,7 +252,7 @@ targets:
 
 #### Schedules tab (in the app)
 
-The **Schedules** tab runs a collection of the workspace on an interval, with the same alert rules as `apilix monitor` (one alert when it starts failing, one when it recovers, and only the webhooks that missed an alert are tried again).
+The **Schedules** tab runs a collection or a [flow](Flows#run-a-flow-on-a-schedule) of the workspace on an interval, with the same alert rules as `apilix monitor` (one alert when it starts failing, one when it recovers, and only the webhooks that missed an alert are tried again).
 
 The tab has two panes. The **list of schedules is on the left** (state badge, name, collection, interval and next run), and the schedule you pick is shown **on the right** with its state, alerts and run history. **Edit** and **+ New schedule** open the form in that right pane; the list is locked until you save or cancel. Drag the bar between the two panes to change the width of the list (double click resets it, arrow keys nudge it when the bar has focus); the width is remembered.
 

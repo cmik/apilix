@@ -40,7 +40,7 @@ const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
-const { readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
+const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
@@ -1555,7 +1555,7 @@ async function runFlowCommand(args, io) {
       schemas: workspace.responseSchemas || [],
       schemaMode: f.schemaMode,
       secretKeys,
-      allowedDomains: parseHostPatterns(f.allowDomain, '--allow-domain'),
+      allowedDomains: flowDomains(workspace, parseHostPatterns(f.allowDomain, '--allow-domain')),
       databases,
       dbQueryFn: sqlApi.query,
       dbMongoQueryFn: mongoApi.mongoQuery,

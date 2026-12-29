@@ -111,3 +111,32 @@ describe('labels', () => {
     expect([10_000, 900_000, 7_200_000, 86_400_000, 90_000].map(everyLabel)).toEqual(['10s', '15m', '2h', '1d', '90s']);
   });
 });
+
+describe('a schedule that runs a flow', () => {
+  const flow = (start: Record<string, unknown> = {}) => ({ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'who', value: 'ada' }], ...start } }, { id: 'n', type: 'request', x: 0, y: 0, data: { collectionId: 'c1', requestId: 'b', name: 'B' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'n' }] }) as never;
+  const s = (over: Partial<Schedule> = {}) => sched({ collectionId: '', flowId: 'f', ...over });
+  const payload = (one: Schedule, c: Partial<ScheduleContext>) => (buildServerSchedules([one], ctx(c)).schedules[0] as { payload: Record<string, unknown> }).payload;
+  const why = (one: Schedule, c: Partial<ScheduleContext>) => buildServerSchedules([one], ctx(c)).skipped.s1;
+
+  it('sends the flow with its environment, or the one of the schedule, and never the cookies', () => {
+    const p = payload(s({ inputs: { who: 'bob' } }), { flows: [flow({ environmentId: 'e1' })] });
+    expect(p).toMatchObject({ environment: { host: 'x' }, inputs: { who: 'bob' }, cookies: {}, collectionVariables: { c1: { v: '2' } } });
+    expect(payload(s(), { flows: [flow()] }).environment).toEqual({});
+    // the one of the Start block is gone, but the schedule has its own
+    expect(why(s(), { flows: [flow({ environmentId: 'gone' })] })).toMatch(/environment that no longer exists/);
+    expect(payload(s({ environmentId: 'e1' }), { flows: [flow({ environmentId: 'gone' })] }).environment).toEqual({ host: 'x' });
+  });
+
+  it('says why it cannot run', () => {
+    expect(why(s(), {})).toBe('The flow no longer exists');
+    expect(why(s(), { flows: [flow()], collections: [] })).toMatch(/request that no longer exists/);
+    expect(why(s({ environmentId: 'gone' }), { flows: [flow()] })).toBe('The environment no longer exists');
+    expect(why(s({ inputs: { old: '1' } }), { flows: [flow()] })).toMatch(/no input "old"/);
+  });
+
+  it('is read back from what was stored', () => {
+    expect(readSchedules([s({ inputs: { who: 'x', bad: 3 as never } })])[0]).toMatchObject({ flowId: 'f', inputs: { who: 'x' } });
+    expect(scheduleProblems(s(), [], [flow()])).toEqual({});
+    expect(scheduleProblems(s({ flowId: '' }), [], [flow()])).toEqual({ flowId: 'Choose a flow' });
+  });
+});
