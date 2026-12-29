@@ -159,8 +159,9 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, options = {}) {
           grant_type: 'refresh_token',
           client_id: clientId,
           refresh_token: refreshToken,
-          scope: scopes ? scopes.map(s => resolveVariables(s, vars)).join(' ') : '',
         });
+        const scope = scopes ? scopes.map(s => resolveVariables(s, vars)).join(' ') : '';
+        if (scope) tokenBody.append('scope', scope); // without it the token keeps the scopes it was given
         if (clientSecret) {
           tokenBody.append('client_secret', clientSecret);
         }
@@ -190,6 +191,7 @@ async function refreshOAuth2Token(oauth2Config, vars = {}, options = {}) {
       accessToken: data.access_token,
       refreshToken: data.refresh_token || refreshToken, // keep existing refresh token if not provided
       expiresAt,
+      ...(data.expires_in ? {} : { lifetimeUnknown: true }), // `expiresAt` is then a guess
     };
   } catch (error) {
     throw wrapError('OAuth 2.0 token refresh failed', error);

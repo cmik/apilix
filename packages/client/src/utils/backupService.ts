@@ -4,6 +4,7 @@
  */
 import type { Workspace } from '../types';
 import * as StorageDriver from './storageDriver';
+import { takeLatestTokens } from './oauthTokens';
 import {
   buildBackup, decryptBackup, parseBackup, repairUnreadableSecrets,
   type BackupPackage, type BackupWorkspaceEntry,
@@ -76,7 +77,10 @@ export async function restoreBackup(
       next.push(workspace);
       result.imported.push(workspace.name);
     } else if (onConflict === 'replace') {
-      await StorageDriver.writeWorkspace(workspace.id, data);
+      // the OAuth tokens of the backup may have been used since: the ones obtained later are kept
+      const before = await StorageDriver.readWorkspace(workspace.id).catch(() => null);
+      const collections = before && Array.isArray(data.collections) ? takeLatestTokens(data.collections, before.collections ?? []) : data.collections;
+      await StorageDriver.writeWorkspace(workspace.id, { ...data, collections });
       next[clash] = { ...next[clash], ...workspace };
       result.replaced.push(workspace.name);
     } else if (onConflict === 'copy') {

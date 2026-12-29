@@ -29,6 +29,10 @@
       "require": "./src/oauth.js",
       "default": "./src/oauth.js"
     },
+    "./oauth-renewal": {
+      "require": "./src/oauth-renewal.js",
+      "default": "./src/oauth-renewal.js"
+    },
     "./tls-trust": {
       "require": "./src/tls-trust.js",
       "default": "./src/tls-trust.js"

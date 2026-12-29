@@ -21,6 +21,7 @@ import { ensureIds as assignIds } from './utils/loadedShape';
 import { quarantineCollection, approveCollection, approveFlow, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
+import { onlyTokensChanged, renewCollections, renewItem } from './utils/oauthTokens';
 import { addToHistory, historyModeOf } from './utils/runHistory';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';
@@ -816,6 +817,26 @@ function reduce(state: AppState, action: AppAction): AppState {
       };
     }
 
+    case 'SAVE_RENEWED_TOKENS': {
+      const renewals = action.payload;
+      const collections = renewCollections(state.collections, renewals);
+      // Open tabs get them too, so saving a tab later does not bring the used token back.
+      const renewTab = <T extends { item: CollectionItem }>(t: T): T => {
+        const item = renewItem(t.item, renewals);
+        return item === t.item ? t : { ...t, item };
+      };
+      const tabs = state.tabs.map(renewTab);
+      const tabsChanged = tabs.some((t, i) => t !== state.tabs[i]);
+      // The history can be sent again as well.
+      const history = state.requestHistory.map(h => {
+        const requestSnapshot = renewItem(h.requestSnapshot, renewals);
+        return requestSnapshot === h.requestSnapshot ? h : { ...h, requestSnapshot };
+      });
+      const historyChanged = history.some((h, i) => h !== state.requestHistory[i]);
+      if (collections === state.collections && !tabsChanged && !historyChanged) return state;
+      return { ...state, collections, tabs: tabsChanged ? tabs : state.tabs, requestHistory: historyChanged ? history : state.requestHistory, activeRequest: state.activeRequest ? renewTab(state.activeRequest) : state.activeRequest };
+    }
+
     case 'SET_ITEM_TAGS': {
       const { collectionId, itemId, tags } = action.payload;
       const col = state.collections.find(c => c._id === collectionId);
@@ -1486,6 +1507,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ── Debounced workspace persistence ──────────────────────────────────────
+  const lastSavedRef = useRef<{ id: string; data: WorkspaceData } | null>(null);
   useEffect(() => {
     if (!state.storageReady) return;
     if (saveTimer) clearTimeout(saveTimer);
@@ -1493,7 +1515,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const workspaceData: WorkspaceData = workspaceDataFromState(state, state.collections);
       await StorageDriver.writeWorkspace(state.activeWorkspaceId, workspaceData);
       await StorageDriver.writeManifest({ workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId });
-      // Create a snapshot for history
+      // Create a snapshot for history, but not for renewed OAuth tokens: they would push out those of the user's edits
+      const last = lastSavedRef.current;
+      lastSavedRef.current = { id: state.activeWorkspaceId, data: workspaceData };
+      if (last?.id === state.activeWorkspaceId && onlyTokensChanged(last.data, workspaceData)) return;
       await SnapshotEngine.createSnapshot(state.activeWorkspaceId, workspaceData);
     }, 300);
     setSaveTimer(t);

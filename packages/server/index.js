@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const {
   executeRequest, setExecutorConfig,
   prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, InputError,
-  refreshOAuth2Token, exchangeAuthorizationCodeForToken,
+  refreshOAuth2Token, renewOAuth2Token, latestOAuth2Tokens, exchangeAuthorizationCodeForToken,
   executeMongoIntrospect,
   resolveVariables,
   makeHttpsAgent, buildProxyOption, redirectingConnections,
@@ -855,7 +855,15 @@ app.post('/api/oauth/refresh', async (req, res) => {
       tokenUrl: resolvedTokenUrl,
     };
     
-    const refreshResult = await refreshOAuth2Token(resolvedConfig, vars, { tls: serverConfig });
+    // The last token that came out of these settings is the one to renew: a request may have used the written one.
+    const refreshResult = oauth2Config.refreshToken && oauth2Config.grantType !== 'client_credentials'
+      ? await renewOAuth2Token(oauth2Config, vars, {
+        tls: serverConfig,
+        force: true,
+        // the address that is called, with its variables resolved then
+        checkUrl: (url) => { if (!validateTokenUrl(url)) throw new Error('Invalid or disallowed tokenUrl'); },
+      })
+      : await refreshOAuth2Token(resolvedConfig, vars, { tls: serverConfig });
 
     return res.json({
       success: true,
@@ -867,6 +875,14 @@ app.post('/api/oauth/refresh', async (req, res) => {
     console.error('OAuth refresh error:', err);
     return res.status(400).json({ error: withTrustAdvice(err) });
   }
+});
+
+// The tokens renewed while requests were sent (Send, Runner, flows, schedules), for the app to save them. It answers
+// only for settings the app already holds, refresh token included: nothing is listed.
+app.post('/api/oauth/renewed', (req, res) => {
+  const { configs } = req.body ?? {};
+  if (!Array.isArray(configs) || configs.length > 500) return res.status(400).json({ error: 'configs must be a list of at most 500 OAuth settings' });
+  return res.json({ tokens: configs.map(latestOAuth2Tokens) });
 });
 
 // SSE stream the renderer opens before launching the system browser.

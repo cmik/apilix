@@ -11,6 +11,7 @@ const requestEngine = require('./request-engine');
 const scriptRuntime = require('./script-runtime');
 const collectionRunner = require('./collection-runner');
 const oauth = require('./oauth');
+const oauthRenewal = require('./oauth-renewal');
 const tlsUtils = require('./tls-utils');
 const tlsTrust = require('./tls-trust');
 const runnerReporters = require('./runner-reporters');
@@ -115,6 +116,8 @@ module.exports = {
   refreshOAuth2Token: oauth.refreshOAuth2Token,
   exchangeAuthorizationCodeForToken: oauth.exchangeAuthorizationCodeForToken,
   validateOAuth2Config: oauth.validateOAuth2Config,
+  renewOAuth2Token: oauthRenewal.renewOAuth2Token,
+  latestOAuth2Tokens: oauthRenewal.latestOAuth2Tokens,
 
   // TLS utils
   getSystemCAs: tlsUtils.getSystemCAs,
