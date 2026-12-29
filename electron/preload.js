@@ -27,8 +27,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── CDP Browser Capture ───────────────────────────────────────────────────
   cdpLaunchChrome: (chromePath, port) => ipcRenderer.invoke('cdp-launch-chrome', { chromePath, port }),
   cdpKillChrome: () => ipcRenderer.invoke('cdp-kill-chrome'),
-  // ── DevTools ──────────────────────────────────────────────────────────────
-  openDevTools: () => ipcRenderer.invoke('open-devtools'),
   // ── Terminal ──────────────────────────────────────────────────────────────
   terminalStart: (opts) => ipcRenderer.invoke('terminal-start', opts),
   terminalInput: (sessionId, data) => ipcRenderer.invoke('terminal-input', { sessionId, data }),

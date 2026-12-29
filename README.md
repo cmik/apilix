@@ -110,6 +110,8 @@ npm start
 - API server: **http://localhost:3001**
 - App: **http://localhost:5173**
 
+The API server refuses other websites open in your browser: it shares an access token with the page, made at each start. To call the API yourself, see [Access token](wiki/Settings-and-Configuration.md#access-token).
+
 ### Start (Electron desktop mode)
 
 ```bash

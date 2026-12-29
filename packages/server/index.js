@@ -2256,7 +2256,7 @@ async function ensureRepo(repoDir, config) {
 app.post('/api/sync/git/push', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, data, config, expectedVersion } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !data || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, data, config.remote, and dataDir are required' });
   }
@@ -2339,7 +2339,7 @@ app.post('/api/sync/git/push', async (req, res) => {
 app.post('/api/sync/git/pull', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, config } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }
@@ -2404,7 +2404,7 @@ app.post('/api/sync/git/pull', async (req, res) => {
 app.post('/api/sync/git/timestamp', async (req, res) => {
   if (!assertGitAvailable(res)) return;
   const { workspaceId, config } = req.body;
-  const dataDir = req.body.dataDir || process.env.APILIX_DATA_DIR;
+  const dataDir = process.env.APILIX_DATA_DIR || req.body.dataDir; // in the desktop app, the page does not choose it
   if (!workspaceId || !config?.remote || !dataDir) {
     return res.status(400).json({ error: 'workspaceId, config.remote, and dataDir are required' });
   }
@@ -3172,6 +3172,9 @@ app.use('/api/schedules', createScheduleRouter(scheduler));
 // ─── Start ─────────────────────────────────────────────────────────────────────
 
 listenAll(() => http.createServer(app), PORT, bindAddresses(process.env.APILIX_HOST))
-  .then(() => console.log(`\n  APILIX server running on http://localhost:${PORT}\n`))
+  .then(() => {
+    console.log(`\n  APILIX server running on http://localhost:${PORT}\n`);
+    if (!process.env.APILIX_ACCESS_TOKEN) console.log('  No access token: any program of this computer can use it. `npm start` makes one, or set APILIX_ACCESS_TOKEN.\n');
+  })
   // same as app.listen: a port that cannot be opened is an uncaught error (Electron loads this file in its process)
   .catch(err => setImmediate(() => { throw err; }));

@@ -34,7 +34,7 @@ If the bottom panel is collapsed, clicking either of the above expands it automa
 
 ### Start
 
-Click the green **Start** button in the terminal toolbar. Apilix:
+Click the green **Start** button in the terminal toolbar. The first time, a native window asks whether Apilix may open a terminal: click **Allow**. It does not ask again. Apilix then:
 
 1. Spawns your configured shell (or the system default — see [Settings](#settings)).
 2. Sets the working directory to your home directory by default.

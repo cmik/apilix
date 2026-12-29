@@ -14,7 +14,7 @@
     "packages/*"
   ],
   "scripts": {
-    "start": "concurrently -k -p \"[{name}]\" -n \"SERVER,CLIENT\" -c \"bgYellow.bold,bgCyan.bold\" \"npm run server\" \"npm run client\"",
+    "start": "node scripts/start.js",
     "cli": "node bin/apilix.js",
     "cli:help": "node bin/apilix.js --help",
     "build:sandbox": "node scripts/build-sandbox.js",
@@ -38,7 +38,7 @@
     "setup": "npm install",
     "build": "npm run build -w @apilix/client",
     "electron": "electron .",
-    "electron:dev": "concurrently -k -p \"[{name}]\" -n \"SERVER,CLIENT,ELECTRON\" -c \"bgYellow.bold,bgCyan.bold,bgMagenta.bold\" \"npm run server\" \"npm run client\" \"wait-on http://localhost:5173 && electron .\"",
+    "electron:dev": "node scripts/start.js --electron",
     "dist:prepare:server": "node scripts/prepare-server-dist.js",
     "dist:prepare:server:mac": "node scripts/prepare-server-dist.js --platform=darwin",
     "dist:prepare:server:win": "node scripts/prepare-server-dist.js --platform=win32 --arch=x64",

@@ -71,6 +71,7 @@ Apilix Browser Capture Panel
 | Requirement | Notes |
 |---|---|
 | Google Chrome | Any recent version. Chromium also works. |
+| Permission (desktop app) | Apilix starts Chrome, Chromium, Edge or Brave from their usual place. For another program it asks once, in a native window, and remembers your answer |
 | Remote debugging port | Chrome must be started with `--remote-debugging-port=9222` (or your chosen port) |
 | Loopback access | Both Apilix server and Chrome must run on the same machine |
 

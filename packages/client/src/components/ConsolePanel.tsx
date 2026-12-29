@@ -899,8 +899,10 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
     return () => ro.disconnect();
   }, [isElectron, eAPI]);
 
+  const termStartingRef = useRef(false); // the first start waits for a native question
   async function handleTerminalStart() {
-    if (!eAPI) return;
+    if (!eAPI || termStartingRef.current) return;
+    termStartingRef.current = true;
     try {
       termRef.current?.clear();
       fitAddonRef.current?.fit();
@@ -913,6 +915,8 @@ export default function ConsolePanel({ height, onHeightChange, onClose, theme, m
       termRef.current?.focus();
     } catch (err) {
       termRef.current?.write(`\x1b[31mFailed to start terminal: ${(err as Error).message}\x1b[0m\r\n`);
+    } finally {
+      termStartingRef.current = false;
     }
   }
 
