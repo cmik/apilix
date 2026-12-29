@@ -1,0 +1,87 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { runCli } = require('../src/index');
+
+async function setup(fn) {
+  const hits = [];
+  const server = http.createServer((req, res) => { hits.push(req.url); res.writeHead(req.url.startsWith('/bad') ? 500 : 200, { 'content-type': 'application/json' }); res.end('{"token":"s3cr3t","ids":[1,2]}'); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'apilix-cli-flow-'));
+  try { await fn({ base: `http://127.0.0.1:${server.address().port}`, hits, dir }); } finally { server.closeAllConnections(); server.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}
+const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
+const e = (from, out, to) => ({ id: `${from}.${out}`, from, out, to });
+const workspace = (base, extra = {}) => ({
+  collections: [{ _id: 'c', info: { name: 'C' }, item: [
+    { id: 'login', name: 'Login', request: { method: 'GET', url: { raw: `${base}/login?u={{user}}&e={{stage}}` } } },
+    { id: 'item', name: 'Item', request: { method: 'GET', url: { raw: `${base}/item/{{item}}` } } },
+    { id: 'bad', name: 'Bad', request: { method: 'GET', url: { raw: `${base}/bad` } } },
+  ] }],
+  environments: [{ _id: 'e1', name: 'Dev', values: [{ key: 'stage', value: 'dev', enabled: true }] }, { _id: 'e2', name: 'Prod', values: [{ key: 'stage', value: 'prod', enabled: true }] }],
+  activeEnvironmentId: 'e1', globalVariables: {}, collectionVariables: {}, databases: [{ _id: 'x', name: 'Half done', type: 'postgres' }],
+  flows: [
+    { id: 'f1', name: 'Checkout', version: 1, nodes: [n('s', 'start', { inputs: [{ name: 'user', value: 'ada' }] }), n('a', 'request', { collectionId: 'c', requestId: 'login', name: 'Login' }), n('v', 'variable', { name: 'token', mode: 'response', path: 'token' }), n('l', 'loop', { mode: 'list', from: 'a', path: 'ids' }), n('i', 'request', { collectionId: 'c', requestId: 'item', name: 'Item' })],
+      edges: [e('s', 'next', 'a'), e('a', 'success', 'v'), e('v', 'next', 'l'), e('l', 'each', 'i')] },
+    { id: 'f2', name: 'Broken <one>', version: 1, nodes: [n('s', 'start'), n('b', 'request', { collectionId: 'c', requestId: 'bad', name: 'Bad' })], edges: [e('s', 'next', 'b')] },
+    { id: 'f3', name: 'Lost', version: 1, nodes: [n('s', 'start'), n('b', 'request', { collectionId: 'c', requestId: 'zz', name: 'Zed' })], edges: [e('s', 'next', 'b')] },
+  ],
+  ...extra,
+});
+async function cli(dir, doc, args) {
+  await fs.writeFile(path.join(dir, 'w.json'), JSON.stringify(doc));
+  const out = []; const err = [];
+  const code = await runCli(args, { cwd: dir, stdout: { write: (c) => out.push(String(c)) }, stderr: { write: (c) => err.push(String(c)) } });
+  return { code, out: out.join(''), err: err.join('') };
+}
+
+test('flow run: an exported workspace, its environment, inputs and loops', () => setup(async ({ base, hits, dir }) => {
+  const doc = { apilixWorkspaceExport: '1', workspaceName: 'W', workspaceId: 'w', data: workspace(base) };
+  const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'checkout', '--var', 'user=a=b', '--reporter', 'json', '--out', 'r.json']);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(hits, ['/login?u=a=b&e=dev', '/item/1', '/item/2']);
+  const report = JSON.parse(await fs.readFile(path.join(dir, 'r.json'), 'utf8'));
+  assert.deepEqual([report.kind, report.status, report.flow.name, report.environmentName, report.steps.length], ['flow', 'passed', 'Checkout', 'Dev', 8]);
+  assert.match(r.err, /Half done.*left out/);
+  assert.match(r.err, /Flow "Checkout" passed: 8 steps/);
+  assert.ok(!r.err.includes('s3cr3t')); // values are not printed
+  await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1', '--env', 'Prod']);
+  assert.match(hits[3], /e=prod/);
+}));
+
+test('flow run: exit code 1 and a JUnit report when it fails', () => setup(async ({ base, dir }) => {
+  const r = await cli(dir, workspace(base), ['flow', 'run', 'w.json', '--flow', 'f2', '--reporter', 'junit']);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /tests="2" failures="2"/);
+  assert.match(r.out, /Broken &lt;one&gt;/);
+  assert.match(r.out, /status 500/);
+}));
+
+test('flow run: usage mistakes are exit code 2, before anything is sent', () => setup(async ({ base, hits, dir }) => {
+  const cases = [
+    [['--flow', 'nope'], /No flow named "nope"/], [[], /Choose a flow with --flow/], [['--flow', 'f3'], /no longer exists/],
+    [['--flow', 'f1', '--var', 'zzz=1'], /no input named "zzz"/], [['--flow', 'f1', '--var', 'oops'], /expected name=value/], [['--flow', 'f1', '--env', 'QA'], /No environment named "QA"/],
+  ];
+  for (const [args, expected] of cases) {
+    const r = await cli(dir, workspace(base), ['flow', 'run', 'w.json', ...args]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, expected);
+  }
+  assert.match((await cli(dir, { info: {}, item: [] }, ['flow', 'run', 'w.json'])).err, /not a workspace file/);
+  assert.deepEqual(hits, []);
+}));
+
+test('flow run: values encrypted by the desktop app are said to be missing', () => setup(async ({ base, dir }) => {
+  const doc = workspace(base, { globalVariables: { key: `djEw${'A'.repeat(30)}` } });
+  assert.match((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1'])).err, /1 secret value\(s\) are encrypted/);
+}));
+
+test('flow list', () => setup(async ({ base, dir }) => {
+  const r = await cli(dir, workspace(base), ['flow', 'list', 'w.json']);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /Checkout {2}\(f1, 5 blocks\)/);
+}));
