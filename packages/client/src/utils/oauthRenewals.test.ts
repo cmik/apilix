@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const api = vi.hoisted(() => ({ sent: new Set<() => void>(), fetchRenewedTokens: vi.fn(), API_BASE: '/api', executeRequest: vi.fn() }));
 vi.mock('../api', () => ({ ...api, onRequestsSent: (l: () => void) => { api.sent.add(l); return () => api.sent.delete(l); } }));
 
-import { mayBeRenewed, oauthConfigsOf, registerOAuthHolder, renewCollections, renewConfig, saveRenewedTokens } from './oauthRenewals';
+import { announceRenewal, registerOAuthHolder, saveRenewedTokens } from './oauthRenewals';
+import { mayBeRenewed, oauthConfigsOf, renewCollections, renewConfig, withLatestTokens } from './oauthTokens';
 import { appReducer } from '../store';
 import type { AppCollection, AppState, OAuth2Config } from '../types';
 
@@ -31,10 +32,53 @@ describe('which settings follow a renewal', () => {
   it('leaves alone what the user changed since the question', () => {
     const renewals = [{ from: config(), tokens }];
     expect(renewConfig(config(), renewals)).toMatchObject(tokens);
-    const signedIn = config({ accessToken: 'A9', expiresAt: tokens.expiresAt });
+    const signedIn = config({ refreshToken: 'R9', accessToken: 'A9', expiresAt: tokens.expiresAt });
     expect(renewConfig(signedIn, renewals)).toBe(signedIn);
+    const variable = config({ refreshToken: '{{rt}}' });
+    expect(renewConfig(variable, [{ from: variable, tokens }])).toBe(variable);
     const typed = config({ refreshToken: 'mine' });
     expect(renewConfig(typed, renewals)).toBe(typed);
+  });
+});
+
+describe('settings that share a refresh token', () => {
+  it('all get the new one, the access token only for the same scopes', () => {
+    const renewals = [{ from: config({ scopes: ['read'] }), tokens }];
+    expect(renewConfig(config({ scopes: ['read', 'write'] }), renewals)).toMatchObject({ refreshToken: 'R2', accessToken: 'A0', expiresAt: 1 });
+    expect(renewConfig(config({ scopes: ['read'] }), renewals)).toMatchObject(tokens);
+  });
+
+  it('even while their access token still holds, which a later one does not lose', () => {
+    const later = tokens.expiresAt + 1000;
+    expect(renewConfig(config({ expiresAt: later }), [{ from: config(), tokens }])).toMatchObject({ refreshToken: 'R2', accessToken: 'A0', expiresAt: later });
+  });
+
+  it('are told when the user refreshes one of them', () => {
+    const apply = vi.fn();
+    const off = registerOAuthHolder({ configs: () => [], apply });
+    announceRenewal(config(), tokens);
+    announceRenewal(config({ refreshToken: '{{rt}}' }), tokens);
+    off();
+    expect(apply.mock.calls).toEqual([[[{ from: config(), tokens }]]]);
+  });
+});
+
+describe('withLatestTokens', () => {
+  const renewed = () => renewCollections([collection()], [{ from: config(), tokens }]);
+
+  it('gives both versions the tokens obtained last', () => {
+    for (const [a, b] of [withLatestTokens([collection()], renewed()), withLatestTokens(renewed(), [collection()])]) {
+      expect(a).toEqual(renewed());
+      expect(b).toEqual(renewed());
+    }
+  });
+
+  it('leaves a refresh token typed by hand, and settings that differ, as they are', () => {
+    const typed = [{ ...collection(), auth: auth(config({ refreshToken: 'mine' })) }];
+    expect(withLatestTokens(typed, [collection()])[0]).toBe(typed);
+    const other = [{ ...collection(), auth: auth(config({ clientId: 'new', expiresAt: tokens.expiresAt })) }];
+    const before = [collection()];
+    expect(withLatestTokens(before, other)[0]).toBe(before);
   });
 });
 

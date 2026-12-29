@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useApp } from '../store';
-import { oauthConfigsOf, registerOAuthHolder } from '../utils/oauthRenewals';
+import { registerOAuthHolder } from '../utils/oauthRenewals';
+import { oauthConfigsOf } from '../utils/oauthTokens';
 
 /** Saves in the collections the OAuth tokens renewed while requests were sent. Always mounted, renders nothing. */
 export default function OAuthTokenSaver() {

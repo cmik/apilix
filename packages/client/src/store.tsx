@@ -21,7 +21,7 @@ import { ensureIds as assignIds } from './utils/loadedShape';
 import { quarantineCollection, approveCollection, approveFlow, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
-import { renewCollections, renewItem } from './utils/oauthRenewals';
+import { renewCollections, renewItem } from './utils/oauthTokens';
 import { addToHistory, historyModeOf } from './utils/runHistory';
 import { createAiConfigPusher } from './utils/aiConfigPush';
 import { DEFAULT_AI_SETTINGS, aiDestination, applyAiSettingsPatch, validateAiSettings } from './utils/aiDefaults';

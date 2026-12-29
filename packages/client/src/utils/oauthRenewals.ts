@@ -1,85 +1,17 @@
 import { fetchRenewedTokens, onRequestsSent } from '../api';
 import { isWebOnly } from '../light/mode';
-import type { AppCollection, CollectionAuth, CollectionItem, OAuth2Config } from '../types';
+import { isTemplate, keyOf, mayBeRenewed, type OAuthRenewal } from './oauthTokens';
+import type { OAuth2Config } from '../types';
 
 /**
  * Saving the OAuth tokens the server renews while it sends requests. A provider may accept each refresh token once:
  * the new one has to replace it in the settings, or the next start of the app would send a used one.
  */
-export interface OAuthRenewal {
-  /** The settings the tokens came out of, as they were when the server was asked. */
-  from: OAuth2Config;
-  tokens: { accessToken: string; refreshToken: string; expiresAt: number };
-}
 
-/** The server renews a token that expires within this time. */
-const MARGIN_MS = 60_000;
 /** Requests are also sent with nobody asking (schedules): look now and then. */
 const POLL_MS = 60_000;
 /** How many settings the server takes at once. */
 const BATCH = 500;
-
-const isTemplate = (value: string | undefined) => !!value && value.includes('{{');
-
-const keyOf = (c: OAuth2Config) => JSON.stringify([c.tokenUrl, c.clientId, c.clientSecret, c.customHeaders ?? [], c.refreshToken]);
-
-/** Settings whose token a request may have renewed. A token held by a variable is never copied out of it. */
-export function mayBeRenewed(config: OAuth2Config | undefined, now = Date.now()): config is OAuth2Config {
-  if (!config?.refreshToken || isTemplate(config.refreshToken) || isTemplate(config.accessToken)) return false;
-  return !config.accessToken || (!!config.expiresAt && config.expiresAt <= now + MARGIN_MS);
-}
-
-/** The settings with their new tokens, or the same object when none is for them. */
-export function renewConfig(config: OAuth2Config, renewals: OAuthRenewal[]): OAuth2Config {
-  // changed since the server was asked (the user signed in again, or refreshed it): what is there is newer
-  if (!mayBeRenewed(config)) return config;
-  const key = keyOf(config);
-  const found = renewals.find(r => keyOf(r.from) === key);
-  return found ? { ...config, ...found.tokens } : config;
-}
-
-function renewAuth<T extends CollectionAuth | undefined>(auth: T, renewals: OAuthRenewal[]): T {
-  if (!auth?.oauth2) return auth;
-  const oauth2 = renewConfig(auth.oauth2, renewals);
-  return oauth2 === auth.oauth2 ? auth : { ...auth, oauth2 };
-}
-
-export function renewItem(item: CollectionItem, renewals: OAuthRenewal[]): CollectionItem {
-  const auth = renewAuth(item.auth, renewals);
-  const requestAuth = renewAuth(item.request?.auth, renewals);
-  const children = item.item && renewItems(item.item, renewals);
-  if (auth === item.auth && requestAuth === item.request?.auth && children === item.item) return item;
-  return {
-    ...item,
-    ...(auth !== item.auth && { auth }),
-    ...(item.request && requestAuth !== item.request.auth && { request: { ...item.request, auth: requestAuth } }),
-    ...(children !== item.item && { item: children }),
-  };
-}
-
-function renewItems(items: CollectionItem[], renewals: OAuthRenewal[]): CollectionItem[] {
-  const next = items.map(i => renewItem(i, renewals));
-  return next.some((n, i) => n !== items[i]) ? next : items;
-}
-
-export function renewCollections(collections: AppCollection[], renewals: OAuthRenewal[]): AppCollection[] {
-  const next = collections.map(c => {
-    const auth = renewAuth(c.auth, renewals);
-    const item = renewItems(c.item, renewals);
-    return auth === c.auth && item === c.item ? c : { ...c, item, ...(auth !== c.auth && { auth }) };
-  });
-  return next.some((n, i) => n !== collections[i]) ? next : collections;
-}
-
-/** Every OAuth setting of the collections, their folders and their requests. */
-export function oauthConfigsOf(collections: AppCollection[], tabs: { item: CollectionItem }[] = []): OAuth2Config[] {
-  const found: OAuth2Config[] = [];
-  const add = (auth: CollectionAuth | undefined) => { if (auth?.oauth2) found.push(auth.oauth2); };
-  const walk = (item: CollectionItem) => { add(item.auth); add(item.request?.auth); item.item?.forEach(walk); };
-  for (const c of collections) { add(c.auth); c.item.forEach(walk); }
-  tabs.forEach(t => walk(t.item));
-  return found;
-}
 
 /** A part of the app that holds OAuth settings: the store, and the editors with what is not saved yet. */
 export interface OAuthHolder {
@@ -114,6 +46,12 @@ export function saveRenewedTokens(): Promise<void> {
     } catch { /* asked again after the next request, or at the next look */ } finally { running = null; }
   })();
   return running;
+}
+
+/** The user refreshed the token of these settings: the others that hold the same refresh token need the new one. */
+export function announceRenewal(from: OAuth2Config, tokens: OAuthRenewal['tokens']): void {
+  if (!from.refreshToken || isTemplate(from.refreshToken)) return;
+  for (const holder of holders) holder.apply([{ from, tokens }]);
 }
 
 let stopWatching: (() => void) | null = null;

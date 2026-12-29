@@ -9,31 +9,36 @@
  * the same token at the same time share one renewal.
  */
 
-const crypto = require('crypto');
 const { refreshOAuth2Token } = require('./oauth');
 const { resolveVariables } = require('./variable-resolver');
 
 const MARGIN_MS = 60000; // a token that expires sooner is renewed
 const MAX_KEYS = 2000;
+const MAX_SCOPES = 50; // lists of scopes for one refresh token
 
-/** key → { accessToken, refreshToken, expiresAt, pending }. Several keys can lead to the same entry. */
+/**
+ * key → { refreshToken, access, pending }. Several keys can lead to the same entry. `access` holds the last access
+ * token for each list of scopes: requests can share a refresh token and ask for different ones. Nothing of this is
+ * written or logged: keys hold the settings as they are, like the entries hold the tokens.
+ */
 const entries = new Map();
 
-const isValid = (token, expiresAt) => !!token && !(expiresAt && expiresAt <= Date.now() + MARGIN_MS);
+const isValid = (token) => !!token && !(token.expiresAt && token.expiresAt <= Date.now() + MARGIN_MS);
 
 function keyOf(kind, config, refreshToken, resolve = (text) => text) {
   const text = (value) => (typeof value === 'string' ? resolve(value) : '');
   const headers = (Array.isArray(config.customHeaders) ? config.customHeaders : []).map((h) => [text(h && h.key), text(h && h.value)]);
-  return crypto.createHash('sha256')
-    .update(JSON.stringify([kind, text(config.tokenUrl), text(config.clientId), text(config.clientSecret), headers, refreshToken]))
-    .digest('base64');
+  return JSON.stringify([kind, text(config.tokenUrl), text(config.clientId), text(config.clientSecret), headers, refreshToken]);
 }
 
+const scopesOf = (config, resolve = (text) => text) =>
+  JSON.stringify((Array.isArray(config.scopes) ? config.scopes : []).map((s) => (typeof s === 'string' ? resolve(s) : '')).filter(Boolean));
+
 /** Store under a key, as the most recent one: the oldest go first when there are too many. */
-function remember(key, entry) {
-  entries.delete(key);
-  entries.set(key, entry);
-  if (entries.size > MAX_KEYS) entries.delete(entries.keys().next().value);
+function remember(map, key, value, max) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) map.delete(map.keys().next().value);
 }
 
 /** The token was written as such in the settings, not taken from a variable. */
@@ -49,41 +54,53 @@ const isLiteral = (value) => typeof value === 'string' && value !== '' && !value
  */
 async function renewOAuth2Token(config, vars = {}, { force = false, ...options } = {}) {
   const resolve = (text) => resolveVariables(text, vars);
+  // Whoever renewed the token, these settings may only use it if they may call its address.
+  if (options.checkUrl) options.checkUrl(resolve(config.tokenUrl));
   const refreshToken = resolve(config.refreshToken);
+  const scopes = scopesOf(config, resolve);
   const key = keyOf('sent', config, refreshToken, resolve);
-  const entry = entries.get(key) || { accessToken: '', refreshToken, expiresAt: 0, pending: null };
-  remember(key, entry);
-  if (isLiteral(config.refreshToken)) remember(keyOf('written', config, config.refreshToken), entry);
+  const entry = entries.get(key) || { refreshToken, access: new Map(), pending: null };
+  remember(entries, key, entry, MAX_KEYS);
 
   while (entry.pending) {
-    if (options.checkUrl) options.checkUrl(resolve(config.tokenUrl)); // what this caller may call, not the first one
+    const { promise, scopes: asked } = entry.pending;
+    if (asked !== scopes) { await promise.catch(() => {}); continue; } // one at a time: the refresh token changes
     try {
-      return await entry.pending;
+      return handOver(entry, config, await promise);
     } catch (error) {
       if (!error.callerOnly) throw error; // refused because of the settings of the first caller: try with ours
     }
   }
-  if (!force && isValid(entry.accessToken, entry.expiresAt)) return tokensOf(entry);
+  const last = entry.access.get(scopes);
+  if (!force && isValid(last)) return handOver(entry, config, last);
 
-  entry.pending = renew(entry, config, vars, resolve, options);
-  return entry.pending;
+  const promise = renew(entry, config, vars, resolve, options, scopes);
+  entry.pending = { promise, scopes };
+  return handOver(entry, config, await promise);
 }
 
-const tokensOf = ({ accessToken, refreshToken, expiresAt }) => ({ accessToken, refreshToken, expiresAt });
+/** The tokens for these settings, which now lead to them as they are written: see latestOAuth2Tokens. */
+function handOver(entry, config, { accessToken, expiresAt }) {
+  if (isLiteral(config.refreshToken)) {
+    remember(entry.access, `written ${scopesOf(config)}`, { accessToken, expiresAt }, MAX_SCOPES);
+    // the app writes the new refresh token in the settings, and may come back with it
+    for (const token of [config.refreshToken, entry.refreshToken]) remember(entries, keyOf('written', config, token), entry, MAX_KEYS);
+  }
+  return { accessToken, refreshToken: entry.refreshToken, expiresAt };
+}
 
-async function renew(entry, config, vars, resolve, options) {
+async function renew(entry, config, vars, resolve, options, scopes) {
   await null; // `pending` is set before anything can fail
   let refused = false;
   const checkUrl = options.checkUrl && ((url) => {
     try { options.checkUrl(url); } catch (error) { refused = true; throw error; }
   });
   try {
-    const tokens = await refreshOAuth2Token({ ...config, refreshToken: entry.refreshToken }, vars, { ...options, checkUrl });
-    Object.assign(entry, tokensOf(tokens));
-    remember(keyOf('sent', config, tokens.refreshToken, resolve), entry);
-    // the app writes the new token in the settings, and may come back with it
-    if (isLiteral(config.refreshToken)) remember(keyOf('written', config, tokens.refreshToken), entry);
-    return tokensOf(entry);
+    const { accessToken, refreshToken, expiresAt } = await refreshOAuth2Token({ ...config, refreshToken: entry.refreshToken }, vars, { ...options, checkUrl });
+    entry.refreshToken = refreshToken;
+    remember(entry.access, scopes, { accessToken, expiresAt }, MAX_SCOPES);
+    remember(entries, keyOf('sent', config, refreshToken, resolve), entry, MAX_KEYS);
+    return { accessToken, expiresAt };
   } catch (error) {
     if (refused || error.untrustedHost) error.callerOnly = true;
     throw error;
@@ -94,16 +111,17 @@ async function renew(entry, config, vars, resolve, options) {
 
 /**
  * The latest tokens that came out of these settings, or null when they are up to date or unknown here. Only for a
- * refresh token written in the settings: one held by a variable must not be copied out of it.
+ * refresh token written in the settings: one held by a variable must not be copied out of it. `accessToken` is empty
+ * when only settings with other scopes were renewed: the refresh token has changed all the same.
  */
 function latestOAuth2Tokens(config) {
   if (!config || typeof config !== 'object' || !isLiteral(config.refreshToken)) return null;
   const entry = entries.get(keyOf('written', config, config.refreshToken));
-  if (!entry || !entry.accessToken) return null;
-  if (entry.refreshToken === config.refreshToken && entry.accessToken === config.accessToken) return null;
-  // signed in again since, with a provider that keeps the same refresh token
-  if (entry.refreshToken === config.refreshToken && config.expiresAt >= entry.expiresAt) return null;
-  return tokensOf(entry);
+  if (!entry) return null;
+  const { accessToken, expiresAt } = entry.access.get(`written ${scopesOf(config)}`) || { accessToken: '', expiresAt: 0 };
+  // the same refresh token: only a newer access token counts (the user may have signed in again since)
+  if (entry.refreshToken === config.refreshToken && (!accessToken || accessToken === config.accessToken || config.expiresAt >= expiresAt)) return null;
+  return { accessToken, refreshToken: entry.refreshToken, expiresAt };
 }
 
 module.exports = { renewOAuth2Token, latestOAuth2Tokens };

@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { mergeDomains } from '../utils/domains';
 import { renderMarkdown, EMPTY_PREVIEW_HTML } from '../utils/markdown';
 import type { CollectionAuth, CollectionEvent, CollectionVariable, OAuth2Config } from '../types';
@@ -9,6 +9,8 @@ import { useToast } from './Toast';
 import { API_BASE } from '../api';
 import { apiFetch } from '../utils/serverAuth';
 import { openAuthorizationWindow, openAuthorizationWindowPlain } from '../utils/oauth';
+import { announceRenewal, registerOAuthHolder } from '../utils/oauthRenewals';
+import { isTemplate, renewConfig } from '../utils/oauthTokens';
 import { resolveVariables } from '../utils/variableResolver';
 import { useApp } from '../store';
 import VarInput from './VarInput';
@@ -86,6 +88,11 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
     clientSecret: '',
     tokenUrl: '',
   });
+  // A token renewed while the window is open: saving must not bring the used one back.
+  useEffect(() => registerOAuthHolder({
+    configs: () => [],
+    apply: (renewals) => setAuthOAuth2Config(prev => renewConfig(prev, renewals)),
+  }), []);
   const [isRefreshingToken, setIsRefreshingToken] = useState(false);
   const [isGettingAuthCode, setIsGettingAuthCode] = useState(false);
   const [preScript, setPreScript] = useState(getScript(event, 'prerequest'));
@@ -250,10 +257,11 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         throw new Error(error.error || 'Failed to refresh token');
       }
       const { accessToken, refreshToken, expiresAt } = await response.json();
+      announceRenewal(config, { accessToken, refreshToken, expiresAt });
       setAuthOAuth2Config(prev => ({
         ...prev,
         accessToken,
-        ...(refreshToken && { refreshToken }),
+        ...(refreshToken && !isTemplate(prev.refreshToken) && { refreshToken }), // a variable keeps its place
         expiresAt,
       }));
       toast.success('Token refreshed successfully!');

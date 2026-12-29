@@ -1,5 +1,6 @@
 import type { AppState, WorkspaceData } from '../types';
 import { deepEqual } from './merge/workspaceDiffer';
+import { withLatestTokens } from './oauthTokens';
 
 /**
  * A sync works on the workspace as it was when it started and replaces it at the end. What was saved (or enabled)
@@ -16,7 +17,10 @@ export const WORKSPACE_CHANGED = 'You changed this workspace during the sync, so
 export function changedSince(workspaceId: string, data: WorkspaceData): boolean {
   const now = latest;
   if (!now) return false;
-  return now.activeWorkspaceId !== workspaceId || WATCHED.some((key) => !deepEqual(now[key], data[key]));
+  if (now.activeWorkspaceId !== workspaceId) return true;
+  // a request sent meanwhile may have renewed its token: nothing the user changed
+  const [collections, started] = withLatestTokens(now.collections, data.collections);
+  return !deepEqual(collections, started) || WATCHED.some((key) => key !== 'collections' && !deepEqual(now[key], data[key]));
 }
 
 export function assertUnchangedSince(workspaceId: string, data: WorkspaceData): void {

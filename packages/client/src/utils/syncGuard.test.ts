@@ -15,3 +15,10 @@ it('sees what was saved during a sync, not what a sync does not carry', () => {
   noteWorkspaceState({ ...start, globalVariables: { a: '1' } });
   expect(() => assertUnchangedSince('w', data)).toThrow(/Sync again/);
 });
+
+it('a token renewed during a sync is not a change of the user', () => {
+  const data = (oauth2: object) => ({ ...initialState, activeWorkspaceId: 'w', collections: [{ _id: 'c', info: { name: 'C' }, item: [], auth: { type: 'oauth2', oauth2: { clientId: 'c', ...oauth2 } } }] }) as never;
+  noteWorkspaceState(data({ refreshToken: 'R2', expiresAt: 2 }));
+  expect(changedSince('w', data({ refreshToken: 'R1', expiresAt: 1 }))).toBe(false);
+  expect(changedSince('w', data({ refreshToken: 'R1', expiresAt: 1, clientId: 'x' }))).toBe(true);
+});

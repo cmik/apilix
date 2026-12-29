@@ -94,6 +94,22 @@ describe('OAuth tokens renewed while requests are sent', () => {
     await joined;
   });
 
+  it('refuses a caller that may not call the token address, even when the token is there', async () => {
+    await send(settings());
+    await assert.rejects(renewOAuth2Token(settings(), {}, { checkUrl: () => { throw new Error('domain not allowed'); } }), /domain not allowed/);
+  });
+
+  it('keeps an access token for each list of scopes, and one refresh token for all', async () => {
+    const read = settings({ clientSecret: '', scopes: ['read'] });
+    const write = settings({ clientSecret: '', scopes: ['read', 'write'] });
+    const bodies = await Promise.all([send(read), send(write), send(read), send(write)]);
+    assert.deepEqual(bodies.map((r) => r.body), ['Bearer A1', 'Bearer A2', 'Bearer A1', 'Bearer A2']);
+    assert.deepEqual(received.map((r) => [r.refresh_token.split('-')[1], r.scope]), [['R1', 'read'], ['R2', 'read write']]);
+    assert.equal(latestOAuth2Tokens(read).accessToken, 'A1');
+    assert.equal(latestOAuth2Tokens(read).refreshToken, `${prefix}-R3`);
+    assert.deepEqual(latestOAuth2Tokens({ ...read, scopes: ['other'] }), { accessToken: '', refreshToken: `${prefix}-R3`, expiresAt: 0 });
+  });
+
   it('`force` renews a token that still holds', async () => {
     await send(settings());
     assert.equal((await renewOAuth2Token(settings(), {}, { force: true })).accessToken, 'A2');
@@ -118,6 +134,13 @@ describe('latestOAuth2Tokens', () => {
     const config = settings({ tokenUrl: '{{base}}/token', clientSecret: '{{secret}}' });
     assert.equal((await send(config, { environment: { base, secret: 's' } })).body, 'Bearer A1');
     assert.equal(latestOAuth2Tokens(config).accessToken, 'A1');
+  });
+
+  it('a refusal in another environment does not hide the tokens of the first', async () => {
+    const config = settings({ clientSecret: '{{secret}}' });
+    await send(config, { environment: { secret: 's' } });
+    await assert.rejects(send(config, { environment: { secret: 'prod' } }), /invalid_grant/);
+    assert.equal(latestOAuth2Tokens(config).refreshToken, `${prefix}-R2`);
   });
 
   it('never copies out a refresh token held by a variable, but still follows it', async () => {

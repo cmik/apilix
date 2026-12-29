@@ -284,6 +284,33 @@ describe('scripts received by sync', () => {
     expect(await hasLocalEdits(cfg, remote)).toBe(true);
   });
 
+  describe('OAuth tokens renewed by using the workspace', () => {
+    const oauth = (more: object = {}) => ({ grantType: 'refresh_token', clientId: 'c', clientSecret: 's', tokenUrl: 't', refreshToken: 'R1', accessToken: 'A1', expiresAt: 1000, ...more });
+    const data = (o: object, name = 'C') => makeData({ collections: [{ _id: 'c', info: { name, schema: '' }, auth: { type: 'oauth2', oauth2: o }, item: [] }] as never });
+    const here = oauth({ refreshToken: 'R2', accessToken: 'A2', expiresAt: 2000 });
+    const there = oauth({ refreshToken: 'R3', accessToken: 'A3', expiresAt: 3000 });
+    beforeEach(() => { vi.mocked(loadSnapshot).mockResolvedValue({ data: data(oauth()) } as never); });
+
+    it('are not an edit; other settings, or a refresh token typed by hand, are', async () => {
+      expect(await hasLocalEdits(cfg, data(here))).toBe(false);
+      expect(await hasLocalEdits(cfg, data({ ...here, clientId: 'mine' }))).toBe(true);
+      expect(await hasLocalEdits(cfg, data(oauth({ refreshToken: 'typed' })))).toBe(true);
+    });
+
+    it('are not a conflict: the last ones obtained are kept', async () => {
+      serve(data(there, 'Renamed'));
+      const { mergeResult } = await pullForMerge(cfg, data(here));
+      expect(mergeResult.conflicts).toEqual([]);
+      expect(mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: there } });
+    });
+
+    it('are not lost to the used ones of the remote', async () => {
+      serve(data(oauth(), 'Renamed'));
+      expect((await pullWithMeta(cfg, data(here), 'keep-remote')).data!.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: here } });
+      expect((await pullForMerge({ ...cfg, readOnly: true }, data(here))).mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: here } });
+    });
+  });
+
   it('without a known base, local changes count and nothing is taken for the remote version', async () => {
     vi.mocked(loadSnapshot).mockResolvedValue(null);
     expect(await hasLocalUnpushedChanges(cfg, remote)).toBe(true);
