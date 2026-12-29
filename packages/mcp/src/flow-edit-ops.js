@@ -44,14 +44,25 @@ function hidden(v, depth = 0) {
 }
 
 /** Settings as the agent sends them, with the real values behind what comes back as it was `shown`. */
-function restore(given, shown, real, where) {
+function restore(given, shown, real, where, merge) {
   const refuse = () => fail(`${where}: a value shown as "${PLACEHOLDER}" (or cut) can only be sent back unchanged, with its name and what goes with it. Use a {{variable}} for a new value`);
   const out = {};
   const plain = (o) => Object.fromEntries(Object.entries(isPlain(o) ? o : {}).filter(([, v]) => !Array.isArray(v)));
   const own = plain(given);
-  const kept = hidden(own);
-  if (kept && !same(own, plain(shown))) refuse();
-  Object.assign(out, kept ? plain(real) : own);
+  if (merge) {
+    // what is not given stays (the ids are not settings, see links); a masked value stays with its name
+    for (const [key, v] of Object.entries(real)) if (has(shown, key) && !has(given, key)) out[key] = structuredClone(v);
+    for (const [key, v] of Object.entries(own)) {
+      if (hidden(v) && !same(v, shown[key])) refuse();
+      out[key] = hidden(v) ? real[key] : v;
+    }
+    const keepsValue = hidden(shown.value) && (own.value === undefined || hidden(own.value)) && out.mode !== 'response';
+    if (keepsValue && own.name !== undefined && own.name !== shown.name) refuse();
+  } else {
+    const kept = hidden(own);
+    if (kept && !same(own, plain(shown))) refuse();
+    Object.assign(out, kept ? plain(real) : own);
+  }
   for (const [key, rows] of Object.entries(given)) {
     if (!Array.isArray(rows)) continue;
     const before = list(isPlain(shown) ? shown[key] : undefined);
@@ -76,6 +87,8 @@ function restore(given, shown, real, where) {
 /** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
 const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|credential|cookie|private[-_]?key/i;
 const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
+/** The value of these is a word of the comparison ("string", "uuid"). */
+const isKind = (check) => /^(type|format|class)$/.test(check.op) && /^[a-z0-9-]{1,12}$/i.test(String(check.value));
 
 /** A value under a name that says it is a credential. */
 const underName = (name, value) => { const m = CREDENTIAL_NAME.exec(String(name)); return !!m && typeof value === 'string' && value !== '' && coreRedact.redactByName(m[0], value, false) !== value; };
@@ -112,7 +125,7 @@ function noCredential(data, known, redactor, where) {
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
-    if ((!ORDER.test(check.op) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
+    if ((!ORDER.test(check.op) && !isKind(check) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
   }
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
@@ -203,7 +216,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const wrong = Object.keys(given).find((k) => ID_SETTINGS.has(k));
   if (wrong) fail(`${where}: "${wrong}" is not written in "settings"; use ${list(KEYS[type]).map((k) => `"${k}"`).join(' and ') || 'nothing'} on the block`);
   const { data: cleaned, errors: knownErrors } = old ? cleanBlock(old) : { errors: [] };
-  const settings = restore(merge && old ? { ...shown.settings, ...given } : given, old ? shown.settings : undefined, cleaned, where);
+  const settings = restore(given, old ? shown.settings : undefined, cleaned, where, merge && !!old);
   const node = { id: block.id, type, x: old ? old.x : 0, y: old ? old.y : 0, data: { ...settings, ...links(doc, file, { ...block, type }, old, shown, where) } };
 
   const own = old && typeof old.label === 'string' ? old.label : undefined;

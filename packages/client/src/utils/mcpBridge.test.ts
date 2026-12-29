@@ -289,6 +289,11 @@ describe('flows that quote a secret', () => {
     expect(back(two, [{ name: 'n', value: '1' }, { name: 'a', value: PLACEHOLDER }])[0]).toEqual([{ name: 'n', value: '1' }, { name: 'a', value: 'first-one' }]);
     const rule = of([], [{ value: 'first-one', op: 'equals', path: '', name: 'x', on: 'variable' }]);
     expect(back(rule, [], [{ on: 'variable', name: 'x', op: 'equals', value: PLACEHOLDER }])[1]).toEqual([{ on: 'variable', name: 'x', op: 'equals', value: 'first-one' }]);
+    // keys the server does not know are not sent back
+    const imported = of([{ name: 'a', value: 'first-one', note: 'x' }], [{ assertion: { type: 'json', path: 'a', op: 'equals', value: 'second-one', enabled: true } }]);
+    const sent = [{ on: 'response', from: '', assertion: { type: 'json', path: 'a', op: 'equals', value: PLACEHOLDER } }, { on: 'variable', name: 'n', op: 'exists' }];
+    const restored = back(imported, [{ name: 'a', value: PLACEHOLDER }], sent) as any[];
+    expect([restored[0][0].value, restored[1][0].assertion.value]).toEqual(['first-one', 'second-one']);
     // no counterpart: refused, not written as it is shown
     expect(() => back(two, [{ name: 'other', value: PLACEHOLDER }])).toThrow(/hidden value/);
   });

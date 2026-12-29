@@ -281,3 +281,21 @@ test('a plain value under "countryCode" or "sort_key" can be written, a password
     refused(one([{ name, value }]), /literal credential/);
   }
 });
+
+test('patch: a masked setting that is not given does not prevent another change, but keeps its name', () => {
+  const doc = workspace([stored([{ id: 'e', type: 'end', data: { status: 'success', message: 'x prodSecret_5f4e', values: [] } }, { id: 'v', type: 'variable', data: { name: 'apiKey', mode: 'value', value: 'letmeinplease1' } }])]);
+  const one = (id, settings) => () => dataOf(patch(doc, { flow: 'f', blocks: [{ id, settings }] }), id);
+  assert.deepEqual([one('e', { status: 'failure' })().status, one('e', { status: 'failure' })().message], ['failure', 'x prodSecret_5f4e']);
+  assert.equal(one('v', { mode: 'response', path: 'a' })().mode, 'response');
+  refused(one('v', { name: 'note' }), /can only be sent back unchanged/);
+  refused(one('v', { name: 'note', value: '<redacted>' }), /can only be sent back unchanged/);
+  refused(one('e', { message: 'y <redacted>' }), /can only be sent back unchanged/);
+  assert.deepEqual([one('v', { name: 'note', value: 'plain' })().name], ['note']);
+  refused(() => create(workspace(), { name: 'F', blocks: [start({ next: 'e' }), { id: 'e', type: 'end', settings: { message: 'https://h/?ids=1,2&token=abc123456' } }] }), /literal credential/);
+});
+
+test('a condition can check the type or the format of a token, not compare it with a literal', () => {
+  const rule = (op, value) => () => create(workspace(), { name: 'F', blocks: [start({ next: 'r' }), request('r', { success: 'c' }), { id: 'c', type: 'condition', settings: { rules: [{ on: 'response', assertion: { type: 'json', path: 'access_token', op, value } }] } }] });
+  rule('type', 'string')(); rule('format', 'uuid')();
+  refused(rule('equals', 'abc'), /literal credential/);
+});

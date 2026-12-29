@@ -55,7 +55,7 @@ export default function AgentRightsEditor({ s, u, disabled, hello, workspaces }:
           ? 'The rights below are the only ones that apply: the --allow options of the server are ignored. A change applies from the agent\'s next call. If the rights below are inconsistent, nothing is granted.'
           : 'Off by default: the rights are those given on the server\'s command line (listed above). Turning this on starts from those rights, so nothing changes until you edit them.'}
       </p>
-      {isOldServer(hello) && <p className="text-xs text-amber-300">The connected MCP server is older than the app and does not know the flows: update the Apilix CLI that starts it.</p>}
+      {isOldServer(hello) && <p className="text-xs text-amber-300">The connected MCP server is older than the app and does not apply the rights of the flows (it may show them to an agent that can read the requests): update the Apilix CLI that starts it.</p>}
       {managed && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -3,7 +3,7 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
-import { flowContent, nodeLabel, readFlows, subFlows } from '@apilix/core/flow-model';
+import { checkFlow, flowContent, nodeLabel, readFlows, subFlows } from '@apilix/core/flow-model';
 import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
@@ -65,6 +65,15 @@ function noPlaceholder<T>(v: T, depth = 0): T {
   if (v && typeof v === 'object') for (const x of Object.values(v)) noPlaceholder(x, depth + 1);
   return v;
 }
+/** A row with only what the runner reads of it: the server sends it back like that. */
+function cleanRow(row: any): unknown {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.id === 'string') return row;
+  const isRule = 'assertion' in row || 'op' in row;
+  if (!isRule && !('name' in row)) return row;
+  const node = isRule ? { id: 'x', type: 'condition', data: { rules: [row] } } : { id: 'x', type: 'end', data: { values: [row] } };
+  const data = checkFlow({ id: 'x', name: '', nodes: [node], edges: [] } as never).flow?.nodes[0]?.data as { rules?: unknown[]; values?: unknown[] } | undefined;
+  return (isRule ? data?.rules : data?.values)?.[0] ?? row;
+}
 /** A row as the server may send it back: names trimmed, empty settings left out, keys in another order. */
 function rowKey(v: any, depth = 0): any {
   if (typeof v === 'string' || typeof v === 'number') return String(v).trim();
@@ -84,7 +93,7 @@ function restoreFlowTexts(next: any, handed: any, real: any): any {
     if (!Array.isArray(handed) || !Array.isArray(real)) return noPlaceholder(next);
     // a block by its id, another row by its content: the agent can add, remove or move some before it
     const used = new Set<number>();
-    const keyOf = (x: unknown) => JSON.stringify(rowKey(x));
+    const keyOf = (x: unknown) => JSON.stringify(rowKey(cleanRow(x)));
     const texts = handed.map(keyOf);
     const same = next.map(keyOf);
     for (const [n, x] of next.entries()) {
