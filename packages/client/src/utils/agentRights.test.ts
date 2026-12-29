@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { startingDoc, setRight, setHosts, setOverride, validateRights, rightsOf, hostsOf, blockOf } from './agentRights';
+import { startingDoc, setRight, setHosts, setOverride, validateRights, rightsOf, hostsOf, blockOf, forOldServer, isOldServer } from './agentRights';
 
 describe('agent rights managed in the app', () => {
   it('starts from what the server runs with, so switching the setting on changes nothing', () => {
@@ -42,5 +42,23 @@ describe('agent rights managed in the app', () => {
     expect(validateRights(partial)).toMatch(/workspace w1: writing requests together with running/);
     const noRead = JSON.parse(JSON.stringify(base)); noRead.global.mocks = ['write'];
     expect(validateRights(noRead)).toMatch(/write without read/);
+  });
+
+  it('a file saved before flows had rights shows and keeps the default of the server', () => {
+    const doc = { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [] } };
+    expect(rightsOf(blockOf(doc, 'global'), 'flows')).toEqual(['read']);
+    expect(rightsOf(setRight(doc, 'global', 'flows', 'write', true).global, 'flows')).toEqual(['read', 'write']);
+    expect(rightsOf(setRight(doc, 'global', 'flows', 'read', false).global, 'flows')).toEqual([]);
+    expect(rightsOf(blockOf({ ...doc, workspaces: { w: { requests: [] } } }, 'w'), 'flows')).toEqual(['read']);
+  });
+
+  it('an older server gets a document without the feature it does not know', () => {
+    const doc = { version: 1, global: { requests: ['read'], flows: ['read'] }, workspaces: { w: { flows: [], docs: ['read'] } }, created: { flows: ['read'] } };
+    expect(forOldServer(doc)).toEqual({ version: 1, global: { requests: ['read'] }, workspaces: { w: { docs: ['read'] } }, created: {} });
+    // turned on with an older server connected: what it does not name keeps its default, never more than the requests
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: ['read'], docs: [] } }).global, 'flows')).toEqual(['read']);
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: ['read'], docs: [] } }).global, 'docs')).toEqual([]);
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: [] } }).global, 'flows')).toEqual([]);
+    expect([isOldServer(null), isOldServer({}), isOldServer({ features: ['requests'] }), isOldServer({ features: ['flows'] })]).toEqual([false, true, true, false]);
   });
 });

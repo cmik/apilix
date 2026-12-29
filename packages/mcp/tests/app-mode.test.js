@@ -20,6 +20,7 @@ async function fakeApp(onApply) {
       if (method === 'agent.hello') { state.hello = p; return { ok: true }; }
       if (method === 'agent.log') { (state.logs ||= []).push(p); return { ok: true }; }
       if (method === 'history.list') return { entries: [{ id: 'h1', timestamp: 1, method: 'GET', url: 'https://x.test/a?token=abcdef123456', statusCode: 200, responseTime: 5, error: null, collectionId: 'c1', itemId: 'r1' }] };
+      if (method === 'agent.rights') state.asked = p;
       if (method === 'agent.rights') return state.rights || { managed: false };
       if (method === 'database.query' && state.wide) return { columns: ['c'], rows: [Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`c${i}`, 'x'.repeat(1900)]))], truncated: false };
       if (method === 'database.query') { state.queries = [...(state.queries || []), p]; if (state.failQuery) { const e = new Error(state.failQuery); e.code = 'EFAILED'; throw e; } return { columns: ['id', 'email', 'password'], rows: [{ id: 1, email: 'a@x.test', password: 'hunter2hunter2' }, { id: 2, email: null, password: 'x' }], truncated: true }; }
@@ -39,6 +40,7 @@ async function fakeApp(onApply) {
         if (p.baseRevision !== ops.revisionOf(state.doc)) { const e = new Error('The workspace changed'); e.code = 'ECONFLICT'; throw e; }
         if (onApply) onApply(p);
         state.doc = p.doc;
+        if (state.noFlows) { state.doc = { ...p.doc }; delete state.doc.flows; }
         return { applied: true };
       }
       throw new Error('unknown');
@@ -382,6 +384,7 @@ test('--app: rights managed in the app replace the command line, apply from the 
   try {
     await s.initialize();
     assert.ok((await toolNames(s)).includes('upsert_request'), 'command-line rights while the app does not manage them');
+    assert.ok(app.state.asked.features.includes('flows'), 'it says which features it knows each time');
     assert.ok(app.state.hello.policy && app.state.hello.policy.global.requests.includes('write'), 'the app gets the rights to prefill its grid');
     // managed: the app is the only source, the command line is ignored
     app.state.rights = { managed: true, doc: { version: 1, global: { requests: ['read'], environments: [], docs: [], runner: [], databases: ['execute'] } } };
@@ -423,5 +426,18 @@ test('--app: reads and failures are reported to the app journal, applied changes
     await until(2);
     assert.deepEqual(app.state.logs.map((l) => [l.tool, l.outcome, l.workspaceId]), [['list_workspaces', 'ok', 'w1'], ['get_request', 'failed', 'w1']]);
     assert.ok(!JSON.stringify(app.state.logs).includes('nope'), 'no argument is reported');
+  } finally { await s.close(); await app.close(); }
+});
+
+test('--app: an app too old to keep flows does not pass for one that saved them', async () => {
+  const app = await fakeApp();
+  app.state.noFlows = true;
+  const s = startServer(['--app', '--app-dir', app.dir, '--allow', 'workspaces:read', '--allow', 'requests:read', '--allow', 'flows:read,write']);
+  try {
+    await s.initialize();
+    const [w] = ok(await s.call('list_workspaces', {})).workspaces;
+    const r = await s.call('upsert_flow', { workspace: w.id, revision: w.revision, name: 'F', blocks: [{ id: 's', type: 'start', outputs: {} }] });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /too old to keep flows/);
   } finally { await s.close(); await app.close(); }
 });

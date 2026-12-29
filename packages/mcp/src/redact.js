@@ -238,6 +238,10 @@ function createRedactor({ includeCredentials = false } = {}) {
     clip,
     /** Free text (log lines, errors, test names): known secrets + Bearer/Basic + URL credentials. */
     text: (s, max = 2000) => (typeof s === 'string' ? clip(scrub(core.redactUrlsInText(s, includeCredentials)), max) : s),
+    /** Same, for a name or a message ("Basic authentication" stays). */
+    prose: (s, max = 2000) => (typeof s === 'string' ? clip(scrub(core.redactUrlsInText(s, includeCredentials, true)), max) : s),
+    /** Same, for the code of a script: what only reads a variable stays. */
+    code: (s, max = 2000) => (typeof s === 'string' ? clip(scrub(core.redactUrlsInCode(s, includeCredentials)), max) : s),
     /** Same, for what a script wrote (see scrubScriptText). */
     scriptText: (s, max = 2000) => (typeof s === 'string' ? clip(scrubScriptText(core.redactUrlsInText(s, includeCredentials)), max) : s),
     /** Whether a secret value can be recognised when it comes back (long enough, not a common word). */

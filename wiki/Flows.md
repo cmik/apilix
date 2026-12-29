@@ -189,7 +189,7 @@ In the **Schedules** page, choose **Run: A flow**. The schedule has its own valu
 - The search of the Flows page looks in the names of the flows and of their requests.
 - Before a request, a folder or a collection is deleted, the flows that will not start any more are named.
 
-An AI agent can list and read flows through the [MCP server](MCP-Server) (`list_flows`, `get_flow`). It cannot change or run them.
+An AI agent can read flows through the [MCP server](MCP-Server), and create or change them when you give it the right: the app then asks for your approval, showing each change and each script. It cannot run them.
 
 ## Security
 

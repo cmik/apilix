@@ -1,11 +1,15 @@
 'use strict';
 
-/** The flows of a workspace document, for reading only (they are made in the app). */
+/** The flows of a workspace document, as the agent reads them (flow-edit-ops.js changes them). */
 
 const { readFlows, checkFlow, subFlows, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
 const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
+/** A script is edited as a whole: a longer part of it is shown. */
+const MAX_SCRIPT_SHOWN = 20000;
+/** For all the scripts of a flow: an answer holds 100000 characters. */
+const MAX_SCRIPTS_SHOWN = 50000;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
 const CUT_NAME = /(uses a (?:request|flow) that no longer exists) \("[\s\S]*$/;
 /** Same for the other names a message quotes: what looks like a URL goes, as its password could have lost the "@" that tells it. */
@@ -14,6 +18,9 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
 const collectionOf = (doc, file, node) => { const index = list(doc.collections).findIndex((c) => isObject(c) && c._id === node.data.collectionId); return index < 0 ? null : `${file}#${index}`; };
+const environmentOf = (doc, file, id) => { const index = id ? list(doc.environments).findIndex((e) => isObject(e) && e._id === id) : -1; return index < 0 ? null : `${file}#${index}`; };
+/** One that is gone is left out: null says that there is none. */
+const orGone = (key, id, found) => (id && found === null ? {} : { [key]: found });
 /** How a request block names its request: the collection as in list_collections, the request by its id and the name it has now (the one it had when it is gone). */
 function requestOf(doc, file, names, node) {
   return { collection: collectionOf(doc, file, node), request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
@@ -49,20 +56,30 @@ function publicFlow(doc, file, wanted) {
   const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: cleanMessage(i.message) }));
   if (!flow) return { id: raw.id, name: flowName(raw), blocks: [], problems };
   const names = indexRequests(doc.collections);
+  const known = readFlows(doc.flows);
   const blocks = flow.nodes.map((n) => {
-    const { collectionId: _c, requestId: _r, name: _n, ...settings } = n.data;
+    const { collectionId, requestId: _r, flowId, environmentId, ...settings } = n.data;
+    if (n.type === 'request' || n.type === 'flow') delete settings.name;
+    // what it leads to is told by ids the other tools take, next to the settings
+    const refs = {
+      request: () => requestOf(doc, file, names, n),
+      script: () => orGone('collection', collectionId, collectionId ? collectionOf(doc, file, n) : null),
+      flow: () => ({ flow: flowId, name: (known.find((f) => f.id === flowId) || n.data).name }),
+      start: () => orGone('environment', environmentId, environmentOf(doc, file, environmentId)),
+    }[n.type];
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
-    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, names, n), settings } : n.type === 'script' ? { collection: n.data.collectionId ? collectionOf(doc, file, n) : null, settings } : { settings: n.data }), outputs };
+    return { id: n.id, type: n.type, label: nodeLabel(n), ...(refs ? refs() : {}), settings, outputs };
   });
-  return { id: flow.id, name: flow.name, ...(flow.description ? { description: flow.description } : {}), blocks, problems };
+  // as it is stored: a longer one is cut where it is seen (cleanTexts)
+  return { id: flow.id, name: flow.name, ...(flow.description ? { description: raw.description } : {}), blocks, problems };
 }
 
 /** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
-function cleanTexts(v, redactor, depth = 0) {
-  if (typeof v === 'string') return redactor.scrub(redactor.text(v, MAX_TEXT_SHOWN));
+function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScript = false) {
+  if (typeof v === 'string') return redactor.scrub(isScript ? redactor.code(v, scriptMax) : redactor.prose(v, MAX_TEXT_SHOWN));
   if (!v || typeof v !== 'object' || depth > 60) return v;
-  if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, depth + 1));
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, depth + 1)]));
+  if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, scriptMax, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script')]));
 }
 
 /**
@@ -70,7 +87,7 @@ function cleanTexts(v, redactor, depth = 0) {
  * URLs. Done on this answer only: a value of a flow ("CARD_DECLINED" under `error.code`) must not be masked elsewhere.
  */
 function maskFlow(flow, redactor) {
-  const text = (v) => (typeof v === 'string' ? redactor.text(v, MAX_TEXT_SHOWN) : v);
+  const text = (v) => (typeof v === 'string' ? redactor.prose(v, MAX_TEXT_SHOWN) : v);
   // a value can also be a JSON or a form with a password in it
   const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.body(redactor.byName(String(name ?? ''), v))));
   const namesOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean);
@@ -88,7 +105,16 @@ function maskFlow(flow, redactor) {
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor);
+  // the short scripts are shown whole; the long ones share what is left
+  const lengths = flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [Math.min(b.settings.script.length, MAX_SCRIPT_SHOWN)] : [])).sort((a, b) => a - b);
+  let left = MAX_SCRIPTS_SHOWN;
+  let scriptMax = MAX_SCRIPT_SHOWN;
+  for (const [i, length] of lengths.entries()) {
+    const share = Math.floor(left / (lengths.length - i));
+    if (length > share) { scriptMax = share; break; }
+    left -= length;
+  }
+  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor, scriptMax);
 }
 
 /** The same for a list. */
@@ -107,4 +133,4 @@ function sharedVariables(doc) {
   return rows;
 }
 
-module.exports = { publicFlows, publicFlow, maskFlow, maskList, sharedVariables };
+module.exports = { cleanMessage, publicFlows, publicFlow, maskFlow, maskList, sharedVariables };

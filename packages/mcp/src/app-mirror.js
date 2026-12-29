@@ -72,6 +72,8 @@ async function createAppMirror({ dataDir, maxFileBytes, log = () => {}, call = c
     await call(dataDir, 'workspace.apply', { workspaceId: current.id, baseRevision, doc, changes, sensitive, approval, tool, approvalTimeoutMs, basis });
     await refresh();
     const f = await provider.readWorkspaceFile(current.rel).catch(() => null);
+    // an app that does not know the flows takes the rest and says that all went well
+    if (Array.isArray(doc.flows) && doc.flows.length > 0 && f && !Array.isArray(f.doc.flows)) throw new WorkspaceError('The Apilix app that is open is too old to keep flows: nothing was saved. The user must update it', 'EUNSUPPORTED');
     return { revision: f ? ops.revisionOf(f.doc) : undefined };
   }
 

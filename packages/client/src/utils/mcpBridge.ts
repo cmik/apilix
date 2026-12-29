@@ -3,7 +3,7 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
-import { flowContent, readFlows } from '@apilix/core/flow-model';
+import { checkFlow, flowContent, nodeLabel, readFlows, subFlows } from '@apilix/core/flow-model';
 import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
@@ -60,12 +60,58 @@ function maskFlowTexts(v: any, secrets: readonly string[], key = '', depth = 0):
   if (Array.isArray(v)) return v.map(x => maskFlowTexts(x, secrets, key, depth + 1));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskFlowTexts(x, secrets, k, depth + 1)]));
 }
+const refused = (message: string) => Object.assign(new Error(message), { code: 'EREFUSED' });
+/** A text that holds a hidden value and was not handed out like that: it must not be written over the real one. */
+function noPlaceholder<T>(v: T, depth = 0): T {
+  if (typeof v === 'string' ? v.includes(PLACEHOLDER) : depth > 20 && !!v && typeof v === 'object') throw refused('A hidden value of a flow came back changed, or in another place: nothing was written. Use a {{variable}}, or change it in the app.');
+  if (v && typeof v === 'object') for (const x of Object.values(v)) noPlaceholder(x, depth + 1);
+  return v;
+}
+/** A row with only what the runner reads of it: the server sends it back like that. */
+function cleanRow(row: any): unknown {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.id === 'string') return row;
+  const isRule = 'assertion' in row || 'op' in row;
+  if (!isRule && !('name' in row)) return row;
+  const node = isRule ? { id: 'x', type: 'condition', data: { rules: [row] } } : { id: 'x', type: 'end', data: { values: [row] } };
+  const data = checkFlow({ id: 'x', name: '', nodes: [node], edges: [] } as never).flow?.nodes[0]?.data as { rules?: unknown[]; values?: unknown[] } | undefined;
+  return (isRule ? data?.rules : data?.values)?.[0] ?? row;
+}
+/** A row as the server may send it back: names trimmed, empty settings left out, keys in another order. */
+function rowKey(v: any, depth = 0): any {
+  if (typeof v === 'string' || typeof v === 'number') return String(v).trim();
+  if (!v || typeof v !== 'object' || depth > 20) return v;
+  if (Array.isArray(v)) return v.map(x => rowKey(x, depth + 1));
+  return Object.entries(v).map(([k, x]) => [k, rowKey(x, depth + 1)]).filter(([, x]) => x !== '' && x !== undefined && x !== null).sort(([a], [b]) => (a < b ? -1 : 1));
+}
 /** Put back the texts that come as they were handed out. */
 function restoreFlowTexts(next: any, handed: any, real: any): any {
-  if (typeof next === 'string') return next === handed && (typeof real === 'string' || typeof real === 'number') ? real : next;
-  if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return next;
-  if (Array.isArray(next)) return next.map((x, i) => restoreFlowTexts(x, handed[i], real[i]));
-  return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : x]));
+  if (typeof next === 'string') {
+    if (typeof real !== 'string' && typeof real !== 'number') return noPlaceholder(next);
+    if (next === handed) return real;
+    return next.includes(PLACEHOLDER) && typeof handed === 'string' && next === handed.trim() ? String(real).trim() : noPlaceholder(next);
+  }
+  if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return noPlaceholder(next);
+  if (Array.isArray(next)) {
+    if (!Array.isArray(handed) || !Array.isArray(real)) return noPlaceholder(next);
+    // a block by its id, another row by its content: the agent can add, remove or move some before it
+    const used = new Set<number>();
+    const keyOf = (x: unknown) => JSON.stringify(rowKey(cleanRow(x)));
+    const texts = handed.map(keyOf);
+    const same = next.map(keyOf);
+    for (const [n, x] of next.entries()) {
+      // rows that look the same once masked: which one went away cannot be told
+      const alike = typeof x?.id === 'string' || !JSON.stringify(x)?.includes(PLACEHOLDER) ? [] : texts.flatMap((t, i) => (t === same[n] ? [keyOf(real[i])] : []));
+      if (new Set(alike).size > 1 && same.filter(y => y === same[n]).length !== alike.length) throw refused('Rows of a flow look the same because their values are secret: one of them can only be removed or added in the app.');
+    }
+    return next.map((x, n) => {
+      const text = typeof x?.id === 'string' ? undefined : same[n];
+      const at = handed.findIndex((h, i) => !used.has(i) && (text === undefined ? h?.id === x.id : texts[i] === text));
+      if (at < 0) return noPlaceholder(x);
+      used.add(at);
+      return restoreFlowTexts(x, handed[at], real[at]);
+    });
+  }
+  return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : noPlaceholder(x)]));
 }
 /** The secret values of a workspace, the longest first; one too short would be found everywhere. */
 function secretTexts(doc: Record<string, any>): string[] {
@@ -174,6 +220,41 @@ const countRequests = (items: any[] = []): number => items.reduce((n, i) => n + 
 /** Shown next to a change of a collection or folder: what is set there applies to what it holds. */
 const belowText = (items: any[] = []): string => { const n = countRequests(items); return ` (${n} request${n === 1 ? '' : 's'} below)`; };
 
+const isScript = (n: any): boolean => n?.type === 'script' && !!n.data && typeof n.data === 'object';
+/** An id or a kind that is not a plain word is quoted: it must not pass for another line. */
+const plainId = (v: unknown): string => (typeof v === 'string' && /^[\w-]{1,200}$/.test(v) ? v : JSON.stringify(v) ?? 'undefined');
+const findRequest = (items: any[] = [], id: string, depth = 0): any => { for (const i of items) { const hit = i?.id === id && i.request ? i : Array.isArray(i?.item) && depth < 60 ? findRequest(i.item, id, depth + 1) : null; if (hit) return hit; } return null; };
+/** What the ids of a block stand for in this workspace: the ids say nothing to the user, and a name in the block could say anything. */
+function usesText(data: any, doc: Record<string, any>): string {
+  const named = (kind: string, hit: unknown, name: unknown) => `${kind} ${hit ? JSON.stringify(String(name ?? '')) : 'that does not exist'}`;
+  const col = (doc.collections ?? []).find((c: any) => c?._id === data?.collectionId);
+  const env = (doc.environments ?? []).find((e: any) => e?._id === data?.environmentId);
+  const req = data?.requestId ? findRequest(col?.item, data.requestId) : null;
+  const inner = (doc.flows ?? []).find((f: any) => f?.id === data?.flowId);
+  const uses = [
+    ...(data?.environmentId ? [named('environment', env, env?.name)] : []),
+    ...(data?.requestId ? [named('request', req, `${typeof req?.request === 'string' ? 'GET' : req?.request?.method ?? 'GET'} ${req?.name}`)] : []),
+    ...(data?.collectionId ? [named('collection', col, col?.info?.name)] : []),
+    ...(data?.flowId ? [named('flow', inner, inner?.name)] : []),
+  ];
+  return uses.length > 0 ? ` (uses ${uses.join(', ')})` : '';
+}
+/** A flow as text: a line for each block and each link, with everything they hold but the scripts and the ids of the links. */
+function flowText(flow: unknown, doc?: Record<string, any>): string {
+  const { id: _id, name, nodes, edges, ...rest } = flowContent(flow) as Record<string, any>;
+  // on one line each, and after what the flow does: a text must not pass for a block
+  const texts = Object.entries(rest).filter(([k]) => k !== 'version').map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+  const lines = [`name: ${JSON.stringify(name)}`];
+  for (const n of nodes) {
+    if (!n || typeof n !== 'object') { lines.push(JSON.stringify(n)); continue; }
+    const { id, type, data, ...more } = n;
+    const shown = isScript(n) ? { ...data, script: undefined } : data;
+    lines.push(`[${plainId(id)}] ${plainId(type)}: ${JSON.stringify(shown)}${doc ? usesText(data, doc) : ''}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
+  }
+  for (const e of edges) lines.push(e && typeof e === 'object' ? `${plainId(e.from)} (${plainId(e.out)}) → ${plainId(e.to)}` : JSON.stringify(e));
+  return [...lines, ...texts].join('\n');
+}
+
 export function sensitiveChanges(
   current: WorkspaceData,
   next: WorkspaceData,
@@ -281,10 +362,27 @@ export function sensitiveChanges(
     cmp(`Mock route ${r.method} ${r.path}: script waiting for review`, waitingOf(curRoutes.get(id)), waitingOf(r));
   }
   // what a flow sends, where, and with which values; blocks that only moved do not count
-  const flowText = (f: unknown) => JSON.stringify(flowContent(f), null, 1);
-  for (const was of readFlows(cur.flows)) {
-    const now = readFlows(nxt.flows).find((f) => f.id === was.id);
-    if (now) cmp(`Flow "${was.name}"`, flowText(was), flowText(now));
+  // (a script has an entry of its own, to be read as code)
+  const scriptBlocks = (f: any) => {
+    const found = new Map<string, any>();
+    // an id that is there twice: each of its scripts is shown
+    for (const n of (f?.nodes ?? []).filter(isScript)) { let key = JSON.stringify(n.id) ?? ''; while (found.has(key)) key += '+'; found.set(key, n); }
+    return found;
+  };
+  const flowsBefore = readFlows(cur.flows);
+  for (const now of readFlows(nxt.flows)) {
+    const was = flowsBefore.find((f) => f.id === now.id);
+    const name = `Flow "${was?.name ?? now.name}"`;
+    // compared without the names: renaming a request does not change the flow
+    if (!was || flowText(was) !== flowText(now)) cmp(was ? name : `New flow "${now.name}"`, was ? flowText(was, cur) : null, flowText(now, nxt));
+    const before = scriptBlocks(was);
+    const after = scriptBlocks(now);
+    for (const id of new Set([...after.keys(), ...before.keys()])) {
+      const [a, b] = [before.get(id), after.get(id)];
+      const where = `${name} › ${nodeLabel(b ?? a)}`;
+      cmp(`${where}: script`, text(a?.data.script) || null, text(b?.data.script) || null);
+      cmp(`${where}: script waiting for review`, waitingOf(a?.data), waitingOf(b?.data));
+    }
   }
   const schemaText = (s: any) => `name: ${s.name}\n${JSON.stringify(s.schema, null, 1)}`;
   for (const was of cur.responseSchemas ?? []) {
@@ -356,7 +454,10 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
   // as the store will read them: an entry that is not a flow is dropped there
   const flowsLeft = new Set(readFlows(nxt.flows).map((f) => f.id));
-  for (const f of readFlows(cur.flows)) if (!flowsLeft.has(f.id)) out.push(`Flow "${f.name}"`);
+  for (const f of readFlows(cur.flows)) if (!flowsLeft.has(f.id)) {
+    const callers = readFlows(cur.flows).filter((c) => flowsLeft.has(c.id) && subFlows(c, cur.flows).flows.some((x) => x.id === f.id)).map((c) => `"${c.name}"`);
+    out.push(`Flow "${f.name}"${callers.length > 0 ? ` (run by ${callers.join(', ')})` : ''}`);
+  }
 
   // saved examples of requests that stay: an example replaced by another one is gone too
   const examplesOf = (doc: Record<string, any>) => {

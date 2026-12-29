@@ -61,7 +61,7 @@ function helpText() {
     '                           --allow, --allow-in, --read-only, --allow-write, --allow-host, --allow-any-host and --no-run.',
     '  --allow <feature>:<rights>',
     '                           Grant rights globally, e.g. requests:read,write (repeatable). Features: workspaces, requests,',
-    '                           environments, runner, databases, mocks, history, docs. Rights: read, write, delete, execute',
+    '                           flows, environments, runner, databases, mocks, history, docs. Rights: read, write, delete, execute',
     '                           (and create for workspaces); they are independent of each other.',
     '  --allow-in <workspace> <feature>:<rights>',
     '                           Same, for one workspace (name or id; repeatable). Flags can only grant: use --policy to deny.',

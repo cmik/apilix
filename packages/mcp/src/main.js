@@ -84,7 +84,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   async function syncRights() {
     if (!app) return false;
     let res;
-    try { res = await app.act('agent.rights', {}); } catch { return false; } // the calls need the app anyway
+    try { res = await app.act('agent.rights', { features: Object.keys(policyLib.FEATURES) }); } catch { return false; } // the calls need the app anyway
     const managed = !!res && res.managed === true;
     const key = JSON.stringify(managed ? res.doc : null);
     if (key === lastRights) return false;
@@ -119,7 +119,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   try {
     if (opts.app) {
       // the mirror tells the app which rights this server runs with, for its Settings > Agent screen (best effort)
-      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), policy: policyLib.toDoc(policy), pid: process.pid } });
+      app = await createAppMirror({ dataDir: opts.appDir || defaultAppDataDir(), maxFileBytes: opts.maxFileBytes, log, hello: { rights: policyLib.describe(policy), policy: policyLib.toDoc(policy), features: Object.keys(policyLib.FEATURES), pid: process.pid } });
       await app.refresh();
       await syncRights();
     }

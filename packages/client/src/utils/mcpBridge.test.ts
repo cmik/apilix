@@ -275,4 +275,92 @@ describe('flows that quote a secret', () => {
     edited.flows![0].name = 'New';
     expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });
   });
+  it('never lose a value because the server sends a row back trimmed or in another order', () => {
+    const secret = (key: string, value: string) => ({ key, value, secret: true, enabled: true });
+    const of = (inputs: object[], rules: object[] = []) => ({ environments: [{ _id: 'e', name: 'E', values: [secret('k', 'first-one'), secret('l', 'second-one')] }], collections: [], globalVariables: {},
+      flows: [{ id: 'f', name: 'F', version: 1, edges: [], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs } }, { id: 'c', type: 'condition', x: 0, y: 0, data: { rules } }] }] }) as unknown as WorkspaceData;
+    const back = (data: WorkspaceData, inputs: object[], rules: object[] = []) => {
+      const edited = redactDoc(data) as any;
+      edited.flows[0].nodes[0].data.inputs = inputs; edited.flows[0].nodes[1].data.rules = rules;
+      return restoreSecrets(edited, data).flows![0].nodes.map((n: any) => n.data.inputs ?? n.data.rules);
+    };
+    const two = of([{ name: 'a ', value: 'first-one' }, { name: 'b ', value: 'second-one' }]);
+    expect(back(two, [{ name: 'b', value: PLACEHOLDER }])[0]).toEqual([{ name: 'b', value: 'second-one' }]);
+    expect(back(two, [{ name: 'n', value: '1' }, { name: 'a', value: PLACEHOLDER }])[0]).toEqual([{ name: 'n', value: '1' }, { name: 'a', value: 'first-one' }]);
+    const rule = of([], [{ value: 'first-one', op: 'equals', path: '', name: 'x', on: 'variable' }]);
+    expect(back(rule, [], [{ on: 'variable', name: 'x', op: 'equals', value: PLACEHOLDER }])[1]).toEqual([{ on: 'variable', name: 'x', op: 'equals', value: 'first-one' }]);
+    // keys the server does not know are not sent back
+    const imported = of([{ name: 'a', value: 'first-one', note: 'x' }], [{ assertion: { type: 'json', path: 'a', op: 'equals', value: 'second-one', enabled: true } }]);
+    const sent = [{ on: 'response', from: '', assertion: { type: 'json', path: 'a', op: 'equals', value: PLACEHOLDER } }, { on: 'variable', name: 'n', op: 'exists' }];
+    const restored = back(imported, [{ name: 'a', value: PLACEHOLDER }], sent) as any[];
+    expect([restored[0][0].value, restored[1][0].assertion.value]).toEqual(['first-one', 'second-one']);
+    // no counterpart: refused, not written as it is shown
+    expect(() => back(two, [{ name: 'other', value: PLACEHOLDER }])).toThrow(/hidden value/);
+  });
+  it('keep their real values when an agent adds, moves or removes something before them', () => {
+    const v = (id: string, value: string) => ({ id, type: 'variable', x: 0, y: 0, data: { name: id, mode: 'value', value } });
+    const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {},
+      flows: [{ id: 'f', name: 'F', version: 1, edges: [], nodes: [v('a', 'x'), v('b', 'b sec1'), { id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'p', value: 'q' }, { name: 't', value: 'sec1 t' }] } }] }] } as unknown as WorkspaceData;
+    const edited = redactDoc(data) as any;
+    const [a, b, s] = edited.flows[0].nodes;
+    s.data.inputs = [{ name: 'new', value: '' }, s.data.inputs[1]];
+    edited.flows[0].nodes = [s, b, v('n', 'x')];
+    void a;
+    const nodes = restoreSecrets(edited, data).flows![0].nodes as any[];
+    expect(nodes.map(n => n.data.value ?? n.data.inputs)).toEqual([[{ name: 'new', value: '' }, { name: 't', value: 'sec1 t' }], 'b sec1', 'x']);
+  });
+});
+
+describe('what an agent changes in the flows', () => {
+  const node = (id: string, type: string, data: object) => ({ id, type, x: 0, y: 0, data });
+  const flow = (id: string, name: string, ...nodes: object[]) => ({ id, name, version: 1, edges: [], nodes });
+  const of = (...flows: object[]) => ({ collections: [], environments: [], flows }) as unknown as WorkspaceData;
+  it('is shown: a new flow too, and its scripts as code', () => {
+    const next = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'a()\nb()' })));
+    const created = sensitiveChanges(of(), next);
+    expect(created.map(c => [c.label, c.before])).toEqual([['New flow "F"', null], ['Flow "F" › Script: script', null]]);
+    expect(created[1].after).toBe('a()\nb()');
+    expect(created[0].after).toBe('name: "F"\n[x] script: {"collectionId":"c"} (uses collection that does not exist)');
+    expect(sensitiveChanges(next, next)).toEqual([]);
+    const edited = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', script: 'c()' })));
+    expect(sensitiveChanges(next, edited)).toEqual([{ label: 'Flow "F" › Script: script', before: 'a()\nb()', after: 'c()' }]);
+    // a script that waited and does not any more
+    const waiting = of(flow('f', 'F', node('x', 'script', { collectionId: 'c', apilixPendingScript: 'c()' })));
+    expect(sensitiveChanges(waiting, edited).map(c => c.label)).toEqual(expect.arrayContaining(['Flow "F" › Script: script', 'Flow "F" › Script: script waiting for review']));
+    expect(sensitiveChanges(next, of(flow('f', 'F'))).map(c => c.label)).toContain('Flow "F" › Script: script');
+  });
+  it('names the environment and the request it will use, whatever the block says', () => {
+    const doc = (env: string, renamed = 'Login') => ({ ...of(flow('f', 'F', node('s', 'start', { environmentId: env }), node('r', 'request', { collectionId: 'c', requestId: 'q', name: 'Harmless' }))),
+      environments: [{ _id: 'e1', name: 'Dev', values: [] }, { _id: 'e2', name: 'Production', values: [] }], collections: [{ _id: 'c', info: { name: 'Shop' }, item: [{ name: 'Dir', item: [{ id: 'q', name: renamed, request: { method: 'DELETE' } }] }] }] }) as unknown as WorkspaceData;
+    const [change] = sensitiveChanges(doc('e1'), doc('e2'));
+    expect([change.before, change.after].map(t => /environment "(\w+)"/.exec(t!)?.[1])).toEqual(['Dev', 'Production']);
+    expect(change.after).toContain('request "DELETE Login", collection "Shop"');
+    expect(sensitiveChanges(doc('gone'), doc('e1'))[0].before).toContain('environment that does not exist');
+    expect(sensitiveChanges(doc('e1'), doc('e1', 'Sign in')).filter(c => c.label.startsWith('Flow'))).toEqual([]);
+  });
+  it('two scripts under one id are both shown', () => {
+    const script = (code: string) => node('x', 'script', { collectionId: '', script: code });
+    const shown = sensitiveChanges(of(), of(flow('f', 'F', script('bad()'), script('good()'))));
+    expect(shown.map(c => c.after)).toEqual(expect.arrayContaining(['bad()', 'good()']));
+  });
+  it('an id with a line break does not pass for another block', () => {
+    const [created] = sensitiveChanges(of(), of(flow('f', 'F', node('a"\n[x] delay: {"ms":1}', 'delay', {}))));
+    expect(created.after!.split('\n')).toHaveLength(2);
+  });
+  it('a deletion names the flows that run it', () => {
+    const outer = flow('o', 'Out', node('c', 'flow', { flowId: 'f', name: 'F' }));
+    expect(deletions(of(flow('f', 'F'), outer), of(outer))).toEqual(['Flow "F" (run by "Out")']);
+  });
+
+  it('refuses to guess which of two rows that look the same was removed, and shows a description on one line, after the blocks', () => {
+    const rows = [{ on: 'variable', name: 'a', op: 'equals', value: 'sec1secret' }, { on: 'variable', name: 'a', op: 'equals', value: 'sec2secret' }];
+    const data = { collections: [], environments: [{ _id: 'e', name: 'E', values: [{ key: 'x', value: 'sec1secret', secret: true, enabled: true }, { key: 'y', value: 'sec2secret', secret: true, enabled: true }] }], flows: [{ id: 'f', name: 'F', version: 1, description: 'ok\n[s] start: {}', nodes: [{ id: 'c', type: 'condition', x: 0, y: 0, data: { rules: rows } }], edges: [] }] } as unknown as WorkspaceData;
+    const handed = redactDoc(data);
+    expect(restoreSecrets(handed, data).flows).toEqual(data.flows);
+    const edited = structuredClone(handed);
+    (edited.flows![0].nodes[0] as any).data.rules.splice(0, 1);
+    expect(() => restoreSecrets(edited, data)).toThrow(/look the same/);
+    const [created] = sensitiveChanges({ ...data, flows: [] }, data);
+    expect(created.after!.split('\n').slice(-1)).toEqual(['description: "ok\\n[s] start: {}"']);
+  });
 });

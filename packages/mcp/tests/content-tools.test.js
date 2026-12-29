@@ -133,7 +133,7 @@ test('flows: listed, found by the request they use, read without credentials', a
     assert.equal(flow.blocks[0].settings.inputs[1].value, 'ada');
     for (const secret of ['hunter2', 'globalSecret', 'prodSecret', 'letmein', '12345678', 'Sup3r', '"abc"', 'zyx98', 's3sam3', 'tenantValue99', 'Descr1ption']) assert.ok(!r.text.includes(secret), secret);
     const calls = await s.call('get_flow', { workspace: FILE, flow: 'f4' });
-    assert.deepEqual([ok(calls).flow.blocks[1].settings.flowId, ok(calls).flow.problems.map((p) => p.block)], ['f1', ['y']]);
+    assert.deepEqual([ok(calls).flow.blocks[1].flow, ok(calls).flow.problems.map((p) => p.block)], ['f1', ['y']]);
     assert.match(ok(calls).flow.problems[0].message, /The flow "Lost" cannot run/);
     for (const secret of ['Inn3rGiven', 'Out9iven']) assert.ok(!calls.text.includes(secret), secret);
     const scripted = await s.call('get_flow', { workspace: FILE, flow: 'f5' });
@@ -168,9 +168,32 @@ test('flows: listed, found by the request they use, read without credentials', a
   } finally { await done(); }
 });
 
-test('what needs approval is not written on files, and each tool needs its own right', async () => {
-  const asking = await setup(RIGHTS, workspace(), true);
+test('flows: created, changed and deleted through the server', async () => {
+  const { s, dir, revision, done } = await setup([...RIGHTS, '--allow', 'flows:read,write,delete']);
   try {
+    const blocks = [{ id: 's', type: 'start', outputs: { next: 'a' } }, { id: 'a', type: 'request', collection: C, request: 'Get' }];
+    const dry = ok(await s.call('upsert_flow', { workspace: FILE, revision, name: 'Checkout', blocks, dryRun: true }));
+    assert.deepEqual([dry.dryRun, dry.sensitive, dry.problems], [true, true, []]);
+    assert.deepEqual(read(dir).flows, []);
+    let r = ok(await s.call('upsert_flow', { workspace: FILE, revision, name: 'Checkout', blocks }));
+    assert.deepEqual([r.created, read(dir).flows[0].nodes[1].data.requestId], [true, 'r1']);
+    const stale = await s.call('patch_flow', { workspace: FILE, revision, flow: r.flow, name: 'X' });
+    assert.equal(stale.isError, true);
+    r = ok(await s.call('patch_flow', { workspace: FILE, revision: r.revision, flow: 'Checkout', blocks: [{ id: 'd', type: 'delay' }, { id: 'a', outputs: { success: 'd' } }] }));
+    assert.equal(ok(await s.call('get_flow', { workspace: FILE, flow: r.flow })).flow.blocks[1].outputs.success, 'd');
+    const wrong = await s.call('patch_flow', { workspace: FILE, revision: r.revision, flow: 'Checkout', blocks: [{ id: 'd', settings: { ms: 1 }, outputs: { nowhere: 'a' } }] });
+    assert.match(wrong.text, /has no output/);
+    r = ok(await s.call('delete_flow', { workspace: FILE, revision: r.revision, flow: 'Checkout', basis: 'user_requested' }));
+    assert.deepEqual(read(dir).flows, []);
+  } finally { await done(); }
+});
+
+test('what needs approval is not written on files, and each tool needs its own right', async () => {
+  const asking = await setup([...RIGHTS, '--allow', 'flows:write'], workspace(), true);
+  try {
+    const flow = await asking.s.call('upsert_flow', { workspace: FILE, revision: asking.revision, name: 'F', blocks: [{ id: 's', type: 'start' }] });
+    assert.equal(flow.isError, true);
+    assert.deepEqual(read(asking.dir).flows, []);
     const r = await asking.s.call('set_active_environment', { workspace: FILE, revision: asking.revision, environment: `${FILE}#1` });
     assert.equal(r.isError, true);
     assert.equal(read(asking.dir).activeEnvironmentId, 'dev');
@@ -180,7 +203,7 @@ test('what needs approval is not written on files, and each tool needs its own r
   try {
     const names = (await reader.s.request('tools/list', {})).result.tools.map((t) => t.name);
     for (const n of ['list_examples', 'list_schemas', 'list_flows', 'get_flow']) assert.ok(names.includes(n), n);
-    for (const n of ['set_active_environment', 'add_example', 'delete_example', 'upsert_schema', 'set_request_schemas']) assert.ok(!names.includes(n), n);
+    for (const n of ['upsert_flow', 'patch_flow', 'delete_flow', 'set_active_environment', 'add_example', 'delete_example', 'upsert_schema', 'set_request_schemas']) assert.ok(!names.includes(n), n);
   } finally { await reader.done(); }
 
   // the right is checked on the workspace targeted, not only for listing the tool
@@ -188,7 +211,7 @@ test('what needs approval is not written on files, and each tool needs its own r
   writeJson(scoped, FILE, workspace());
   writeJson(scoped, 'Other.workspace.json', workspace());
   const policy = path.join(makeTmp('apilix-pol-'), 'policy.json');
-  fs.writeFileSync(policy, JSON.stringify({ global: { workspaces: ['read'], requests: [], environments: [] }, workspaces: { Other: { requests: ['read', 'write', 'delete'], environments: ['read', 'write'] } }, approval: { mode: 'off' } }));
+  fs.writeFileSync(policy, JSON.stringify({ global: { workspaces: ['read'], requests: [], environments: [] }, workspaces: { Other: { requests: ['read', 'write', 'delete'], flows: ['read', 'write', 'delete'], environments: ['read', 'write'] } }, approval: { mode: 'off' } }));
   const s = startServer(['--workspace', scoped, '--policy', policy]);
   try {
     await s.initialize();
@@ -197,6 +220,9 @@ test('what needs approval is not written on files, and each tool needs its own r
       ['upsert_schema', { workspace: FILE, revision: 'x'.repeat(16), name: 'n', schema: {} }],
       ['list_schemas', { workspace: FILE }],
       ['list_flows', { workspace: FILE }],
+      ['upsert_flow', { workspace: FILE, revision: 'x'.repeat(16), name: 'n' }],
+      ['patch_flow', { workspace: FILE, revision: 'x'.repeat(16), flow: 'f' }],
+      ['delete_flow', { workspace: FILE, revision: 'x'.repeat(16), flow: 'f', basis: 'user_requested' }],
       ['get_flow', { workspace: FILE, flow: 'f' }],
       ['list_examples', { collection: C, request: 'Get' }],
       ['add_example', { collection: C, request: 'Get', revision: 'x'.repeat(16), name: 'n', code: 200 }],

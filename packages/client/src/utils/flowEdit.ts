@@ -1,19 +1,16 @@
 // Changes of a flow made in the editor, as pure functions. They work on the flow as it is stored: what this version does
 // not know is left alone (see `checkFlow` in @apilix/core/flow-model for what keeps a flow from running).
 import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, outputsOf } from '@apilix/core/flow-model';
-import type { ApilixFlow, FlowEdge, FlowNode, FlowNodeType } from '../types';
+import { drawable, drawableEdges, type FlowGraph, type Point } from '@apilix/core/flow-layout';
+import type { ApilixFlow, FlowNode, FlowNodeType } from '../types';
 
 /** Set by the collection tree on a dragged request: `{ collectionId, requestId }`. */
 export const REQUEST_DRAG_TYPE = 'application/x-apilix-request';
 /** Set by the block bar on a dragged block: its kind. */
 export const BLOCK_DRAG_TYPE = 'application/x-apilix-block';
 
-export const COLUMN = 260;
-export const ROW = 120;
-
-export interface Point { x: number; y: number }
-/** What the editor changes: undo and redo go from one to another. */
-export type FlowGraph = Pick<ApilixFlow, 'nodes' | 'edges'>;
+export { COLUMN, ROW, arrange, drawable, drawableEdges, moveBlocks, placeAfter } from '@apilix/core/flow-layout';
+export type { FlowGraph, Point } from '@apilix/core/flow-layout';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -60,35 +57,6 @@ export function wellFormed<G extends FlowGraph>(g: G): G {
   return g.nodes.every(isObject) && g.edges.every(isObject) ? g : { ...g, nodes: g.nodes.filter(isObject), edges: g.edges.filter(isObject) };
 }
 
-/** The blocks that can be drawn: an imported flow may hold entries without an id, or the same one twice. */
-export function drawable(nodes: readonly unknown[]): FlowNode[] {
-  const seen = new Set<string>();
-  const out: FlowNode[] = [];
-  for (const raw of nodes) {
-    if (!isObject(raw) || typeof raw.id !== 'string' || !raw.id || seen.has(raw.id)) continue;
-    seen.add(raw.id);
-    const n = raw as unknown as FlowNode;
-    out.push(isObject(n.data) && Number.isFinite(n.x) && Number.isFinite(n.y) ? n : { ...n, x: Number.isFinite(n.x) ? n.x : 0, y: Number.isFinite(n.y) ? n.y : 0, data: isObject(n.data) ? n.data : {} });
-  }
-  return out;
-}
-
-/** The links that can be drawn: both blocks are there. */
-export function drawableEdges(edges: readonly unknown[], nodes: readonly FlowNode[]): FlowEdge[] {
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  const seen = new Set<string>();
-  const out: FlowEdge[] = [];
-  for (const raw of edges) {
-    if (!isObject(raw) || typeof raw.from !== 'string' || typeof raw.to !== 'string' || typeof raw.out !== 'string') continue;
-    const from = byId.get(raw.from);
-    if (!from || !byId.has(raw.to) || !outputsOf(from).includes(raw.out)) continue;
-    const id = typeof raw.id === 'string' && raw.id && !seen.has(raw.id) ? raw.id : `${raw.out} ${raw.from} ${out.length}`;
-    seen.add(id);
-    out.push({ id, from: raw.from, out: raw.out, to: raw.to });
-  }
-  return out;
-}
-
 const nodeOf = (g: FlowGraph, id: string) => g.nodes.find(n => isObject(n) && n.id === id);
 
 export function canConnect(g: FlowGraph, from: string, out: string, to: string): boolean {
@@ -127,15 +95,6 @@ export function addBlock<G extends FlowGraph>(g: G, node: FlowNode, after?: { id
   return after ? connect(next, after.id, after.out, node.id) : next;
 }
 
-/** A free place next to a block (to its right), or under everything when there is none to follow. */
-export function placeAfter(g: FlowGraph, id: string | null): Point {
-  const at = id ? nodeOf(g, id) : undefined;
-  const nodes = drawable(g.nodes);
-  const start = at ? { x: at.x + COLUMN, y: at.y } : { x: 0, y: nodes.reduce((y, n) => Math.max(y, n.y + ROW), 0) };
-  while (nodes.some(n => Math.abs(n.x - start.x) < COLUMN * 0.8 && Math.abs(n.y - start.y) < ROW * 0.8)) start.y += ROW;
-  return start;
-}
-
 /** The links of the outputs a block no longer has (a branch that was removed) go away. */
 export function patchData<G extends FlowGraph>(g: G, id: string, patch: Record<string, unknown>): G {
   const nodes = g.nodes.map(n => (n.id === id ? { ...n, data: { ...(isObject(n.data) ? n.data : {}), ...patch } } : n));
@@ -150,17 +109,6 @@ export function setLabel<G extends FlowGraph>(g: G, id: string, label: string): 
     const { label: _old, ...rest } = n;
     return label ? { ...rest, label: label.slice(0, MAX_NAME) } : rest;
   }) };
-}
-
-export function moveBlocks<G extends FlowGraph>(g: G, to: ReadonlyMap<string, Point>): G {
-  let moved = false;
-  const nodes = g.nodes.map(n => {
-    const p = to.get(n.id);
-    if (!p || (Math.round(p.x) === n.x && Math.round(p.y) === n.y)) return n;
-    moved = true;
-    return { ...n, x: Math.round(p.x), y: Math.round(p.y) };
-  });
-  return moved ? { ...g, nodes } : g;
 }
 
 /** Remove blocks with their links, and links. The Start block stays. */
@@ -194,52 +142,4 @@ export function pasteBlocks<G extends FlowGraph>(g: G, clip: FlowGraph, shift: P
   });
   const edges = clip.edges.map(e => ({ id: newId(), from: ids.get(e.from)!, out: e.out, to: ids.get(e.to)! }));
   return { graph: { ...g, nodes: [...g.nodes, ...nodes], edges: [...g.edges, ...edges] }, ids: nodes.map(n => n.id) };
-}
-
-/** Put the blocks in columns, from the start to the right; what is not linked goes under. */
-export function arrange<G extends FlowGraph>(g: G): G {
-  const nodes = drawable(g.nodes);
-  const edges = drawableEdges(g.edges, nodes);
-  const next = new Map<string, string[]>();
-  for (const n of nodes) {
-    const outs = outputsOf(n);
-    next.set(n.id, edges.filter(e => e.from === n.id).sort((a, b) => outs.indexOf(a.out) - outs.indexOf(b.out)).map(e => e.to));
-  }
-  // a link that goes back (a loop) does not push its target to the right: found by a walk without recursion
-  const order: string[] = [];
-  const state = new Map<string, 'open' | 'done'>();
-  const back = new Set<string>();
-  const roots = [...nodes.filter(n => n.type === 'start'), ...nodes.filter(n => n.type !== 'start' && !edges.some(e => e.to === n.id)), ...nodes];
-  for (const root of roots) {
-    if (state.has(root.id)) continue;
-    const stack: Array<{ id: string; i: number }> = [{ id: root.id, i: 0 }];
-    state.set(root.id, 'open');
-    while (stack.length > 0) {
-      const top = stack[stack.length - 1];
-      const to = next.get(top.id)![top.i++];
-      if (to === undefined) { state.set(top.id, 'done'); order.push(top.id); stack.pop(); } else if (state.get(to) === 'open') back.add(`${top.id} ${to}`);
-      else if (!state.has(to)) { state.set(to, 'open'); stack.push({ id: to, i: 0 }); }
-    }
-  }
-  order.reverse();
-  const column = new Map<string, number>(order.map(id => [id, 0]));
-  for (const id of order) for (const to of next.get(id)!) if (!back.has(`${id} ${to}`)) column.set(to, Math.max(column.get(to)!, column.get(id)! + 1));
-  // what the start reaches comes first in its columns; the rest starts under it
-  const linked = new Set<string>(nodes.filter(n => n.type === 'start').map(n => n.id));
-  for (const id of linked) for (const to of next.get(id)!) linked.add(to);
-  const rows = new Map<number, number>();
-  const at = new Map<string, Point>();
-  // in the order of a walk from the start, so that a branch keeps its side
-  const walk = new Set<string>(roots.map(n => n.id).slice(0, 1));
-  for (const id of walk) for (const to of next.get(id)!) walk.add(to);
-  const place = (id: string, from: number) => {
-    const c = column.get(id)!;
-    const row = Math.max(rows.get(c) ?? 0, from);
-    rows.set(c, row + 1);
-    at.set(id, { x: c * COLUMN, y: row * ROW });
-  };
-  for (const id of walk) if (linked.has(id)) place(id, 0);
-  const under = Math.max(0, ...rows.values());
-  for (const id of order) if (!at.has(id)) place(id, linked.size > 0 ? under : 0);
-  return moveBlocks(g, at);
 }

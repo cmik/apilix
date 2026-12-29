@@ -1,5 +1,6 @@
 import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
 import { takeLatestTokens, withoutTokens } from '../utils/oauthTokens';
@@ -12,6 +13,7 @@ import { AGENT_QUERY_ENGINES, connectionFingerprint, describeConnection, databas
 import { redactDoc, restoreSecrets, revisionOf, dirtyTabConflicts, secretValuesOf, sensitiveChanges, deletions } from '../utils/mcpBridge';
 import type { AppState, Workspace, WorkspaceData } from '../types';
 import type { SensitiveChange } from '../utils/mcpBridge';
+import { forOldServer, isOldServer, type RightsDoc } from '../utils/agentRights';
 
 /**
  * Agent access: answers the requests that `apilix mcp --app` sends through the app's local channel. The app stays the
@@ -207,8 +209,10 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       return { ok: true };
     }
     if (method === 'agent.rights') {
+      // the server says which features it knows: one that does not know the flows would refuse the whole document
       // the rights of the server when the user manages them here (Settings > Agent); read again before each call
-      return { managed: s.settings.agentRightsManaged === true, doc: s.settings.agentRights ?? null };
+      const doc = (s.settings.agentRights ?? null) as RightsDoc | null;
+      return { managed: s.settings.agentRightsManaged === true, doc: doc && isOldServer(p) ? forOldServer(doc) : doc };
     }
     if (method === 'history.list') {
       // what was sent from the open workspace: no headers, bodies or snapshots of the request
@@ -300,7 +304,8 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     const before = dataOf(now);
     guard(now, restoreSecrets(p.doc as WorkspaceData, before)); // an edit may have started while the approval was open
     try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
-    dispatch({ type: 'APPLY_AGENT_CHANGES', payload: keepTokens(restoreSecrets(p.doc as WorkspaceData, before), stateRef.current) });
+    // at once: the server reads the workspace again as soon as it has the answer, for the revision of its next change
+    flushSync(() => dispatch({ type: 'APPLY_AGENT_CHANGES', payload: keepTokens(restoreSecrets(p.doc as WorkspaceData, before), stateRef.current) }));
     undoSeq.current += 1;
     setUndo({ n: undoSeq.current, tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };

@@ -7,6 +7,7 @@
 export const RIGHTS_FEATURES: { feature: string; label: string; rights: string[] }[] = [
   { feature: 'workspaces', label: 'Workspaces', rights: ['read', 'create', 'write', 'delete'] },
   { feature: 'requests', label: 'Collections and requests', rights: ['read', 'write', 'delete'] },
+  { feature: 'flows', label: 'Flows', rights: ['read', 'write', 'delete'] },
   { feature: 'environments', label: 'Environments and variables', rights: ['read', 'write', 'delete'] },
   { feature: 'runner', label: 'Running requests', rights: ['read', 'execute'] },
   { feature: 'databases', label: 'Database connections', rights: ['read', 'write', 'execute'] },
@@ -24,7 +25,7 @@ export type RightsDoc = {
 };
 
 /** What the server grants when nothing says otherwise. */
-export const DEFAULT_GRANTED: Record<string, string[]> = { requests: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] };
+export const DEFAULT_GRANTED: Record<string, string[]> = { requests: ['read'], flows: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] };
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
@@ -59,21 +60,41 @@ function runnerOf(rights: string[], h: { hosts: string[]; any: boolean }): unkno
 /** Start from what the server runs with (or the defaults), so that turning the setting on changes nothing by itself. */
 export function startingDoc(fromServer?: RightsDoc): RightsDoc {
   const g = fromServer?.global;
-  const doc: RightsDoc = { version: 1, global: fullBlock(g ?? undefined, fromServer) };
+  // what the server does not name, it does not grant; but an older one does not know the flows: they go with the requests they show
+  const flows = g && !('flows' in g) && rightsOf(g, 'requests').includes('read') ? { flows: ['read'] } : {};
+  const doc: RightsDoc = { version: 1, global: fullBlock(g ? { ...g, ...flows } : undefined, fromServer) };
   if (fromServer?.workspaces && Object.keys(fromServer.workspaces).length) doc.workspaces = JSON.parse(JSON.stringify(fromServer.workspaces));
   // the rights of workspaces the agent creates: dropping them would fall back to the server's broader default
   if (fromServer?.created && typeof fromServer.created === 'object') doc.created = JSON.parse(JSON.stringify(fromServer.created));
   return doc;
 }
 
+/** Is the connected server one that does not know the flows? It would refuse the whole document, and grant nothing. */
+export const isOldServer = (said: { features?: unknown } | null): boolean => !!said && !(Array.isArray(said.features) && said.features.includes('flows'));
+/** The document without the feature an old server does not know. */
+export function forOldServer(doc: RightsDoc): RightsDoc {
+  const { flows: _flows, ...global } = doc.global ?? {};
+  const less = (b: Record<string, unknown>) => Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'flows'));
+  return {
+    ...doc,
+    ...(doc.global ? { global } : {}),
+    ...(doc.workspaces ? { workspaces: Object.fromEntries(Object.entries(doc.workspaces).map(([id, b]) => [id, less(b)])) } : {}),
+    ...(doc.created ? { created: less(doc.created) } : {}),
+  };
+}
+
+/** What a file saved before a feature existed does not list, the server grants by default. */
+const globalOf = (doc: RightsDoc): Record<string, unknown> => ({ ...DEFAULT_GRANTED, ...doc.global });
+
 /** Scope: 'global', or the id of a workspace that has its own rights. */
 export function blockOf(doc: RightsDoc, scope: string): Record<string, unknown> {
-  return scope === 'global' ? (doc.global ?? {}) : (doc.workspaces?.[scope] ?? doc.global ?? {});
+  return scope === 'global' ? globalOf(doc) : { ...globalOf(doc), ...doc.workspaces?.[scope] };
 }
 
 export function setRight(doc: RightsDoc, scope: string, feature: string, right: string, on: boolean): RightsDoc {
   const next: RightsDoc = JSON.parse(JSON.stringify(doc));
-  const block = scope === 'global' ? (next.global ??= {}) : ((next.workspaces ??= {})[scope] ??= fullBlock(doc.global, undefined));
+  const block = scope === 'global' ? (next.global = globalOf(next)) : ((next.workspaces ??= {})[scope] ??= fullBlock(globalOf(doc), undefined));
+  if (!(feature in block)) block[feature] = rightsOf(globalOf(doc), feature);
   const list = new Set(rightsOf(block, feature));
   if (on) list.add(right); else list.delete(right);
   // dropping read drops what needs it (write; the server refuses write without read)
@@ -94,7 +115,7 @@ export function setHosts(doc: RightsDoc, hosts: string[], any: boolean): RightsD
 
 export function setOverride(doc: RightsDoc, workspaceId: string, on: boolean): RightsDoc {
   const next: RightsDoc = JSON.parse(JSON.stringify(doc));
-  if (on) (next.workspaces ??= {})[workspaceId] = fullBlock(doc.global, undefined) as Record<string, unknown>;
+  if (on) (next.workspaces ??= {})[workspaceId] = fullBlock(globalOf(doc), undefined) as Record<string, unknown>;
   else if (next.workspaces) { delete next.workspaces[workspaceId]; if (!Object.keys(next.workspaces).length) delete next.workspaces; }
   return next;
 }

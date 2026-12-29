@@ -5,11 +5,42 @@
 const ops = require('./ops');
 const content = require('./content-ops');
 const flows = require('./flow-ops');
+const flowEdit = require('./flow-edit-ops');
 const { findNode } = require('./model');
 const { WorkspaceError } = require('./workspace');
 const { UNTRUSTED, READ_ONLY, REF, COLLECTION_ID, ENV_ID } = require('./tools');
 
 const MAX_BODY_SHOWN = 4000;
+
+const FLOW_REF = { type: 'string', minLength: 1, maxLength: 200, description: 'Id or name of the flow, from list_flows.' };
+const FLOW_NAME = { type: 'string', minLength: 1, maxLength: 120 };
+const ARRANGE = { type: 'boolean', description: 'Put all the blocks in columns again. A new flow always is; otherwise new blocks go next to the one before them.' };
+const FLOW_BLOCKS = {
+  type: 'array', minItems: 1, maxItems: 200, description: 'Blocks as get_flow gives them.',
+  items: {
+    type: 'object', additionalProperties: false, required: ['id'],
+    properties: {
+      id: { type: 'string', minLength: 1, maxLength: 200, description: 'Yours to choose for a new block: letters, digits, "-", "_".' },
+      type: { type: 'string', enum: ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'] },
+      label: { type: 'string', maxLength: 200 },
+      name: { type: 'string', maxLength: 200, description: 'From get_flow, ignored: a block takes the name of its request or flow.' },
+      collection: { description: 'request, script: collection id from list_collections. null for a script without one (no network, no secret).' },
+      request: { type: 'string', minLength: 1, maxLength: 600, description: 'request: its ref from list_requests.' },
+      flow: { type: 'string', minLength: 1, maxLength: 200, description: 'flow: id or name of the flow to run.' },
+      environment: { description: 'start: environment id from list_collections, or null for the one the user has open.' },
+      settings: { type: 'object' },
+      outputs: { type: 'object', description: 'Output name -> id of the next block, e.g. { "success": "b2" }.' },
+    },
+  },
+};
+/** What the agent needs to know to write blocks. */
+const FLOW_HELP = 'Exactly one start block. Outputs: start, variable, delay: next; request, flow, script: success, failure; condition: true, false; loop: each, done (the path of `each` comes back by itself: do not link its last block); parallel: b1 to b8, done (do not join the branches); end: none. Settings: '
+  + 'start { inputs: [{ name, value }] }; request { retries, retryDelay }; variable { name, mode: "value", value } or { name, mode: "response", from, pick: "json"|"header"|"status"|"body", path, header }; '
+  + 'condition { match: "all"|"any", rules: [{ on: "response", from, assertion: { type: "status"|"time"|"header"|"json"|"body", op, name, path, value } } or { on: "variable", name, path, op, value }] }; '
+  + 'loop { mode: "list", from, path } or { mode: "variable", variable } or { mode: "count", count }, with max, together, itemVar, indexVar; parallel { branches, onFailure: "stop"|"wait" }; flow { inputs: [{ name, value }] }; '
+  + 'script { script } (JavaScript with apx, apx.flow.get/set and apx.flow.response("block label")); delay { ms }; end { status: "success"|"failure", message, values: [{ name, value }] }. '
+  + '`from` is the id of a request block, "" for the last response. Values can use {{variables}}.';
+const FLOW_NOTE = ' A value shown as "<redacted>" can be sent back unchanged and keeps the real one; never write a credential. A change that would keep the flow from running is refused, with the reasons. Creating or changing a flow needs approval: with --app, just make the call, the app asks the user. On files it is refused unless the operator turned approval off (--no-approval). dryRun:true checks it without writing. The flow is not run.';
 
 module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPACE_ID, REVISION, DRY_RUN, BASIS, NAME, APPROVAL_NOTE }) {
   /** The workspace document, with its secret values registered so that they are masked in the answer. */
@@ -24,6 +55,15 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
     ctx.redactor.addEnvironment(flows.sharedVariables(f.doc));
     return f;
   }
+  /** Run a change of a flow: `extra` masks what it says about the flow like get_flow does. */
+  const changeFlow = (ctx, args, tool, op) => mutate(ctx, args.workspace, args, tool, (doc) => {
+    for (const env of Array.isArray(doc.environments) ? doc.environments : []) ctx.redactor.addEnvironment(env && env.values);
+    ctx.redactor.addEnvironment(flows.sharedVariables(doc));
+    return op(doc, args, { file: args.workspace, redactor: ctx.redactor });
+  }, (r) => flows.maskList({
+    flow: r.id, ...(r.created === undefined ? {} : { created: r.created, blocks: r.blocks, problems: r.problems }),
+    ...(r.ignored && r.ignored.length ? { ignoredSettings: r.ignored.slice(0, 50) } : {}), ...(r.breaks.length ? { flowsThatNoLongerRun: r.breaks } : {}),
+  }, ctx.redactor));
   /** Texts and keys (a schema can have a secret as the name of a property), never the numbers: replacing in the JSON text would break it. */
   const scrubKeys = (ctx, v, depth = 0) => {
     if (!v || typeof v !== 'object' || depth > 60) return v;
@@ -122,13 +162,43 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
     {
       name: 'get_flow',
       title: 'Read a flow',
-      description: 'One flow: its blocks with their settings, the block each output leads to, and what keeps it from running. Flows are read-only here: the user edits and runs them in the app, or runs them with `apilix flow run`.' + UNTRUSTED,
+      description: 'One flow: its blocks with their settings, the block each output leads to, and what keeps it from running. No tool runs a flow: the user does it in the app, or with `apilix flow run`.' + UNTRUSTED,
       inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'flow'], properties: { workspace: WORKSPACE_ID, flow: { type: 'string', minLength: 1, maxLength: 200, description: 'Id or name, from list_flows.' } } },
       annotations: READ_ONLY,
       async handler(args, ctx) {
         const f = await readFlowsDoc(ctx, args.workspace);
         return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flow: flows.maskFlow(flows.publicFlow(f.doc, f.id, args.flow), ctx.redactor) };
       },
+    },
+    {
+      name: 'upsert_flow',
+      title: 'Create a flow or replace its blocks',
+      description: `Create a flow (name and blocks, no \`flow\`), or give one (\`flow\`: id or name) a new name, description or whole set of blocks. ${FLOW_HELP} With \`blocks\` on an existing flow, blocks that are not listed are removed: use patch_flow to change a few.${FLOW_NOTE}`,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['workspace', 'revision'],
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, arrange: ARRANGE, dryRun: DRY_RUN },
+      },
+      annotations: WRITE,
+      async handler(args, ctx) { return changeFlow(ctx, args, 'upsert_flow', flowEdit.upsertFlow); },
+    },
+    {
+      name: 'patch_flow',
+      title: 'Change some blocks of a flow',
+      description: `Add, change or remove some blocks of a flow; the others stay. In \`blocks\`, an id that exists changes that block (only the settings and outputs given; an output set to null is unlinked), another id adds one. \`remove\` takes blocks away with their links. ${FLOW_HELP}${FLOW_NOTE}`,
+      inputSchema: {
+        type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'flow'],
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, remove: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 200 } }, arrange: ARRANGE, dryRun: DRY_RUN },
+      },
+      annotations: WRITE,
+      async handler(args, ctx) { return changeFlow(ctx, args, 'patch_flow', flowEdit.patchFlow); },
+    },
+    {
+      name: 'delete_flow',
+      title: 'Delete a flow',
+      description: 'Delete a flow. The answer names the flows that ran it and no longer can. DESTRUCTIVE: ask the user to confirm explicitly first, unless they just asked for it, and say which in `basis`.',
+      inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'flow', 'basis'], properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, basis: BASIS, dryRun: DRY_RUN } },
+      annotations: DELETE,
+      async handler(args, ctx) { return changeFlow(ctx, args, 'delete_flow', flowEdit.deleteFlow); },
     },
     {
       name: 'upsert_schema',

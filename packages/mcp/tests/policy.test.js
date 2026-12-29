@@ -12,7 +12,7 @@ const rights = (policy, w) => Object.fromEntries(Object.entries(P.rightsFor(poli
 
 test('default policy: read requests, environments, docs and run results; nothing else', () => {
   const p = fromFlags([]);
-  assert.deepEqual(rights(p, ws('a', 'A')), { requests: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] });
+  assert.deepEqual(rights(p, ws('a', 'A')), { requests: ['read'], flows: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] });
   assert.equal(P.can(p, ws('a', 'A'), 'requests', 'write'), false);
   assert.equal(P.grantsAnywhere(p, 'runner', 'execute'), false);
 });
@@ -60,7 +60,7 @@ test('execute is independent of read', () => {
 
 test('--read-only keeps read rights only, and refuses to be mixed with a grant', () => {
   const p = fromFlags(['--read-only']);
-  assert.deepEqual(rights(p, ws('a', 'A')), { requests: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] });
+  assert.deepEqual(rights(p, ws('a', 'A')), { requests: ['read'], flows: ['read'], environments: ['read'], docs: ['read'], runner: ['read'] });
   assert.throws(() => fromFlags(['--read-only', '--allow-write']), /--read-only cannot be combined/);
   assert.throws(() => fromFlags(['--read-only', '--allow', 'requests:write']), /--read-only cannot be combined/);
   assert.throws(() => fromFlags(['--read-only', '--allow-host', 'a.example.com']), /--read-only cannot be combined/);
