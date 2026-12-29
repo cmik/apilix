@@ -58,32 +58,49 @@ function maskFlowTexts(v: any, secrets: readonly string[], key = '', depth = 0):
   if (Array.isArray(v)) return v.map(x => maskFlowTexts(x, secrets, key, depth + 1));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskFlowTexts(x, secrets, k, depth + 1)]));
 }
+const refused = (message: string) => Object.assign(new Error(message), { code: 'EREFUSED' });
+/** A text that holds a hidden value and was not handed out like that: it must not be written over the real one. */
+function noPlaceholder<T>(v: T, depth = 0): T {
+  if (typeof v === 'string' ? v.includes(PLACEHOLDER) : depth > 20 && !!v && typeof v === 'object') throw refused('A hidden value of a flow came back changed, or in another place: nothing was written. Use a {{variable}}, or change it in the app.');
+  if (v && typeof v === 'object') for (const x of Object.values(v)) noPlaceholder(x, depth + 1);
+  return v;
+}
+/** A row as the server may send it back: names trimmed, empty settings left out, keys in another order. */
+function rowKey(v: any, depth = 0): any {
+  if (typeof v === 'string' || typeof v === 'number') return String(v).trim();
+  if (!v || typeof v !== 'object' || depth > 20) return v;
+  if (Array.isArray(v)) return v.map(x => rowKey(x, depth + 1));
+  return Object.entries(v).map(([k, x]) => [k, rowKey(x, depth + 1)]).filter(([, x]) => x !== '' && x !== undefined && x !== null).sort(([a], [b]) => (a < b ? -1 : 1));
+}
 /** Put back the texts that come as they were handed out. */
 function restoreFlowTexts(next: any, handed: any, real: any): any {
-  if (typeof next === 'string') return next === handed && (typeof real === 'string' || typeof real === 'number') ? real : next;
-  if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return next;
+  if (typeof next === 'string') {
+    if (typeof real !== 'string' && typeof real !== 'number') return noPlaceholder(next);
+    if (next === handed) return real;
+    return next.includes(PLACEHOLDER) && typeof handed === 'string' && next === handed.trim() ? String(real).trim() : noPlaceholder(next);
+  }
+  if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return noPlaceholder(next);
   if (Array.isArray(next)) {
-    if (!Array.isArray(handed) || !Array.isArray(real)) return next;
+    if (!Array.isArray(handed) || !Array.isArray(real)) return noPlaceholder(next);
     // a block by its id, another row by its content: the agent can add, remove or move some before it
     const used = new Set<number>();
-    const texts = handed.map((x) => JSON.stringify(x));
-    for (const x of next) {
+    const keyOf = (x: unknown) => JSON.stringify(rowKey(x));
+    const texts = handed.map(keyOf);
+    const same = next.map(keyOf);
+    for (const [n, x] of next.entries()) {
       // rows that look the same once masked: which one went away cannot be told
-      const alike = typeof x?.id === 'string' || !JSON.stringify(x)?.includes(PLACEHOLDER) ? [] : texts.flatMap((t, i) => (t === JSON.stringify(x) ? [JSON.stringify(real[i])] : []));
-      if (new Set(alike).size > 1 && next.filter(y => JSON.stringify(y) === JSON.stringify(x)).length !== alike.length) throw Object.assign(new Error('Rows of a flow look the same because their values are secret: one of them can only be removed or added in the app.'), { code: 'EREFUSED' });
+      const alike = typeof x?.id === 'string' || !JSON.stringify(x)?.includes(PLACEHOLDER) ? [] : texts.flatMap((t, i) => (t === same[n] ? [keyOf(real[i])] : []));
+      if (new Set(alike).size > 1 && same.filter(y => y === same[n]).length !== alike.length) throw refused('Rows of a flow look the same because their values are secret: one of them can only be removed or added in the app.');
     }
-    const found = next.map((x) => {
-      const text = typeof x?.id === 'string' ? undefined : JSON.stringify(x);
+    return next.map((x, n) => {
+      const text = typeof x?.id === 'string' ? undefined : same[n];
       const at = handed.findIndex((h, i) => !used.has(i) && (text === undefined ? h?.id === x.id : texts[i] === text));
-      if (at >= 0) used.add(at);
-      return at;
-    });
-    return next.map((x, i) => {
-      const at = found[i] >= 0 ? found[i] : typeof x?.id === 'string' || used.has(i) ? -1 : i;
-      return at < 0 ? x : restoreFlowTexts(x, handed[at], real[at]);
+      if (at < 0) return noPlaceholder(x);
+      used.add(at);
+      return restoreFlowTexts(x, handed[at], real[at]);
     });
   }
-  return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : x]));
+  return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : noPlaceholder(x)]));
 }
 /** The secret values of a workspace, the longest first; one too short would be found everywhere. */
 function secretTexts(doc: Record<string, any>): string[] {

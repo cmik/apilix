@@ -73,11 +73,11 @@ function publicFlow(doc, file, wanted) {
 }
 
 /** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
-function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, max = MAX_TEXT_SHOWN) {
-  if (typeof v === 'string') return redactor.scrub(redactor.text(v, max));
+function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScript = false) {
+  if (typeof v === 'string') return redactor.scrub(isScript ? redactor.code(v, scriptMax) : redactor.text(v, MAX_TEXT_SHOWN));
   if (!v || typeof v !== 'object' || depth > 60) return v;
   if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, scriptMax, depth + 1));
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script' ? scriptMax : MAX_TEXT_SHOWN)]));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script')]));
 }
 
 /**

@@ -117,7 +117,7 @@ test('flows that run a flow: named when a change or a deletion breaks them, and 
   assert.deepEqual(patch(doc, { flow: 'In', blocks: [{ id: 's', settings: { inputs: [] } }] }).breaks, [{ flow: outer.id, name: 'Out' }]);
   assert.deepEqual(patch(doc, { flow: 'In', blocks: [{ id: 'e', settings: { message: 'x' } }] }).breaks, []);
   refused(() => patch(doc, { flow: 'In', blocks: [{ id: 'l', type: 'flow', flow: 'Out' }, { id: 's', outputs: { next: 'l' } }] }), /in circles/);
-  const r = deleteFlow(doc, { flow: 'In' });
+  const r = deleteFlow(doc, { flow: 'In' }, ctxOf(doc));
   assert.deepEqual([r.doc.flows.map((f) => f.name), r.breaks, r.changes], [['Out'], [{ flow: outer.id, name: 'Out' }], ['- flow "In"']]);
 });
 
@@ -191,4 +191,42 @@ test('long texts: a description is not cut without a word, and several long scri
   assert.equal(patch(doc, { flow: 'f', description: shown.description, name: 'G' }).doc.flows[0].description, doc.flows[0].description);
   assert.ok(JSON.stringify(shown).length < 90000, String(JSON.stringify(shown).length));
   assert.ok(shown.blocks.slice(1).every((b) => b.settings.script.includes('...[truncated')));
+});
+
+test('a script can build an Authorization header, and reads back as it is', () => {
+  const scripts = ['const h = `Bearer ${token}`;', '// Send a Bearer token', "check('Basic auth check ok')", 'const h = `Bearer {{tok}}`;', "const h = `Bearer ${apx.environment.get('tok')}`;"];
+  for (const script of scripts) {
+    const { doc } = create(workspace(), { name: 'F', blocks: [start({ next: 'x' }), { id: 'x', type: 'script', settings: { script } }] });
+    assert.equal(show(doc, doc.flows[0].id).blocks[1].settings.script, script);
+  }
+  for (const script of ["h = 'Bearer eyJhbGciOi.x1'", 'h = `Bearer ${a}eyJhbGciOi1`', "h = 'Basic Ym9iOnB3'", "u = 'https://bob:pass1234@h/'"]) {
+    refused(() => create(workspace(), { name: 'F', blocks: [start({ next: 'x' }), { id: 'x', type: 'script', settings: { script } }] }), /literal credential/);
+  }
+});
+
+test('a credential the user wrote does not prevent another change, however it is stored', () => {
+  const doc = workspace([stored([{ id: 'c', type: 'condition', data: { match: 'all', rules: [{ on: 'variable', name: 'token', path: '', op: 'equals', value: 'hunter2-hunter2' }, { on: 'response', assertion: { type: 'json', path: 'password', op: 'equals', value: 'hunter2-hunter2' } }] } }])]);
+  doc.flows[0].nodes[0].data.inputs = [{ name: 'password ', value: 'hunter2-hunter2' }];
+  const r = patch(doc, { flow: 'f', blocks: [{ id: 's', label: 'L' }, { id: 'c', settings: { match: 'any' } }] });
+  assert.deepEqual([dataOf(r, 's').inputs, dataOf(r, 'c').rules], [doc.flows[0].nodes[0].data.inputs, doc.flows[0].nodes[1].data.rules]);
+});
+
+test('a rule that was broken is not dropped when its repair cannot be read either', () => {
+  const rules = [{ on: 'variable', name: 'a', op: 'exists' }, { on: 'variable', name: 'b', op: 'exists' }, { on: 'variable', name: 'paid', op: 'contains', value: '' }];
+  const doc = workspace([stored([{ id: 'c', type: 'condition', data: { match: 'all', rules } }])]);
+  const repair = (value) => patch(doc, { flow: 'f', blocks: [{ id: 'c', settings: { rules: [rules[0], rules[1], { on: 'variable', name: 'paid', op: 'equals', value }] } }] });
+  refused(() => repair(true), /rule 3 has no value/);
+  assert.equal(dataOf(repair('true'), 'c').rules.length, 3);
+});
+
+test('links the agent does not give stay, even two on one output', () => {
+  const doc = workspace([stored([{ id: 'a', type: 'end', data: {} }, { id: 'b', type: 'end', data: {} }], { edges: [{ id: 'e1', from: 's', out: 'next', to: 'a' }, { id: 'e2', from: 's', out: 'next', to: 'b' }] })]);
+  assert.deepEqual(patch(doc, { flow: 'f', blocks: [{ id: 's', label: 'Go' }] }).doc.flows[0].edges, doc.flows[0].edges);
+  assert.deepEqual(patch(doc, { flow: 'f', blocks: [{ id: 's', outputs: { next: 'a' } }] }).doc.flows[0].edges.map((e) => e.id), ['e1']);
+});
+
+test('the name of a flow is told without the password of its URL', () => {
+  const doc = workspace([stored([], { name: 'https://bob:pass1234@h/' })]);
+  const all = [patch(doc, { flow: 'f', description: 'x' }), create(doc, { flow: 'f', description: 'x' }), deleteFlow(doc, { flow: 'f' }, ctxOf(doc))];
+  for (const r of all) assert.ok(!r.changes.join().includes('pass1234'), r.changes.join());
 });

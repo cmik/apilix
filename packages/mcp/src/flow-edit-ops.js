@@ -78,17 +78,18 @@ const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[
 const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
 
 /** Would this text be masked when read: a password in a URL or in a JSON body, a known secret? */
-function holdsCredential(value, redactor, body) {
+function holdsCredential(value, redactor, body, code) {
   if (typeof value !== 'string' || !value || value.includes(PLACEHOLDER)) return false;
-  return [redactor.text(value, 1e6), redactor.scrub(value), body ? redactor.body(value) : ''].some((v) => String(v).includes(PLACEHOLDER));
+  return [code ? redactor.code(value, 1e6) : redactor.text(value, 1e6), redactor.scrub(value), body ? redactor.body(value) : ''].some((v) => String(v).includes(PLACEHOLDER));
 }
 
-/** A literal password or token is typed by the user in the app, never by an agent. `before`: what was there already. */
-function noCredential(data, before, redactor, where) {
+/** A literal password or token is typed by the user in the app, never by an agent. `known`: what was there already, as it is stored and as it is read. */
+function noCredential(data, known, redactor, where) {
   const refuse = (name) => fail(`${where}: ${name} would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
   const byName = (name, value) => typeof value === 'string' && value !== '' && coreRedact.redactByName(String(name), value, false) !== value;
-  const fresh = (key) => list(data[key]).filter((r) => !list(before && before[key]).some((b) => same(b, r)));
-  for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !same(data, before) ? [data] : [])]) {
+  const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
+  const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
+  for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
     if (byName(name, value) || holdsCredential(value, redactor, true)) refuse(`"${String(name).slice(0, 80)}"`);
   }
   for (const r of fresh('rules')) {
@@ -96,7 +97,7 @@ function noCredential(data, before, redactor, where) {
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string' && CREDENTIAL_NAME.test(n));
     if ((!ORDER.test(check.op) && names.some((n) => byName(CREDENTIAL_NAME.exec(n)[0], check.value))) || holdsCredential(check.value, redactor, true)) refuse('a rule');
   }
-  for (const key of ['message', 'script', 'count']) if (!(before && before[key] === data[key]) && holdsCredential(data[key], redactor, false)) refuse(`"${key}"`);
+  for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, false, key === 'script')) refuse(`"${key}"`);
 }
 
 /** The settings that would not be stored as they were given: what the agent wrote, what it would become. */
@@ -205,7 +206,9 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
   if (type === 'script' && old && String(data.script || '') === String(raw.script || '')) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
-  const left = knownErrors.slice();
+  // an error that was there is no reason to refuse, unless it is in what the agent wrote
+  const rest = cleanBlock({ ...node, data: Object.fromEntries(Object.entries(node.data).filter(([key]) => !touched(key))) }).errors;
+  const left = knownErrors.filter((e) => rest.includes(e));
   const errors = cleanBlock(node).errors.filter((e) => { const i = left.indexOf(e); if (i >= 0) left.splice(i, 1); return i < 0; });
   if (errors.length > 0) fail(`${where}: ${errors.map(cleanMessage).join('; ')}. Nothing was changed`);
   const mine = Object.fromEntries(Object.entries(settings).filter(([key]) => has(given, key) && touched(key)));
@@ -216,7 +219,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
     const gone = Array.isArray(raw[key]) && touched(key) ? raw[key].length - list(cleaned[key]).length : 0;
     if (gone > 0) ignored.push(`${block.id}.${key}: ${gone} that could not be read before ${gone === 1 ? 'is' : 'are'} gone`);
   }
-  noCredential(data, cleaned, redactor, where);
+  noCredential(data, old ? [raw, cleaned] : [], redactor, where);
   if (old && node.label === own && same(data, Object.fromEntries(Object.keys(data).map((k) => [k, has(raw, k) ? raw[k] : cleaned[k]])))) return old;
   return { ...node, data };
 }
@@ -236,15 +239,17 @@ function linksOf(node, outputs, byId, before, merge) {
   const where = `block "${node.id}"`;
   if (outputs !== undefined && !isPlain(outputs)) fail(`${where}: "outputs" must be an object, such as { "success": "id of the next block" }`);
   const allowed = outputsOf(node);
-  const to = new Map(merge ? before.filter((e) => allowed.includes(e.out)).map((e) => [e.out, e.to]) : []);
+  // the outputs that are not given keep their links as they are, even two on the same one
+  const kept = merge ? before.filter((e) => allowed.includes(e.out) && byId.has(e.to) && !(outputs && has(outputs, e.out))) : [];
+  const to = [];
   for (const [out, next] of Object.entries(outputs || {})) {
     if (!allowed.includes(out)) fail(`${where} has no output "${out.slice(0, 40)}" (it has: ${allowed.join(', ') || 'none'})`);
-    if (next === null) { to.delete(out); continue; }
+    if (next === null) continue;
     if (typeof next !== 'string' || !byId.has(next)) fail(`${where}: output "${out}" leads to a block that is not there: ${String(next).slice(0, 80)}`);
     if (byId.get(next).type === 'start') fail(`${where}: nothing can lead to the Start block`);
-    to.set(out, next);
+    to.push([out, next]);
   }
-  return [...to].filter(([, next]) => byId.has(next)).map(([out, next]) => before.find((e) => e.out === out && e.to === next) || { id: newId(), from: node.id, out, to: next });
+  return [...kept, ...to.map(([out, next]) => before.find((e) => e.out === out && e.to === next) || { id: newId(), from: node.id, out, to: next })];
 }
 
 const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments), flows: list(doc.flows) });
@@ -343,7 +348,7 @@ function upsertFlow(workspace, args, { file, redactor }) {
   texts(next, args, old, opened && opened.shown, what, redactor);
   const ignored = [];
   if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, redactor, remove: [], arrangeAll: args.arrange === true }, what, ignored);
-  const changes = old ? [`~ flow "${old.name}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
+  const changes = old ? [`~ flow "${redactor.text(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
   return finish(workspace, doc, next, old, changes, ignored);
 }
 
@@ -361,7 +366,7 @@ function patchFlow(workspace, args, { file, redactor }) {
   if (args.blocks !== undefined || remove.length > 0 || args.arrange === true) {
     next = graph(workspace, file, next, args.blocks === undefined ? [] : readBlocks(args.blocks), opened, { merge: true, redactor, remove, arrangeAll: args.arrange === true }, what, ignored);
   }
-  return finish(workspace, doc, next, opened.flow, [`~ flow "${opened.flow.name}": ${what.join(', ') || 'no change'}`], ignored);
+  return finish(workspace, doc, next, opened.flow, [`~ flow "${redactor.text(opened.flow.name)}": ${what.join(', ') || 'no change'}`], ignored);
 }
 
 /** The flow with the blocks that were given. `merge`: over those it has; otherwise in their place. */
@@ -397,12 +402,12 @@ function graph(workspace, file, flow, given, opened, { merge, redactor, remove, 
   return place(next, fresh, arrangeAll || !opened || ![...before.values()].some((n) => n.type !== 'start' && byId.has(n.id)));
 }
 
-function deleteFlow(workspace, { flow: wanted }) {
+function deleteFlow(workspace, { flow: wanted }, { redactor }) {
   const doc = begin(workspace);
   const { flow, error } = findFlow(doc.flows, wanted);
   if (!flow) fail(`${error}: list_flows gives the ids`);
   doc.flows = doc.flows.filter((f) => !isPlain(f) || f.id !== flow.id);
-  return { doc, id: flow.id, changes: [`- flow "${flow.name}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
+  return { doc, id: flow.id, changes: [`- flow "${redactor.text(flow.name)}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
 }
 
 module.exports = { upsertFlow, patchFlow, deleteFlow };

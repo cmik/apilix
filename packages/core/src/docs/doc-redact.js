@@ -169,9 +169,14 @@ const URL_IN_TEXT = /(?<![a-z0-9+.\-:/])(?:[a-z0-9+.-]+:)?\/\/[^\s<>"',;]+/gi;
 const BEARER_IN_TEXT = /\b(Bearer|Basic)([ \t]+)([^\s,;"']+)/gi;
 
 /** Redact literal `Bearer <value>` / `Basic <value>` credentials in free text. */
-function redactAuthSchemesInText(text) {
-  return text.replace(BEARER_IN_TEXT, (m, scheme, ws, value) => (isVarRefOnly(value) ? m : `${scheme}${ws}${REDACTED}`));
+function redactAuthSchemesInText(text, isCode) {
+  return text.replace(BEARER_IN_TEXT, (m, scheme, ws, value) => (isVarRefOnly(value) || (isCode && noLiteral(value)) ? m : `${scheme}${ws}${REDACTED}`));
 }
+
+/** In a script: `Bearer ${token}` reads a variable, and "a Bearer token" in a comment is a sentence. */
+const TEMPLATE_ONLY = /^\$\{[^{}]*(\}[`)\]}]*)?$/;
+const PLAIN_WORD = /^[a-z]{1,12}[`)\]}.:!?]*$/;
+const noLiteral = (value) => TEMPLATE_ONLY.test(value) || PLAIN_WORD.test(value) || isVarRefOnly(value.replace(/[`)\]]{1,20}$/, ''));
 
 /** Redact one URL candidate while keeping unbalanced trailing closers like ')'. */
 function redactUrlCandidate(m) {
@@ -193,9 +198,9 @@ function redactUrlCandidate(m) {
  * every scheme URL is redacted individually; otherwise the whole value is.
  * Literal Bearer/Basic credentials in the text are redacted as well.
  */
-function redactUrlsInText(text, includeCredentials) {
+function redactUrlsInText(text, includeCredentials, isCode = false) {
   if (includeCredentials || typeof text !== 'string' || text === '') return text;
-  const scrubbed = redactAuthSchemesInText(text);
+  const scrubbed = redactAuthSchemesInText(text, isCode);
   URL_IN_TEXT.lastIndex = 0;
   if (URL_IN_TEXT.test(scrubbed)) {
     URL_IN_TEXT.lastIndex = 0;

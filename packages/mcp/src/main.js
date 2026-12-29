@@ -84,7 +84,7 @@ async function runMcp(argv, io = {}, hooks = {}) {
   async function syncRights() {
     if (!app) return false;
     let res;
-    try { res = await app.act('agent.rights', {}); } catch { return false; } // the calls need the app anyway
+    try { res = await app.act('agent.rights', { features: Object.keys(policyLib.FEATURES) }); } catch { return false; } // the calls need the app anyway
     const managed = !!res && res.managed === true;
     const key = JSON.stringify(managed ? res.doc : null);
     if (key === lastRights) return false;

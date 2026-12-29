@@ -60,7 +60,9 @@ function runnerOf(rights: string[], h: { hosts: string[]; any: boolean }): unkno
 /** Start from what the server runs with (or the defaults), so that turning the setting on changes nothing by itself. */
 export function startingDoc(fromServer?: RightsDoc): RightsDoc {
   const g = fromServer?.global;
-  const doc: RightsDoc = { version: 1, global: fullBlock(g ?? undefined, fromServer) };
+  // what the server does not name, it does not grant; but an older one does not know the flows: they go with the requests they show
+  const flows = g && !('flows' in g) && rightsOf(g, 'requests').includes('read') ? { flows: ['read'] } : {};
+  const doc: RightsDoc = { version: 1, global: fullBlock(g ? { ...g, ...flows } : undefined, fromServer) };
   if (fromServer?.workspaces && Object.keys(fromServer.workspaces).length) doc.workspaces = JSON.parse(JSON.stringify(fromServer.workspaces));
   // the rights of workspaces the agent creates: dropping them would fall back to the server's broader default
   if (fromServer?.created && typeof fromServer.created === 'object') doc.created = JSON.parse(JSON.stringify(fromServer.created));
@@ -68,7 +70,7 @@ export function startingDoc(fromServer?: RightsDoc): RightsDoc {
 }
 
 /** Is the connected server one that does not know the flows? It would refuse the whole document, and grant nothing. */
-export const isOldServer = (hello: { features?: string[] } | null): boolean => !!hello && !hello.features?.includes('flows');
+export const isOldServer = (said: { features?: unknown } | null): boolean => !!said && !(Array.isArray(said.features) && said.features.includes('flows'));
 /** The document without the feature an old server does not know. */
 export function forOldServer(doc: RightsDoc): RightsDoc {
   const { flows: _flows, ...global } = doc.global ?? {};

@@ -55,6 +55,10 @@ describe('agent rights managed in the app', () => {
   it('an older server gets a document without the feature it does not know', () => {
     const doc = { version: 1, global: { requests: ['read'], flows: ['read'] }, workspaces: { w: { flows: [], docs: ['read'] } }, created: { flows: ['read'] } };
     expect(forOldServer(doc)).toEqual({ version: 1, global: { requests: ['read'] }, workspaces: { w: { docs: ['read'] } }, created: {} });
+    // turned on with an older server connected: what it does not name keeps its default, never more than the requests
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: ['read'], docs: [] } }).global, 'flows')).toEqual(['read']);
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: ['read'], docs: [] } }).global, 'docs')).toEqual([]);
+    expect(rightsOf(startingDoc({ version: 1, global: { requests: [] } }).global, 'flows')).toEqual([]);
     expect([isOldServer(null), isOldServer({}), isOldServer({ features: ['requests'] }), isOldServer({ features: ['flows'] })]).toEqual([false, true, true, false]);
   });
 });

@@ -275,6 +275,23 @@ describe('flows that quote a secret', () => {
     edited.flows![0].name = 'New';
     expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });
   });
+  it('never lose a value because the server sends a row back trimmed or in another order', () => {
+    const secret = (key: string, value: string) => ({ key, value, secret: true, enabled: true });
+    const of = (inputs: object[], rules: object[] = []) => ({ environments: [{ _id: 'e', name: 'E', values: [secret('k', 'first-one'), secret('l', 'second-one')] }], collections: [], globalVariables: {},
+      flows: [{ id: 'f', name: 'F', version: 1, edges: [], nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs } }, { id: 'c', type: 'condition', x: 0, y: 0, data: { rules } }] }] }) as unknown as WorkspaceData;
+    const back = (data: WorkspaceData, inputs: object[], rules: object[] = []) => {
+      const edited = redactDoc(data) as any;
+      edited.flows[0].nodes[0].data.inputs = inputs; edited.flows[0].nodes[1].data.rules = rules;
+      return restoreSecrets(edited, data).flows![0].nodes.map((n: any) => n.data.inputs ?? n.data.rules);
+    };
+    const two = of([{ name: 'a ', value: 'first-one' }, { name: 'b ', value: 'second-one' }]);
+    expect(back(two, [{ name: 'b', value: PLACEHOLDER }])[0]).toEqual([{ name: 'b', value: 'second-one' }]);
+    expect(back(two, [{ name: 'n', value: '1' }, { name: 'a', value: PLACEHOLDER }])[0]).toEqual([{ name: 'n', value: '1' }, { name: 'a', value: 'first-one' }]);
+    const rule = of([], [{ value: 'first-one', op: 'equals', path: '', name: 'x', on: 'variable' }]);
+    expect(back(rule, [], [{ on: 'variable', name: 'x', op: 'equals', value: PLACEHOLDER }])[1]).toEqual([{ on: 'variable', name: 'x', op: 'equals', value: 'first-one' }]);
+    // no counterpart: refused, not written as it is shown
+    expect(() => back(two, [{ name: 'other', value: PLACEHOLDER }])).toThrow(/hidden value/);
+  });
   it('keep their real values when an agent adds, moves or removes something before them', () => {
     const v = (id: string, value: string) => ({ id, type: 'variable', x: 0, y: 0, data: { name: id, mode: 'value', value } });
     const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {},

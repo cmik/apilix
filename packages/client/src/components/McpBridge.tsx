@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
-import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, getHello, setHello } from '../utils/agentSupport';
+import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
 import { getEffectiveRoutes } from '../utils/mockRoutes';
@@ -202,9 +202,10 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       return { ok: true };
     }
     if (method === 'agent.rights') {
+      // the server says which features it knows: one that does not know the flows would refuse the whole document
       // the rights of the server when the user manages them here (Settings > Agent); read again before each call
       const doc = (s.settings.agentRights ?? null) as RightsDoc | null;
-      return { managed: s.settings.agentRightsManaged === true, doc: doc && isOldServer(getHello()) ? forOldServer(doc) : doc };
+      return { managed: s.settings.agentRightsManaged === true, doc: doc && isOldServer(p) ? forOldServer(doc) : doc };
     }
     if (method === 'history.list') {
       // what was sent from the open workspace: no headers, bodies or snapshots of the request
