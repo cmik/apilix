@@ -22,7 +22,7 @@ const MAX_INPUTS = 50;
 const MAX_RULES = 20;
 const MAX_RETRIES = 10;
 const MAX_WAIT_MS = 5 * 60 * 1000;
-const MAX_LOOP = 500; // a flow stops after 1000 steps, and a turn takes two at least
+const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the loops themselves not counted
 const DEFAULT_LOOP = 100;
 const MAX_POSITION = 1e6;
 

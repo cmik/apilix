@@ -20,6 +20,8 @@ import {
   IconFlow,
 } from './Icons';
 
+import { showFlowsUsing } from '../utils/flowUse';
+
 const WorkspaceManagerModal = lazy(() => import('./WorkspaceManagerModal'));
 
 type View = 'request' | 'runner' | 'environments' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
@@ -107,7 +109,7 @@ export default function ActivityBar({
           return (
             <button
               key={key}
-              onClick={() => { if (key !== state.view) onNavigate?.(); else if (mobile) onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
+              onClick={() => { if (key === 'flows') showFlowsUsing(null); /* the page itself, not what a request asked for */ if (key !== state.view) onNavigate?.(); else if (mobile) onActiveTap?.(); startTransition(() => dispatch({ type: 'SET_VIEW', payload: key })); }}
               title={label}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded transition-colors ${mobile ? 'min-w-[4.25rem] px-2 py-1.5 shrink-0' : 'w-full py-2.5'} ${
                 active

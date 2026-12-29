@@ -1,0 +1,150 @@
+# Flows
+
+A flow chains requests on a canvas: read a value in one response and use it in the next, choose a path with a condition, repeat a part for each item of a list. No script is needed. Open **Flows** in the Activity Bar.
+
+![A flow after its run](images/flows-editor.png)
+
+Use a flow for a journey through an API (sign in, list the orders, read each one, sign out). To run the requests of a collection one after the other, or with a data file, the [Collection Runner](Collection-Runner) is simpler.
+
+---
+
+## Table of Contents
+
+- [Build a Flow](#build-a-flow)
+- [The Blocks](#the-blocks)
+- [Variables](#variables)
+- [Success, Failure and Attempts](#success-failure-and-attempts)
+- [Run a Flow](#run-a-flow)
+- [Command Line](#command-line)
+- [Find the Flows That Use a Request](#find-the-flows-that-use-a-request)
+- [Security](#security)
+- [Older Versions Remove Flows](#older-versions-remove-flows)
+- [Limits](#limits)
+
+---
+
+## Build a Flow
+
+1. **Flows → New flow**. A new flow holds its **Start** block.
+2. Add a block: click it in the bar (it goes after the chosen block and is linked to it), drag it onto the canvas, or drag a request from the side panel.
+3. Link blocks by dragging from an output (the dots on the right of a block) to another block. Let the link go on the empty canvas to choose the block to put there. An output has one link: a new one takes the place of the old one.
+4. Click a block to set it in the panel on the right.
+
+| Action | How |
+|---|---|
+| Choose several blocks | <kbd>Shift</kbd> + drag, or <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + click |
+| Copy, paste, duplicate | <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>C</kbd>, <kbd>V</kbd>, <kbd>D</kbd> (also from one flow to another) |
+| Delete | <kbd>Delete</kbd> or <kbd>Backspace</kbd> |
+| Undo, redo | <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd>, <kbd>Shift</kbd> to redo |
+| Put the blocks in order | **Arrange** |
+
+What keeps a flow from running is shown on the block and in the **problems** list at the top; **Run** is off until it is fixed. A request that was deleted is such a problem: choose another one with **Change…**.
+
+A flow uses the requests of your collections, it does not copy them: a change of the request applies to the flow. On a phone, flows can be read and run, not edited.
+
+## The Blocks
+
+| Block | What it does | Outputs |
+|---|---|---|
+| **Start** | Where the flow starts. Holds its **inputs** (variables with a default value) and the environment to use; without one, the active environment. | next |
+| **Request** | Sends a request of a collection, with its authentication, scripts, assertions and schemas. | success, failure |
+| **Condition** | Checks one or more rules on a response (status, header, JSON field, body, time: the same checks as the Assertions tab) or on a variable. | true, false |
+| **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
+| **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
+| **Delay** | Waits. | next |
+| **End** | Ends the flow, as a success or a failure, with a message. | |
+
+- A block that reads a response can name the request block it comes from, or take the last response received. After a run, the fields of that response are suggested.
+- A path is written like `data.items[0].id`; `$` is the whole body. An XML response is read as in the [Assertions tab](Scripting).
+- The last block of a loop goes back to the loop by itself: no link is needed.
+- An output without a link ends the flow, or the turn of the loop. A **failure** without a link stops the flow, which fails.
+
+## Variables
+
+Use the variables of a flow like any other: `{{token}}` in a request, a block, or an expected value. They win over the environment, the globals and the variables of the collection, and exist only during the run. What a script changes with `apx.environment.set()` is seen by the next blocks, and is not saved in your environment.
+
+In a loop named `item`:
+
+| Variable | Value |
+|---|---|
+| `{{item}}` | The item, as JSON when it is an object |
+| `{{item.id}}` | A field of the item |
+| `{{index}}` | Its position, from 0 |
+
+In scripts, read them with `apx.variables.get("token")`.
+
+## Success, Failure and Attempts
+
+A request with tests or assertions succeeds when they all pass, whatever its status: a test that expects a 404 is a success on a 404. Without any, a status of 400 or more is a failure, and so is a request without an answer. A linked schema is not a check of this kind: in `strict` mode a response that does not match is a failure, in `warn` mode it changes nothing.
+
+**Try again on failure** sends the request again, after a delay, before the failure output is followed.
+
+`setNextRequest()` has no effect in a flow: the links decide. `apx.execution.skipRequest()` works.
+
+## Run a Flow
+
+**Run** starts the flow; **Pause**, **Resume** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.
+
+A run goes on when you look at another page, and stops when the window is closed or reloaded. The last run of each flow is kept until then, in memory only. Its requests also appear in the Console, not in the request history.
+
+## Command Line
+
+Export the workspace (**Workspaces → Export**), then:
+
+```bash
+apilix flow list workspace.json
+apilix flow run workspace.json --flow "Checkout" --var user=ada --env Staging
+apilix flow run workspace.json --flow "Checkout" --reporter junit --out flow.xml
+```
+
+| Option | |
+|---|---|
+| `--flow <name or id>` | Not needed when the workspace has only one |
+| `--var name=value` | Gives an input of the Start block its value (repeatable) |
+| `--env <name>` or `--environment <file>` | Another environment than the one of the flow |
+| `--globals <file>` | Globals, over those of the workspace |
+| `--reporter table`, `json` or `junit`, `--out <file>` | |
+
+The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` for a mistake in the command or the flow. `apilix flow run --help` lists the other options (domains, certificates, proxy, schemas), which are those of `apilix run`.
+
+- Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
+- SQLite requests do not run from the command line, as with `apilix run`.
+- The JSON report holds the responses as they were received. Do not publish it when they are private.
+
+## Find the Flows That Use a Request
+
+- In the collection tree, the menu of a request shows **Used in 2 flows…** and leads to them.
+- The search of the Flows page looks in the names of the flows and of their requests.
+- Before a request, a folder or a collection is deleted, the flows that will not start any more are named.
+
+An AI agent can list and read flows through the [MCP server](MCP-Server) (`list_flows`, `get_flow`). It cannot change or run them.
+
+## Security
+
+- The allowed domains and the protection of secret variables are those of each collection, as in the Runner. A refused domain can be allowed from the results.
+- A variable of the flow that takes the value of a protected variable is protected too: scripts cannot read it, and it shows as `••••••`.
+- Scripts of an imported collection stay off until you review them, in a flow as elsewhere.
+
+## Older Versions Remove Flows
+
+**Version 1.0.0-beta.40 and earlier do not know flows, and remove them from a workspace as soon as they save it.** This matters when you go back to an older version, or share a workspace by sync with someone who has not updated: update every device first. The flows can be found again in a [snapshot](Workspaces) taken before.
+
+A workspace export holds its flows; the export of a single collection does not.
+
+## Limits
+
+| | |
+|---|---|
+| Blocks in a flow | 200 |
+| Turns of a loop | 100 by default, 500 at most |
+| Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
+| Duration of a run | 30 minutes |
+| Delay | 5 minutes |
+
+One request is sent at a time. A flow cannot call another flow, nor be used in a schedule. Flows are run by the local server: the [web version](Web-Version) needs the local agent.
+
+## See Also
+
+- [Collection Runner](Collection-Runner) — run a collection, with a data file or on a schedule
+- [Variables & Environments](Variables-and-Environments)
+- [Response Schemas](Response-Schemas)

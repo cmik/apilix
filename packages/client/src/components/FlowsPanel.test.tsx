@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { useReducer, useState } from 'react';
 import type { ApilixFlow, AppAction, AppState } from '../types';
@@ -9,6 +9,7 @@ const ctx = vi.hoisted(() => ({ current: null as unknown as { state: AppState; d
 vi.mock('../store', async (original) => ({ ...(await original<object>()), useApp: () => ctx.current }));
 vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
 import FlowsPanel from './FlowsPanel';
+import { showFlowsUsing } from '../utils/flowUse';
 import BlockSettings from './flows/BlockSettings';
 
 beforeAll(() => {
@@ -61,6 +62,34 @@ describe('the list of flows', () => {
     expect(screen.getByRole('button', { name: /problem/ })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Undo'));
     expect(ctx.current.state.flows[0].nodes).toHaveLength(2);
+  });
+
+  it('shows the flows that use a request, asked from the collection tree', () => {
+    const uses = flowOf({ id: 'g', name: 'Order', nodes: [{ id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: 'Login' } }] });
+    render(<App flows={[flowOf(), uses]} />);
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
+    expect(screen.queryByText('Checkout')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'login' } });
+    expect(screen.queryByText('Checkout')).toBeNull();
+    expect(screen.getByText('Order')).toBeInTheDocument();
+    // with a flow open: its list first, then all of them; and nothing in another workspace
+    fireEvent.click(screen.getByText('Order'));
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    act(() => showFlowsUsing({ workspaceId: 'elsewhere', collectionId: 'c', requestId: 'r', name: 'Login' }));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    // a search left behind hides nothing: neither what is asked next, nor the last flow
+    fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'checkout' } });
+    act(() => showFlowsUsing({ workspaceId: `w${workspace}`, collectionId: 'c', requestId: 'r', name: 'Login' }));
+    expect(screen.getByText('Order')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'checkout' } });
+    fireEvent.click(screen.getByLabelText('Delete Checkout'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(screen.getByText('Order')).toBeInTheDocument();
   });
 
   it('opens an imported flow with broken entries', async () => {

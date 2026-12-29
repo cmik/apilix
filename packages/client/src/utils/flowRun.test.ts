@@ -94,6 +94,9 @@ describe('a run', () => {
     expect(trimBodies(heavy, 15).map(s => s.bodyDropped === true)).toEqual([true, false]);
     expect(trimBodies(steps, 15).map(s => s.bodyDropped === true)).toEqual([true, true, false]);
     expect(applyFlowEvent({ status: 'running' } as never, 'later', {})).toEqual({ status: 'running' });
+    let run = { status: 'running', startedAt: 0, steps: [], nodes: new Map(), taken: new Set() } as never;
+    for (const out of ['each', 'each', 'done']) run = applyFlowEvent(run, 'step-end', step({ type: 'loop', nodeId: 'l', out })) as never;
+    expect((run as unknown as { nodes: Map<string, { count: number }> }).nodes.get('l')!.count).toBe(2);
   });
 });
 
