@@ -3,6 +3,7 @@
  * the only writer. Secret values never leave the app: the copy it hands out carries a placeholder, and the placeholder
  * is replaced by the real value again when the changes come back.
  */
+import { flowContent, readFlows } from '@apilix/core/flow-model';
 import { sha256 } from './webCrypto';
 import type { RequestTab, WorkspaceData } from '../types';
 import { findItemInTree } from './treeHelpers';
@@ -223,6 +224,12 @@ export function sensitiveChanges(
     cmp(`Mock route ${r.method} ${r.path}: script`, text(curRoutes.get(id)?.script) || null, text(r.script) || null);
     cmp(`Mock route ${r.method} ${r.path}: script waiting for review`, waitingOf(curRoutes.get(id)), waitingOf(r));
   }
+  // what a flow sends, where, and with which values; blocks that only moved do not count
+  const flowText = (f: unknown) => JSON.stringify(flowContent(f), null, 1);
+  for (const was of readFlows(cur.flows)) {
+    const now = readFlows(nxt.flows).find((f) => f.id === was.id);
+    if (now) cmp(`Flow "${was.name}"`, flowText(was), flowText(now));
+  }
   const schemaText = (s: any) => `name: ${s.name}\n${JSON.stringify(s.schema, null, 1)}`;
   for (const was of cur.responseSchemas ?? []) {
     const now = (nxt.responseSchemas ?? []).find((s: any) => s.id === was.id);
@@ -291,6 +298,9 @@ export function deletions(current: WorkspaceData, next: WorkspaceData): string[]
   gone('mockCollections', (c) => c.id, (c) => `Mock collection "${c.name}"`);
   gone('mockRoutes', (r) => r.id, (r) => `Mock route ${r.method} ${r.path}`);
   gone('responseSchemas', (s) => s.id, (s) => `Response schema "${s.name}"`);
+  // as the store will read them: an entry that is not a flow is dropped there
+  const flowsLeft = new Set(readFlows(nxt.flows).map((f) => f.id));
+  for (const f of readFlows(cur.flows)) if (!flowsLeft.has(f.id)) out.push(`Flow "${f.name}"`);
 
   // saved examples of requests that stay: an example replaced by another one is gone too
   const examplesOf = (doc: Record<string, any>) => {

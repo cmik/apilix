@@ -7,7 +7,7 @@ import type { AppCollection, AppState, WorkspaceData } from '../types';
  */
 export function workspaceDataFromState(
   state: Pick<AppState, 'environments' | 'activeEnvironmentId' | 'databases' | 'activeDatabaseId' | 'collectionVariables'
-    | 'globalVariables' | 'globalVariableMeta' | 'cookieJar' | 'mockCollections' | 'mockRoutes' | 'mockPort' | 'responseSchemas'>,
+    | 'globalVariables' | 'globalVariableMeta' | 'cookieJar' | 'mockCollections' | 'mockRoutes' | 'mockPort' | 'responseSchemas' | 'flows'>,
   collections: AppCollection[],
 ): Required<WorkspaceData> {
   return {
@@ -24,6 +24,7 @@ export function workspaceDataFromState(
     mockRoutes: state.mockRoutes,
     mockPort: state.mockPort,
     responseSchemas: state.responseSchemas,
+    flows: state.flows,
   };
 }
 

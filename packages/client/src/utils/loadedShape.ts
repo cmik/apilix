@@ -1,3 +1,4 @@
+import { readFlows } from '@apilix/core/flow-model';
 import type { AppCollection, CollectionItem, WorkspaceData } from '../types';
 import { normalizeGlobalState } from './globalVariables';
 
@@ -96,6 +97,7 @@ export function loadedShape(data: WorkspaceData, ...alike: WorkspaceData[]): Wor
     mockRoutes: data.mockRoutes ?? [],
     mockPort: data.mockPort ?? 3002,
     responseSchemas: data.responseSchemas ?? [],
+    flows: readFlows(data.flows),
   };
 }
 
@@ -108,5 +110,5 @@ export function filledFrom(data: WorkspaceData, base: WorkspaceData): WorkspaceD
 /** Whether the workspace holds anything a pull could overwrite. */
 export function hasContent(data: WorkspaceData): boolean {
   const filled = (v: unknown) => Object.keys(v ?? {}).length > 0;
-  return [data.collections, data.environments, data.databases, data.globalVariables, data.collectionVariables, data.mockCollections, data.mockRoutes, data.responseSchemas].some(filled);
+  return [data.collections, data.environments, data.databases, data.globalVariables, data.collectionVariables, data.mockCollections, data.mockRoutes, data.responseSchemas, data.flows].some(filled);
 }

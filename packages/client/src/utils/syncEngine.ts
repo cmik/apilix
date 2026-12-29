@@ -351,7 +351,7 @@ function editedSince(baseData: WorkspaceData, localData: WorkspaceData, syncConf
 const known = (data: WorkspaceData) => ({
   collections: data.collections, environments: data.environments, activeEnvironmentId: data.activeEnvironmentId, databases: data.databases,
   collectionVariables: data.collectionVariables, globalVariables: data.globalVariables, globalVariableMeta: data.globalVariableMeta,
-  cookieJar: data.cookieJar, mockCollections: data.mockCollections, mockRoutes: data.mockRoutes, mockPort: data.mockPort, responseSchemas: data.responseSchemas,
+  cookieJar: data.cookieJar, mockCollections: data.mockCollections, mockRoutes: data.mockRoutes, mockPort: data.mockPort, responseSchemas: data.responseSchemas, flows: data.flows,
 });
 
 /**

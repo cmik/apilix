@@ -82,12 +82,14 @@ describe('mergeWorkspace response schema conflicts', () => {
     expect(one.merged.responseSchemas![0].version).toBe(2);
   });
 
-  it('delete-vs-edit is a conflict; deleted side is kept as the (empty) local value', () => {
+  it('delete-vs-edit is a conflict; the edited schema is kept until the user decides', () => {
     const base = ws([edited('a', 'A', 'base', 1)]);
     const { merged, conflicts } = mergeWorkspaces(base, ws([]), ws([edited('a', 'A', 'remote', 2)]));
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0].kind).toBe('delete-vs-edit');
     expect(conflicts[0].local).toBe('');
+    expect(merged.responseSchemas!.map(x => x.schema.title)).toEqual(['remote']);
+    applySchemaResolution(merged, 'a', ''); // the user chose the deletion
     expect(merged.responseSchemas).toEqual([]);
   });
 

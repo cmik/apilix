@@ -53,6 +53,11 @@
       "require": "./src/dataset-source.js",
       "default": "./src/dataset-source.js"
     },
+    "./flow-model": {
+      "types": "./src/flow-model.d.ts",
+      "require": "./src/flow-model.js",
+      "default": "./src/flow-model.js"
+    },
     "./run-presets": {
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
