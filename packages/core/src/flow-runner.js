@@ -187,6 +187,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return secret !== '' && value.includes(secret) && (secret.length >= 4 || template.includes(name));
     });
   };
+  /** An error quotes the values, sometimes cut: not when one of them is protected. `template` is what was compared or read. */
+  const withoutSecret = (text, template, instead) => {
+    const asked = String(template ?? '');
+    return holdsSecret('', text) || (asked.includes('{{') && [...protectedNames()].some((name) => asked.includes(name))) ? instead : text;
+  };
+  const SECRET_RULE = 'The rule is not met (a value is a secret)';
   const setVariable = (name, value, secret) => {
     // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
     const frame = frameOf(name);
@@ -288,13 +294,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const rules = node.data.rules.map((rule) => {
         if (rule.on === 'variable') {
           const checked = checkVariable(rule, variables(), resolve);
-          // the error holds the value, or a part of it
-          return checked.error && isProtected(rule.name) ? { ...checked, error: 'The rule is not met (the value is a secret)' } : checked;
+          if (!checked.error) return checked;
+          return { ...checked, error: isProtected(rule.name) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
         }
         const result = responseOf(rule.from);
         if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
         const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: result.error ? '' : received(result) }, { resolve });
-        return { name: checked.name, passed: checked.passed, error: checked.error };
+        return { name: checked.name, passed: checked.passed, error: checked.error ? withoutSecret(checked.error, rule.assertion.value, SECRET_RULE) : checked.error };
       });
       const passed = node.data.match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed);
       return { out: passed ? 'true' : 'false', rules };
@@ -312,7 +318,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         if (d.mode === 'count') {
           const asked = resolve(d.count).trim();
           total = Number(asked);
-          if (asked === '' || !Number.isInteger(total) || total < 0) throw new BlockError(`"${shown(resolve(d.count))}" is not a number of turns`);
+          if (asked === '' || !Number.isInteger(total) || total < 0) throw new BlockError(withoutSecret(`"${shown(asked)}" is not a number of turns`, d.count, `"${d.count}" is not a number of turns`));
           items = Array.from({ length: Math.min(total, d.max) }, (_, i) => i + 1);
         } else {
           let list;
@@ -338,6 +344,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         return { out: 'done', notes, message: `${frame.items.length} turn${frame.items.length === 1 ? '' : 's'}` };
       }
       const item = frame.items[frame.index];
+      frame.hidden = new Set(); // that of the turn before
       frame.vars = { [d.itemVar]: asText(item), [d.indexVar]: String(frame.index) };
       // {{item.id}}: the plain fields of an item
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);

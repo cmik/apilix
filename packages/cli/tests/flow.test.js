@@ -91,3 +91,15 @@ test('flow list', () => setup(async ({ base, dir }) => {
   assert.equal(r.code, 0);
   assert.match(r.out, /Checkout {2}\(f1, 5 blocks\)/);
 }));
+
+test('flow run: another global of the workspace does not replace a value that cannot be read; the secrets of a collection are its own', () => setup(async ({ base, hits, dir }) => {
+  const doc = workspace(base, { globalVariables: { stage: 'dev-default' } });
+  doc.environments[0].values[0].value = `djEw${'A'.repeat(30)}`;
+  doc.collections.push({ _id: 'other', info: { name: 'Other' }, item: [], variable: [{ key: 'who', value: 'x', secret: true }] });
+  doc.collections[0].variable = [{ key: 'who', value: '42' }];
+  doc.collections[0].item[0].event = [{ listen: 'test', script: { exec: ['apx.test("who", () => apx.expect(apx.variables.get("who")).to.equal("42"));'] } }];
+  const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /1 secret value\(s\) are encrypted/);
+  assert.ok(!hits.join().includes('dev-default'), hits.join());
+}));

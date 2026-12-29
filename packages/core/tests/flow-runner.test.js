@@ -248,3 +248,27 @@ test('lists in variables, empty counts, one-item XML lists, a variable named lik
   const named = await run(flow([n('l', 'loop', { mode: 'count', count: '2' }), n('v', 'variable', { name: 'item', value: 'new{{item}}' }), r('a', 'other', {}, 'c2'), n('w', 'variable', { name: 'y', value: '{{item}}' })], 's>l l>v v>a a>w'));
   assert.deepEqual(named.steps.filter((x) => x.nodeId === 'w').map((x) => x.value.text), ['new1', 'new2']);
 });
+
+test('a secret in what is compared or counted is not told; the next items of a list are not hidden with it', async () => {
+  const cols = collections();
+  cols[0].item.push(req('peek', '/peek', { auth: { type: 'noauth' } }, [script('test', 'apx.test("it is " + apx.iterationData.get("it"), () => {});')]));
+  const secret = { collections: cols, environment: { apiKey: 's3cret-key', list: '["s3cret-key","alpha","bravo"]' }, secretKeys: ['apiKey'] };
+  const looped = await run(flow([n('l', 'loop', { mode: 'variable', variable: 'list', itemVar: 'it' }), r('a', 'peek')], 's>l l>a'), secret);
+  const names = looped.steps.filter((x) => x.result).map((x) => x.result.testResults[0].name);
+  assert.deepEqual(names.slice(1), ['it is alpha', 'it is bravo']);
+  assert.ok(!names[0].includes('s3cret'));
+  const rules = [{ on: 'variable', name: 'x', op: 'gt', value: '{{apiKey}}' }, { on: 'variable', name: 'x', op: 'equals', value: '{{apiKey}}' }];
+  const compared = await run(flow([n('c', 'condition', { rules })], 's>c'), { ...secret, environment: { ...secret.environment, x: '5' } });
+  assert.ok(compared.steps[1].rules.every((x) => x.error) && !JSON.stringify(compared.steps).includes('s3cret'), JSON.stringify(compared.steps[1].rules));
+  const counted = await run(flow([n('l', 'loop', { mode: 'count', count: '{{apiKey}}' })], 's>l'), secret);
+  assert.match(counted.message, /"\{\{apiKey\}\}" is not a number of turns/);
+});
+
+test('JUnit: a request that went well is not a failure when a limit stops the flow after it', () => {
+  const { buildFlowJUnitReport } = require('../src/runner-reporters');
+  const step = (ok) => ({ step: 1, label: 'Poll', loops: [], ok, durationMs: 1, message: ok ? undefined : 'status 500', result: {} });
+  const limited = buildFlowJUnitReport({ flowName: 'F', run: { status: 'failed', message: 'stopped after 1000 steps', durationMs: 1, steps: [step(true)] } });
+  assert.match(limited, /tests="2" failures="1"/);
+  const stopped = buildFlowJUnitReport({ flowName: 'F', run: { status: 'stopped', message: 'Stopped', durationMs: 1, steps: [step(false)] } });
+  assert.doesNotMatch(stopped, /went on/);
+});

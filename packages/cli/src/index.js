@@ -1505,8 +1505,10 @@ async function runFlowCommand(args, io) {
   const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
   const globalsJson = f.globals ? await readJsonFile(io, f.globals, 'globals') : null;
   const environment = normalizeEnvironment(environmentJson);
-  const globals = withoutEncrypted({ ...normalizeVariableMap(workspace.globalVariables || {}, 'globals'), ...normalizeVariableMap(globalsJson, 'globals') });
-  const env = withoutEncrypted(environment.vars, globals.vars);
+  const given = normalizeVariableMap(globalsJson, 'globals');
+  const globals = withoutEncrypted({ ...normalizeVariableMap(workspace.globalVariables || {}, 'globals'), ...given });
+  // only what the user passed takes the place of a value that cannot be read, never another global of the workspace
+  const env = withoutEncrypted(environment.vars, withoutEncrypted(given).vars);
   if (env.count + globals.count > 0) warn(`${env.count + globals.count} secret value(s) are encrypted by the desktop app and were left empty: pass them with --environment or --globals.`);
 
   // a connection that is not complete must not keep a flow that does not use it from running
@@ -1530,10 +1532,9 @@ async function runFlowCommand(args, io) {
   });
 
   const meta = workspace.globalVariableMeta && typeof workspace.globalVariableMeta === 'object' ? workspace.globalVariableMeta : {};
-  const secretKeys = f.allowScriptSecrets ? [] : [...new Set([
-    ...secretVariableNames(environmentJson, globalsJson, ...workspace.collections),
-    ...Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true),
-  ])];
+  const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
+  // those of a collection are for its own requests, as with "apilix run"
+  const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
   const runtimeVars = { ...env.vars, ...globals.vars };
   const sqlApi = createCliDbQueryFn(databases, runtimeVars);
   const mongoApi = createCliMongoQueryFn(databases, runtimeVars);
