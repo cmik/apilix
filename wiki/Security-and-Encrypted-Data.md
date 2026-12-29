@@ -223,11 +223,13 @@ Apilix checks the certificate of every HTTPS and gRPC server it calls: requests,
 The trusted authorities are:
 
 1. **Node's built-in Mozilla CA bundle**
-2. **The authorities added to your system** (macOS Keychain, Windows store, Linux files), for example the one of your company or of `mkcert`
+2. **The authorities added to your system** (macOS Keychain, Windows store, Linux files), for example the one of your company or of `mkcert` (from source, this needs Node.js 22.15 or later)
 3. The file named by `NODE_EXTRA_CA_CERTS`
 4. Your [custom CA certificates](Settings-and-Configuration#custom-ca-certificate)
 
 ### Servers with a self-signed certificate
+
+![A refused certificate, with Trust this server](images/security-certificate-refused.png)
 
 Click **Trust this server** in the notice of the response, the Runner or the load test. Only this server and port are concerned; a redirect to another server is still checked. The list is in **Settings → Requests → Trusted servers**. It is kept on this computer, never in a collection.
 

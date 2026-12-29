@@ -9,7 +9,7 @@ A lightweight, open-source alternative API testing tool — available as a **des
 ## Features
 
 - **Import** Postman collections (v2.1) and environments
-- **Browser Capture** — attach to Chrome via CDP, inspect live network traffic, filter/sort requests, review headers/cookies, and import selected requests into a collection
+- **Browser Capture** (desktop app) — attach to Chrome via CDP, inspect live network traffic, filter/sort requests, review headers/cookies, and import selected requests into a collection
 - **Send HTTP requests** (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)
 - **MongoDB requests** — query, insert, update, delete, aggregate, and run scripts against MongoDB databases directly from a collection; mixed HTTP + MongoDB collections supported in the runner
 - **Database panel** — manage reusable connections and run ad-hoc SQL/CQL, MongoDB, Redis, and DynamoDB operations from a dedicated workspace view
@@ -47,7 +47,7 @@ Pre-built installers are available on the [**GitHub Releases page**](https://git
 | macOS, Apple Silicon | `Apilix-x.x.x-arm64.dmg` |
 | macOS, Intel | `Apilix-x.x.x.dmg` |
 | Windows | `Apilix Setup x.x.x.exe` |
-| Linux | `Apilix-x.x.x.AppImage` |
+| Linux | No desktop installer: `apilix-linux` is the command line; for the app, run it from source |
 
 Download the installer for your platform from the [releases page](https://github.com/cmik/apilix/releases/latest), install, and launch — no Node.js required.
 
@@ -198,7 +198,7 @@ Useful flags:
 
 - `--csv ./data.csv` to run one iteration per CSV row
 - `--iterations 5` to repeat a run without a CSV file
-- `--databases ./databases.json` to enable SQL-like, named MongoDB, Redis, and DynamoDB connections in headless CLI runs
+- `--databases ./databases.json` to enable MySQL, PostgreSQL and named MongoDB connections in headless CLI runs (requests to the other databases fail)
 - `--execute-child-requests` to allow `apx.sendRequest()` inside scripts
 - `--no-conditional-execution` to ignore `setNextRequest()` flow overrides
 - `--timeout 10000` to override the default request timeout
@@ -244,38 +244,13 @@ Database file shape for `--databases`:
     "connectionUri": "mongodb://127.0.0.1:27017",
     "ssl": false,
     "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "sqlite_local",
-    "name": "Local SQLite",
-    "type": "sqlite",
-    "filePath": "./data/app.sqlite",
-    "readonly": false,
-    "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "redis_local",
-    "name": "Local Redis",
-    "type": "redis",
-    "host": "127.0.0.1",
-    "port": 6379,
-    "db": 0,
-    "createdAt": "2026-01-01T00:00:00.000Z"
-  },
-  {
-    "_id": "dynamo_local",
-    "name": "Local DynamoDB",
-    "type": "dynamodb",
-    "region": "us-east-1",
-    "endpoint": "http://127.0.0.1:8000",
-    "createdAt": "2026-01-01T00:00:00.000Z"
   }
 ]
 ```
 
 Database request IDs in collections map to these entries as follows:
 
-- Preferred: `request.database.connectionId` for SQL-like, Redis, and DynamoDB request types.
+- Preferred: `request.database.connectionId` for SQL request types.
 - Legacy SQL compatibility: `request.sql.connectionId` is still supported.
 - MongoDB named connections: `request.mongodb.connection.connectionId`.
 
@@ -473,23 +448,23 @@ Routes are matched in order — the first enabled route whose method and path ma
 
 ## Browser Capture (Chrome CDP)
 
-The **📡 Capture** tab lets you attach Apilix to a Chrome instance exposing the Chrome DevTools Protocol (CDP) and inspect live browser network traffic.
+The **📡 Capture** tab of the desktop app (it is not shown in the web version) lets you attach Apilix to a Chrome instance exposing the Chrome DevTools Protocol (CDP) and inspect live browser network traffic.
 
 ### Connecting
 
-In the **Electron desktop app**:
+To let Apilix start Chrome:
 
 1. Open the **📡 Capture** tab in the sidebar.
 2. Leave the default Chrome path or point it at a custom Chrome/Chromium executable.
 3. Keep the default debug port `9222` unless you launched Chrome on a different port.
 4. Click **Launch Chrome** to start Chrome with remote debugging enabled, then connect automatically.
 
-In **web mode** or if Chrome is already running:
+To connect to a Chrome you start yourself:
 
 1. Start Chrome manually with remote debugging enabled:
 
 ```bash
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-debug-profile
 ```
 
 1. Open the **📡 Capture** tab.
@@ -525,7 +500,7 @@ The table headers are sortable for method, domain, URL, type, status, duration, 
 ### Capture Notes
 
 - **Clear** removes the current capture session without affecting collections already imported.
-- The Electron-only **Launch Chrome** button is a convenience wrapper around Chrome's `--remote-debugging-port` startup flag.
+- The **Launch Chrome** button is a convenience wrapper around Chrome's `--remote-debugging-port` startup flag.
 - Binary response bodies are not fully displayed in the panel; they are shown as binary placeholders where applicable.
 
 ---

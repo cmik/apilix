@@ -29,7 +29,7 @@ Apilix is a lightweight, open-source API development and testing tool built for 
 | 📁 | Collections, folders & tabbed editing | 🔁 | Collection Runner with CSV data-driven testing |
 | 🌍 | Environments & variable scopes | 🎭 | Built-in Mock Server with WebSocket support |
 | ✍️ | Pre-request & test scripts (`pm.*` compatible) | 🔄 | Sync via Git, S3, HTTP, or Team server |
-| 📥 | Import: Postman, OpenAPI, cURL, HAR, Hurl | 🌊 | Chrome CDP browser traffic capture |
+| 📥 | Import: Postman, OpenAPI, cURL, HAR, Hurl | 🌊 | Chrome CDP browser traffic capture (desktop app) |
 | 📤 | Export: Postman, cURL, Hurl, Code Snippets, HTML/Markdown/OpenAPI docs | 🔍 | Response search, JSONPath/JMESPath tester |
 | 🕸️ | GraphQL with schema introspection | 🏷️ | Network timeline, TLS chain, redirect chain |
 | 🍪 | Cookie manager | 🕐 | Request History with snapshot re-open |
@@ -46,14 +46,14 @@ Download the installer for your platform from the [Releases](https://github.com/
 
 | Platform | Installer |
 |---|---|
-| macOS | `Apilix-x.x.x.dmg` |
-| Windows | `Apilix-x.x.x-portable.exe` (portable, no installation required) |
-| Linux | `Apilix-x.x.x.AppImage` |
+| macOS | `Apilix-x.x.x-arm64.dmg` (Apple Silicon), `Apilix-x.x.x.dmg` (Intel) |
+| Windows | `Apilix Setup x.x.x.exe` |
+| Linux | No desktop installer: `apilix-linux` is the command line; for the app, run it [from source](Getting-Started) |
 
 To download the latest release asset from the terminal, use GitHub CLI:
 
 ```bash
-gh release download --repo cmik/apilix --latest --pattern "Apilix*"
+gh release download --repo cmik/apilix --pattern "Apilix*"
 ```
 
 Or use curl for a direct download (macOS example):
@@ -120,7 +120,7 @@ The Apilix UI is divided into five main zones:
 
 | Zone | Description |
 |---|---|
-| **Activity Bar** (far left) | Switch between Collections, Environments, Request History, Globals, Variables, Runner, Flows, Mock Server, Browser Capture, Database, and Schemas |
+| **Activity Bar** (far left) | Switch between Collections, Environments, Request History, Globals, Variables, Runner, Flows, Mock Server, Browser Capture (desktop app), Database, and Schemas |
 | **Sidebar** | Collection tree — browse, create, and organize collections, folders, and requests |
 | **Tab Bar** | Open requests as tabs; each tab saves independently |
 | **Request Builder** | Main editor — URL bar, method picker, Params / Headers / Body / Auth / Scripts / Settings tabs |
@@ -157,7 +157,7 @@ The Apilix UI is divided into five main zones:
 - [Sync & Collaboration](Sync-and-Collaboration) — Git, S3, HTTP, Team server sync; conflict resolution
 
 ### Tools
-- [Browser Capture](Browser-Capture) — Chrome CDP integration, live traffic capture
+- [Browser Capture](Browser-Capture) — desktop app: Chrome CDP integration, live traffic capture
 - [Import & Export](Import-and-Export) — Postman, OpenAPI, cURL, HAR, Hurl
 - [API Documentation](API-Documentation) — Export a collection or folder as HTML, Markdown or OpenAPI docs (app or `apilix docs` CLI), redaction of secrets, saved examples
 - [Code Generation](Code-Generation) — Request code snippets in multiple languages
