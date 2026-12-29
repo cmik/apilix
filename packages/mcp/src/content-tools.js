@@ -18,13 +18,13 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
     for (const env of Array.isArray(f.doc.environments) ? f.doc.environments : []) ctx.redactor.addEnvironment(env && env.values);
     return f;
   }
-  /** The same, with what a flow can hold or quote: its literal values, globals and collection variables. */
+  /** The same, with what a flow can quote: globals and collection variables. */
   async function readFlowsDoc(ctx, file) {
     const f = await readDoc(ctx, file);
-    ctx.redactor.addEnvironment([...flows.sharedVariables(f.doc), ...flows.namedValues(f.doc)]);
+    ctx.redactor.addEnvironment(flows.sharedVariables(f.doc));
     return f;
   }
-  const scrubbed = (ctx, value) => JSON.parse(ctx.redactor.scrub(JSON.stringify(value)));
+  const scrubbed = (ctx, value) => ctx.redactor.scrubDeep(value);
 
   return [
     {
@@ -121,7 +121,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       annotations: READ_ONLY,
       async handler(args, ctx) {
         const f = await readFlowsDoc(ctx, args.workspace);
-        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flow: scrubbed(ctx, flows.publicFlow(f.doc, f.id, args.flow)) };
+        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flow: flows.maskFlow(flows.publicFlow(f.doc, f.id, args.flow), ctx.redactor) };
       },
     },
     {

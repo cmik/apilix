@@ -2,16 +2,17 @@
 
 /** The flows of a workspace document, for reading only (they are made in the app). */
 
-const { readFlows, checkFlow, findFlow, nodeLabel, MAX_FLOWS } = require('@apilix/core/flow-model');
+const { readFlows, checkFlow, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
 const { WorkspaceError } = require('./workspace');
 
+const MAX_TEXT_SHOWN = 4000;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
-/** How a request block names its request: the collection as in list_collections, the request by its id and name. */
-function requestOf(doc, file, node) {
+/** How a request block names its request: the collection as in list_collections, the request by its id and the name it has now (the one it had when it is gone). */
+function requestOf(doc, file, names, node) {
   const index = list(doc.collections).findIndex((c) => isObject(c) && c._id === node.data.collectionId);
-  return { collection: index < 0 ? null : `${file}#${index}`, request: node.data.requestId, name: node.data.name };
+  return { collection: index < 0 ? null : `${file}#${index}`, request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
 }
 
 const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments) });
@@ -21,9 +22,10 @@ const flowName = (raw) => String(raw.name || 'Untitled flow').slice(0, 200);
 function publicFlows(doc, file, request) {
   const wanted = request === undefined ? null : request.trim().toLowerCase();
   const out = [];
+  const names = indexRequests(doc.collections);
   for (const raw of readFlows(doc.flows).slice(0, MAX_FLOWS)) {
     const { flow, issues } = checkFlow(raw, context(doc));
-    const requests = flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, n) })) : [];
+    const requests = flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : [];
     if (wanted !== null && !requests.some((r) => r.request === request || r.name.trim().toLowerCase() === wanted)) continue;
     out.push({ id: raw.id, name: flowName(raw), ...(flow && flow.description ? { description: flow.description } : {}), blocks: list(raw.nodes).length, requests, canRun: !issues.some((i) => i.level === 'error') });
   }
@@ -37,31 +39,38 @@ function publicFlow(doc, file, wanted) {
   const { flow, issues } = checkFlow(raw, context(doc));
   const problems = issues.map((i) => ({ level: i.level, ...(i.nodeId ? { block: i.nodeId } : {}), message: i.message }));
   if (!flow) return { id: raw.id, name: flowName(raw), blocks: [], problems };
+  const names = indexRequests(doc.collections);
   const blocks = flow.nodes.map((n) => {
     const { collectionId: _c, requestId: _r, name: _n, ...settings } = n.data;
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
-    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, n), settings } : { settings: n.data }), outputs };
+    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.type === 'request' ? { ...requestOf(doc, file, names, n), settings } : { settings: n.data }), outputs };
   });
   return { id: flow.id, name: flow.name, ...(flow.description ? { description: flow.description } : {}), blocks, problems };
 }
 
-/** Literal values under names that look like a credential, as rows for the redactor. */
-function namedValues(doc) {
-  const rows = [];
-  const add = (key, value) => { if (typeof key === 'string' && typeof value === 'string') rows.push({ key, value }); };
-  for (const raw of readFlows(doc.flows)) {
-    for (const n of list(raw.nodes)) {
-      const d = isObject(n) && isObject(n.data) ? n.data : {};
-      for (const input of list(d.inputs)) if (isObject(input)) add(input.name, input.value);
-      add(d.name, d.value);
-      for (const rule of list(d.rules)) {
-        if (!isObject(rule)) continue;
-        const check = isObject(rule.assertion) ? rule.assertion : rule;
-        for (const key of [rule.name, check.path, check.name, check.target]) add(typeof key === 'string' ? key.split(/[.[\]'"]+/).filter(Boolean).pop() : undefined, check.value);
-      }
-    }
-  }
-  return rows;
+/**
+ * The answer without credentials: what stands under a name that looks like one, whatever its length, and the passwords in
+ * URLs. Done on this answer only: a value of a flow ("CARD_DECLINED" under `error.code`) must not be masked elsewhere.
+ */
+function maskFlow(flow, redactor) {
+  const text = (v) => (typeof v === 'string' ? redactor.text(v, MAX_TEXT_SHOWN) : v);
+  const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.byName(String(name ?? ''), v)));
+  const lastOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean).pop();
+  const rule = (r) => {
+    const check = isObject(r.assertion) ? r.assertion : r;
+    if (check.value === undefined) return r;
+    // the last name that says something: `password` for the path "$.user.password", or the variable itself
+    const value = [r.name, check.name, lastOf(check.path)].filter(Boolean).reduce((v, name) => named(name, v), check.value);
+    return r.assertion ? { ...r, assertion: { ...check, value } } : { ...r, value };
+  };
+  const settings = (d) => {
+    const out = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, text(v)]));
+    if (d.value !== undefined) out.value = named(d.name, d.value);
+    if (Array.isArray(d.inputs)) out.inputs = d.inputs.map((x) => ({ ...x, value: named(x.name, x.value) }));
+    if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
+    return out;
+  };
+  return redactor.scrubDeep({ ...flow, ...(flow.description ? { description: text(flow.description) } : {}), blocks: flow.blocks.map((b) => ({ ...b, label: text(b.label), settings: settings(b.settings) })) });
 }
 
 /** The variables of the workspace that are not in an environment, with their secret flag. */
@@ -77,4 +86,4 @@ function sharedVariables(doc) {
   return rows;
 }
 
-module.exports = { publicFlows, publicFlow, namedValues, sharedVariables };
+module.exports = { publicFlows, publicFlow, maskFlow, sharedVariables };

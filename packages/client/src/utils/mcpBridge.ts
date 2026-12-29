@@ -27,9 +27,33 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const envKey = (e: any): string | undefined => e?._id ?? e?.id;
 const sameEnv = (a: any, b: any): boolean => envKey(a) !== undefined && envKey(a) === envKey(b);
 
+/** What the user writes in a flow; the rest is ids and choices, which must stay as they are. */
+const FLOW_TEXTS = new Set(['name', 'label', 'description', 'message', 'value', 'count', 'path', 'header']);
+/** A flow whose texts do not quote a secret value. */
+function maskFlowTexts(v: any, secrets: readonly string[], key = '', depth = 0): any {
+  if (typeof v === 'string') return FLOW_TEXTS.has(key) ? secrets.reduce((s, secret) => s.split(secret).join(PLACEHOLDER), v) : v;
+  if (!v || typeof v !== 'object' || depth > 20) return v;
+  if (Array.isArray(v)) return v.map(x => maskFlowTexts(x, secrets, key, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskFlowTexts(x, secrets, k, depth + 1)]));
+}
+/** Put back the texts that come as they were handed out. */
+function restoreFlowTexts(next: any, handed: any, real: any): any {
+  if (typeof next === 'string') return next === handed && typeof real === 'string' ? real : next;
+  if (!next || typeof next !== 'object' || !handed || typeof handed !== 'object' || !real || typeof real !== 'object') return next;
+  if (Array.isArray(next)) return next.map((x, i) => restoreFlowTexts(x, handed[i], real[i]));
+  return Object.fromEntries(Object.entries(next).map(([k, x]) => [k, Object.hasOwn(real, k) ? restoreFlowTexts(x, handed[k], real[k]) : x]));
+}
+/** The secret values of a workspace, the longest first; one too short would be found everywhere. */
+function secretTexts(doc: Record<string, any>): string[] {
+  const { environments, collections, globals } = secretValuesOf(doc as unknown as WorkspaceData);
+  const all = [...Object.values(environments), ...Object.values(collections), globals].flatMap(o => Object.values(o)).filter(v => typeof v === 'string' && v.length >= 4 && v !== PLACEHOLDER);
+  return [...new Set(all)].sort((a, b) => b.length - a.length);
+}
+
 /** A copy of the workspace without any secret value. */
 export function redactDoc(data: WorkspaceData): WorkspaceData {
   const doc = clone(data) as unknown as Record<string, any>;
+  if (Array.isArray(doc.flows) && doc.flows.length > 0) { const secrets = secretTexts(doc); doc.flows = doc.flows.map((f: unknown) => maskFlowTexts(f, secrets)); }
   for (const env of doc.environments ?? []) {
     for (const v of env.values ?? []) if (isSecretRow(v) && v.value) v.value = PLACEHOLDER;
   }
@@ -80,6 +104,10 @@ export function restoreSecrets(next: WorkspaceData, current: WorkspaceData): Wor
     if (vars) for (const k of Object.keys(vars)) vars[k] = fix(vars[k], cur.collectionVariables?.[col._id]?.[k]);
   }
   for (const k of Object.keys(doc.globalVariables ?? {})) doc.globalVariables[k] = fix(doc.globalVariables[k], cur.globalVariables?.[k]);
+  if (Array.isArray(doc.flows) && Array.isArray(cur.flows)) {
+    const secrets = secretTexts(cur);
+    doc.flows = doc.flows.map((f: any) => { const old = cur.flows.find((o: any) => o?.id === f?.id); return old ? restoreFlowTexts(f, maskFlowTexts(old, secrets), old) : f; });
+  }
   for (const db of doc.databases ?? []) {
     const old = (cur.databases ?? []).find((o: Row) => o._id === db._id);
     for (const k of ['password', 'connectionUri', 'sslCert', 'sslKey']) if (db[k] === PLACEHOLDER) db[k] = fix(db[k], old?.[k]);

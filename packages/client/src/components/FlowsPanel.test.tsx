@@ -74,6 +74,14 @@ describe('the list of flows', () => {
     fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'login' } });
     expect(screen.queryByText('Checkout')).toBeNull();
     expect(screen.getByText('Order')).toBeInTheDocument();
+    // a search left behind hides nothing: neither what is asked next, nor the last flow
+    fireEvent.change(screen.getByLabelText('Search flows'), { target: { value: 'checkout' } });
+    act(() => showFlowsUsing({ collectionId: 'c', requestId: 'r', name: 'Login' }));
+    expect(screen.getByText('Order')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    fireEvent.click(screen.getByLabelText('Delete Checkout'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(screen.getByText('Order')).toBeInTheDocument();
   });
 
   it('opens an imported flow with broken entries', async () => {

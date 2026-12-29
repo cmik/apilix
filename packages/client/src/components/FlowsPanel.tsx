@@ -33,7 +33,8 @@ export default function FlowsPanel() {
   const names = useMemo(() => new Map(listRequests(state.collections).map(r => [`${r.collectionId} ${r.requestId}`, r.name])), [state.collections]);
   const open = (id: string | null) => { showFlowsUsing(null); if (id) opened.set(workspaceId, id); else opened.delete(workspaceId); refresh(n => n + 1); };
   const flow = asked ? undefined : state.flows.find(f => f.id === opened.get(workspaceId));
-  const shown = searchFlows(asked ? flowsUsing(state.flows, asked) : state.flows, query, (c, r) => names.get(`${c} ${r}`));
+  const searchable = !asked && state.flows.length > 1; // a search that cannot be seen must not hide anything
+  const shown = asked ? flowsUsing(state.flows, asked) : searchFlows(state.flows, searchable ? query : '', (c, r) => names.get(`${c} ${r}`));
 
   if (flow) return <Suspense fallback={<p className="p-4 text-xs text-slate-500">Loading the editor…</p>}><FlowEditor key={`${workspaceId} ${flow.id}`} flow={flow} onBack={() => open(null)} /></Suspense>;
 
@@ -59,7 +60,7 @@ export default function FlowsPanel() {
           {!mobile && <button type="button" className={primaryClass} disabled={full} title={full ? `A workspace holds ${MAX_FLOWS} flows at most` : undefined} onClick={create}><Svg d={ICON.plus} className="h-3.5 w-3.5" />New flow</button>}
         </div>
         {state.flows.length === 0 && <p className="rounded border border-dashed border-slate-700 p-6 text-center text-xs text-slate-500">No flow in this workspace yet.{mobile && ' Create one on a larger screen.'}</p>}
-        {state.flows.length > 1 && <input type="search" aria-label="Search flows" placeholder="Search by name, or by a request they send" className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-orange-500 focus:outline-none" value={query} onChange={e => setQuery(e.target.value)} />}
+        {searchable && <input type="search" aria-label="Search flows" placeholder="Search by name, or by a request they send" className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-orange-500 focus:outline-none" value={query} onChange={e => setQuery(e.target.value)} />}
         {asked && <p className="flex items-center gap-2 text-xs text-slate-300"><span className="min-w-0 truncate">Flows that use <strong className="text-slate-100">{asked.name}</strong></span><button type="button" className={buttonClass} onClick={() => showFlowsUsing(null)}>Show all</button></p>}
         {state.flows.length > 0 && shown.length === 0 && <p className="text-xs text-slate-500">No flow found.</p>}
         <ul className="space-y-1.5">

@@ -256,3 +256,16 @@ describe('moves between collections and folders', () => {
     expect(changes[0].after).toContain('bearer');
   });
 });
+
+describe('flows that quote a secret', () => {
+  it('are handed out without it, and come back whole', () => {
+    const flow = (value: string) => ({ id: 'sec1', name: 'F', version: 1, edges: [], nodes: [{ id: 'sec1', type: 'variable', x: 0, y: 0, data: { name: 'v', mode: 'value', value } }] });
+    const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {}, flows: [flow('a sec1 b')] } as unknown as WorkspaceData;
+    const handed = redactDoc(data);
+    expect(handed.flows![0]).toEqual(flow(`a ${PLACEHOLDER} b`)); // the ids are left alone
+    expect(restoreSecrets(handed, data).flows).toEqual(data.flows);
+    const edited = structuredClone(handed);
+    edited.flows![0].name = 'New';
+    expect(restoreSecrets(edited, data).flows![0]).toEqual({ ...flow('a sec1 b'), name: 'New' });
+  });
+});
