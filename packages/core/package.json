@@ -62,6 +62,11 @@
       "require": "./src/flow-model.js",
       "default": "./src/flow-model.js"
     },
+    "./flow-layout": {
+      "types": "./src/flow-layout.d.ts",
+      "require": "./src/flow-layout.js",
+      "default": "./src/flow-layout.js"
+    },
     "./run-presets": {
       "require": "./src/run-presets.js",
       "default": "./src/run-presets.js"
