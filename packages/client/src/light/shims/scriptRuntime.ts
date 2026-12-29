@@ -65,7 +65,7 @@ export async function runScript(code: string, response: unknown, variables: Scop
     // a script that reads no other response than the last one is not given them all
     flowResponses: code.includes('response') ? deps.flowResponses ?? [] : [],
     context: { environment, collectionVariables, globals, dataRow, collVars, cookies, mockBase: null, mongoConnections: {}, databases: [] },
-  }, child, undefined, ended.signal).finally(() => { clearInterval(watch); deps.signal?.removeEventListener('abort', stop); });
+  }, child, undefined, ended.signal).finally(() => { ended.abort('The script is over'); /* and the requests it did not wait for */ clearInterval(watch); deps.signal?.removeEventListener('abort', stop); });
   // a script that was cut short says nothing of these
   return { ...outcome, tests: [...outcome.tests, ...schemaTests], removed: outcome.removed ?? { environment: [], collectionVariables: [], globals: [] }, flow: outcome.flow ?? { set: {}, removed: [] } };
 }

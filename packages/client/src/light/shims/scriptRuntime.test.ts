@@ -53,5 +53,12 @@ describe('Script block in the browser', () => {
     await stopped;
   });
 
+  it('ends the requests the script did not wait for', async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(runScriptInWorker).mockImplementation(async (_c, _r, _v, _d, child) => { void child!({ name: 'slow' }, {}); return { tests: [] } as never; });
+    await runScript('x', null, {}, { context, executeRequestFn: (_item, ctx) => { signal = ctx.signal as AbortSignal; return new Promise(() => {}); } });
+    expect(signal!.aborted).toBe(true);
+  });
+
   it('copies a scope without some names', () => { expect(without({ a: '1', b: '2' }, ['a', 'z'])).toEqual({ b: '2' }); });
 });
