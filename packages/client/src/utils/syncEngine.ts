@@ -297,13 +297,13 @@ export async function pullForMerge(
   const baseData = await resolveMergeBaseData(syncConfig, localData) ?? emptyBase(localData);
   const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, baseData), baseData, localData) : localData;
 
-  const [scopedLocalData, scopedRemoteData] = sidesToMerge(localData, remoteData, syncConfig);
+  const [scopedBaseData, scopedLocalData, scopedRemoteData] = sidesToMerge(baseData, localData, remoteData, syncConfig);
 
   // Nothing to keep in a workspace that never sends its version: exactly the remote, not a merge that may write it otherwise.
   const asRemote = syncConfig.readOnly && !remoteWasEmpty && !editedSince(baseData, localData, syncConfig);
   const mergeResult: MergeResult = asRemote
     ? { merged: { ...scopedRemoteData, cookieJar: localData.cookieJar, activeEnvironmentId: localData.activeEnvironmentId }, conflicts: [], autoMergedCount: 0 }
-    : mergeWorkspaces(applyScopedLocalOverrides(baseData, localData, syncConfig), scopedLocalData, scopedRemoteData);
+    : mergeWorkspaces(scopedBaseData, scopedLocalData, scopedRemoteData);
 
   return {
     baseData,
@@ -316,10 +316,14 @@ export async function pullForMerge(
   };
 }
 
-/** Both sides with what is not synced as it is here, and the latest OAuth tokens of the two. */
-function sidesToMerge(localData: WorkspaceData, remoteData: WorkspaceData, syncConfig: SyncConfig): [WorkspaceData, WorkspaceData] {
+/**
+ * The base and both sides with what is not synced as it is here, and the latest OAuth tokens of the two sides. The base
+ * gets them as well: a request that was only sent here can still be changed or deleted by the other side.
+ */
+function sidesToMerge(baseData: WorkspaceData, localData: WorkspaceData, remoteData: WorkspaceData, syncConfig: SyncConfig): [WorkspaceData, WorkspaceData, WorkspaceData] {
   const [local, remote] = withLatestTokens(localData.collections, remoteData.collections);
   return [
+    { ...applyScopedLocalOverrides(baseData, localData, syncConfig), collections: withLatestTokens(baseData.collections, local)[0] },
     { ...applyScopedLocalOverrides(localData, localData, syncConfig), collections: local },
     { ...applyScopedLocalOverrides(remoteData, localData, syncConfig), collections: remote },
   ];
@@ -439,8 +443,8 @@ export async function rebaseAfterStale(
 
   const remoteWasEmpty = remoteResult.data === null;
   const remoteData = remoteResult.data ? loadedShape(filledFrom(remoteResult.data as WorkspaceData, previousRemoteData), previousRemoteData, localData) : localData;
-  const [scopedLocalData, scopedRemoteData] = sidesToMerge(localData, remoteData, syncConfig);
-  const mergeResult = mergeWorkspaces(applyScopedLocalOverrides(previousRemoteData, localData, syncConfig), scopedLocalData, scopedRemoteData);
+  const [scopedBaseData, scopedLocalData, scopedRemoteData] = sidesToMerge(previousRemoteData, localData, remoteData, syncConfig);
+  const mergeResult = mergeWorkspaces(scopedBaseData, scopedLocalData, scopedRemoteData);
 
   return {
     baseData: previousRemoteData,

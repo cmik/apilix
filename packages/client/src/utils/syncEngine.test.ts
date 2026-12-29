@@ -304,6 +304,17 @@ describe('scripts received by sync', () => {
       expect(mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: there } });
     });
 
+    it('do not stand in the way of a change or a deletion of the other side', async () => {
+      serve(data(oauth({ scopes: ['more'] })));
+      const changed = await pullForMerge(cfg, data(here));
+      expect(changed.mergeResult.conflicts).toEqual([]);
+      expect(changed.mergeResult.merged.collections[0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R2' });
+      serve(makeData());
+      const deleted = await pullForMerge(cfg, data(here));
+      expect(deleted.mergeResult.conflicts).toEqual([]);
+      expect(deleted.mergeResult.merged.collections).toEqual([]);
+    });
+
     it('typed by hand here and renewed there: the user is asked', async () => {
       serve(data(there));
       const typed = { ...here, refreshToken: 'typed', refreshTokenTypedAt: 5, tokensAt: undefined };

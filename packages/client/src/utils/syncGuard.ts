@@ -32,6 +32,6 @@ export function assertUnchangedSince(workspaceId: string, data: WorkspaceData): 
  * are kept. The sync base stays `data`, so that they are still sent next time.
  */
 export function withCurrentTokens(workspaceId: string, data: WorkspaceData): WorkspaceData {
-  if (latest?.activeWorkspaceId !== workspaceId) return data;
+  if (latest?.activeWorkspaceId !== workspaceId || !Array.isArray(data.collections)) return data;
   return { ...data, collections: withLatestTokens(data.collections, latest.collections)[0] };
 }

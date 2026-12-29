@@ -427,6 +427,19 @@ export async function runLoadStream(
   callbacks: LoadStreamCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
+  try {
+    await readLoadStream(payload, csvFile, callbacks, signal);
+  } finally {
+    requestsSent();
+  }
+}
+
+async function readLoadStream(
+  payload: Record<string, unknown>,
+  csvFile: File | undefined,
+  callbacks: LoadStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
   const formData = new FormData();
   formData.append('data', JSON.stringify(payload));
   if (csvFile) formData.append('csvFile', csvFile);

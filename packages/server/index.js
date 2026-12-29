@@ -857,7 +857,12 @@ app.post('/api/oauth/refresh', async (req, res) => {
     
     // The last token that came out of these settings is the one to renew: a request may have used the written one.
     const refreshResult = oauth2Config.refreshToken && oauth2Config.grantType !== 'client_credentials'
-      ? await renewOAuth2Token(oauth2Config, vars, { tls: serverConfig, force: true })
+      ? await renewOAuth2Token(oauth2Config, vars, {
+        tls: serverConfig,
+        force: true,
+        // the address that is called, with its variables resolved then
+        checkUrl: (url) => { if (!validateTokenUrl(url)) throw new Error('Invalid or disallowed tokenUrl'); },
+      })
       : await refreshOAuth2Token(resolvedConfig, vars, { tls: serverConfig });
 
     return res.json({

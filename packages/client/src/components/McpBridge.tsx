@@ -2,6 +2,7 @@ import { workspaceDataFromState } from '../utils/workspaceDataFromState';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, generateId } from '../store';
 import * as StorageDriver from '../utils/storageDriver';
+import { withLatestTokens, withoutTokens } from '../utils/oauthTokens';
 import { allowLog, appendJournal, backupManifest, parseAgentConsole, parseAgentLog, parseHello, setHello } from '../utils/agentSupport';
 import { findItemInTree } from '../utils/treeHelpers';
 import * as SnapshotEngine from '../utils/snapshotEngine';
@@ -125,11 +126,17 @@ async function runWorkspaceOp(op: string, p: Record<string, any>, getState: () =
 const dataOf = (s: AppState): WorkspaceData => workspaceDataFromState(s, s.collections);
 
 interface Pending { tool: string; changes: string[]; sensitive: SensitiveChange[]; removed: string[]; query?: { connection: string; sql: string }; decide: (ok: boolean) => void; deadline: number }
+/** A request sent meanwhile may have renewed its OAuth token: nobody changed the workspace. */
+const revisionWithoutTokens = (doc: WorkspaceData) => revisionOf({ ...doc, collections: withoutTokens(doc.collections) });
+/** The tokens obtained since the document was read, or since the change that is undone, are kept. */
+const keepTokens = (doc: WorkspaceData, s: AppState): WorkspaceData =>
+  (Array.isArray(doc.collections) ? { ...doc, collections: withLatestTokens(doc.collections, s.collections)[0] } : doc);
+
 interface Undo { n: number; tool: string; data: WorkspaceData; workspaceId: string; afterRev?: string }
 interface Trashed { workspace: Workspace; data: WorkspaceData }
 
 /** The workspace without what changes by itself (cookies), to tell whether anything else moved since the agent's change. */
-const stableRevision = (s: AppState) => revisionOf(redactDoc({ ...dataOf(s), cookieJar: {}, activeDatabaseId: null, activeEnvironmentId: null }));
+const stableRevision = (s: AppState) => revisionWithoutTokens(redactDoc({ ...dataOf(s), cookieJar: {}, activeDatabaseId: null, activeEnvironmentId: null }));
 
 export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> }) {
   const { state, dispatch } = useApp();
@@ -260,7 +267,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
       return { shared: true, ...secretValuesOf(dataOf(s)) };
     }
     const redacted = redactDoc(dataOf(s));
-    const revision = await revisionOf(redacted);
+    const revision = await revisionOf(redacted); // of the whole document: the MCP server computes the same one
     if (method === 'workspace.read') return { doc: redacted, revision, name: s.workspaces.find((w) => w.id === p.workspaceId)?.name };
 
     if (p.baseRevision !== revision) throw new BridgeError('ECONFLICT', 'The workspace changed since it was read: read it again.');
@@ -289,11 +296,11 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
     }
 
     const now = stateRef.current;
-    if (await revisionOf(redactDoc(dataOf(now))) !== revision) throw new BridgeError('ECONFLICT', 'The workspace changed while waiting: read it again.');
+    if (await revisionWithoutTokens(redactDoc(dataOf(now))) !== await revisionWithoutTokens(redacted)) throw new BridgeError('ECONFLICT', 'The workspace changed while waiting: read it again.');
     const before = dataOf(now);
     guard(now, restoreSecrets(p.doc as WorkspaceData, before)); // an edit may have started while the approval was open
     try { await SnapshotEngine.createSnapshot(now.activeWorkspaceId, before, `Before agent: ${tool}`); } catch { /* the in-memory undo below still works */ }
-    dispatch({ type: 'APPLY_AGENT_CHANGES', payload: restoreSecrets(p.doc as WorkspaceData, before) });
+    dispatch({ type: 'APPLY_AGENT_CHANGES', payload: keepTokens(restoreSecrets(p.doc as WorkspaceData, before), stateRef.current) });
     undoSeq.current += 1;
     setUndo({ n: undoSeq.current, tool, data: before, workspaceId: now.activeWorkspaceId });
     return { applied: true };
@@ -366,7 +373,7 @@ export default function McpBridge({ dirtyIds }: { dirtyIds: ReadonlySet<string> 
         return (
           <div className="fixed bottom-16 right-3 z-40 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 shadow-lg">
             <span>An agent changed this workspace ({undo.tool}).{blocked.length > 0 && ` Save or discard your edits on ${blocked.slice(0, 3).map((n) => `"${n}"`).join(', ')} to undo.`}{undoStale && ' You changed things since: undo would discard that. Restore the snapshot "Before agent" from the snapshot history instead.'}</span>
-            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0 || undoStale || !undo.afterRev} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: { ...undo.data, cookieJar: stateRef.current.cookieJar, activeDatabaseId: stateRef.current.activeDatabaseId, activeEnvironmentId: stateRef.current.activeEnvironmentId } }); setUndo(null); }}>Undo</button>
+            <button className="text-orange-400 hover:underline disabled:text-slate-600 disabled:no-underline" disabled={blocked.length > 0 || undoStale || !undo.afterRev} onClick={() => { if (undo.workspaceId === stateRef.current.activeWorkspaceId) dispatch({ type: 'APPLY_AGENT_CHANGES', payload: { ...keepTokens(undo.data, stateRef.current), cookieJar: stateRef.current.cookieJar, activeDatabaseId: stateRef.current.activeDatabaseId, activeEnvironmentId: stateRef.current.activeEnvironmentId } }); setUndo(null); }}>Undo</button>
             <button className="text-slate-500 hover:text-slate-300" onClick={() => setUndo(null)}>Dismiss</button>
           </div>
         );

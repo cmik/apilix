@@ -10,7 +10,7 @@ import { API_BASE } from '../api';
 import { apiFetch } from '../utils/serverAuth';
 import { openAuthorizationWindow, openAuthorizationWindowPlain } from '../utils/oauth';
 import { announceRenewal, registerOAuthHolder } from '../utils/oauthRenewals';
-import { isTemplate, renewConfig } from '../utils/oauthTokens';
+import { isTemplate, laterThan, renewConfig } from '../utils/oauthTokens';
 import { resolveVariables } from '../utils/variableResolver';
 import { useApp } from '../store';
 import VarInput from './VarInput';
@@ -229,7 +229,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         accessToken,
         ...(refreshToken && { refreshToken }),
         expiresAt,
-        tokensAt: Date.now(),
+        tokensAt: laterThan(prev),
         codeVerifier: undefined,
       }));
       toast.success('Authorization successful! Token has been obtained.');
@@ -264,7 +264,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         accessToken,
         ...(refreshToken && !isTemplate(prev.refreshToken) && { refreshToken }), // a variable keeps its place
         expiresAt,
-        tokensAt: Date.now(),
+        tokensAt: laterThan(prev),
       }));
       toast.success('Token refreshed successfully!');
     } catch (err) {

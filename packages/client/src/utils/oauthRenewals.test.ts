@@ -4,7 +4,7 @@ const api = vi.hoisted(() => ({ sent: new Set<() => void>(), fetchRenewedTokens:
 vi.mock('../api', () => ({ ...api, onRequestsSent: (l: () => void) => { api.sent.add(l); return () => api.sent.delete(l); } }));
 
 import { announceRenewal, registerOAuthHolder, saveRenewedTokens } from './oauthRenewals';
-import { mayBeRenewed, oauthConfigsOf, renewCollections, renewConfig, withLatestTokens } from './oauthTokens';
+import { mayBeRenewed, oauthConfigsOf, renewCollections, renewConfig, withLatestTokens, withoutTokens } from './oauthTokens';
 import { appReducer } from '../store';
 import type { AppCollection, AppState, OAuth2Config } from '../types';
 
@@ -79,12 +79,34 @@ describe('withLatestTokens', () => {
     expect(withLatestTokens([collection()], first)[0]).toEqual(first);
   });
 
+  it('a renewal is later than what it replaces, whatever the clocks say', () => {
+    const ahead = config({ tokensAt: 9000 });
+    expect(renewConfig(ahead, [{ from: ahead, tokens }]).tokensAt).toBe(9001);
+  });
+
+  it('gives only the refresh token to settings that differ by their scopes', () => {
+    const scoped = [{ ...collection(), item: [], auth: auth(config({ scopes: ['more'] })) }];
+    expect(withLatestTokens(scoped, renewed())[0][0].auth?.oauth2).toMatchObject({ scopes: ['more'], refreshToken: 'R2', accessToken: 'A0', expiresAt: 1 });
+  });
+
+  it('takes collections as an old snapshot may hold them', () => {
+    expect(withLatestTokens([{ _id: 'c1' } as never], renewed())[0]).toEqual([{ _id: 'c1' }]);
+  });
+
   it('leaves a refresh token typed by hand, and settings that differ, as they are', () => {
     const typed = [{ ...collection(), item: [], auth: auth(config({ refreshToken: 'mine', refreshTokenTypedAt: 9 })) }];
     expect(withLatestTokens(typed, renewed())[0]).toBe(typed);
     const other = [{ ...collection(), item: [], auth: auth(config({ clientId: 'new', tokensAt: 9 })) }];
     const before = [collection()];
     expect(withLatestTokens(before, other)[0]).toBe(before);
+  });
+});
+
+describe('withoutTokens', () => {
+  it('sees any change but that of the tokens', () => {
+    const text = (c: AppCollection[]) => JSON.stringify(withoutTokens(c));
+    expect(text(renewCollections([collection()], [{ from: config(), tokens }]))).toBe(text([collection()]));
+    expect(text([{ ...collection(), auth: auth(config({ refreshTokenTypedAt: 9 })) }])).not.toBe(text([collection()]));
   });
 });
 

@@ -37,7 +37,7 @@ import { itemAssertions } from '../utils/itemAssertions';
 import ScriptEditor from './ScriptEditor';
 import OAuthConfigPanel from './OAuthConfigPanel';
 import { announceRenewal, registerOAuthHolder } from '../utils/oauthRenewals';
-import { isTemplate, renewConfig } from '../utils/oauthTokens';
+import { isTemplate, laterThan, renewConfig } from '../utils/oauthTokens';
 import { useToast } from './Toast';
 import { IconRequests, IconSparkle } from './Icons';
 import { findParentFolderId } from '../utils/ai/nlContext';
@@ -1965,11 +1965,13 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   // ─── OAuth 2.0 Handlers ──────────────────────────────────────────────────────
 
   /** Write the tokens in the tab they were asked from, which may no longer be the one shown. */
-  function setTokensOfTab(tabId: string, target: string, change: (config: OAuth2Config) => OAuth2Config): boolean {
+  function setTokensOfTab(tabId: string, previewOf: string | null, change: (config: OAuth2Config) => OAuth2Config): boolean {
     const cached = cacheRef.current.get(tabId);
     const tab = tabsRef.current.find(t => t.id === tabId);
-    if (!cached || !tab || targetOf(tab) !== target) return false; // closed, or a preview that shows another request
+    // closed, or a preview that shows another request now; a request saved elsewhere meanwhile is still the same one
+    if (!cached || !tab || (previewOf !== null && targetOf(tab) !== previewOf)) return false;
     const authOAuth2Config = change(cached.edit.authOAuth2Config);
+    if (authOAuth2Config.accessToken === cached.edit.authOAuth2Config.accessToken && authOAuth2Config.refreshToken === cached.edit.authOAuth2Config.refreshToken) return true; // saved already
     cacheRef.current.set(tabId, { ...cached, edit: { ...cached.edit, authOAuth2Config }, dirty: true });
     if (tabId === activeTabIdRef.current) {
       setEditRaw(cur => cur && { ...cur, authOAuth2Config });
@@ -1982,7 +1984,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   async function handleGetAuthorizationCode() {
     if (!edit || !activeTab) return;
     const tabId = activeTab.id;
-    const target = targetOf(activeTab);
+    const previewOf = activeTab.isPreview ? targetOf(activeTab) : null;
     const config = edit.authOAuth2Config;
     
     if (!config.authorizationUrl || !config.clientId || !config.tokenUrl) {
@@ -2052,12 +2054,12 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
         const { accessToken, refreshToken, expiresAt } = await response.json();
 
         // Update the OAuth config with the new token
-        const written = setTokensOfTab(tabId, target, current => ({
+        const written = setTokensOfTab(tabId, previewOf, current => ({
           ...current,
           accessToken,
           ...(refreshToken && { refreshToken }),
           expiresAt,
-          tokensAt: Date.now(),
+          tokensAt: laterThan(current),
           codeVerifier: undefined, // Clear verifier after use
         }));
 
@@ -2074,7 +2076,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
   async function handleRefreshOAuthToken() {
     if (!edit || !activeTab) return;
     const tabId = activeTab.id;
-    const target = targetOf(activeTab);
+    const previewOf = activeTab.isPreview ? targetOf(activeTab) : null;
     const config = edit.authOAuth2Config;
 
     if (!config.tokenUrl || !config.clientId) {
@@ -2099,16 +2101,16 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
 
       const { accessToken, refreshToken, expiresAt } = await response.json();
 
+      // Saved wherever the used refresh token is, this editor included. Client Credentials does not use it: its token is for the application.
+      if (config.grantType !== 'client_credentials') announceRenewal(config, { accessToken, refreshToken, expiresAt, tokensAt: Date.now() });
       // Update the OAuth config with the new token
-      const written = setTokensOfTab(tabId, target, current => ({
+      const written = setTokensOfTab(tabId, previewOf, current => ({
         ...current,
         accessToken,
         ...(refreshToken && !isTemplate(current.refreshToken) && { refreshToken }), // a variable keeps its place
         expiresAt,
-        tokensAt: Date.now(),
+        tokensAt: laterThan(current),
       }));
-      // The others that hold the used refresh token. Client Credentials does not use it: its token is for the application.
-      if (config.grantType !== 'client_credentials') announceRenewal(config, { accessToken, refreshToken, expiresAt, tokensAt: Date.now() });
 
       if (written) toast.success('Token refreshed successfully!');
     } catch (err) {

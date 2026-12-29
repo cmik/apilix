@@ -19,6 +19,9 @@ const clientOf = (c: OAuth2Config) => JSON.stringify([c.tokenUrl, c.clientId, c.
 const scopesOf = (c: OAuth2Config) => JSON.stringify((c.scopes ?? []).filter(Boolean));
 export const keyOf = (c: OAuth2Config) => JSON.stringify([clientOf(c), scopesOf(c), c.refreshToken]);
 
+/** When new tokens came, always after the ones they replace: computers that share a workspace do not have the same time. */
+export const laterThan = (config: OAuth2Config, at = Date.now()) => Math.max(at, (config.tokensAt ?? 0) + 1);
+
 /** Settings whose token a request may have renewed. */
 export function mayBeRenewed(config: OAuth2Config | undefined, now = Date.now()): config is OAuth2Config {
   if (!config?.refreshToken || isTemplate(config.refreshToken) || isTemplate(config.accessToken)) return false;
@@ -41,7 +44,7 @@ export function renewConfig(config: OAuth2Config, renewals: OAuthRenewal[]): OAu
     next.expiresAt = same.expiresAt;
   }
   if (next.refreshToken === config.refreshToken && next.accessToken === config.accessToken) return config;
-  return { ...next, tokensAt: related[0].tokens.tokensAt };
+  return { ...next, tokensAt: laterThan(config, related[0].tokens.tokensAt) };
 }
 
 // ─── Every OAuth setting of a collection ──────────────────────────────────────
@@ -69,6 +72,7 @@ function changeItem(item: CollectionItem, path: string, change: Change): Collect
 }
 
 function changeItems(items: CollectionItem[], path: string, change: Change): CollectionItem[] {
+  if (!Array.isArray(items)) return items; // an old snapshot, a document of an agent: checked later
   const next = items.map(i => changeItem(i, path, change));
   return next.some((n, i) => n !== items[i]) ? next : items;
 }
@@ -85,10 +89,14 @@ function changeCollections(collections: AppCollection[], change: Change): AppCol
 export const renewItem = (item: CollectionItem, renewals: OAuthRenewal[]) => changeItem(item, '', c => renewConfig(c, renewals));
 export const renewCollections = (collections: AppCollection[], renewals: OAuthRenewal[]) => changeCollections(collections, c => renewConfig(c, renewals));
 
+/** The collections but for their OAuth tokens, to see whether something else changed. */
+export const withoutTokens = (collections: AppCollection[]) =>
+  changeCollections(collections, c => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined }));
+
 /**
- * Two versions of the same collections, for a sync: where only the tokens of an OAuth setting differ and one side
- * got them later, both get the later ones. Using a workspace renews its tokens: that is not an edit, nor a conflict,
- * and a token already used must not come back.
+ * Two versions of the same collections: where one side got the tokens of an OAuth setting later, both get them. Using a
+ * workspace renews its tokens: that is not an edit, nor a conflict, and a token already used must not come back.
+ * Where the settings differ otherwise (scopes...), only the refresh token follows, if it is for the same client.
  */
 export function withLatestTokens(a: AppCollection[], b: AppCollection[]): [AppCollection[], AppCollection[]] {
   const collect = (collections: AppCollection[]) => {
@@ -98,18 +106,21 @@ export function withLatestTokens(a: AppCollection[], b: AppCollection[]): [AppCo
   };
   const withTokensOf = (others: Map<string, OAuth2Config>): Change => (config, path) => {
     const other = others.get(path);
-    if (!other?.tokensAt || other.tokensAt <= (config.tokensAt ?? 0) || !sameButTokens(config, other)) return config;
+    if (!other?.tokensAt || other.tokensAt <= (config.tokensAt ?? 0) || !sameChain(config, other)) return config;
     const { accessToken, refreshToken, expiresAt, tokensAt } = other;
-    return { ...config, accessToken, refreshToken, expiresAt, tokensAt };
+    return sameButTokens(config, other) ? { ...config, accessToken, refreshToken, expiresAt, tokensAt } : { ...config, refreshToken, tokensAt };
   };
   const [inA, inB] = [collect(a), collect(b)];
   return [changeCollections(a, withTokensOf(inB)), changeCollections(b, withTokensOf(inA))];
 }
 
-/** A refresh token typed by hand on one side only makes them differ (`refreshTokenTypedAt`): the user decides. */
+/** Tokens of the same client. A refresh token typed by hand on one side only (`refreshTokenTypedAt`) is left to the user. */
+const sameChain = (a: OAuth2Config, b: OAuth2Config) =>
+  clientOf(a) === clientOf(b) && a.refreshTokenTypedAt === b.refreshTokenTypedAt && isTemplate(a.refreshToken) === isTemplate(b.refreshToken);
+
 function sameButTokens(a: OAuth2Config, b: OAuth2Config): boolean {
   const rest = (c: OAuth2Config) => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined, codeVerifier: undefined });
-  return deepEqual(rest(a), rest(b)) && isTemplate(a.refreshToken) === isTemplate(b.refreshToken) && !isTemplate(a.accessToken) && !isTemplate(b.accessToken);
+  return deepEqual(rest(a), rest(b)) && !isTemplate(a.accessToken) && !isTemplate(b.accessToken);
 }
 
 /** Every OAuth setting of the collections, their folders and their requests. */
