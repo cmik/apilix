@@ -304,3 +304,11 @@ test('assertions read the response as it was sent, not as the engine displays it
     assert.ok(!JSON.stringify(str).includes('wireText'));
   } finally { await new Promise(r => server.close(r)); }
 });
+
+test('the status and the time are compared with the value of a variable', () => {
+  const resolve = (t) => t.replace('{{code}}', '201').replace('{{limit}}', '100');
+  const check = (a) => evaluateAssertions([a], { status: 201, responseTime: 50 }, { resolve })[0].passed;
+  assert.equal(check({ type: 'status', op: 'equals', value: '{{code}}' }), true);
+  assert.equal(check({ type: 'status', op: 'not-equals', value: '{{code}}' }), false);
+  assert.equal(check({ type: 'time', op: 'lt', value: '{{limit}}' }), true);
+});

@@ -675,7 +675,7 @@ export interface HistoryRequest {
   source?: 'agent';
 }
 
-export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules';
+export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
 
 // ─── Application Settings ─────────────────────────────────────────────────────────────
 
@@ -1578,7 +1578,8 @@ export type AppAction =
   | { type: 'SET_GLOBAL_VARS_WITH_META'; payload: { values: Record<string, string>; meta: Record<string, GlobalVariableMeta> } }
   | { type: 'UPDATE_ACTIVE_ENV_VARS'; payload: Record<string, string>; removed?: string[]; /** Default: the active one. */ environmentId?: string }
   | { type: 'UPDATE_COLLECTION'; payload: AppCollection }
-  | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry }
+  /** `workspaceId`: where it comes from, when it can end after the user went to another workspace; left out there. */
+  | { type: 'ADD_CONSOLE_LOG'; payload: ConsoleEntry; workspaceId?: string }
   | { type: 'CLEAR_CONSOLE_LOGS' }
   | { type: 'OPEN_TAB'; payload: { collectionId: string; item: CollectionItem; response?: RequestResponse | null } }
   | { type: 'OPEN_HISTORY_SNAPSHOT'; payload: { collectionId: string; item: CollectionItem } }

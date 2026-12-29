@@ -490,3 +490,13 @@ html.light .bg-violet-700.text-white:not(:disabled) { color: #ffffff; }
   [class*='group-hover:flex'] { display: flex; }
   [class*='group-hover:hidden'] { display: none; }
 }
+
+/* ─── Flows canvas ───────────────────────────────────────────────────────── */
+.react-flow { --xy-background-color: transparent; --xy-attribution-background-color: transparent; }
+.react-flow__attribution a { color: #64748b; font-size: 9px; }
+.react-flow__controls { overflow: hidden; border: 1px solid #475569; border-radius: 4px; }
+.react-flow__controls-button { background: #334155; color: #cbd5e1; }
+.react-flow__controls-button:hover { background: #475569; }
+html.light .react-flow__controls { border-color: #cbd5e1; }
+html.light .react-flow__controls-button { background: #f1f5f9; color: #334155; }
+html.light .react-flow__controls-button:hover { background: #e2e8f0; }

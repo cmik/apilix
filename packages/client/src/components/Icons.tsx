@@ -379,6 +379,15 @@ export function IconSchedule({ className = 'w-5 h-5' }: { className?: string }) 
   );
 }
 
+/** Blocks joined by links: the flows. */
+export function IconFlow({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 9.5h5v5H3zM16 4h5v5h-5zM16 15h5v5h-5zM8 12h4m4-5.5h-2a2 2 0 00-2 2v7a2 2 0 002 2h2" />
+    </svg>
+  );
+}
+
 /** A window with its left panel: shows or hides the side panel. */
 export function IconSidebar({ className = 'w-4 h-4' }: { className?: string }) {
   return (

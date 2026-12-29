@@ -1,0 +1,125 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useApp } from '../../store';
+import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
+import { isActive, type FlowRun, type FlowStep } from '../../utils/flowRun';
+import BlockedDomainsNotice from '../BlockedDomainsNotice';
+import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
+import { BlockIcon, BLOCKS, buttonClass, ICON, OUTPUT_LABEL, Svg } from './flowUi';
+
+const MAX_BODY_SHOWN = 100_000;
+
+const TONE: Record<FlowRun['status'], string> = { running: 'text-orange-400', paused: 'text-amber-300', passed: 'text-emerald-400', failed: 'text-red-400', stopped: 'text-slate-400' };
+
+export function pretty(body: string): { text: string; cut: boolean } {
+  if (body.length > MAX_BODY_SHOWN * 5) return { text: body.slice(0, MAX_BODY_SHOWN), cut: true };
+  let text = body;
+  // numbers too long for JavaScript would be rounded: such a body is shown as it came
+  if (!/\d{16}/.test(body)) { try { text = JSON.stringify(JSON.parse(body), null, 2); } catch { /* not JSON */ } }
+  return { text: text.slice(0, MAX_BODY_SHOWN), cut: text.length > MAX_BODY_SHOWN };
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="space-y-1"><h4 className="text-[11px] font-medium text-slate-400">{title}</h4>{children}</section>;
+}
+
+function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text: string) => string; onOpenRequest?: () => void }) {
+  const r = step.result;
+  const [headers, setHeaders] = useState(false);
+  const { text, cut } = useMemo(() => pretty(mask(r?.body ?? '')), [r?.body, mask]);
+  return (
+    <div className="space-y-3 p-3 text-xs" data-testid="flow-step-detail">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={BLOCKS[step.type]?.text}><BlockIcon type={step.type} /></span>
+        <h3 className="font-semibold text-slate-200">{step.label}</h3>
+        {step.loops.length > 0 && <span className="text-[11px] text-slate-500">turn {step.loops.map(l => `${l.turn} of ${l.of}`).join(', ')}</span>}
+        {onOpenRequest && <button type="button" className={`${buttonClass} ml-auto`} onClick={onOpenRequest}>Open in the request builder</button>}
+      </div>
+      {step.message && <p className={step.ok ? 'text-slate-300' : 'text-red-400'}>{mask(step.message)}</p>}
+      {step.value && <Section title={`{{${step.value.name}}}`}><pre className="whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-slate-200">{mask(step.value.text) || '(empty)'}</pre></Section>}
+      {step.rules && <Section title={`Rules: ${step.out}`}><ul className="space-y-0.5">{step.rules.map((rule, i) => <li key={i} className={rule.passed ? 'text-emerald-400' : 'text-red-400'}>{rule.passed ? '✓' : '✗'} {mask(rule.name)}{rule.error && <span className="text-slate-400"> — {mask(rule.error)}</span>}</li>)}</ul></Section>}
+      {step.notes?.map(n => <p key={n} className="text-amber-300">{n}</p>)}
+      {r && (
+        <>
+          <p className="break-all text-slate-400"><span className="font-bold text-orange-400">{r.method}</span> {mask(r.resolvedUrl || r.url)}</p>
+          {!r.error && <p className="text-slate-300">{r.status} {r.statusText} · {r.responseTime} ms</p>}
+          {r.warnings?.map(w => <p key={w} className="text-amber-300">{w}</p>)}
+          {(r.testResults ?? []).length > 0 && <Section title="Tests"><ul className="space-y-0.5">{r.testResults.map((t, i) => <li key={i} className={t.passed ? 'text-emerald-400' : t.passed === false ? 'text-red-400' : 'text-slate-400'}>{t.passed ? '✓' : t.passed === false ? '✗' : '–'} {mask(t.name)}{t.error && <span className="text-slate-400"> — {mask(t.error)}</span>}</li>)}</ul></Section>}
+          {Object.keys(r.headers ?? {}).length > 0 && (
+            <div>
+              <button type="button" className="text-[11px] font-medium text-slate-400 hover:text-slate-200" aria-expanded={headers} onClick={() => setHeaders(h => !h)}>{headers ? '▾' : '▸'} Response headers</button>
+              {headers && <dl className="mt-1 space-y-0.5 font-mono text-[11px]">{Object.entries(r.headers ?? {}).map(([k, v]) => <div key={k} className="break-all"><dt className="inline text-slate-400">{k}: </dt><dd className="inline text-slate-200">{mask(String(v))}</dd></div>)}</dl>}
+            </div>
+          )}
+          {step.bodyDropped ? <p className="text-slate-500">The body is no longer kept: this run received too much data.</p> : text && (
+            <Section title="Body"><pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{text}</pre>{cut && <p className="text-[11px] text-slate-500">Cut: open the request to see it all.</p>}</Section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The steps of the last run and, on the right, what happened in the chosen one. */
+export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenRequest, onClose }: {
+  run: FlowRun;
+  /** A block chosen on the canvas: its last step is shown. */
+  focusNode: string | null;
+  height: number;
+  onStep: (nodeId: string) => void;
+  onOpenRequest: (collectionId: string, requestId: string, step: FlowStep) => void;
+  onClose: () => void;
+}) {
+  const { state } = useApp();
+  const { environments, globalVariables, globalVariableMeta } = state;
+  const masked = state.settings?.maskSecrets !== false;
+  const mask = useMemo(() => {
+    const secrets = masked ? buildAllSecretValues(environments, globalVariables, globalVariableMeta) : new Set<string>();
+    return (text: string) => maskSecrets(text, secrets);
+  }, [masked, environments, globalVariables, globalVariableMeta]);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const active = isActive(run);
+  useEffect(() => { setChosen(null); }, [run.startedAt]);
+  useEffect(() => { if (focusNode && run.steps.find(s => s.step === chosen)?.nodeId !== focusNode) { const last = [...run.steps].reverse().find(s => s.nodeId === focusNode); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // follow the run, unless the user looks at a step
+  useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, active, chosen]);
+  const failed = !active ? run.steps.find(s => !s.ok && s.step === run.steps.length) : undefined;
+  const step = run.steps.find(s => s.step === chosen) ?? failed ?? run.steps[run.steps.length - 1];
+  // the request that was sent: the block may send another one since
+  const sent = step?.result?.requestId && step.result.collectionId ? { collectionId: step.result.collectionId, requestId: step.result.requestId } : null;
+  const byCollection = useMemo(() => {
+    const blocked = new Map<string, Set<string>>();
+    for (const s of run.steps) {
+      const collectionId = s.result?.collectionId;
+      if (collectionId) for (const h of s.result?.blockedHosts ?? []) blocked.set(collectionId, (blocked.get(collectionId) ?? new Set()).add(h));
+    }
+    return [...blocked];
+  }, [run.steps]);
+
+  return (
+    <div className="flex shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-900" style={{ height }} data-testid="flow-run">
+      <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5 text-xs">
+        <span role="status" className={`font-semibold capitalize ${TONE[run.status]}`} data-testid="flow-status">{run.status}</span>
+        <span className="min-w-0 truncate text-slate-400" title={mask(run.message)}>{run.steps.length} step{run.steps.length === 1 ? '' : 's'} · {run.durationMs} ms{run.message ? ` · ${mask(run.message)}` : ''}</span>
+        <button type="button" aria-label="Close the results" disabled={active} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
+      </div>
+      {byCollection.map(([collectionId, hosts]) => <BlockedDomainsNotice key={collectionId} hosts={[...hosts]} collectionId={collectionId} />)}
+      <UntrustedCertificateNotice hosts={run.steps.flatMap(s => s.result?.untrustedHosts ?? [])} />
+      <div className="flex min-h-0 flex-1">
+        <ol ref={listRef} className="w-2/5 max-w-md overflow-y-auto border-r border-slate-700 py-1" aria-label="Steps">
+          {run.steps.map(s => (
+            <li key={s.step}>
+              <button type="button" aria-current={s === step} className={`flex w-full items-center gap-2 px-3 py-0.5 text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(s.nodeId); }}>
+                <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={{ marginLeft: Math.min(s.loops.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
+                <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
+                <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{s.type === 'loop' && <span className="text-slate-400"> · {s.message}</span>}{s.loops.length > 0 && <span className="text-slate-500"> ({s.loops.map(l => l.turn).join('.')})</span>}</span>
+                <span className="shrink-0 tabular-nums text-[10px] text-slate-500">{typeof s.result?.status === 'number' && s.result.status > 0 ? `${s.result.status} · ` : ''}{s.durationMs} ms</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div className="min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
+      </div>
+    </div>
+  );
+}

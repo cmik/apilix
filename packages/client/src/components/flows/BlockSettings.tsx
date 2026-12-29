@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_RETRIES, MAX_RULES, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
+import type { AppCollection, AppEnvironment, FlowNode } from '../../types';
+import { OPS, type AssertionType } from '../../utils/itemAssertions';
+import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
+import type { VariableSuggestion } from '../../utils/variableAutocomplete';
+import { jsonPaths } from '../../utils/jsonPaths';
+import VarInput from '../VarInput';
+import { BLOCKS, BlockIcon, buttonClass, fieldClass, ICON, Svg } from './flowUi';
+import RequestPicker from './RequestPicker';
+
+type Data = Record<string, unknown>;
+export interface BlockSettingsProps {
+  node: FlowNode;
+  /** The request blocks of the flow, whose response can be read. */
+  requestBlocks: FlowNode[];
+  collections: AppCollection[];
+  environments: AppEnvironment[];
+  suggestions: VariableSuggestion[];
+  problems: string[];
+  readOnly?: boolean;
+  /** Body of the last response of a request block (empty id: the last one of all), to offer its fields. */
+  bodyOf: (nodeId: string) => string | undefined;
+  onPatch: (patch: Data, key: string) => void;
+  onLabel: (label: string) => void;
+  onOpenRequest: (collectionId: string, requestId: string) => void;
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+const list = (v: unknown): Data[] => (Array.isArray(v) ? v.map(x => (x && typeof x === 'object' && !Array.isArray(x) ? x as Data : {})) : []);
+
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <label className="block space-y-1">
+        <span className="block text-[11px] font-medium text-slate-400">{label}</span>
+        {children}
+      </label>
+      {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
+/** A whole number. What is typed is kept as it is until it is one, so that the field can be emptied. */
+function NumberField({ label, value, min, max, hint, onChange }: { label: string; value: unknown; min: number; max: number; hint?: string; onChange: (n: number) => void }) {
+  const [text, setText] = useState(str(value));
+  useEffect(() => { setText(t => (Number(t) === Number(value) && t !== '' ? t : str(value))); }, [value]);
+  const fine = (t: string) => t.trim() !== '' && Number.isInteger(Number(t)) && Number(t) >= min && Number(t) <= max;
+  return (
+    <Field label={label} hint={fine(text) ? hint : <span className="text-amber-400">A whole number from {min} to {max}</span>}>
+      <input inputMode="numeric" className={fieldClass} value={text} onChange={e => { setText(e.target.value); if (fine(e.target.value)) onChange(Number(e.target.value)); }} onBlur={() => { if (!fine(text)) setText(str(value)); }} />
+    </Field>
+  );
+}
+
+export default function BlockSettings(props: BlockSettingsProps) {
+  const { node, problems, readOnly, onPatch, onLabel } = props;
+  const kind = BLOCKS[node.type];
+  return (
+    <fieldset disabled={readOnly} className="min-w-0 space-y-3 p-3" aria-label="Block settings">
+      <div className="flex items-center gap-2">
+        <span className={kind?.text}><BlockIcon type={node.type} className="w-4 h-4" /></span>
+        <h3 className="text-xs font-semibold text-slate-200">{kind?.label ?? 'Unknown block'}</h3>
+      </div>
+      <p className="text-[11px] text-slate-500">{kind?.help ?? 'This block was made with a newer version of Apilix.'}</p>
+      {problems.length > 0 && <ul className="space-y-1 rounded border border-amber-800 bg-amber-900/20 px-2 py-1.5 text-[11px] text-amber-300">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
+      {kind && node.type !== 'start' && (
+        <Field label="Name"><input className={fieldClass} maxLength={MAX_NAME} value={str(node.label)} placeholder={nodeLabel({ ...node, label: undefined })} onChange={e => onLabel(e.target.value)} /></Field>
+      )}
+      {node.type === 'start' && <StartFields {...props} />}
+      {node.type === 'request' && <RequestFields {...props} />}
+      {node.type === 'condition' && <ConditionFields {...props} />}
+      {node.type === 'loop' && <LoopFields {...props} />}
+      {node.type === 'variable' && <VariableFields {...props} />}
+      {node.type === 'delay' && <NumberField label="Wait (milliseconds)" value={node.data.ms ?? 1000} min={0} max={MAX_WAIT_MS} onChange={ms => onPatch({ ms }, 'ms')} />}
+      {node.type === 'end' && (
+        <>
+          <Field label="The flow ends as"><select className={fieldClass} value={node.data.status === 'failure' ? 'failure' : 'success'} onChange={e => onPatch({ status: e.target.value }, 'status')}><option value="success">a success</option><option value="failure">a failure</option></select></Field>
+          <Field label="Message"><VarInput className={fieldClass} value={str(node.data.message)} variableSuggestions={props.suggestions} maxLength={500} placeholder="Optional, may hold {{variables}}" onChange={message => onPatch({ message }, 'message')} /></Field>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function StartFields({ node, environments, suggestions, onPatch }: BlockSettingsProps) {
+  const inputs = list(node.data.inputs);
+  const environmentId = str(node.data.environmentId);
+  const set = (i: number, patch: Data, key: string) => onPatch({ inputs: inputs.map((x, n) => (n === i ? { ...x, ...patch } : x)) }, `input ${i} ${key}`);
+  return (
+    <>
+      <Field label="Environment">
+        <select className={fieldClass} value={environmentId} onChange={e => onPatch({ environmentId: e.target.value }, 'env')}>
+          <option value="">The active environment</option>
+          {environmentId && !environments.some(e => e._id === environmentId) && <option value={environmentId}>(no longer exists)</option>}
+          {environments.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+        </select>
+      </Field>
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-medium text-slate-400">Inputs</p>
+        <p className="text-[11px] text-slate-500">Values every block can use as {'{{name}}'}. In a terminal: <code>--var name=value</code>.</p>
+        {inputs.map((input, i) => (
+          <div key={i} className="flex items-center gap-1">
+            <input aria-label="Input name" className={`${fieldClass} font-mono`} placeholder="name" value={str(input.name)} onChange={e => set(i, { name: e.target.value }, 'name')} />
+            <VarInput aria-label="Input value" className={fieldClass} placeholder="value" value={str(input.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} />
+            <button type="button" aria-label="Remove input" className="shrink-0 p-1 text-slate-500 hover:text-red-400" onClick={() => onPatch({ inputs: inputs.filter((_, n) => n !== i) }, '')}><Svg d={ICON.close} className="w-3 h-3" /></button>
+          </div>
+        ))}
+        <button type="button" className={buttonClass} disabled={inputs.length >= MAX_INPUTS} onClick={() => onPatch({ inputs: [...inputs, { name: '', value: '' }] }, '')}>Add an input</button>
+      </div>
+    </>
+  );
+}
+
+function RequestFields({ node, collections, onPatch, onOpenRequest }: BlockSettingsProps) {
+  const [choosing, setChoosing] = useState(false);
+  const d = node.data;
+  const collection = collections.find(c => c._id === d.collectionId);
+  return (
+    <>
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-medium text-slate-400">Request</p>
+        <p className="break-words text-xs text-slate-200">{str(d.name) || 'None yet'}{collection && <span className="text-slate-500"> in {collection.info.name}</span>}</p>
+        <div className="flex gap-1.5">
+          <button type="button" className={buttonClass} aria-expanded={choosing} onClick={() => setChoosing(c => !c)}>{d.requestId ? 'Change…' : 'Choose…'}</button>
+          {collection && <button type="button" className={buttonClass} onClick={() => onOpenRequest(str(d.collectionId), str(d.requestId))}>Open</button>}
+        </div>
+        {choosing && <RequestPicker collections={collections} onPick={r => { onPatch({ collectionId: r.collectionId, requestId: r.requestId, name: r.name }, ''); setChoosing(false); }} />}
+      </div>
+      <p className="text-[11px] text-slate-500">It succeeds when its tests pass; without tests, when the status is under 400. A failure with no link stops the flow.</p>
+      <NumberField label="Try again on failure" value={d.retries ?? 0} min={0} max={MAX_RETRIES} hint="Number of further attempts" onChange={retries => onPatch({ retries }, 'retries')} />
+      {Number(d.retries) > 0 && <NumberField label="Wait between attempts (milliseconds)" value={d.retryDelay ?? 1000} min={0} max={MAX_WAIT_MS} onChange={retryDelay => onPatch({ retryDelay }, 'retryDelay')} />}
+    </>
+  );
+}
+
+function SourceField({ value, requestBlocks, onChange }: { value: unknown; requestBlocks: FlowNode[]; onChange: (from: string) => void }) {
+  const from = str(value);
+  return (
+    <Field label="Response of">
+      <select className={fieldClass} value={from} onChange={e => onChange(e.target.value)}>
+        <option value="">the last request sent</option>
+        {from && !requestBlocks.some(n => n.id === from) && <option value={from}>(no longer there)</option>}
+        {requestBlocks.map(n => <option key={n.id} value={n.id}>{nodeLabel(n)}</option>)}
+      </select>
+    </Field>
+  );
+}
+
+/** A path in a JSON response, with the fields of the last one received. */
+function PathField({ label, value, from, bodyOf, listsOnly, onChange }: { label: string; value: unknown; from: unknown; bodyOf: BlockSettingsProps['bodyOf']; listsOnly?: boolean; onChange: (path: string) => void }) {
+  const body = bodyOf(str(from));
+  const paths = useMemo(() => jsonPaths(body, listsOnly), [body, listsOnly]);
+  const id = `flow-paths-${listsOnly ? 'lists' : 'all'}`;
+  return (
+    <Field label={label} hint={paths.length > 0 ? 'The fields of the last response are suggested.' : 'Run the flow once to get suggestions.'}>
+      <input className={`${fieldClass} font-mono`} list={id} value={str(value)} placeholder={listsOnly ? 'data.items' : 'data.items[0].id'} onChange={e => onChange(e.target.value)} />
+      <datalist id={id}>{paths.map(p => <option key={p} value={p} />)}</datalist>
+    </Field>
+  );
+}
+
+function VariableFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: BlockSettingsProps) {
+  const d = node.data;
+  const pick = str(d.pick) || 'json';
+  return (
+    <>
+      <Field label="Variable name" hint="Used in the next blocks as {{name}}"><input className={`${fieldClass} font-mono`} value={str(d.name)} placeholder="token" onChange={e => onPatch({ name: e.target.value }, 'name')} /></Field>
+      <Field label="Value"><select className={fieldClass} value={d.mode === 'response' ? 'response' : 'value'} onChange={e => onPatch({ mode: e.target.value }, 'mode')}><option value="response">Read in a response</option><option value="value">A text</option></select></Field>
+      {d.mode === 'response' ? (
+        <>
+          <SourceField value={d.from} requestBlocks={requestBlocks} onChange={from => onPatch({ from }, 'from')} />
+          <Field label="Take"><select className={fieldClass} value={pick} onChange={e => onPatch({ pick: e.target.value }, 'pick')}><option value="json">a field of the body</option><option value="header">a header</option><option value="status">the status</option><option value="body">the whole body</option></select></Field>
+          {pick === 'json' && <PathField label="Field" value={d.path} from={d.from} bodyOf={bodyOf} onChange={path => onPatch({ path }, 'path')} />}
+          {pick === 'header' && <Field label="Header"><input className={fieldClass} value={str(d.header)} placeholder="location" onChange={e => onPatch({ header: e.target.value }, 'header')} /></Field>}
+        </>
+      ) : <Field label="Text"><VarInput className={fieldClass} value={str(d.value)} variableSuggestions={suggestions} placeholder="May hold {{variables}}" onChange={value => onPatch({ value }, 'value')} /></Field>}
+    </>
+  );
+}
+
+function LoopFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: BlockSettingsProps) {
+  const d = node.data;
+  const mode = str(d.mode) || 'list';
+  return (
+    <>
+      <Field label="Repeat for"><select className={fieldClass} value={mode} onChange={e => onPatch({ mode: e.target.value }, 'mode')}><option value="list">each item of a list in a response</option><option value="variable">each item of a list in a variable</option><option value="count">a number of times</option></select></Field>
+      {mode === 'list' && <><SourceField value={d.from} requestBlocks={requestBlocks} onChange={from => onPatch({ from }, 'from')} /><PathField label="List" listsOnly value={d.path} from={d.from} bodyOf={bodyOf} onChange={path => onPatch({ path }, 'path')} /></>}
+      {mode === 'variable' && <Field label="Variable" hint="Its value is a JSON list"><input className={`${fieldClass} font-mono`} value={str(d.variable)} placeholder="ids" onChange={e => onPatch({ variable: e.target.value }, 'variable')} /></Field>}
+      {mode === 'count' && <Field label="Times"><VarInput className={fieldClass} value={str(d.count)} variableSuggestions={suggestions} placeholder="3 or {{count}}" onChange={count => onPatch({ count }, 'count')} /></Field>}
+      <NumberField label="At most" value={d.max ?? 100} min={1} max={MAX_LOOP} hint="Turns, whatever the length of the list" onChange={max => onPatch({ max }, 'max')} />
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Item"><input className={`${fieldClass} font-mono`} value={str(d.itemVar)} placeholder="item" onChange={e => onPatch({ itemVar: e.target.value }, 'itemVar')} /></Field>
+        <Field label="Position"><input className={`${fieldClass} font-mono`} value={str(d.indexVar)} placeholder="index" onChange={e => onPatch({ indexVar: e.target.value }, 'indexVar')} /></Field>
+      </div>
+      <p className="text-[11px] text-slate-500">In the loop: <code>{`{{${str(d.itemVar) || 'item'}}}`}</code>, <code>{`{{${str(d.itemVar) || 'item'}.field}}`}</code>, <code>{`{{${str(d.indexVar) || 'index'}}}`}</code> (from 0). The last block of the loop goes back to it by itself.</p>
+    </>
+  );
+}
+
+function ConditionFields({ node, requestBlocks, suggestions, onPatch }: BlockSettingsProps) {
+  const rules = list(node.data.rules);
+  const put = (next: Data[], key = '') => onPatch({ rules: next }, key);
+  const patch = (i: number, change: Data, key: string) => put(rules.map((r, n) => (n === i ? { ...r, ...change } : r)), key && `rule ${i} ${key}`);
+  return (
+    <div className="space-y-2">
+      <Field label="Go to “true” when"><select className={fieldClass} value={node.data.match === 'any' ? 'any' : 'all'} onChange={e => onPatch({ match: e.target.value }, 'match')}><option value="all">every rule is true</option><option value="any">one of the rules is true</option></select></Field>
+      {rules.map((rule, i) => (
+        <div key={i} className="space-y-1.5 rounded border border-slate-700 bg-slate-900/40 p-2" role="group" aria-label={`Rule ${i + 1}`}>
+          <div className="flex items-center gap-1.5">
+            <select aria-label="Check" className={fieldClass} value={rule.on === 'variable' ? 'variable' : str((rule.assertion as Data | undefined)?.type) || 'status'} onChange={e => {
+              const type = e.target.value;
+              put(rules.map((r, n) => (n !== i ? r : type === 'variable' ? { on: 'variable', name: '', op: 'equals', value: '' } : { on: 'response', from: str(r.from), assertion: { ...NEW_ROW[type] } })));
+            }}>
+              <option value="variable">Variable</option>
+              {(Object.keys(TYPE_LABELS) as AssertionType[]).map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
+            </select>
+            <button type="button" aria-label="Remove rule" className="shrink-0 p-1 text-slate-500 hover:text-red-400" onClick={() => put(rules.filter((_, n) => n !== i))}><Svg d={ICON.close} className="w-3 h-3" /></button>
+          </div>
+          {rule.on === 'variable' ? (
+            <>
+              <input aria-label="Variable name" className={`${fieldClass} font-mono`} placeholder="variable" value={str(rule.name)} onChange={e => patch(i, { name: e.target.value }, 'name')} />
+              <Comparison type="json" op={str(rule.op)} value={rule.value} suggestions={suggestions} onChange={(c, k) => patch(i, c, k)} />
+            </>
+          ) : (
+            <AssertionFields rule={rule} suggestions={suggestions} requestBlocks={requestBlocks} onChange={(c, k) => patch(i, c, k)} />
+          )}
+        </div>
+      ))}
+      <button type="button" className={buttonClass} disabled={rules.length >= MAX_RULES} onClick={() => put([...rules, { on: 'response', from: '', assertion: { ...NEW_ROW.status } }])}>Add a rule</button>
+    </div>
+  );
+}
+
+function AssertionFields({ rule, suggestions, requestBlocks, onChange }: { rule: Data; suggestions: VariableSuggestion[]; requestBlocks: FlowNode[]; onChange: (c: Data, key: string) => void }) {
+  const a = (rule.assertion && typeof rule.assertion === 'object' ? rule.assertion : { ...NEW_ROW.status }) as Data;
+  const type = (str(a.type) || 'status') as AssertionType;
+  const set = (change: Data, key: string) => onChange({ assertion: { ...a, ...change } }, key);
+  return (
+    <>
+      {type === 'header' && <input aria-label="Header name" className={fieldClass} placeholder="content-type" value={str(a.name)} onChange={e => set({ name: e.target.value }, 'name')} />}
+      {type === 'json' && <input aria-label="JSON path" className={`${fieldClass} font-mono`} placeholder="data.items[0].id" value={str(a.path)} onChange={e => set({ path: e.target.value }, 'path')} />}
+      <Comparison type={type} op={str(a.op)} value={Array.isArray(a.value) ? a.value.join(', ') : a.value} suggestions={suggestions} onChange={set} />
+      <SourceField value={rule.from} requestBlocks={requestBlocks} onChange={from => onChange({ from }, 'from')} />
+    </>
+  );
+}
+
+const CHOICES: Record<string, string[]> = { type: JSON_TYPES, format: FORMATS, class: CLASSES };
+
+function Comparison({ type, op, value, suggestions, onChange }: { type: AssertionType; op: string; value: unknown; suggestions: VariableSuggestion[]; onChange: (c: Data, key: string) => void }) {
+  const ops = (OPS as Record<string, string[]>)[type] ?? [];
+  const choices = CHOICES[op];
+  return (
+    <>
+      <select aria-label="Comparison" className={fieldClass} value={op} onChange={e => {
+        const next = e.target.value;
+        onChange({ op: next, value: CHOICES[next] ? CHOICES[next][next === 'class' ? 1 : 0] : VALUELESS.has(next) ? undefined : CHOICES[op] ? '' : str(value) }, '');
+      }}>
+        {!ops.includes(op) && <option value={op}>Choose…</option>}
+        {ops.map(o => <option key={o} value={o}>{OP_LABELS[o] ?? o}</option>)}
+      </select>
+      {VALUELESS.has(op) ? null : choices ? (
+        <select aria-label="Value" className={fieldClass} value={str(value)} onChange={e => onChange({ value: e.target.value }, '')}>
+          {!choices.includes(str(value)) && <option value={str(value)}>Choose…</option>}
+          {choices.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+      ) : type === 'status' && op === 'in' ? <input aria-label="Value" className={fieldClass} placeholder="200, 201" value={str(value)} onChange={e => onChange({ value: e.target.value }, 'value')} />
+        : <VarInput aria-label="Value" className={fieldClass} placeholder={type === 'time' ? 'milliseconds' : 'value or {{variable}}'} value={str(value)} variableSuggestions={suggestions} onChange={v => onChange({ value: v }, 'value')} />}
+    </>
+  );
+}

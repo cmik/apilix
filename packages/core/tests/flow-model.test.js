@@ -106,3 +106,19 @@ test('what is cut or unreadable is said, never replaced without a word', () => {
   assert.match(only('loop', { mode: 'while' })[0], /what to go through/);
   assert.deepEqual(only('variable', { name: 'a', value: 5 }), []);
 });
+
+test('a rule without the value it compares with is a problem, an empty text to be equal to is not', () => {
+  const issues = (rule) => checkFlow({ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', data: {} }, { id: 'c', type: 'condition', data: { rules: [rule] } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'c' }] }).issues.map((i) => i.message).join();
+  const on = (type, op, extra = {}) => ({ on: 'response', assertion: { type, op, value: '', ...extra } });
+  for (const rule of [on('body', 'contains'), on('body', 'not-contains'), on('status', 'equals'), on('time', 'lt'), on('header', 'starts-with', { name: 'x' }), on('json', 'gt', { path: 'a' }), { on: 'variable', name: 'x', op: 'gt', value: ' ' }]) {
+    assert.match(issues(rule), /has no value to compare with/, JSON.stringify(rule));
+  }
+  for (const rule of [on('json', 'equals', { path: 'a' }), on('body', 'is-json'), { on: 'variable', name: 'x', op: 'not-equals', value: '' }]) assert.equal(issues(rule), '', JSON.stringify(rule));
+});
+
+test('a list of statuses with one that cannot be read is a problem, not a shorter list', () => {
+  const issues = (value) => errors(flow([node('s', 'start'), node('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'status', op: 'in', value } }] })], [link('s', 'next', 'c')]));
+  assert.deepEqual(issues('200, 201,'), []);
+  assert.deepEqual(issues([200, '404']), []);
+  assert.match(issues('200, {{code}}').join(), /not a number from 100 to 599: \{\{code\}\}/);
+});

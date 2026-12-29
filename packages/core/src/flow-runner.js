@@ -294,7 +294,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return {
         out: ok ? 'success' : 'failure', ok, notes,
         ...(ok ? {} : { message: result.error || (failedTests > 0 ? `${failedTests} failed test${failedTests > 1 ? 's' : ''}` : `status ${result.status}`) }),
-        result: toResultData(request, result, frames.length > 0 ? frames[frames.length - 1].index + 1 : 1),
+        result: { ...toResultData(request, result, frames.length > 0 ? frames[frames.length - 1].index + 1 : 1), collectionId: node.data.collectionId },
       };
     },
     condition(node) {

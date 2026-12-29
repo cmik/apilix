@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { useReducer, useState } from 'react';
+import type { ApilixFlow, AppAction, AppState } from '../types';
+
+const ctx = vi.hoisted(() => ({ current: null as unknown as { state: AppState; dispatch: (a: AppAction) => void } }));
+vi.mock('../store', async (original) => ({ ...(await original<object>()), useApp: () => ctx.current }));
+vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
+import FlowsPanel from './FlowsPanel';
+import BlockSettings from './flows/BlockSettings';
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
+  globalThis.DOMMatrixReadOnly ??= class { m22 = 1; } as never;
+});
+let workspace = 0;
+beforeEach(() => { workspace++; });
+afterEach(cleanup);
+
+const flowOf = (extra: Partial<ApilixFlow> = {}): ApilixFlow => ({ id: 'f', name: 'Checkout', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }], edges: [], ...extra });
+
+function App({ flows }: { flows: ApilixFlow[] }) {
+  const [state, dispatch] = useReducer((s: ApilixFlow[], a: AppAction) => {
+    if (a.type === 'FLOW_ADD') return [...s, a.payload];
+    if (a.type === 'FLOW_UPDATE') return s.map(f => (f.id === a.payload.id ? { ...f, ...a.payload.patch } : f));
+    if (a.type === 'FLOW_DELETE') return s.filter(f => f.id !== a.payload);
+    return s;
+  }, flows);
+  ctx.current = { dispatch, state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {} } as unknown as AppState };
+  return <FlowsPanel />;
+}
+
+describe('the list of flows', () => {
+  it('renames, duplicates and deletes', () => {
+    render(<App flows={[flowOf()]} />);
+    fireEvent.click(screen.getByLabelText('Rename Checkout'));
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'Order' } });
+    fireEvent.keyDown(screen.getByLabelText('New name'), { key: 'Enter' });
+    fireEvent.click(screen.getByLabelText('Duplicate Order'));
+    expect(screen.getByText('Order copy')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Delete Order'));
+    expect(screen.getByText('Order')).toBeInTheDocument(); // asked first
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(screen.queryByText('Order')).toBeNull();
+    expect(screen.getByText('Order copy')).toBeInTheDocument();
+  });
+
+  it('opens the editor: blocks are added and undone, a flow with a problem cannot be run', async () => {
+    render(<App flows={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'New flow' }));
+    const run = await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 });
+    expect(run).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+    expect(ctx.current.state.flows[0].nodes).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Variable' }));
+    // linked to the block that was chosen
+    await waitFor(() => expect(ctx.current.state.flows[0].edges.map(e => e.out)).toContain('each'));
+    expect(run).toBeDisabled(); // the variable has no name
+    expect(screen.getByRole('button', { name: /problem/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Undo'));
+    expect(ctx.current.state.flows[0].nodes).toHaveLength(2);
+  });
+
+  it('opens an imported flow with broken entries', async () => {
+    render(<App flows={[flowOf({ nodes: [null, { id: 'x', type: 'later' }, { id: 's', type: 'start' }] as never, edges: [null, { from: 'x' }] as never })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    expect(await screen.findByRole('button', { name: 'Run' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Arrange' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delay' }));
+    expect(ctx.current.state.flows[0].nodes.map(b => b.type)).toEqual(['later', 'start', 'delay']);
+  });
+});
+
+describe('the settings of a block', () => {
+  function Form({ type, data }: { type: 'condition' | 'delay' | 'loop'; data: Record<string, unknown> }) {
+    const [d, setD] = useState(data);
+    seen = d;
+    return <BlockSettings node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
+  }
+  let seen: Record<string, any> = {};
+
+  it('a rule goes from a status to a variable and back', () => {
+    render(<Form type="condition" data={{ match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }] }} />);
+    fireEvent.change(screen.getByLabelText('Comparison'), { target: { value: 'equals' } });
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '201' } });
+    expect(seen.rules[0].assertion).toEqual({ type: 'status', op: 'equals', value: '201' });
+    fireEvent.change(screen.getByLabelText('Check'), { target: { value: 'variable' } });
+    fireEvent.change(screen.getByLabelText('Variable name'), { target: { value: 'user' } });
+    fireEvent.change(screen.getByLabelText('Comparison'), { target: { value: 'exists' } });
+    expect(seen.rules[0]).toMatchObject({ on: 'variable', name: 'user', op: 'exists' });
+    expect(screen.queryByLabelText('Value')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Remove rule'));
+    expect(seen.rules).toEqual([]);
+  });
+
+  it('a number is kept only when it is one in the limits', () => {
+    render(<Form type="delay" data={{ ms: 1000 }} />);
+    const field = screen.getByLabelText('Wait (milliseconds)');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(seen.ms).toBe(1000);
+    fireEvent.change(field, { target: { value: '99999999' } });
+    expect(seen.ms).toBe(1000);
+    fireEvent.change(field, { target: { value: '250' } });
+    expect(seen.ms).toBe(250);
+  });
+
+  it('a loop offers the lists of the last response', () => {
+    const { container } = render(<Form type="loop" data={{ mode: 'list', from: '', path: '' }} />);
+    expect([...container.querySelectorAll('datalist option')].map(o => (o as HTMLOptionElement).value)).toEqual(['data.items']);
+  });
+});
