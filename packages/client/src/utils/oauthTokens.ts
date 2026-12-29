@@ -5,7 +5,7 @@ import type { AppCollection, CollectionAuth, CollectionItem, OAuth2Config } from
 export interface OAuthRenewal {
   /** The settings the tokens came out of, as they were when the server was asked. */
   from: OAuth2Config;
-  tokens: { accessToken: string; refreshToken: string; expiresAt: number };
+  tokens: { accessToken: string; refreshToken: string; expiresAt: number; tokensAt: number };
 }
 
 /** The server renews a token that expires within this time. */
@@ -40,7 +40,8 @@ export function renewConfig(config: OAuth2Config, renewals: OAuthRenewal[]): OAu
     next.accessToken = same.accessToken;
     next.expiresAt = same.expiresAt;
   }
-  return next.refreshToken === config.refreshToken && next.accessToken === config.accessToken ? config : next;
+  if (next.refreshToken === config.refreshToken && next.accessToken === config.accessToken) return config;
+  return { ...next, tokensAt: related[0].tokens.tokensAt };
 }
 
 // ─── Every OAuth setting of a collection ──────────────────────────────────────
@@ -85,8 +86,8 @@ export const renewItem = (item: CollectionItem, renewals: OAuthRenewal[]) => cha
 export const renewCollections = (collections: AppCollection[], renewals: OAuthRenewal[]) => changeCollections(collections, c => renewConfig(c, renewals));
 
 /**
- * Two versions of the same collections, for a sync: where only the tokens of an OAuth setting differ and one was
- * obtained later, both get the later ones. Using a workspace renews its tokens: that is not an edit, nor a conflict,
+ * Two versions of the same collections, for a sync: where only the tokens of an OAuth setting differ and one side
+ * got them later, both get the later ones. Using a workspace renews its tokens: that is not an edit, nor a conflict,
  * and a token already used must not come back.
  */
 export function withLatestTokens(a: AppCollection[], b: AppCollection[]): [AppCollection[], AppCollection[]] {
@@ -97,25 +98,26 @@ export function withLatestTokens(a: AppCollection[], b: AppCollection[]): [AppCo
   };
   const withTokensOf = (others: Map<string, OAuth2Config>): Change => (config, path) => {
     const other = others.get(path);
-    if (!other?.expiresAt || other.expiresAt <= (config.expiresAt ?? 0) || !sameButTokens(config, other)) return config;
-    const { accessToken, refreshToken, expiresAt } = other;
-    return { ...config, accessToken, refreshToken, expiresAt };
+    if (!other?.tokensAt || other.tokensAt <= (config.tokensAt ?? 0) || !sameButTokens(config, other)) return config;
+    const { accessToken, refreshToken, expiresAt, tokensAt } = other;
+    return { ...config, accessToken, refreshToken, expiresAt, tokensAt };
   };
   const [inA, inB] = [collect(a), collect(b)];
   return [changeCollections(a, withTokensOf(inB)), changeCollections(b, withTokensOf(inA))];
 }
 
+/** A refresh token typed by hand on one side only makes them differ (`refreshTokenTypedAt`): the user decides. */
 function sameButTokens(a: OAuth2Config, b: OAuth2Config): boolean {
-  const rest = (c: OAuth2Config) => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined });
+  const rest = (c: OAuth2Config) => ({ ...c, accessToken: undefined, refreshToken: undefined, expiresAt: undefined, tokensAt: undefined, codeVerifier: undefined });
   return deepEqual(rest(a), rest(b)) && isTemplate(a.refreshToken) === isTemplate(b.refreshToken) && !isTemplate(a.accessToken) && !isTemplate(b.accessToken);
 }
 
 /** Every OAuth setting of the collections, their folders and their requests. */
-export function oauthConfigsOf(collections: AppCollection[], tabs: { item: CollectionItem }[] = []): OAuth2Config[] {
+export function oauthConfigsOf(collections: AppCollection[], items: CollectionItem[] = []): OAuth2Config[] {
   const found: OAuth2Config[] = [];
   const add = (auth: CollectionAuth | undefined) => { if (auth?.oauth2) found.push(auth.oauth2); };
   const walk = (item: CollectionItem) => { add(item.auth); add(item.request?.auth); item.item?.forEach(walk); };
   for (const c of collections) { add(c.auth); c.item.forEach(walk); }
-  tabs.forEach(t => walk(t.item));
+  items.forEach(walk);
   return found;
 }

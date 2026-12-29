@@ -105,8 +105,8 @@ export function onRequestsSent(listener: () => void): () => void {
 function requestsSent() { sentListeners.forEach(listener => listener()); }
 
 /** For each of these OAuth settings, the tokens that replace those it holds, or null. */
-export async function fetchRenewedTokens(configs: OAuth2Config[]): Promise<Array<{ accessToken: string; refreshToken: string; expiresAt: number } | null>> {
-  const response = await api.post<{ tokens: Array<{ accessToken: string; refreshToken: string; expiresAt: number } | null> }>('/oauth/renewed', { configs });
+export async function fetchRenewedTokens(configs: OAuth2Config[]): Promise<Array<{ accessToken: string; refreshToken: string; expiresAt: number; tokensAt: number } | null>> {
+  const response = await api.post<{ tokens: Array<{ accessToken: string; refreshToken: string; expiresAt: number; tokensAt: number } | null> }>('/oauth/renewed', { configs });
   return response.data.tokens;
 }
 

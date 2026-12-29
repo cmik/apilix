@@ -10,7 +10,10 @@ export default function OAuthTokenSaver() {
   latest.current = state;
 
   useEffect(() => registerOAuthHolder({
-    configs: () => (latest.current.storageReady ? oauthConfigsOf(latest.current.collections, latest.current.tabs) : []),
+    configs: () => {
+      const { storageReady, collections, tabs, requestHistory } = latest.current;
+      return storageReady ? oauthConfigsOf(collections, [...tabs.map(t => t.item), ...requestHistory.map(h => h.requestSnapshot)]) : [];
+    },
     apply: (renewals) => dispatch({ type: 'SAVE_RENEWED_TOKENS', payload: renewals }),
   }), [dispatch]);
 

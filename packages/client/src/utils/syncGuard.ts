@@ -18,11 +18,20 @@ export function changedSince(workspaceId: string, data: WorkspaceData): boolean 
   const now = latest;
   if (!now) return false;
   if (now.activeWorkspaceId !== workspaceId) return true;
-  // a request sent meanwhile may have renewed its token: nothing the user changed
+  // later tokens are not lost: see withCurrentTokens
   const [collections, started] = withLatestTokens(now.collections, data.collections);
   return !deepEqual(collections, started) || WATCHED.some((key) => key !== 'collections' && !deepEqual(now[key], data[key]));
 }
 
 export function assertUnchangedSince(workspaceId: string, data: WorkspaceData): void {
   if (changedSince(workspaceId, data)) throw new Error(WORKSPACE_CHANGED);
+}
+
+/**
+ * What to store when `data` replaces the workspace: the OAuth tokens obtained here since, by a request or a sign-in,
+ * are kept. The sync base stays `data`, so that they are still sent next time.
+ */
+export function withCurrentTokens(workspaceId: string, data: WorkspaceData): WorkspaceData {
+  if (latest?.activeWorkspaceId !== workspaceId) return data;
+  return { ...data, collections: withLatestTokens(data.collections, latest.collections)[0] };
 }

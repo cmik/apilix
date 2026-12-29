@@ -107,7 +107,9 @@ describe('OAuth tokens renewed while requests are sent', () => {
     assert.deepEqual(received.map((r) => [r.refresh_token.split('-')[1], r.scope]), [['R1', 'read'], ['R2', 'read write']]);
     assert.equal(latestOAuth2Tokens(read).accessToken, 'A1');
     assert.equal(latestOAuth2Tokens(read).refreshToken, `${prefix}-R3`);
-    assert.deepEqual(latestOAuth2Tokens({ ...read, scopes: ['other'] }), { accessToken: '', refreshToken: `${prefix}-R3`, expiresAt: 0 });
+    const { tokensAt, ...others } = latestOAuth2Tokens({ ...read, scopes: ['other'] });
+    assert.deepEqual(others, { accessToken: '', refreshToken: `${prefix}-R3`, expiresAt: 0 });
+    assert.ok(tokensAt > 0);
   });
 
   it('`force` renews a token that still holds', async () => {

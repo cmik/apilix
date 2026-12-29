@@ -287,14 +287,14 @@ describe('scripts received by sync', () => {
   describe('OAuth tokens renewed by using the workspace', () => {
     const oauth = (more: object = {}) => ({ grantType: 'refresh_token', clientId: 'c', clientSecret: 's', tokenUrl: 't', refreshToken: 'R1', accessToken: 'A1', expiresAt: 1000, ...more });
     const data = (o: object, name = 'C') => makeData({ collections: [{ _id: 'c', info: { name, schema: '' }, auth: { type: 'oauth2', oauth2: o }, item: [] }] as never });
-    const here = oauth({ refreshToken: 'R2', accessToken: 'A2', expiresAt: 2000 });
-    const there = oauth({ refreshToken: 'R3', accessToken: 'A3', expiresAt: 3000 });
+    const here = oauth({ refreshToken: 'R2', accessToken: 'A2', expiresAt: 2000, tokensAt: 2 });
+    const there = oauth({ refreshToken: 'R3', accessToken: 'A3', expiresAt: 3000, tokensAt: 3 });
     beforeEach(() => { vi.mocked(loadSnapshot).mockResolvedValue({ data: data(oauth()) } as never); });
 
     it('are not an edit; other settings, or a refresh token typed by hand, are', async () => {
       expect(await hasLocalEdits(cfg, data(here))).toBe(false);
       expect(await hasLocalEdits(cfg, data({ ...here, clientId: 'mine' }))).toBe(true);
-      expect(await hasLocalEdits(cfg, data(oauth({ refreshToken: 'typed' })))).toBe(true);
+      expect(await hasLocalEdits(cfg, data({ ...here, refreshToken: 'typed', refreshTokenTypedAt: 5, tokensAt: undefined }))).toBe(true);
     });
 
     it('are not a conflict: the last ones obtained are kept', async () => {
@@ -304,9 +304,16 @@ describe('scripts received by sync', () => {
       expect(mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: there } });
     });
 
+    it('typed by hand here and renewed there: the user is asked', async () => {
+      serve(data(there));
+      const typed = { ...here, refreshToken: 'typed', refreshTokenTypedAt: 5, tokensAt: undefined };
+      expect((await pullForMerge(cfg, data(typed))).mergeResult.conflicts.length).toBeGreaterThan(0);
+    });
+
     it('are not lost to the used ones of the remote', async () => {
       serve(data(oauth(), 'Renamed'));
-      expect((await pullWithMeta(cfg, data(here), 'keep-remote')).data!.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: here } });
+      // the base says what the remote has, so that the tokens of here are still to be sent
+      expect((await pullWithMeta(cfg, data(here), 'keep-remote')).data!.collections[0].auth?.oauth2).toMatchObject(oauth());
       expect((await pullForMerge({ ...cfg, readOnly: true }, data(here))).mergeResult.merged.collections[0]).toMatchObject({ info: { name: 'Renamed' }, auth: { oauth2: here } });
     });
   });

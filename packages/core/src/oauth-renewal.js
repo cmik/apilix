@@ -98,6 +98,7 @@ async function renew(entry, config, vars, resolve, options, scopes) {
   try {
     const { accessToken, refreshToken, expiresAt } = await refreshOAuth2Token({ ...config, refreshToken: entry.refreshToken }, vars, { ...options, checkUrl });
     entry.refreshToken = refreshToken;
+    entry.tokensAt = Date.now();
     remember(entry.access, scopes, { accessToken, expiresAt }, MAX_SCOPES);
     remember(entries, keyOf('sent', config, refreshToken, resolve), entry, MAX_KEYS);
     return { accessToken, expiresAt };
@@ -121,7 +122,7 @@ function latestOAuth2Tokens(config) {
   const { accessToken, expiresAt } = entry.access.get(`written ${scopesOf(config)}`) || { accessToken: '', expiresAt: 0 };
   // the same refresh token: only a newer access token counts (the user may have signed in again since)
   if (entry.refreshToken === config.refreshToken && (!accessToken || accessToken === config.accessToken || config.expiresAt >= expiresAt)) return null;
-  return { accessToken, refreshToken: entry.refreshToken, expiresAt };
+  return { accessToken, refreshToken: entry.refreshToken, expiresAt, tokensAt: entry.tokensAt };
 }
 
 module.exports = { renewOAuth2Token, latestOAuth2Tokens };

@@ -19,6 +19,8 @@ export interface OAuth2Config {
   refreshToken?: string;
   accessToken?: string; // current token, refreshed before request
   expiresAt?: number; // token expiration timestamp (ms since epoch)
+  tokensAt?: number; // when the provider gave these tokens (ms since epoch): a sync keeps the last ones
+  refreshTokenTypedAt?: number; // when the user wrote the refresh token by hand: such a change is theirs, not a renewal
   state?: string; // PKCE state for Authorization Code flow
   codeChallenge?: string; // PKCE code challenge, derived from verifier
   codeVerifier?: string; // PKCE code verifier (client-side only, not persisted)

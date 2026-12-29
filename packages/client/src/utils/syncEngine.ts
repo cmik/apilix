@@ -205,7 +205,8 @@ export async function pull(
 
 /**
  * The scripts of the returned data that are not enabled in `localData` are set aside: they wait for a review. What is
- * not synced (environments, globals) keeps its local value.
+ * not synced (environments, globals) keeps its local value. The OAuth tokens are those of the remote, as its base must
+ * say: `withCurrentTokens` gives what to store.
  */
 export async function pullWithMeta(
   syncConfig: SyncConfig,
@@ -238,8 +239,7 @@ export async function pullWithMeta(
   const received = base
     ? loadedShape(filledFrom(result.data as WorkspaceData, base), base, localData)
     : loadedShape(result.data as WorkspaceData, localData);
-  const data = applyScopedLocalOverrides(receiveSynced(received, localData), localData, syncConfig);
-  return { ...result, data: { ...data, collections: withLatestTokens(data.collections, localData.collections)[0] } };
+  return { ...result, data: applyScopedLocalOverrides(receiveSynced(received, localData), localData, syncConfig) };
 }
 
 /**

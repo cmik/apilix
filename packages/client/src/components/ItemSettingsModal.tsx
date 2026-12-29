@@ -229,6 +229,7 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         accessToken,
         ...(refreshToken && { refreshToken }),
         expiresAt,
+        tokensAt: Date.now(),
         codeVerifier: undefined,
       }));
       toast.success('Authorization successful! Token has been obtained.');
@@ -257,12 +258,13 @@ export default function ItemSettingsModal({ kind, name, auth, event, description
         throw new Error(error.error || 'Failed to refresh token');
       }
       const { accessToken, refreshToken, expiresAt } = await response.json();
-      announceRenewal(config, { accessToken, refreshToken, expiresAt });
+      if (config.grantType !== 'client_credentials') announceRenewal(config, { accessToken, refreshToken, expiresAt, tokensAt: Date.now() }); // that grant does not use it
       setAuthOAuth2Config(prev => ({
         ...prev,
         accessToken,
         ...(refreshToken && !isTemplate(prev.refreshToken) && { refreshToken }), // a variable keeps its place
         expiresAt,
+        tokensAt: Date.now(),
       }));
       toast.success('Token refreshed successfully!');
     } catch (err) {

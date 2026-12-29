@@ -1,5 +1,5 @@
 import { workspaceDataForSync } from './utils/workspaceDataFromState';
-import { assertUnchangedSince } from './utils/syncGuard';
+import { assertUnchangedSince, withCurrentTokens } from './utils/syncGuard';
 import { receiveSynced, pendingAfterSync, unsentBase } from './utils/scriptQuarantine';
 import McpBridge, { useAgentAccess } from './components/McpBridge';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense, startTransition } from 'react';
@@ -1030,8 +1030,9 @@ export default function App() {
             : 'sync base after quick-sync pull-merge-local'
         );
         currentCfg = { ...currentCfg, metadata: meta };
-        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-        await StorageDriver.writeWorkspace(currentCfg.workspaceId, mergedData);
+        const stored = withCurrentTokens(state.activeWorkspaceId, mergedData);
+        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+        await StorageDriver.writeWorkspace(currentCfg.workspaceId, stored);
         setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);
         setQuickSyncFeedback(
           getQuickSyncSuccessMessage({
@@ -1069,8 +1070,9 @@ export default function App() {
             'sync base after quick-sync conflict auto-merge'
           );
           currentCfg = { ...currentCfg, metadata: meta };
-          dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-          await StorageDriver.writeWorkspace(currentCfg.workspaceId, mergedData);
+          const stored = withCurrentTokens(state.activeWorkspaceId, mergedData);
+          dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+          await StorageDriver.writeWorkspace(currentCfg.workspaceId, stored);
           setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);
           setQuickSyncFeedback(
             getQuickSyncSuccessMessage({
@@ -1094,8 +1096,9 @@ export default function App() {
       if (result.data) {
         assertUnchangedSince(state.activeWorkspaceId, localData);
         pulledData = true;
-        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-        await StorageDriver.writeWorkspace(currentCfg.workspaceId, result.data);
+        const stored = withCurrentTokens(state.activeWorkspaceId, result.data);
+        dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+        await StorageDriver.writeWorkspace(currentCfg.workspaceId, stored);
         const meta = await persistSyncBase(currentCfg, result.data, result.remoteState.timestamp, result.remoteState.version, 'sync base after quick-sync pull');
         currentCfg = { ...currentCfg, metadata: meta };
       } else {
@@ -1165,8 +1168,9 @@ export default function App() {
       setQuickSyncConfig(currentCfg);
       setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);
 
-      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...mergedData, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-      await StorageDriver.writeWorkspace(state.activeWorkspaceId, mergedData);
+      const stored = withCurrentTokens(state.activeWorkspaceId, mergedData);
+      dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+      await StorageDriver.writeWorkspace(state.activeWorkspaceId, stored);
       setQuickSyncFeedback((currentCfg.readOnly ? 'Merge applied locally (read-only — remote not updated)' : 'Sync merge applied successfully') + pendingAfterSync(mergedData), 'ok');
     } catch (err: unknown) {
       if (err instanceof StaleVersionError) {
@@ -1608,8 +1612,9 @@ export default function App() {
                 if (result.data) {
                   await SnapshotEngine.createSnapshot(state.activeWorkspaceId, localData, 'before replacing with the remote version');
                   assertUnchangedSince(state.activeWorkspaceId, localData);
-                  dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...result.data, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
-                  await StorageDriver.writeWorkspace(state.activeWorkspaceId, result.data);
+                  const stored = withCurrentTokens(state.activeWorkspaceId, result.data);
+                  dispatch({ type: 'HYDRATE_WORKSPACE', payload: { ...stored, workspaces: state.workspaces, activeWorkspaceId: state.activeWorkspaceId } });
+                  await StorageDriver.writeWorkspace(state.activeWorkspaceId, stored);
                   const meta = await persistSyncBase(quickSyncConfig, result.data, result.remoteState.timestamp, result.remoteState.version, 'sync base after keep-remote');
                   setQuickSyncConfig({ ...quickSyncConfig, metadata: meta });
                   setLastSuccessfulSyncAt(meta.lastSyncedAt ?? null);

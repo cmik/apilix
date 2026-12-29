@@ -9,7 +9,7 @@ import { appReducer } from '../store';
 import type { AppCollection, AppState, OAuth2Config } from '../types';
 
 const config = (more: Partial<OAuth2Config> = {}): OAuth2Config => ({ grantType: 'authorization_code', clientId: 'c', clientSecret: 's', tokenUrl: 'https://p.test/token', refreshToken: 'R1', accessToken: 'A0', expiresAt: 1, ...more });
-const tokens = { accessToken: 'A1', refreshToken: 'R2', expiresAt: Date.now() + 3_600_000 };
+const tokens = { accessToken: 'A1', refreshToken: 'R2', expiresAt: Date.now() + 3_600_000, tokensAt: 5000 };
 const auth = (c = config()) => ({ type: 'oauth2' as const, oauth2: c });
 const collection = (): AppCollection => ({
   _id: 'c1', info: { name: 'C' }, auth: auth(),
@@ -73,10 +73,16 @@ describe('withLatestTokens', () => {
     }
   });
 
+  it('knows a renewal by when it came, even with the same expiry', () => {
+    const first = renewCollections([collection()], [{ from: config({ scopes: ['other'] }), tokens }]);
+    expect(first[0].auth?.oauth2).toMatchObject({ refreshToken: 'R2', expiresAt: 1, tokensAt: 5000 });
+    expect(withLatestTokens([collection()], first)[0]).toEqual(first);
+  });
+
   it('leaves a refresh token typed by hand, and settings that differ, as they are', () => {
-    const typed = [{ ...collection(), auth: auth(config({ refreshToken: 'mine' })) }];
-    expect(withLatestTokens(typed, [collection()])[0]).toBe(typed);
-    const other = [{ ...collection(), auth: auth(config({ clientId: 'new', expiresAt: tokens.expiresAt })) }];
+    const typed = [{ ...collection(), item: [], auth: auth(config({ refreshToken: 'mine', refreshTokenTypedAt: 9 })) }];
+    expect(withLatestTokens(typed, renewed())[0]).toBe(typed);
+    const other = [{ ...collection(), item: [], auth: auth(config({ clientId: 'new', tokensAt: 9 })) }];
     const before = [collection()];
     expect(withLatestTokens(before, other)[0]).toBe(before);
   });
