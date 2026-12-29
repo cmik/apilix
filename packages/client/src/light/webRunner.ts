@@ -15,6 +15,16 @@ export function pauseWebRun(runId: string) { const s = runStates.get(runId); if 
 export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = false; }
 export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } runAborts.get(runId)?.abort(); }
 
+/** Gives control back to the page when the flow kept it for more than a few ms: blocks that send nothing never do. */
+function breather(): () => Promise<void> | undefined {
+  let last = performance.now();
+  return () => {
+    if (performance.now() - last < 10) return undefined;
+    // not a timer: those of a hidden tab wait for a second
+    return new Promise<void>(resolve => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { port1.close(); last = performance.now(); resolve(); }; port2.postMessage(0); });
+  };
+}
+
 /**
  * A flow in the browser, with the flow runner of @apilix/core. Same events as the server's /flow/run. They are handed over
  * together, a few times per frame: blocks that send nothing follow each other faster than the page can draw.
@@ -32,7 +42,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const flush = () => { clearTimeout(timer); timer = undefined; const now = waiting; waiting = []; for (const [event, data] of now) onEvent(event, data); };
   try {
     await executePreparedFlowRun(prepared, {
-      runState: runStates.get(runId), collectSteps: false, signal: runAborts.get(runId)!.signal,
+      runState: runStates.get(runId), collectSteps: false, breathe: breather(), signal: runAborts.get(runId)!.signal,
       onEvent: (event: string, data: unknown) => { waiting.push([event, data]); timer ??= setTimeout(flush, 8); },
     });
   } catch (err) {

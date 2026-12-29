@@ -169,7 +169,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   const setHeader = (name: string, value: string) => { for (const k of Object.keys(headers)) if (k.toLowerCase() === name.toLowerCase()) delete headers[k]; headers[name] = value; };
   const hasHeader = (name: string) => Object.keys(headers).some(k => k.toLowerCase() === name.toLowerCase());
 
-  if (Object.values(payload.cookies || {}).some(list => Array.isArray(list) && list.length > 0)) warnings.push('The cookie jar is not available in the web version: cookies are neither sent nor stored (the browser keeps its own for each site).');
+  if (Object.values(payload.cookies || {}).some(list => Array.isArray(list) && list.length > 0)) warnings.push('The cookie jar is not available in the web version: cookies are neither sent nor stored.');
   for (const forbidden of Object.keys(headers)) {
     if (/^(cookie|host|origin|referer|connection|content-length)$/i.test(forbidden)) { warnings.push(`The browser sets the "${forbidden}" header itself: yours is ignored.`); delete headers[forbidden]; } // not shown as sent: it is not
   }

@@ -33,13 +33,23 @@ export function without(scope: Scope, names: string[]): Scope {
 
 export async function runScript(code: string, response: unknown, variables: Scope, deps: Deps): Promise<ScriptOutcome> {
   const { environment, collectionVariables, globals, dataRow, collVars, cookies } = deps.context;
+  // Stop, or the end of the flow by another branch or by its time limit: a request the Worker sends by itself ends too
+  const ended = new AbortController();
+  const stop = () => ended.abort();
+  if (deps.signal?.aborted) stop(); else deps.signal?.addEventListener('abort', stop);
+  const watch = setInterval(() => { const why = deps.over?.(); if (why) ended.abort(why); }, 50);
+  /** A request that does not match its schema fails the script that launched it, as in the real runtime. */
+  const schemaTests: Array<Record<string, unknown>> = [];
   const child = async (item: unknown, asked: unknown) => {
     const why = deps.over?.();
     if (why) throw new Error(why);
-    const result = await deps.executeRequestFn(item, { ...(asked as object), writtenSink: deps.writtenSink, schemaCheck: deps.schemaCheck, signal: deps.signal });
-    let test: unknown = null;
-    try { test = deps.schemaCheck?.(item, result) ?? null; } catch { /* no check */ }
-    if (test) result.testResults = [...(result.testResults ?? []), test];
+    const result = await deps.executeRequestFn(item, { ...(asked as object), writtenSink: deps.writtenSink, schemaCheck: deps.schemaCheck, signal: ended.signal });
+    const check = () => { try { return (deps.schemaCheck?.(item, result) ?? null) as Record<string, unknown> | null; } catch { return null; } };
+    const test = check();
+    if (test) {
+      result.testResults = [...(result.testResults ?? []), test];
+      if (test.skipped !== true) schemaTests.push({ ...test, name: `${String(test.name)} (${String((item as { name?: unknown } | null)?.name).slice(0, 80)})` });
+    }
     return result;
   };
   // only what can be copied to the Worker
@@ -55,9 +65,9 @@ export async function runScript(code: string, response: unknown, variables: Scop
     // a script that reads no other response than the last one is not given them all
     flowResponses: code.includes('response') ? deps.flowResponses ?? [] : [],
     context: { environment, collectionVariables, globals, dataRow, collVars, cookies, mockBase: null, mongoConnections: {}, databases: [] },
-  }, child, undefined, deps.signal);
+  }, child, undefined, ended.signal).finally(() => { clearInterval(watch); deps.signal?.removeEventListener('abort', stop); });
   // a script that was cut short says nothing of these
-  return { ...outcome, removed: outcome.removed ?? { environment: [], collectionVariables: [], globals: [] }, flow: outcome.flow ?? { set: {}, removed: [] } };
+  return { ...outcome, tests: [...outcome.tests, ...schemaTests], removed: outcome.removed ?? { environment: [], collectionVariables: [], globals: [] }, flow: outcome.flow ?? { set: {}, removed: [] } };
 }
 
 export default { runScript, without };

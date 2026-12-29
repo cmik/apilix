@@ -55,7 +55,8 @@ export function runScriptInWorker(
   signal?: AbortSignal,
 ): Promise<ScriptOutcome> {
   return new Promise((resolve) => {
-    if (signal?.aborted) { resolve(failOutcome('Stopped')); return; }
+    const stopped = () => failOutcome(typeof signal?.reason === 'string' ? signal.reason : 'Stopped');
+    if (signal?.aborted) { resolve(stopped()); return; }
     let w: Worker;
     try { w = acquire(); } catch (err) { resolve(failOutcome(`Scripts cannot run in this browser: ${(err as Error).message}`)); return; }
     const id = nextId++;
@@ -71,7 +72,7 @@ export function runScriptInWorker(
       if (reusable && idle.length < MAX_IDLE) idle.push(w); else w.terminate();
       resolve(outcome);
     };
-    const stop = () => finish(failOutcome('Stopped'), false);
+    const stop = () => finish(stopped(), false);
     signal?.addEventListener('abort', stop);
     let used = 0; // script time spent before the last child request started
     let startedAt = Date.now();

@@ -289,7 +289,7 @@ export async function runCollectionStream(
   // light mode (no server): the collection runner runs in the browser
   if (isWebOnly()) {
     const { runCollectionInBrowser } = await import('./light/webRunner');
-    return runCollectionInBrowser(payload, csvFile, callbacks);
+    return runCollectionInBrowser(payload, csvFile, { ...callbacks, onRunId: id => { webRuns.add(id); callbacks.onRunId?.(id); } });
   }
   try {
     await runCollectionOnServer(payload, csvFile, callbacks);
@@ -360,7 +360,7 @@ async function runCollectionOnServer(payload: RunPayload, csvFile: File | undefi
  * Pause, resume and stop: `pauseRun`, `resumeRun`, `stopRun` with the id of the `run-id` event.
  */
 export async function runFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
-  if (isWebOnly()) return (await import('./light/webRunner')).runFlowInBrowser(payload, onEvent, signal);
+  if (isWebOnly()) return (await import('./light/webRunner')).runFlowInBrowser(payload, (event, data) => { if (event === 'run-id') webRuns.add((data as { runId: string }).runId); onEvent(event, data); }, signal);
   try {
     await readFlowStream(payload, onEvent, signal);
   } finally {
@@ -517,18 +517,21 @@ export async function reflectGrpc(input: GrpcReflectionInput): Promise<{ ok: tru
   }
 }
 
+/** The runs this page does by itself: a local agent that is connected, or removed, meanwhile does not know them. */
+const webRuns = new Set<string>();
+
 export async function pauseRun(runId: string): Promise<void> {
-  if (isWebOnly()) return (await import('./light/webRunner')).pauseWebRun(runId);
+  if (webRuns.has(runId)) return (await import('./light/webRunner')).pauseWebRun(runId);
   await api.post(`/run/${runId}/pause`);
 }
 
 export async function resumeRun(runId: string): Promise<void> {
-  if (isWebOnly()) return (await import('./light/webRunner')).resumeWebRun(runId);
+  if (webRuns.has(runId)) return (await import('./light/webRunner')).resumeWebRun(runId);
   await api.post(`/run/${runId}/resume`);
 }
 
 export async function stopRun(runId: string): Promise<void> {
-  if (isWebOnly()) return (await import('./light/webRunner')).stopWebRun(runId);
+  if (webRuns.has(runId)) return (await import('./light/webRunner')).stopWebRun(runId);
   await api.post(`/run/${runId}/stop`);
 }
 

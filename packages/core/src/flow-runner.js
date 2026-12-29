@@ -744,6 +744,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const inside = new Set(around.map((f) => f.nodeId));
       let node = first;
       while (node && !inside.has(node.id)) {
+        if (options.breathe) await options.breathe(); // web version: the page draws and answers between two blocks
         if ((await waitForResume(halt)) === 'stopped' || atLimit()) return { status: 'stopped' };
         const sends = node.type === 'request' || node.type === 'script';
         if (sends) {

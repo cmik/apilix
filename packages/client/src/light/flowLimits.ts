@@ -39,6 +39,8 @@ export function webFlowNotes(flow: ApilixFlow, sources: Sources): Array<{ level:
       }
     }
   }
-  if (Object.values(sources.cookieJar ?? {}).some(list => Array.isArray(list) && list.length > 0)) notes.push({ level: 'warning', message: 'The cookies of the workspace are not sent by the web version: the browser keeps its own' });
+  const sending = [flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => n.type === 'request' || (n.type === 'script' && /executeRequest/.test(String(n.data.script ?? '')))).length;
+  const hasCookies = Object.values(sources.cookieJar ?? {}).some(list => Array.isArray(list) && list.length > 0);
+  if (sending > 1 || (sending > 0 && hasCookies)) notes.push({ level: 'warning', message: 'Cookies are neither sent nor kept from one request to the next in the web version: an API that signs in with a cookie needs the local agent' });
   return notes;
 }

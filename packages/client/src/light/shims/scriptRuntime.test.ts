@@ -34,5 +34,24 @@ describe('Script block in the browser', () => {
     expect(executeRequestFn).toHaveBeenCalledTimes(1);
   });
 
+  it('a request that does not match its schema fails the script that launched it', async () => {
+    vi.mocked(runScriptInWorker).mockImplementation(async (_c, _r, _v, _d, child) => { await child!({ name: 'Get user' }, {}); return { tests: [{ name: 'mine', passed: true }] } as never; });
+    const run = (skipped: boolean) => runScript('x', null, {}, { context, executeRequestFn: async () => ({ testResults: [] }), schemaCheck: () => ({ name: 'Schema: 200', passed: false, skipped }) });
+    expect((await run(false)).tests).toEqual([{ name: 'mine', passed: true }, { name: 'Schema: 200 (Get user)', passed: false, skipped: false }]);
+    expect((await run(true)).tests).toHaveLength(1);
+  });
+
+  it('is cut short when the flow ends without it, or is stopped', async () => {
+    vi.mocked(runScriptInWorker).mockImplementation((_c, _r, _v, _d, _child, _t, signal) => new Promise(resolve => { const end = () => resolve({ tests: [], error: signal!.reason } as never); if (signal!.aborted) end(); else signal!.addEventListener('abort', end); }));
+    let why: string | null = null;
+    const running = runScript('x', null, {}, { context, executeRequestFn: vi.fn(), over: () => why });
+    why = 'The flow ended';
+    expect(await running).toMatchObject({ error: 'The flow ended' });
+    const cancel = new AbortController();
+    const stopped = runScript('x', null, {}, { context, executeRequestFn: vi.fn(), signal: cancel.signal });
+    cancel.abort();
+    await stopped;
+  });
+
   it('copies a scope without some names', () => { expect(without({ a: '1', b: '2' }, ['a', 'z'])).toEqual({ b: '2' }); });
 });

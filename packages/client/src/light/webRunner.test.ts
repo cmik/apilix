@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { runCollectionInBrowser, runFlowInBrowser, stopWebRun } from './webRunner';
@@ -56,6 +56,19 @@ describe('a flow in the browser', () => {
     expect(events).toEqual(['run-id', 'step-start s', 'step-end s', 'step-start a', 'step-end a', 'step-start b', 'step-end b', 'flow-end']);
     expect(batches).toBeLessThan(events.length);
     expect(seen).toEqual(['/a', '/b']);
+  });
+
+  it('lets the page breathe between blocks that send nothing', async () => {
+    const turns = flow([['l', 'loop', { mode: 'count', count: '400', max: 400 }], ['v', 'variable', { name: 'x', mode: 'value', value: 'y' }]], [['s', 'next', 'l'], ['l', 'each', 'v']]);
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 3)); // as if each block took a while
+    const channels = vi.spyOn(globalThis, 'MessageChannel');
+    let status = '';
+    await runFlowInBrowser(turns, (event, data) => { if (event === 'flow-end') status = (data as { status: string }).status; });
+    const pauses = channels.mock.calls.length;
+    now.mockRestore(); channels.mockRestore();
+    expect(status).toBe('passed');
+    expect(pauses).toBeGreaterThan(50);
   });
 
   it('refuses one that cannot run, and stops by its id or its signal', async () => {

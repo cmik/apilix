@@ -19,15 +19,17 @@ describe('what the browser cannot do of a flow', () => {
     const inner = flow('Inner', [sends('sql')]);
     const outer = flow('Outer', [...['plain', 'basic', 'inherits', 'says', 'sql', 'rpc', 'file', 'off', 'gone'].map(sends), ['db', 'script', { script: 'await apx.db.query("c", "x")' }], ['js', 'script', { script: 'apx.flow.set("a", 1)' }], ['call', 'flow', { flowId: 'Inner', name: 'Inner' }]]);
     const notes = webFlowNotes(outer, { collections, flows: [inner, outer], cookieJar: {} });
-    expect(notes.map(n => n.nodeId)).toEqual(['inherits', 'says', 'sql', 'rpc', 'file', 'db', 'call']);
+    expect(notes.map(n => n.nodeId)).toEqual(['inherits', 'says', 'sql', 'rpc', 'file', 'db', 'call', undefined]);
     expect(notes[0].message).toBe('"inherits" needs the local agent: it is sent without its authentication (oauth2)');
     expect(notes[6].message).toBe('"sql" of the flow "Inner" needs the local agent: a browser cannot send this kind of request');
     expect(notes.every(n => n.level === 'warning')).toBe(true);
   });
 
-  it('says that the cookies of the workspace are not sent, only when it has some', () => {
+  it('says that cookies are not kept, when a flow could need them', () => {
     const one = flow('One', [sends('plain')]);
     expect(webFlowNotes(one, { collections, flows: [one], cookieJar: { 'a.test': [] } })).toEqual([]);
     expect(webFlowNotes(one, { collections, flows: [one], cookieJar: { 'a.test': [{ name: 'a' }] } as never })).toHaveLength(1);
+    const two = flow('Two', [sends('plain'), sends('basic')]);
+    expect(webFlowNotes(two, { collections, flows: [two], cookieJar: {} }).map(n => n.message).join()).toMatch(/signs in with a cookie/);
   });
 });
