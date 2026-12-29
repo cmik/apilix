@@ -15,14 +15,16 @@ const FAKE_GH = `#!/usr/bin/env bash
 set -eu
 echo "$*" >> "$FAKE/calls"
 case "$1 $2" in
-  "api "*) echo "\${TAGGED:-built}" ;;
+  "api "*)
+    if [ -n "\${MOVED:-}" ] && [ -f "$FAKE/state" ]; then echo moved; else echo "\${TAGGED:-built}"; fi ;;
   "release list") echo "\${LATEST:-}" ;;
   "release view")
     [ -z "\${DOWN:-}" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     [ -f "$FAKE/state" ] || { echo "release not found" >&2; exit 1; }
     case "$*" in
       *isDraft*) case "$(cat "$FAKE/state")" in draft) echo true ;; public) echo false ;; *) echo odd ;; esac ;;
-      *assets*) for f in "$FAKE"/assets/*; do [ ! -f "$f" ] || [ "$(cat "$f")" = cut ] || echo "$(($(wc -c < "$f"))) $(basename "$f")"; done ;;
+      *assets*) [ -z "\${UNREAD:-}" ] || { echo "HTTP 502" >&2; exit 1; }
+        for f in "$FAKE"/assets/*; do [ ! -f "$f" ] || [ "$(cat "$f")" = cut ] || echo "$(($(wc -c < "$f"))) $(basename "$f")"; done ;;
     esac ;;
   "release create") echo draft > "$FAKE/state" ;;
   "release upload")
@@ -45,7 +47,7 @@ function tempFolder(t) {
 
 const onGitHub = expectedFiles('9.9.9').map((name) => name.replaceAll(' ', '.')).sort();
 
-function publish(t, { state, lose, down, has = [], cut = [], tagged, latest } = {}) {
+function publish(t, { state, lose, down, has = [], cut = [], tagged, latest, moved, unread } = {}) {
   const dir = tempFolder(t);
   for (const d of ['bin', 'assets', 'files']) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
@@ -57,12 +59,13 @@ function publish(t, { state, lose, down, has = [], cut = [], tagged, latest } = 
   const run = spawnSync('bash', [path.join(root, 'scripts', 'publish-release.sh'), 'v9.9.9', path.join(dir, 'files'), 'built'], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '', TAGGED: tagged || '', LATEST: latest || '', GITHUB_REPOSITORY: 'some/repo' },
+    env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, FAKE: dir, LOSE: lose || '', DOWN: down ? '1' : '', TAGGED: tagged || '', LATEST: latest || '', MOVED: moved ? '1' : '', UNREAD: unread ? '1' : '', GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_REPOSITORY: 'some/repo' },
   });
   const stateFile = path.join(dir, 'state');
   return {
     ...run,
     state: fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8').trim() : 'none',
+    output: fs.existsSync(path.join(dir, 'output')) ? fs.readFileSync(path.join(dir, 'output'), 'utf8') : '',
     calls: fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n'),
     assets: fs.readdirSync(path.join(dir, 'assets')).sort(),
     kept: has.every((name) => fs.readFileSync(path.join(dir, 'assets', name), 'utf8') === 'published'),
@@ -116,16 +119,19 @@ test('a draft left by an earlier try is completed', posix, (t) => {
 });
 
 test('a published release that is complete is left as it is', posix, (t) => {
-  const r = publish(t, { state: 'public', has: onGitHub });
+  const r = publish(t, { state: 'public', has: onGitHub, latest: 'v9.9.9' });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.kept);
-  assert.ok(r.calls.every((c) => /^(api|release view)/.test(c)));
+  assert.equal(r.output, 'newest=true\n');
+  assert.ok(r.calls.every((c) => /^(api|release (view|list))/.test(c)));
 });
 
 test('a release published by hand gets the files it lacks, and keeps the others', posix, (t) => {
   const r = publish(t, { state: 'public', has: ['apilix-macos', 'Apilix.Setup.9.9.9.exe'], cut: ['apilix-linux'] });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.kept);
+  assert.match(r.stdout, /::warning::apilix-macos/);
+  assert.doesNotMatch(r.stdout, /::warning::apilix-linux/);
   assert.deepEqual(r.assets, onGitHub);
   assert.ok(!r.calls.some((c) => c.startsWith('release edit')));
 });
@@ -133,14 +139,14 @@ test('a release published by hand gets the files it lacks, and keeps the others'
 test('an answer that is not understood stops everything', posix, (t) => {
   const r = publish(t, { state: 'odd' });
   assert.equal(r.status, 1);
-  assert.equal(r.calls.length, 2);
+  assert.ok(r.calls.every((c) => /^(api|release (view|list))/.test(c)));
 });
 
 test('nothing is created when GitHub cannot be read', posix, (t) => {
   const r = publish(t, { down: true });
   assert.equal(r.status, 1);
   assert.equal(r.state, 'none');
-  assert.equal(r.calls.length, 2);
+  assert.ok(r.calls.every((c) => /^(api|release (view|list))/.test(c)));
 });
 
 test('a tag moved to another commit during the build publishes nothing', posix, (t) => {
@@ -161,6 +167,7 @@ test('a version published late does not hide a newer one', posix, (t) => {
   const r = publish(t, { latest: 'v9.9.10' });
   assert.equal(r.state, 'public');
   assert.match(r.calls.at(-1), /--latest=false/);
+  assert.equal(r.output, 'newest=false\n');
 });
 
 test('the order of the versions', () => {
@@ -171,4 +178,17 @@ test('the order of the versions', () => {
   assert.ok(isNewer('v1.10.0-beta.1', 'v1.9.0'));
   assert.ok(!isNewer('v1.0.0', 'v1.0.0'));
   assert.ok(isNewer('v1.0.0', ''));
+});
+
+test('a tag moved during the upload leaves a draft', posix, (t) => {
+  const r = publish(t, { moved: true });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'draft');
+  assert.match(r.stderr, /now points to moved/);
+});
+
+test('a list of files that cannot be read leaves a draft', posix, (t) => {
+  const r = publish(t, { unread: true });
+  assert.equal(r.status, 1);
+  assert.equal(r.state, 'draft');
 });
