@@ -275,12 +275,14 @@ test('JUnit: a request that went well is not a failure when a limit stops the fl
 
 // ─── at the same time ────────────────────────────────────────────────────────
 
+/** How long the server takes, by what a request asks for. */
+const WAITS = new Map([5, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
 const slowServer = () => {
   let now = 0;
   const seen = { most: 0, urls: [] };
   const srv = http.createServer((q, res) => {
     seen.urls.push(q.url); now++; seen.most = Math.max(seen.most, now);
-    const ms = Number(new URL(q.url, 'http://x').searchParams.get('ms') || 60);
+    const ms = WAITS.get(new URL(q.url, 'http://x').searchParams.get('ms')) ?? 60;
     setTimeout(() => { now--; const name = q.url.split('/')[1].split('?')[0]; res.writeHead(name === 'bad' ? 500 : 200, { 'content-type': 'application/json', 'set-cookie': `${name}=1; Path=/` }); res.end(JSON.stringify({ name, items: ['a', 'b', 'old-secret'] })); }, ms);
   });
   return { srv, seen };
