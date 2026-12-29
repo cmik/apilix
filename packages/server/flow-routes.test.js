@@ -129,3 +129,37 @@ test('a SQLite request: the rows are read by the next block', async (t) => {
   assert.equal(outcome(events).status, 'passed', outcome(events).message);
   assert.equal(events.at(-2)[1].value.text, '12345');
 });
+
+test('a connection sees the variables as the request does: a protected flow variable wins, a removed one is gone', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apilix-flow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sql = (id, query, script) => ({ id, name: id, ...(script ? { event: [{ listen: 'test', script: { exec: [script] } }] } : {}), request: { method: 'SQLITE', requestType: 'database', url: { raw: '' }, database: { connectionId: 'db', databaseType: 'sqlite', operation: 'query', dialect: 'sqlite', query, params: '[]' } } });
+  const cols = [{ _id: 'c', info: { name: 'C' }, item: [sql('make', 'create table t (x)', "apx.environment.unset('file')"), sql('again', 'select x from t')] }];
+  const databases = [{ _id: 'db', name: 'Lite', type: 'sqlite', filePath: path.join(dir, '{{file}}.sqlite') }];
+  const chosen = await run(flow([n('v', 'variable', { name: 'file', value: '{{src}}' }), req('make')], [e('s', 'next', 'v'), e('v', 'next', 'make')]),
+    { collections: cols, databases, globals: { file: 'A', src: 'B' }, secretKeys: ['src'] });
+  assert.equal(outcome(chosen).status, 'passed', outcome(chosen).message);
+  assert.deepEqual(fs.readdirSync(dir).filter((x) => x.endsWith('.sqlite')), ['B.sqlite']);
+  const removed = await run(flow([req('make'), req('again')], [e('s', 'next', 'make'), e('make', 'success', 'again')]),
+    { collections: cols, databases, environment: { file: 'C' } });
+  assert.equal(outcome(removed).status, 'failed');
+  assert.equal(outcome(removed).message.includes('again'), true, outcome(removed).message);
+});
+
+test('names that are not texts are refused; a wait sends something', async (t) => {
+  for (const extra of [{ secretKeys: [{ key: 'src' }] }, { secretKeys: { c: [1] } }, { allowedDomains: [null] }]) {
+    assert.equal((await post('/flow/run', { flow: flow([], []), collections: [], ...extra })).status, 400, JSON.stringify(extra));
+  }
+  const express = require('express');
+  const { registerFlowRoutes } = require('./flow-routes');
+  const app = express();
+  app.use(express.json());
+  registerFlowRoutes(app, { runStates: new Map(), databaseFns: () => ({}), heartbeatMs: 20 });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/flow/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flow: flow([n('d', 'delay', { ms: 150 })], [e('s', 'next', 'd')]), collections: [] }) });
+  const text = await res.text();
+  assert.match(text, /\n\n: heartbeat\n\n/);
+  assert.match(text, /event: flow-end/);
+});

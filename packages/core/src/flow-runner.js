@@ -207,6 +207,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const kept = {};
     for (const name of hiddenNow()) { kept[name] = rowVars[name]; delete rowVars[name]; }
     const own = environment;
+    // A connection sees the variables as the request does: these functions put the globals before the environment, which
+    // would hide a protected variable of the flow. The variables of the moment come after the `count` first arguments.
+    const connected = (fn, count) => (typeof fn !== 'function' ? null : (...args) => {
+      const now = args[count] || context;
+      const all = buildVariables(now.environment || {}, now.collectionVariables || {}, now.globals || {}, now.dataRow || {}, at.collection.variable || []);
+      return fn(...Array.from({ length: count }, (_, i) => args[i]), { environment: all });
+    });
     const context = {
       environment: { ...own, ...kept }, globals, cookies,
       collectionVariables: collectionVariables.get(node.data.collectionId),
@@ -219,10 +226,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
       requestId: request.id || '',
       mongoConnections: payload.mongoConnections || {},
       databases: payload.databases || [],
-      dbQueryFn: payload.dbQueryFn || null,
-      dbMongoQueryFn: payload.dbMongoQueryFn || null,
-      dbRedisCommandFn: payload.dbRedisCommandFn || null,
-      dbDynamoOperationFn: payload.dbDynamoOperationFn || null,
+      dbQueryFn: connected(payload.dbQueryFn, 3),
+      dbMongoQueryFn: connected(payload.dbMongoQueryFn, 4),
+      dbRedisCommandFn: connected(payload.dbRedisCommandFn, 3),
+      dbDynamoOperationFn: connected(payload.dbDynamoOperationFn, 3),
       schemaRegistry, schemaCheck,
       secretKeys: [...secretsOf(node.data.collectionId), ...Object.keys(kept)],
       allowedDomains: domainsOf(node.data.collectionId),

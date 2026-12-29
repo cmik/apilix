@@ -1535,9 +1535,9 @@ async function runFlowCommand(args, io) {
   const secretGlobals = Object.keys(meta).filter((key) => meta[key] && meta[key].secret === true);
   // those of a collection are for its own requests, as with "apilix run"
   const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
-  const runtimeVars = { ...env.vars, ...globals.vars };
-  const sqlApi = createCliDbQueryFn(databases, runtimeVars);
-  const mongoApi = createCliMongoQueryFn(databases, runtimeVars);
+  // each query brings the variables of the moment
+  const sqlApi = createCliDbQueryFn(databases);
+  const mongoApi = createCliMongoQueryFn(databases);
   const chalk = new Chalk.Instance({ level: f.color === false || !io.stderr.isTTY ? 0 : 1 });
   const runState = { paused: false, stopped: false };
   const onSignal = () => { runState.stopped = true; };
