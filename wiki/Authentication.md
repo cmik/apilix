@@ -181,12 +181,12 @@ This is the most secure and common flow for applications where the end-user auth
 2. Choose a **Preset Provider** (e.g. Google) or select **Custom** and fill in URLs manually.
 3. Set **Grant Type** to **Authorization Code (PKCE)**.
 4. Enter **Client ID** (and optionally **Client Secret** for confidential clients).
-5. Set the **Redirect URL** — defaults to `http://localhost:3000/oauth/callback` in the desktop app.
+5. Leave the **Redirect URL** empty to use the address shown under the field: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start`. Register that address with your provider. If port 65301 is taken when the desktop app starts, it uses another one and the address changes: free the port and restart the app.
 6. Add any required **Scopes** (space-separated, e.g. `openid profile email`).
-7. Click **Get New Access Token** — a browser window opens for the user to authorise.
+7. Click **Get Authorization Code** — a browser window opens for the user to authorise.
 8. After authorisation, Apilix exchanges the code and displays the token status.
 
-> **In Electron:** Apilix launches Chrome directly. In web mode, start Chrome manually with `--remote-debugging-port=9222` and connect first.
+> The desktop app opens the page in your default browser; the web version opens it in a popup window, which your browser must allow.
 
 ---
 
@@ -210,7 +210,7 @@ This flow is identical to the PKCE variant but omits the code challenge/verifier
 2. Set **Grant Type** to **Authorization Code (no PKCE)**.
 3. Enter **Client ID** and **Client Secret** (required).
 4. Enter the **Authorization URL** and **Token URL** from your provider.
-5. Set the **Redirect URL** (default: `http://localhost:3000/oauth/callback`).
+5. Leave the **Redirect URL** empty to use the address shown under the field, and register that address with your provider.
 6. Add any required **Scopes**.
 7. Click **Get Authorization Code** — a browser window opens for the user to authorise.
 8. After authorisation, Apilix exchanges the code using the Client Secret and stores the token.
@@ -234,7 +234,7 @@ Used for server-to-server APIs where no user interaction is involved. The applic
 1. Select **OAuth 2.0** → **Client Credentials**.
 2. Enter **Token URL**, **Client ID**, and **Client Secret**.
 3. Add scopes if required by the API.
-4. Click **Get New Access Token** — the token is fetched immediately (no browser window needed).
+4. Click **Send** — Apilix gets a token first (no browser window needed), then sends the request with it.
 
 ---
 
@@ -245,8 +245,10 @@ Use this grant type when you already have a refresh token (e.g. from a previous 
 **Step-by-step setup:**
 
 1. Select **OAuth 2.0** → **Refresh Token**.
-2. Enter **Token URL**, **Client ID**, **Client Secret**, and the existing **Refresh Token** value.
-3. Click **Get New Access Token** — the server exchanges the refresh token for a new access token.
+2. Enter **Token URL**, **Client ID**, **Client Secret**, and, under **Show Advanced**, the existing **Refresh Token** value.
+3. Click **Send** — Apilix exchanges the refresh token for an access token first, then sends the request with it.
+
+> Tokens obtained by **Send** are used for that request and are not saved. If your provider accepts each refresh token only once, the next **Send** is refused: enter a new refresh token, or sign in again with the Authorization Code flow.
 
 ---
 
@@ -268,33 +270,32 @@ After selecting a preset, a link to the provider's official OAuth documentation 
 1. Go to [Google Cloud Console](https://console.cloud.google.com) → **APIs & Services → Credentials**.
 2. Click **+ Create Credentials → OAuth 2.0 Client ID**.
 3. Choose **Web application**.
-4. Add `http://localhost:3000/oauth/callback` to **Authorised redirect URIs**.
+4. Add `http://localhost:65301/oauth/callback` (desktop app; see the address under the **Redirect URL** field) to **Authorised redirect URIs**.
 5. Copy the **Client ID** and **Client Secret** into Apilix.
 
 #### Setting up a GitHub OAuth app
 
 1. Go to **GitHub → Settings → Developer settings → OAuth Apps → New OAuth App**.
-2. Set **Authorization callback URL** to `http://localhost:3000/oauth/callback`.
+2. Set **Authorization callback URL** to `http://localhost:65301/oauth/callback` (desktop app; see the address under the **Redirect URL** field).
 3. Copy the **Client ID** and generate a **Client Secret**.
 
 #### Setting up an Azure AD app
 
 1. Go to [Azure Portal](https://portal.azure.com) → **Azure Active Directory → App registrations → New registration**.
-2. Set the redirect URI to `http://localhost:3000/oauth/callback` (platform: Web).
+2. Set the redirect URI to `http://localhost:65301/oauth/callback` (desktop app; see the address under the **Redirect URL** field), platform: Web.
 3. Copy the **Application (client) ID** and create a **Client Secret** under **Certificates & secrets**.
 
 ---
 
 ### Token Status & Auto-Refresh
 
-The **Token Status** panel at the bottom of the OAuth configuration shows:
+After **Get Authorization Code**, the **Token Status** panel below the OAuth fields shows the state of the saved token. **Refresh Token Now** updates it; a token obtained by **Send** (Client Credentials, Refresh Token, automatic refresh) is not shown there.
 
 | Indicator | Description |
 |---|---|
-| ✅ Token active | Token is valid with time remaining shown (e.g. `expires in 47m 12s`) |
-| ⚠ Token expiring soon | Token expires in less than 60 seconds — will be refreshed automatically |
-| ❌ Token expired | Token has expired — click **Refresh Token Now** or **Get New Access Token** |
-| — No token | No token has been obtained yet |
+| 🟢 **Token Valid** | The token is valid; the time left is shown (e.g. `Expires in 47 minutes`) |
+| 🟡 **Expiring Soon** | The token expires in less than 5 minutes |
+| 🔴 **Token Expired** | The token has expired — click **Refresh Token Now**, or **Get Authorization Code** to sign in again |
 
 ![OAuth token status panel](images/auth-oauth2-token-status.png)
 
@@ -308,8 +309,6 @@ The **Token Status** panel at the bottom of the OAuth configuration shows:
 
 Full reference of all OAuth 2.0 configuration fields:
 
-| Field | Required | Applies to | Description |
-|---|---|---|---|
 Grant type abbreviations: **AC** = Authorization Code (PKCE), **AC-plain** = Authorization Code (no PKCE), **CC** = Client Credentials, **RT** = Refresh Token.
 
 | Field | Required | Applies to | Description |
@@ -321,9 +320,9 @@ Grant type abbreviations: **AC** = Authorization Code (PKCE), **AC-plain** = Aut
 | **Authorization URL** | ✅ | AC, AC-plain | Provider's authorise endpoint (e.g. `/oauth/authorize`) |
 | **Token URL** | ✅ | All | Provider's token endpoint (e.g. `/oauth/token`) |
 | **Scopes** | — | All | Space-separated list of requested scopes (e.g. `openid profile`) |
-| **Redirect URL** | ✅ | AC, AC-plain | Callback URL registered with the provider. Default: `http://localhost:3000/oauth/callback` |
+| **Redirect URL** | — | AC, AC-plain | Callback URL registered with the provider. Default when empty: `http://localhost:65301/oauth/callback` in the desktop app, `http://localhost:5173/oauth/callback` in the web version started with `npm start` |
 | **Refresh Token** | ✅ | RT | Existing refresh token to exchange |
-| **Custom Headers** | — | All | Extra headers to send to the token endpoint (e.g. `x-tenant-id`) |
+| **Additional Query Parameters** | — | AC, AC-plain | Extra parameters added to the Authorization URL, each with a name and a value |
 
 > Grant type abbreviations: **AC** = Authorization Code, **CC** = Client Credentials, **RT** = Refresh Token.
 

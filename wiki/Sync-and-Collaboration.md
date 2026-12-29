@@ -193,8 +193,8 @@ The merge modal uses three data sources:
 
 The modal is divided into three columns:
 
-- **Left** — Conflict navigator, grouped by domain (Requests, Collections, Environments, Global Variables, Mock Routes, Response Schemas). An "unresolved" badge shows how many conflicts remain.
-- **Centre** — Side-by-side comparison of the local value vs the remote value for the selected conflict, with the base value shown as a hint below.
+- **Left** — Conflict navigator, grouped by domain (Requests, Collections, Environments, Global Variables, Collection Variables, Mock Routes, Response Schemas, Flows). An "unresolved" badge shows how many conflicts remain.
+- **Centre** — Side-by-side comparison of the local value vs the remote value for the selected conflict. **Show base** replaces a value with the one both sides started from.
 - **Right** — Merged preview — the current resolved value. Editable in free-form mode.
 
 **Conflict types detected:**
@@ -215,17 +215,17 @@ The modal is divided into three columns:
 | **Take Local** | Resolve with the local value and advance to the next unresolved conflict |
 | **Take Remote** | Resolve with the remote value and advance |
 | **Edit** | Open the merged preview as a free-form text editor to write a custom value |
-| Click resolved badge | Unresolve — reopen the conflict for re-review |
+| **Reset** | Reopen a resolved conflict for re-review |
 
-A **Filter: Unresolved only** toggle hides already-resolved conflicts to focus on what remains.
+The **Unresolved only** checkbox hides already-resolved conflicts to focus on what remains.
 
 ### Bulk Actions
 
 | Button | Effect |
 |---|---|
 | **Keep All Local** | Leave out all the remote changes, keep the local workspace as it is and close. In a read-only workspace those changes, conflicting or not, are not offered again: use **Discard my changes and use the remote version** to get them |
-| **Keep All Remote** | Resolve every conflict with the remote value and close |
-| **Apply Merged** | Apply the current mix of resolutions. Only enabled when all conflicts are resolved. |
+| **Keep All Remote** | Replace the local workspace with the remote version and close. Your local changes are discarded, including those without a conflict; a snapshot of the workspace is saved first |
+| **Apply Merged** | Apply the current mix of resolutions. A conflict left unresolved keeps the local value; when the item was deleted locally and edited remotely, it keeps the remote one. |
 
 > **Read-only workspaces:** In a workspace with the `readOnly` flag set (e.g. imported from a share package with **Force read-only**), clicking **Apply Merged** applies the merged result to the local workspace only — the push step is skipped. The local workspace is updated but the remote is not modified. This applies to both the full merge modal and the quick-sync merge path.
 
