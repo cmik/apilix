@@ -70,13 +70,21 @@ function domainList(value, at, name) {
   return value;
 }
 
+/** "allowScriptSecrets": true, or for a flow the ids of the collections whose scripts may read them. */
+function scriptSecrets(value, at, flow) {
+  if (!Array.isArray(value)) return value === true;
+  if (flow === undefined || !value.every((x) => typeof x === 'string' && x)) throw new Error(`${at}.allowScriptSecrets must be true or false${flow === undefined ? '' : ', or a list of collection ids'}`);
+  return value;
+}
+
 /** The inputs of a flow: `{ name: value }`. */
 function flowInputs(value, at) {
   if (value === undefined) return {};
   if (!isObject(value)) throw new Error(`${at} must be an object of names and values`);
   return Object.fromEntries(Object.entries(value).map(([name, v]) => {
-    if (!['string', 'number', 'boolean'].includes(typeof v)) throw new Error(`${at}.${name} must be a text or a number`);
-    return [name, String(v)];
+    // YAML and JSON change some numbers when they read them (01234, long ids): the value would not be the one written
+    if (typeof v !== 'string') throw new Error(`${at}.${name} must be a text: put it in quotes`);
+    return [name, v];
   }));
 }
 
@@ -122,7 +130,7 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
       collectionVars: file('collectionVars'),
       csv: file('csv'),
       preset: str(t.preset, `${at}.preset`),
-      allowScriptSecrets: t.allowScriptSecrets === true,
+      allowScriptSecrets: scriptSecrets(t.allowScriptSecrets, at, flow),
       allowDomains: domainList(t.allowDomains, at, 'allowDomains'),
       sslVerification: t.sslVerification !== false,
       caCert: file('caCert'),
@@ -199,7 +207,8 @@ async function monitorTarget(config, target, state, deps) {
   if (target.collectionVars) argv.push('--collection-vars', target.collectionVars);
   if (target.csv) argv.push('--csv', target.csv);
   if (target.preset) argv.push('--preset', target.preset);
-  if (target.allowScriptSecrets) argv.push('--allow-script-secrets');
+  if (Array.isArray(target.allowScriptSecrets)) for (const id of target.allowScriptSecrets) argv.push(`--allow-script-secrets-of=${id}`);
+  else if (target.allowScriptSecrets) argv.push('--allow-script-secrets');
   // an empty list allows nothing: the reserved name below is no domain anyone can call
   if (target.allowDomains) for (const domain of (target.allowDomains.length ? target.allowDomains : ['nothing.invalid'])) argv.push('--allow-domain', domain);
   if (target.sslVerification === false) argv.push('--no-ssl-verification');

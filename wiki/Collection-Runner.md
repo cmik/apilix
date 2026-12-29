@@ -237,12 +237,12 @@ targets:
   - name: checkout
     flow: Checkout             # its name or its id
     workspace: ./workspace.json
-    inputs: { user: ada }      # optional: values for the inputs of the Start block
+    inputs: { user: "ada" }    # optional: values for the inputs of the Start block, always in quotes
     environment: ./prod.json   # optional: instead of the one of the Start block
     every: 15m
 ```
 
-`preset`, `tags`, `csv` and `collectionVars` are for collections only. When the workspace file has an `allowedDomains` object (`{ "<collection id>": ["api.example.com"] }`, as **Export for a server** writes it), each collection calls only its own domains.
+`preset`, `tags`, `csv` and `collectionVars` are for collections only. When the workspace file has an `allowedDomains` object (`{ "<collection id>": ["api.example.com"] }`, as **Export for a server** writes it), each collection calls only its own domains; `allowDomains` or `--allow-domain` takes the place of that list. For a flow, `allowScriptSecrets` can also be a list of collection ids: only their scripts read the secret variables.
 
 - `apilix monitor monitor.yaml` keeps running (Ctrl+C stops it); `--once` runs every target once and exits with code `1` when one fails, which suits cron or a CI schedule. `--out-dir` overrides `outDir`.
 - A target is **pass** (exit code 0), **fail** (failed tests or errors, or a budget exceeded) or **error** (the run could not be done: unreadable collection, bad preset). A fail that turns into an error is the same incident.

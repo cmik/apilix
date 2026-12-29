@@ -140,7 +140,8 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       const target: Record<string, unknown> = { name, flow: found.flow.id, workspace: flowFile(found.flow, collections), every: s.every, schemaMode: ctx.schemaMode };
       if (Object.keys(found.inputs).length > 0) target.inputs = found.inputs;
       if (found.environment) target.environment = envFile(found.environment);
-      if (scriptsReadSecrets(collections)) target.allowScriptSecrets = true;
+      const readers = collections.filter(c => scriptsReadSecrets([c]));
+      if (readers.length > 0) target.allowScriptSecrets = readers.length === collections.length ? true : readers.map(c => c._id);
       finish(target, s, webhooks);
       targets.push(target);
       continue;

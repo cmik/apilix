@@ -110,5 +110,10 @@ describe('a schedule that runs a flow', () => {
     expect(doc.flows).toHaveLength(1);
     expect(doc.databases).toBeUndefined();
     expect(doc.allowedDomains).toEqual({ c1: ['api.test'] });
+    // only one of its two collections may read secrets in scripts: it is named
+    const both = structuredClone(flow) as { nodes: unknown[] };
+    both.nodes.push({ id: 'm', type: 'request', x: 0, y: 0, data: { collectionId: 'c2', requestId: 'c2-a', name: 'A' } });
+    const two = buildMonitorBundle([sched({ collectionId: '', flowId: 'f', inputs: { who: 'bob' } })], ctx({ flows: [both as never], settings: { scriptSecretsAllowed: ['c2'] } as never }));
+    expect(config(two).targets[0].allowScriptSecrets).toEqual(['c2']);
   });
 });

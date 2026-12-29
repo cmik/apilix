@@ -16,11 +16,12 @@ function readWorkspace(json) {
   return data;
 }
 
-/** "name=value" options as an object. The value may hold other "=". */
-function parseInputs(list) {
+/** "name=value" options as an object. The value may hold other "=", and so may a name the flow has (`names`). */
+function parseInputs(list, names = []) {
   const out = Object.create(null);
   for (const text of list || []) {
-    const at = String(text).indexOf('=');
+    const known = names.filter((n) => text.startsWith(`${n}=`)).sort((a, b) => b.length - a.length)[0];
+    const at = known === undefined ? text.indexOf('=') : known.length;
     if (at <= 0) throw new Error(`Invalid --var "${text}": expected name=value`);
     out[text.slice(0, at).trim()] = text.slice(at + 1);
   }
@@ -56,18 +57,19 @@ function withoutEncrypted(vars, given = {}) {
 
 /**
  * The domains each collection may call. A workspace exported for a server carries those chosen in the app
- * (`allowedDomains: { [collectionId]: patterns }`); `given` (--allow-domain) is added to them, or stands alone.
+ * (`allowedDomains: { [collectionId]: patterns }`); `given` (--allow-domain) takes their place: whoever
+ * runs the file decides, and a file from someone else cannot add domains to those.
  */
 function flowDomains(workspace, given) {
   const own = workspace.allowedDomains;
-  if (own === undefined) return given;
+  if (given || own === undefined) return given;
   if (!isObject(own)) throw new Error('allowedDomains must be an object keyed by collection id');
   const out = [];
   for (const c of workspace.collections) {
     if (!isObject(c) || typeof c._id !== 'string') continue;
     const list = Object.prototype.hasOwnProperty.call(own, c._id) ? own[c._id] : null;
     if (list !== null && !(Array.isArray(list) && list.every((d) => normalizePattern(d)))) throw new Error(`allowedDomains of "${c._id}" must be a list of domains`);
-    out.push([c._id, list === null ? given || null : [...list, ...(given || [])]]);
+    out.push([c._id, list]);
   }
   return Object.fromEntries(out);
 }
