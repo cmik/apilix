@@ -252,7 +252,7 @@ function buildFlowJUnitReport({ flowName, run }) {
     // the limits of a flow can stop it after a request that went well
     const fatal = run.status === 'failed' && step.step === run.failedStep;
     return {
-      name: `[request] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? `branch ${l.branch}`).join('.')})` : ''}`,
+      name: `[request] ${step.label}${step.path.length > 0 ? ` (${step.path.map(l => l.turn ?? l.flow ?? `branch ${l.branch}`).join('.')})` : ''}`,
       classname: `flow.${flowName}`,
       timeMs: step.durationMs,
       failureMessage: fatal ? (step.message || 'Failed') : '',

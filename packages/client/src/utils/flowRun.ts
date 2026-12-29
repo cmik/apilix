@@ -12,12 +12,14 @@ export interface FlowStep {
   type: FlowNodeType;
   label: string;
   /** The loops and branches it ran in, outermost first; `step`: what started it, when others ran at the same time. */
-  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; step?: number }>;
+  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; flow?: string; step?: number }>;
   out: string | null;
   ok: boolean;
   durationMs: number;
   message?: string;
   value?: { name: string; text: string };
+  /** What the flow it ran gave back. */
+  returned?: Array<{ name: string; text: string }>;
   rules?: Array<{ name: string; passed: boolean; error?: string | null }>;
   result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
   notes?: string[];
@@ -89,20 +91,27 @@ export function orderSteps(steps: readonly FlowStep[]): FlowStep[] {
   });
 }
 
-/** "2", "1.3": the branches a step ran in; '' outside of any. */
-export const branchOf = (step: FlowStep): string => step.path.filter(p => p.branch).map(p => p.branch).join('.');
+/** The block of the flow on the canvas a step belongs to: for the steps of a flow it runs, the one that runs it. */
+export const blockOf = (step: FlowStep): string => step.path.find(p => p.flow !== undefined)?.nodeId ?? step.nodeId;
+/** Is it a step of a flow that the flow runs? Its blocks can have the ids of those on the canvas. */
+export const isInner = (step: Pick<FlowStep, 'path'>): boolean => (step.path ?? []).some(p => p.flow !== undefined);
+
+/** "2", "1.3": the branches a step ran in, in its own flow; '' outside of any. */
+export const branchOf = (step: FlowStep): string => step.path.slice(step.path.map(p => p.flow !== undefined).lastIndexOf(true) + 1).filter(p => p.branch).map(p => p.branch).join('.');
 
 /** A run with one more event of the server. */
 export function applyFlowEvent(run: FlowRun, event: string, data: unknown): FlowRun {
   const now = { ...run, durationMs: Date.now() - run.startedAt };
   if (event === 'run-id') return { ...now, runId: (data as { runId: string }).runId };
   if (event === 'step-start') {
+    if (isInner(data as FlowStep)) return now;
     const { nodeId, outs } = data as FlowStep & { outs?: string[] };
     const was = run.nodes.get(nodeId);
     return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1, ...(was?.active ? { failed: was.failed, status: was.status } : {}) }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
   }
   if (event === 'step-end') {
     const step = data as FlowStep;
+    if (isInner(step)) return { ...now, steps: trimBodies([...run.steps, step]) };
     const was = run.nodes.get(step.nodeId);
     const active = Math.max(0, (was?.active ?? 0) - 1);
     const failed = !step.ok || (was?.failed === true && (was.active ?? 0) > 0);

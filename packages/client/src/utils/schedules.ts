@@ -125,11 +125,11 @@ export function flowInputs(flow: ApilixFlow | undefined): Array<{ name: string; 
 export function scheduledCollections(s: Schedule, ctx: Pick<ScheduleContext, 'collections' | 'flows'>): AppCollection[] {
   if (s.flowId === undefined) return ctx.collections.filter(c => c._id === s.collectionId);
   const flow = (ctx.flows ?? []).find(f => f.id === s.flowId);
-  return flow ? flowCollections(flow, ctx.collections) : [];
+  return flow ? flowCollections(flow, ctx.collections, ctx.flows ?? []) : [];
 }
 
 const flowSources = (ctx: ScheduleContext): FlowRunSources => ({
-  collections: ctx.collections, environments: ctx.environments, collectionVariables: ctx.collectionVariables, databases: ctx.databases, settings: ctx.settings,
+  flows: ctx.flows ?? [], collections: ctx.collections, environments: ctx.environments, collectionVariables: ctx.collectionVariables, databases: ctx.databases, settings: ctx.settings,
   globalVariables: ctx.globals, globalVariableMeta: ctx.globalVariableMeta ?? {}, responseSchemas: ctx.schemas, schemaRunMode: ctx.schemaMode,
   // not what the user happens to have open, nor their cookies
   activeEnvironmentId: null, cookieJar: {},
@@ -141,7 +141,7 @@ export function resolveFlowSchedule(s: Schedule, ctx: ScheduleContext): { flow: 
   if (!flow) return { problem: 'The flow no longer exists' };
   const chosen = s.environmentId ? ctx.environments.find(e => e._id === s.environmentId) : undefined;
   if (s.environmentId && !chosen) return { problem: 'The environment no longer exists' };
-  const wrong = checkFlow(flow, { collections: ctx.collections, ...(chosen ? {} : { environments: ctx.environments }) }).issues.find(i => i.level === 'error');
+  const wrong = checkFlow(flow, { collections: ctx.collections, flows: ctx.flows ?? [], ...(chosen ? {} : { environments: ctx.environments }) }).issues.find(i => i.level === 'error');
   if (wrong) return { problem: wrong.message };
   const known = new Set(flowInputs(flow).map(i => i.name));
   const inputs = s.inputs ?? {};

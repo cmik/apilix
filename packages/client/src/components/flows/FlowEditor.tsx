@@ -7,7 +7,8 @@ import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
-import { clearFlowRun, flowRunKey, getFlowRun, isActive, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { flowOutputs } from '../../utils/flowOutputs';
+import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -22,16 +23,16 @@ import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'variable', 'delay', 'end'];
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;
 
-interface Props { flow: ApilixFlow; onBack: () => void }
+interface Props { flow: ApilixFlow; onBack: () => void; onOpenFlow: (id: string) => void }
 /** The menu that adds a block: where, and after which output (a link dropped on the empty canvas). */
 interface AddMenu { screen: Point; at: Point; after: { id: string; out: string } | null; requests: boolean }
 
-function Editor({ flow, onBack }: Props) {
+function Editor({ flow, onBack, onOpenFlow }: Props) {
   const { state, dispatch } = useApp();
   const toast = useToast();
   const readOnly = useIsMobile();
@@ -57,7 +58,7 @@ function Editor({ flow, onBack }: Props) {
   // what an undo or a sync took away is no longer selected
   const selected = useMemo<ReadonlySet<string>>(() => new Set(nodes.filter(n => chosenNodes.has(n.id)).map(n => n.id)), [nodes, chosenNodes]);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
-  const { issues } = useMemo(() => checkFlow(flow, { collections: state.collections, environments: state.environments }), [flow, state.collections, state.environments]);
+  const { issues } = useMemo(() => checkFlow(flow, { collections: state.collections, environments: state.environments, flows: state.flows }), [flow, state.collections, state.environments, state.flows]);
   const errors = issues.filter(i => i.level === 'error');
   const requests = useMemo(() => new Map(listRequests(state.collections).map(r => [`${r.collectionId} ${r.requestId}`, r])), [state.collections]);
 
@@ -65,11 +66,12 @@ function Editor({ flow, onBack }: Props) {
   const toCanvas = useCallback((n: FlowNode, was?: BlockNode): BlockNode => {
     const own = issues.filter(i => i.nodeId === n.id);
     const request = n.type === 'request' ? requests.get(`${n.data.collectionId} ${n.data.requestId}`) : undefined;
-    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
+    const runs = n.type === 'flow' ? state.flows.find(f => f.id === n.data.flowId) : undefined;
+    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
     const old = was?.data;
     const sameData = old && old.node === n && old.runKey === runKey && old.detail === data.detail && old.warning === data.warning && old.problems.join('\n') === data.problems.join('\n');
     return { ...was, id: n.id, type: 'block', position: was?.dragging ? was.position : { x: n.x, y: n.y }, data: sameData ? old : data, selected: selected.has(n.id), ariaLabel: `${BLOCKS[n.type]?.label ?? 'Block'}: ${nodeLabel(n)}` };
-  }, [issues, requests, runKey, selected]);
+  }, [issues, requests, runKey, selected, state.flows]);
   const [canvasNodes, setCanvasNodes] = useState<BlockNode[]>(() => nodes.map(n => toCanvas(n)));
   useEffect(() => { setCanvasNodes(prev => { const byId = new Map(prev.map(n => [n.id, n])); return nodes.map(n => toCanvas(n, byId.get(n.id))); }); }, [nodes, toCanvas]);
 
@@ -174,7 +176,7 @@ function Editor({ flow, onBack }: Props) {
   }
 
   async function start() {
-    const collections = flowCollections(flow, state.collections);
+    const collections = flowCollections(flow, state.collections, state.flows);
     const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
@@ -197,20 +199,21 @@ function Editor({ flow, onBack }: Props) {
   }
 
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
+  const otherFlows = useMemo(() => state.flows.filter(f => f.id !== flow.id), [state.flows, flow.id]);
   const requestBlocks = useMemo(() => nodes.filter(n => n.type === 'request'), [nodes]);
   const suggestions = useMemo(() => {
     const vars: Record<string, string> = { ...state.globalVariables };
     const secret = new Set(Object.entries(state.globalVariableMeta ?? {}).filter(([, m]) => m?.secret).map(([k]) => k));
-    for (const c of flowCollections(flow, state.collections)) for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) { vars[v.key] = v.value; if (v.secret || v.type === 'secret') secret.add(v.key); }
+    for (const c of flowCollections(flow, state.collections, state.flows)) for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) { vars[v.key] = v.value; if (v.secret || v.type === 'secret') secret.add(v.key); }
     for (const v of flowEnvironment(flow, state)?.values ?? []) if (v.enabled) { vars[v.key] = v.value; if (v.secret) secret.add(v.key); }
     for (const key of secret) if (key in vars) vars[key] = '••••••';
     for (const n of nodes) {
-      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : [];
+      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : [];
       for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = '(set by the flow)';
     }
     return buildAllVariableSuggestions(vars);
-  }, [flow, nodes, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(run?.steps ?? [])].reverse().find(s => s.result && s.nodeId === from)?.result?.body : undefined; };
+  }, [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(run?.steps ?? [])].reverse().find(s => s.result && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
 
   function resizeRun(e: ReactMouseEvent) {
     e.preventDefault();
@@ -249,7 +252,7 @@ function Editor({ flow, onBack }: Props) {
           {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />Stop</button>}
         </div>
       </div>
-      {flowCollections(flow, state.collections).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
+      {flowCollections(flow, state.collections, state.flows).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-700 bg-slate-900 px-3 py-1.5" role="toolbar" aria-label="Blocks">
           {ADDABLE.map(type => (
@@ -307,7 +310,7 @@ function Editor({ flow, onBack }: Props) {
         {!readOnly && (only || selected.size + selectedEdges.size > 0) && (
           <aside className="w-72 shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900" aria-label="Selection">
             {only ? (
-              <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
+              <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
                 onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />
             ) : <p className="p-3 text-xs text-slate-400">{[selected.size > 0 && `${selected.size} block${selected.size > 1 ? 's' : ''}`, selectedEdges.size > 0 && `${selectedEdges.size} link${selectedEdges.size > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} selected</p>}
             {only?.type !== 'start' && (

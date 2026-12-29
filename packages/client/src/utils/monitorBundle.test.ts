@@ -110,6 +110,10 @@ describe('a schedule that runs a flow', () => {
     expect(doc.flows).toHaveLength(1);
     expect(doc.databases).toBeUndefined();
     expect(doc.allowedDomains).toEqual({ c1: ['api.test'] });
+    // the flows it runs go with it, and their collections
+    const caller = { id: 'g', name: 'Caller', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'flow', x: 0, y: 0, data: { flowId: 'f', name: 'Check out', inputs: [] } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
+    const nested = JSON.parse(file(buildMonitorBundle([sched({ collectionId: '', flowId: 'g' })], ctx({ flows: [flow, caller] })), 'flows/Caller.json')!);
+    expect([nested.flows.map((f: { id: string }) => f.id), nested.collections.map((c: { _id: string }) => c._id)]).toEqual([['g', 'f'], ['c1']]);
     // only one of its two collections may read secrets in scripts: it is named
     const both = structuredClone(flow) as { nodes: unknown[] };
     both.nodes.push({ id: 'm', type: 'request', x: 0, y: 0, data: { collectionId: 'c2', requestId: 'c2-a', name: 'A' } });

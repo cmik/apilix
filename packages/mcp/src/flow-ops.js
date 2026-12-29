@@ -7,7 +7,7 @@ const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
-const CUT_NAME = /(uses a request that no longer exists) \("[\s\S]*$/;
+const CUT_NAME = /(uses a (?:request|flow) that no longer exists) \("[\s\S]*$/;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 
@@ -17,7 +17,7 @@ function requestOf(doc, file, names, node) {
   return { collection: index < 0 ? null : `${file}#${index}`, request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
 }
 
-const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments) });
+const context = (doc) => ({ collections: list(doc.collections), environments: list(doc.environments), flows: list(doc.flows), checked: new Map() });
 const flowName = (raw) => String(raw.name || 'Untitled flow').slice(0, 200);
 
 /** Every flow; with `request` (an id or a name), those that send it. */
@@ -25,8 +25,9 @@ function publicFlows(doc, file, request) {
   const wanted = request === undefined ? null : request.trim().toLowerCase();
   const out = [];
   const names = indexRequests(doc.collections);
+  const known = context(doc);
   for (const raw of readFlows(doc.flows).slice(0, MAX_FLOWS)) {
-    const { flow, issues } = checkFlow(raw, context(doc));
+    const { flow, issues } = checkFlow(raw, known);
     const requests = flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : [];
     if (wanted !== null && !requests.some((r) => r.request === request || r.name.trim().toLowerCase() === wanted)) continue;
     out.push({ id: raw.id, name: flowName(raw), ...(flow && flow.description ? { description: flow.description } : {}), blocks: list(raw.nodes).length, requests, canRun: !issues.some((i) => i.level === 'error') });
@@ -77,7 +78,7 @@ function maskFlow(flow, redactor) {
   const settings = (d) => {
     const out = { ...d };
     if (d.value !== undefined) out.value = named(d.name, d.value);
-    if (Array.isArray(d.inputs)) out.inputs = d.inputs.map((x) => ({ ...x, value: named(x.name, x.value) }));
+    for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value) }));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };

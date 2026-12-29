@@ -7,7 +7,7 @@ const SCHEMA_MODES = ['off', 'warn', 'strict'];
 /** What is wrong in the shape of a payload, or null. Also for the flows of the schedules. */
 function flowPayloadProblem(body) {
   if (body.schemaMode !== undefined && !SCHEMA_MODES.includes(body.schemaMode)) return "schemaMode must be 'off', 'warn' or 'strict'";
-  for (const key of ['collections', 'schemas', 'databases']) if (body[key] !== undefined && !Array.isArray(body[key])) return `${key} must be an array`;
+  for (const key of ['collections', 'flows', 'schemas', 'databases']) if (body[key] !== undefined && !Array.isArray(body[key])) return `${key} must be an array`;
   // one list for the flow, or one per collection; anything else must not be read as "nothing to protect"
   const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   const lists = (v, none) => texts(v) || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((l) => texts(l) || (none && l === null)));

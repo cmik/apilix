@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkFlow, readFlows, findFlow, flowContent, outputsOf, MAX_NODES } = require('../src/flow-model');
+const { checkFlow, readFlows, findFlow, flowContent, outputsOf, subFlows, MAX_NODES } = require('../src/flow-model');
 
 const collections = [{ _id: 'c1', item: [{ id: 'dir', name: 'Folder', item: [{ id: 'r1', name: 'Login', request: {} }] }] }];
 const node = (id, type, data = {}, more = {}) => ({ id, type, x: 0, y: 0, data, ...more });
@@ -140,4 +140,29 @@ test('parallel: its outputs follow its branches; joining them on a block is told
   // a link of a branch that is not there any more
   const { flow: clean } = checkFlow(flow(nodes, [...base, link('p', 'b5', 'z')]), { collections });
   assert.ok(!clean.edges.some((e) => e.out === 'b5'));
+});
+
+test('flows that run flows: missing, in circles, too deep, wrong inputs, or that cannot run', () => {
+  const make = (id, uses, extra = []) => ({ ...flow([node('s', 'start', { inputs: [{ name: 'who', value: '' }] }), ...uses.map((u, i) => node(`${id}${i}`, 'flow', { flowId: u, name: u, inputs: [] })), ...extra], uses.length ? [link('s', 'next', `${id}0`)] : []), id, name: id.toUpperCase() });
+  const errors = (raw, flows) => checkFlow(raw, { collections, flows }).issues.filter((i) => i.level === 'error').map((i) => [i.nodeId, i.message]);
+  const [a, b, c] = [make('a', ['b']), make('b', ['c']), make('c', [])];
+  assert.deepEqual(errors(a, [a, b, c]), []);
+  assert.deepEqual(subFlows(a, [a, b, c]).flows.map((f) => f.id), ['b', 'c']);
+  assert.deepEqual(errors(a, [a, b]), [['a0', 'the flow "B" uses a flow that no longer exists ("c")']]);
+  assert.deepEqual(errors(make('a', ['a']), [a]), [['a0', 'The flows run each other in circles: "A" → "A"']]);
+  assert.match(errors(a, [a, b, make('c', ['b'])])[0][1], /in circles: "A" → "B" → "C" → "B"/);
+  const chain = ['1', '2', '3', '4', '5', '6', '7'].map((x, i, all) => make(`n${x}`, all[i + 1] ? [`n${all[i + 1]}`] : []));
+  assert.match(errors(chain[0], chain)[0][1], /5 levels at most/);
+  assert.deepEqual(errors(chain[1], chain), []);
+  const wrong = make('a', []); wrong.nodes.push(node('x', 'flow', { flowId: 'c', name: 'C', inputs: [{ name: 'zip', value: '1' }] })); wrong.edges = [link('s', 'next', 'x')];
+  assert.deepEqual(errors(wrong, [c]), [['x', '"C" gives a value to "zip", which is not an input of the flow "C"']]);
+  const broken = make('c', [], [node('r', 'request', { collectionId: 'c1', requestId: 'gone' })]);
+  assert.match(errors(a, [a, b, broken])[0][1], /^The flow "C" cannot run: .*no longer exists/);
+  // without the flows of the workspace nothing is said about them
+  assert.deepEqual(checkFlow(a, { collections }).issues, []);
+  // many flows that run each other stay fast
+  const many = Array.from({ length: 60 }, (_, i) => make(`m${i}`, Array.from({ length: 60 }, (_x, j) => `m${j}`)));
+  const from = Date.now(); const checked = new Map();
+  for (const f of many) checkFlow(f, { collections, flows: many, checked });
+  assert.ok(Date.now() - from < 5000);
 });

@@ -27,9 +27,10 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   condition: () => ({ match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }] }),
   loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, together: 1, itemVar: 'item', indexVar: 'index' }),
   parallel: () => ({ branches: 2, onFailure: 'stop' }),
+  flow: () => ({ flowId: '', name: '', inputs: [] }),
   variable: () => ({ name: '', mode: 'response', from: '', pick: 'json', path: '' }),
   delay: () => ({ ms: 1000 }),
-  end: () => ({ status: 'success', message: '' }),
+  end: () => ({ status: 'success', message: '', values: [] }),
 };
 
 export function newNode(type: FlowNodeType, at: Point, data: Record<string, unknown> = {}): FlowNode {

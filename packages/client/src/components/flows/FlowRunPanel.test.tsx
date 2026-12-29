@@ -42,6 +42,20 @@ describe('the results of a run', () => {
     ctx.settings = {};
   });
 
+  it('the steps of a flow it runs can be folded; choosing one chooses the block that runs it', () => {
+    const inner = { ...step(3, 'inside'), label: 'Inner', path: [{ nodeId: 'f', flow: 'Sign in', step: 2 }] };
+    const block: FlowStep = { ...step(2, ''), nodeId: 'f', type: 'flow', label: 'Sign in', path: [], result: undefined, returned: [{ name: 'token', text: 'abc' }] };
+    const chosen = vi.fn();
+    render(<FlowRunPanel run={{ ...run, steps: [inner, block] }} focusNode={null} height={200} onStep={chosen} onOpenRequest={() => {}} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /Inner/ }));
+    expect(chosen).toHaveBeenCalledWith('f');
+    expect(screen.getByText('in Sign in')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Steps of Sign in'));
+    expect(screen.queryByRole('button', { name: /Inner/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /✓Sign in/ }));
+    expect(screen.getByText('abc')).toBeInTheDocument();
+  });
+
   it('says when the indented body is cut', () => {
     expect(pretty('{"a":1}')).toEqual({ text: '{\n  "a": 1\n}', cut: false });
     const big = pretty(JSON.stringify(Array.from({ length: 30_000 }, () => 1)));

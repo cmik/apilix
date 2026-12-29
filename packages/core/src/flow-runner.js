@@ -7,6 +7,9 @@
 // turns at the same time, starts others from a copy of what it knows. When they are over, what each one changed is
 // brought back, in the order of the branches: the last one wins, and the step says so.
 //
+// A Flow block runs another flow in a lane of its own: it sees its inputs, not the variables or the responses of the
+// flow that runs it, which gets the values its End block returns. Environment, globals and cookies are common to all.
+//
 // Variables of the flow (inputs, Variable blocks, loop items) live for the run and win over the others, like the columns
 // of a data file: `{{name}}` in a request, `apx.iterationData.get("name")` in a script. What scripts write goes on from
 // one request to the next: environment and globals for the whole flow, collection variables for their own collection.
@@ -19,7 +22,7 @@ const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
-const { checkFlow, nodeLabel, outputsOf } = require('./flow-model');
+const { checkFlow, subFlows, nodeLabel, outputsOf } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -133,47 +136,51 @@ function newCookies(before, after) {
 
 /**
  * Check a flow and what it needs before anything is sent.
- * @param {object} payload  `{ flow, collections, environment, environments?, collectionVariables: { [collectionId]: {} }, globals, inputs?, ... }`,
- *   the rest as for a collection run (cookies, databases, schemas, secretKeys, allowedDomains, dbQueryFn...)
+ * @param {object} payload  `{ flow, flows?, collections, environment, environments?, collectionVariables: { [collectionId]: {} }, globals, inputs?, ... }`,
+ *   `flows`: those of the workspace, or at least the ones the flow runs; the rest as for a collection run (cookies, databases, schemas, secretKeys, allowedDomains, dbQueryFn...)
  */
 function prepareFlowRun(payload, options = {}) {
   if (!isObject(payload) || !payload.flow) throw new InputError('Missing flow');
   const collections = (Array.isArray(payload.collections) ? payload.collections : []).filter((c) => isObject(c) && typeof c._id === 'string' && Array.isArray(c.item));
-  const { flow, issues } = checkFlow(payload.flow, { collections, ...(Array.isArray(payload.environments) ? { environments: payload.environments } : {}) });
+  const { flow, issues } = checkFlow(payload.flow, { collections, flows: Array.isArray(payload.flows) ? payload.flows : [], ...(Array.isArray(payload.environments) ? { environments: payload.environments } : {}) });
   const errors = issues.filter((i) => i.level === 'error');
   if (!flow || errors.length > 0) {
     const error = new InputError(`The flow cannot run: ${errors.slice(0, 5).map((i) => i.message).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
     error.issues = errors;
     throw error;
   }
-  const used = new Set(flow.nodes.filter((n) => n.type === 'request').map((n) => n.data.collectionId));
+  const subs = subFlows(flow, payload.flows).flows.map((f) => checkFlow(f).flow);
+  const used = new Set([flow, ...subs].flatMap((f) => f.nodes).filter((n) => n.type === 'request').map((n) => n.data.collectionId));
   const byCollection = new Map();
   for (const collection of collections) {
     if (!used.has(collection._id)) continue;
     const items = applyInheritedAuth(collection.item, collection.auth);
     byCollection.set(collection._id, { collection, items, requests: new Map(flattenItemsWithScripts(items, collection.event).map((r) => [r.id, r])) });
   }
-  return { payload, flow, byCollection, runId: options.runId || generateRunId() };
+  return { payload, flow, subs, byCollection, runId: options.runId || generateRunId() };
 }
 
 /**
  * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, steps: object[], durationMs: number, failedStep?: number }>}
- *   Each step: `{ step, nodeId, type, label, path, out, ok, durationMs, message?, value?, rules?, result?, notes? }`.
- *   `path`: the loops and branches it runs in, outermost first (`{ nodeId, turn, of }` or `{ nodeId, branch }`),
- *   with the `step` that started it when others run at the same time.
+ *   Each step: `{ step, nodeId, type, label, path, out, ok, durationMs, message?, value?, returned?, rules?, result?, notes? }`.
+ *   `path`: the loops and branches it runs in, outermost first (`{ nodeId, turn, of }`, `{ nodeId, branch }`, or
+ *   `{ nodeId, flow: name }` for the steps of a flow it runs), with the `step` that started it when others run at the same time.
  *   Steps are numbered as they start; `failedStep` is the one that made the flow fail.
  */
 async function executePreparedFlowRun(prepared, options = {}) {
-  const { payload, flow, byCollection, runId } = prepared;
+  const { payload, flow, subs, byCollection, runId } = prepared;
   const startedAt = Date.now();
   const runState = options.runState || { paused: false, stopped: false };
   const collectSteps = options.collectSteps !== false;
   const maxSteps = Math.min(MAX_STEPS, options.maxSteps || MAX_STEPS);
   const send = (event, data) => { if (typeof options.onEvent === 'function') options.onEvent(event, data); };
 
-  const nodes = new Map(flow.nodes.map((n) => [n.id, n]));
-  const links = new Map(flow.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
-  const nextOf = (node, out) => (links.has(`${out} ${node.id}`) ? nodes.get(links.get(`${out} ${node.id}`)) : undefined);
+  const graphOf = (f) => {
+    const nodes = new Map(f.nodes.map((n) => [n.id, n]));
+    const links = new Map(f.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
+    return { name: f.name, nodes, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
+  };
+  const graphs = new Map(subs.map((f) => [f.id, graphOf(f)]));
 
   const schemaMode = normalizeSchemaMode(payload.schemaMode);
   const schemas = Array.isArray(payload.schemas) ? payload.schemas : [];
@@ -210,17 +217,17 @@ async function executePreparedFlowRun(prepared, options = {}) {
     if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
     return over !== null;
   }
-  function begin(node, frames) {
+  function begin(node, path, outs) {
     count++;
     if (node.type !== 'loop') counted++;
-    const base = { step: count, nodeId: node.id, type: node.type, label: nodeLabel(node), path: frames.filter((f) => f.nodeId !== node.id).map((f) => ({ nodeId: f.nodeId, ...(f.items ? { turn: f.index + 1, of: f.items.length } : { branch: f.branch }), ...(f.step ? { step: f.step } : {}) })) };
-    send('step-start', node.type === 'parallel' ? { ...base, outs: outputsOf(node).filter((out) => out.startsWith('b') && nextOf(node, out)) } : base);
+    const base = { step: count, nodeId: node.id, type: node.type, label: nodeLabel(node), path };
+    send('step-start', outs ? { ...base, outs } : base);
     return { base, from: Date.now() };
   }
   function end({ base, from }, done) {
     if (done.notes && done.notes.length === 0) delete done.notes;
-    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, ...told } = done;
-    void [_end, _failed, _cause, _goTo];
+    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...told } = done;
+    void [_end, _failed, _cause, _goTo, _values];
     const step = { ...base, ok: true, ...told, durationMs: Date.now() - from };
     if (collectSteps) steps.push(step);
     send('step-end', step);
@@ -229,6 +236,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /**
    * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
    * `around`, the loops and branches it is in: a link to one of these blocks ends it, as the end of its path does.
+   * `graph` is the flow it walks in, `call` the run of that flow (its inputs, `finish` for its End blocks, `trail`: where it runs).
    */
   function createLane(init) {
     let environment = { ...init.environment };
@@ -236,13 +244,16 @@ async function executePreparedFlowRun(prepared, options = {}) {
     let cookies = { ...init.cookies };
     const collectionVariables = new Map([...init.collectionVariables].map(([key, vars]) => [key, { ...vars }]));
     const flowVars = { ...init.flowVars };
-    const { halt } = init;
+    const { halt, graph, call } = init;
+    const { nextOf } = graph;
     const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), written: new Set() }));
     /** The names given a value in this lane, by where they are. */
     const written = { environment: new Set(), globals: new Set(), vars: new Set(), collections: new Map([...collectionVariables.keys()].map((key) => [key, new Set()])) };
     /** The loops being run in this lane, outermost first. */
     const frames = [];
     const allFrames = () => [...around, ...frames];
+    const pathOf = (list) => [...call.trail, ...list.map((f) => ({ nodeId: f.nodeId, ...(f.items ? { turn: f.index + 1, of: f.items.length } : { branch: f.branch }), ...(f.step ? { step: f.step } : {}) }))];
+    const branchesOf = (node) => outputsOf(node).filter((out) => out.startsWith('b') && nextOf(node, out));
     /** The number of the turn, for scripts. */
     const turnNow = () => { const loop = allFrames().reverse().find((f) => f.items); return loop ? loop.index + 1 : 1; };
     const responses = new Map(init.responses);
@@ -370,7 +381,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     }
 
     /** What a lane that starts here knows. */
-    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), responses: new Map(responses), last, lastCollection });
+    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), responses: new Map(responses), last, lastCollection, graph, call });
     const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden) }));
     /** What this lane changed since `before`, the snapshot it was made from. */
     const changesSince = (before) => ({
@@ -449,7 +460,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const before = snapshot();
       const back = createReturn('branches', outer.length);
       let failures = 0;
-      const branches = outputsOf(node).filter((out) => out.startsWith('b') && nextOf(node, out));
+      const branches = branchesOf(node);
       await Promise.all(branches.map(async (out, i) => {
         const branch = Number(out.slice(1));
         const from = { ...before, halt: group.halt, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set() }] };
@@ -480,7 +491,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !atLimit()) {
           const turn = { ...frame, index: next++ };
           const from = { ...before, halt: group.halt, around: [...outer, turn] };
-          const mark = begin(node, from.around);
+          const mark = begin(node, pathOf(outer));
           turn.step = mark.base.step;
           end(mark, { out: 'each', message: `turn ${turn.index + 1} of ${frame.items.length}` });
           const lane = createLane(from);
@@ -503,10 +514,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
     const run = {
       start(node) {
-        const given = isObject(payload.inputs) ? payload.inputs : {};
         for (const input of node.data.inputs) {
-          const value = Object.prototype.hasOwnProperty.call(given, input.name) ? String(given[input.name]) : resolve(input.value);
-          setVariable(input.name, value, holdsSecret(input.value, value));
+          const given = call.inputs.get(input.name);
+          const value = given ? given.value : resolve(input.value);
+          setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value));
         }
         return { out: 'next' };
       },
@@ -555,6 +566,31 @@ async function executePreparedFlowRun(prepared, options = {}) {
       },
       async parallel(node, step) {
         return branchesTogether(node, step);
+      },
+      async flow(node, step) {
+        const d = node.data;
+        const inner = graphs.get(d.flowId);
+        let result = null; // set by its End block
+        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value) }]; }));
+        const lane = createLane({
+          ...snapshot(), flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, around: [], graph: inner,
+          halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || result !== null; } },
+          call: { inputs, trail: [...pathOf(allFrames()), { nodeId: node.id, flow: inner.name, step }], finish: (status, message, at, values) => { if (!result) result = { status, message, step: at, values }; } },
+        });
+        const ended = await lane.walk(inner.start);
+        const known = lane.snapshot();
+        environment = known.environment; globals = known.globals; cookies = known.cookies;
+        for (const [key, vars] of known.collectionVariables) collectionVariables.set(key, vars);
+        for (const name of lane.written.environment) written.environment.add(name);
+        for (const name of lane.written.globals) written.globals.add(name);
+        for (const [key, names] of lane.written.collections) for (const name of names) written.collections.get(key).add(name);
+        if (halt.stopped) return { out: null, message: 'the run ended before this flow' };
+        const { status, message, step: at, values = [] } = result || { ...ended, status: ended.status === 'failed' ? 'failed' : 'passed' };
+        for (const v of values) setVariable(v.name, v.value, v.secret);
+        const returned = values.map((v) => ({ name: v.name, text: v.secret ? '••••••' : shown(v.value) }));
+        const more = returned.length > 0 ? { returned } : {};
+        if (status === 'passed') return { out: 'success', ...more, ...(message ? { message } : {}) };
+        return { out: 'failure', ok: false, ...more, message: message || `the flow "${inner.name}" ended as a failure`, cause: at };
       },
       async loop(node) {
         const d = node.data;
@@ -615,7 +651,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
       end(node) {
         const text = resolve(node.data.message);
         const message = holdsSecret(node.data.message, text) ? node.data.message : text;
-        return { out: null, end: node.data.status, ok: node.data.status === 'success', ...(message ? { message } : {}) };
+        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value) }; });
+        return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
       },
     };
 
@@ -630,7 +667,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           await slots.take();
           if (halt.stopped || halt.paused || atLimit()) { slots.give(); continue; }
         }
-        const step = begin(node, allFrames());
+        const step = begin(node, pathOf(allFrames().filter((f) => f.nodeId !== node.id)), node.type === 'parallel' ? branchesOf(node) : undefined);
         const { label } = step.base;
         let done;
         try { done = await run[node.type](node, step.base.step); } catch (e) {
@@ -639,27 +676,30 @@ async function executePreparedFlowRun(prepared, options = {}) {
         end(step, done);
 
         if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
-        if (done.end === 'success' && halt.failure) { finish('failed', halt.failure.message, halt.failure.step); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
-        if (done.end) { finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step); return { status: 'stopped' }; }
+        if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
+        if (done.end) { call.finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step, done.values); return { status: 'stopped' }; }
         if (halt.stopped) return { status: 'stopped' };
-        if (done.goTo) { node = nodes.get(done.goTo); continue; }
+        if (done.goTo) { node = graph.nodes.get(done.goTo); continue; }
         const next = nextOf(node, done.out);
         if (!next && done.out === 'failure') return { status: 'failed', message: `"${label}" failed: ${done.message}`, step: done.cause || step.base.step };
         // the end of a path inside a loop goes back to the loop
-        node = next || (frames.length > 0 ? nodes.get(frames[frames.length - 1].nodeId) : undefined);
+        node = next || (frames.length > 0 ? graph.nodes.get(frames[frames.length - 1].nodeId) : undefined);
       }
       return { status: 'done', ...(node ? { at: node.id } : {}) };
     }
 
-    return { walk, changesSince, startTurn: (d) => startTurn(d, around[around.length - 1]) };
+    return { walk, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
   send('run-id', { runId });
+  const graph = graphOf(flow);
+  const given = isObject(payload.inputs) ? payload.inputs : {};
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
-    flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [],
+    flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [], graph,
+    call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
   });
-  const ended = await lane.walk(flow.nodes.find((n) => n.type === 'start'));
+  const ended = await lane.walk(graph.start);
   if (!over) {
     if (ended.status === 'failed') finish('failed', ended.message, ended.step);
     else finish(ended.status === 'done' ? 'passed' : 'stopped', ended.status === 'done' ? '' : 'Stopped');

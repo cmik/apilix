@@ -6,8 +6,18 @@ export interface RequestRef { collectionId: string; requestId: string; name: str
 
 const requestBlocks = (flow: ApilixFlow): FlowNode[] => drawable(flow.nodes).filter(n => n.type === 'request');
 
+/** These flows, and those that run them, directly or not. */
+export function withCallers(flows: readonly ApilixFlow[], some: readonly ApilixFlow[]): ApilixFlow[] {
+  const found = new Set(some.map(f => f.id));
+  const callers = new Map<string, string[]>();
+  for (const f of flows) for (const n of drawable(f.nodes)) if (n.type === 'flow' && typeof n.data.flowId === 'string') callers.set(n.data.flowId, [...(callers.get(n.data.flowId) ?? []), f.id]);
+  for (const id of found) for (const caller of callers.get(id) ?? []) found.add(caller); // a Set is walked while it grows
+  return flows.filter(f => found.has(f.id));
+}
+
+/** The flows that send a request, by themselves or by a flow they run. */
 export function flowsUsing(flows: readonly ApilixFlow[], ref: Pick<RequestRef, 'collectionId' | 'requestId'>): ApilixFlow[] {
-  return flows.filter(f => requestBlocks(f).some(n => n.data.collectionId === ref.collectionId && n.data.requestId === ref.requestId));
+  return withCallers(flows, flows.filter(f => requestBlocks(f).some(n => n.data.collectionId === ref.collectionId && n.data.requestId === ref.requestId)));
 }
 
 /** The flows with these words in their name, or in the name of a request they send. `nameOf` gives the name it has now. */
@@ -30,7 +40,7 @@ export function flowsLosing(flows: readonly ApilixFlow[], collections: readonly 
     }
   };
   for (const c of collections) walk(c.item, c._id, gone.has(c._id));
-  return flows.filter(f => requestBlocks(f).some(n => lost.has(`${n.data.collectionId} ${n.data.requestId}`)));
+  return withCallers(flows, flows.filter(f => requestBlocks(f).some(n => lost.has(`${n.data.collectionId} ${n.data.requestId}`))));
 }
 
 // The request whose flows the page shows, in the workspace it was asked in: asked from the collection tree, on whatever page the user is.

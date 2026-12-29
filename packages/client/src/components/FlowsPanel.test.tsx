@@ -106,7 +106,7 @@ describe('the settings of a block', () => {
   function Form({ type, data }: { type: 'condition' | 'delay' | 'loop'; data: Record<string, unknown> }) {
     const [d, setD] = useState(data);
     seen = d;
-    return <BlockSettings node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
+    return <BlockSettings node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
   }
   let seen: Record<string, any> = {};
 

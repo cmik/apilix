@@ -1,3 +1,4 @@
+import { subFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment } from '../types';
 import { buildPostmanExport } from './postmanExport';
 import { presetsOf } from './runPresets';
@@ -120,7 +121,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       flowFiles.set(flow.id, file);
       const domains = Object.fromEntries(collections.map(c => [c._id, allowedDomainsFor(ctx.settings, c._id) ?? null]));
       add(file, json({
-        collections, flows: [flow],
+        collections, flows: [flow, ...subFlows(flow, ctx.flows ?? []).flows],
         collectionVariables: Object.fromEntries(collections.map(c => [c._id, ctx.collectionVariables[c._id] ?? {}])),
         globalVariables: ctx.globals, globalVariableMeta: ctx.globalVariableMeta ?? {}, responseSchemas: ctx.schemas,
         ...(Object.values(domains).some(Boolean) ? { allowedDomains: domains } : {}),

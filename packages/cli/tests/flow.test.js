@@ -151,3 +151,13 @@ test('flow run: an input whose name holds "="; secrets for the scripts of one co
   assert.equal((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1', '--allow-script-secrets-of', 'c'])).code, 0);
   assert.match((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'f1', '--allow-script-secrets-of', 'zz'])).err, /no collection has the id "zz"/);
 }));
+
+test('flow run: a flow that runs another one of the workspace', () => setup(async ({ base, hits, dir }) => {
+  const doc = workspace(base);
+  doc.flows.push({ id: 'main', name: 'Main', version: 1, nodes: [n('s', 'start'), n('x', 'flow', { flowId: 'f1', name: 'Checkout', inputs: [{ name: 'user', value: 'bob' }] })], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] });
+  const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'main']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(hits[0], /u=bob/);
+  doc.flows = doc.flows.filter((f) => f.id !== 'f1');
+  assert.match((await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'main'])).err, /uses a flow that no longer exists/);
+}));
