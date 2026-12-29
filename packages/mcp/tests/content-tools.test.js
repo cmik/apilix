@@ -95,6 +95,36 @@ test('schemas: created, edited with a history, linked to a request; invalid and 
   } finally { await done(); }
 });
 
+test('flows: listed, found by the request they use, read without credentials', async () => {
+  const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
+  const doc = workspace();
+  doc.globalVariables = { gkey: 'globalSecret_77aa88' };
+  doc.globalVariableMeta = { gkey: { secret: true } };
+  doc.flows = [
+    { id: 'f1', name: 'Checkout', version: 1, nodes: [n('s', 'start', { inputs: [{ name: 'password', value: 'hunter2-hunter2' }, { name: 'who', value: 'ada' }] }), n('a', 'request', { collectionId: 'c1', requestId: 'r1', name: 'Get', retries: 1 }),
+      n('c', 'condition', { rules: [{ on: 'variable', name: 'x', op: 'equals', value: 'globalSecret_77aa88' }, { on: 'variable', name: 'y', op: 'equals', value: 'prodSecret_5f4e3d2c' }] })],
+    edges: [{ id: '1', from: 's', out: 'next', to: 'a' }, { id: '2', from: 'a', out: 'success', to: 'c' }] },
+    { id: 'f2', name: 'Lost', version: 1, nodes: [n('s', 'start'), n('a', 'request', { collectionId: 'c1', requestId: 'gone', name: 'Old' })], edges: [{ id: '1', from: 's', out: 'next', to: 'a' }] },
+    { id: 'f3', name: 'Later', version: 9, nodes: [], edges: [] },
+    null,
+  ];
+  const { s, done } = await setup(['--allow', 'workspaces:read', '--allow', 'requests:read'], doc);
+  try {
+    const all = ok(await s.call('list_flows', { workspace: FILE })).flows;
+    assert.deepEqual(all.map((f) => [f.name, f.canRun]), [['Checkout', true], ['Lost', false], ['Later', false]]);
+    assert.deepEqual(all[0].requests, [{ block: 'a', collection: C, request: 'r1', name: 'Get' }]);
+    for (const request of ['r1', 'get']) assert.deepEqual(ok(await s.call('list_flows', { workspace: FILE, request })).flows.map((f) => f.id), ['f1']);
+    const r = await s.call('get_flow', { workspace: FILE, flow: 'checkout' });
+    const { flow } = ok(r);
+    assert.deepEqual(flow.blocks[1], { id: 'a', type: 'request', label: 'Get', collection: C, request: 'r1', name: 'Get', settings: { retries: 1, retryDelay: flow.blocks[1].settings.retryDelay }, outputs: { success: 'c' } });
+    assert.equal(flow.blocks[0].settings.inputs[1].value, 'ada');
+    for (const secret of ['hunter2', 'globalSecret', 'prodSecret']) assert.ok(!r.text.includes(secret), secret);
+    assert.match(ok(await s.call('get_flow', { workspace: FILE, flow: 'f2' })).flow.problems[0].message, /no longer exists|not there|deleted/);
+    assert.match(ok(await s.call('get_flow', { workspace: FILE, flow: 'f3' })).flow.problems[0].message, /newer version/);
+    assert.equal((await s.call('get_flow', { workspace: FILE, flow: 'nope' })).isError, true);
+  } finally { await done(); }
+});
+
 test('what needs approval is not written on files, and each tool needs its own right', async () => {
   const asking = await setup(RIGHTS, workspace(), true);
   try {
@@ -106,7 +136,7 @@ test('what needs approval is not written on files, and each tool needs its own r
   const reader = await setup(['--allow', 'workspaces:read', '--allow', 'requests:read']);
   try {
     const names = (await reader.s.request('tools/list', {})).result.tools.map((t) => t.name);
-    for (const n of ['list_examples', 'list_schemas']) assert.ok(names.includes(n), n);
+    for (const n of ['list_examples', 'list_schemas', 'list_flows', 'get_flow']) assert.ok(names.includes(n), n);
     for (const n of ['set_active_environment', 'add_example', 'delete_example', 'upsert_schema', 'set_request_schemas']) assert.ok(!names.includes(n), n);
   } finally { await reader.done(); }
 
@@ -123,6 +153,8 @@ test('what needs approval is not written on files, and each tool needs its own r
       ['set_active_environment', { workspace: FILE, revision: 'x'.repeat(16) }],
       ['upsert_schema', { workspace: FILE, revision: 'x'.repeat(16), name: 'n', schema: {} }],
       ['list_schemas', { workspace: FILE }],
+      ['list_flows', { workspace: FILE }],
+      ['get_flow', { workspace: FILE, flow: 'f' }],
       ['list_examples', { collection: C, request: 'Get' }],
       ['add_example', { collection: C, request: 'Get', revision: 'x'.repeat(16), name: 'n', code: 200 }],
       ['delete_example', { collection: C, request: 'Get', revision: 'x'.repeat(16), example: 0, basis: 'user_requested' }],

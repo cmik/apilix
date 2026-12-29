@@ -33,6 +33,7 @@ Without an agent, these are not available, and the app says so at once instead o
 - Databases (SQL, MongoDB, Redis, DynamoDB, Cassandra...), gRPC, WebSocket requests.
 - Proxy, TLS options, request timings.
 - Mock server and Schedules (they need a server that stays running).
+- [Flows](Flows).
 
 The request types that need a server are hidden from the method list until an agent is connected.
 

@@ -131,7 +131,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
     return {
       ...now,
       steps: trimBodies([...run.steps, step]),
-      nodes: new Map(run.nodes).set(step.nodeId, { state: step.ok ? 'ok' : 'failed', count: (was?.count ?? 0) + 1, ms: step.durationMs, ...(typeof step.result?.status === 'number' && step.result.status > 0 ? { status: step.result.status } : {}) }),
+      nodes: new Map(run.nodes).set(step.nodeId, { state: step.ok ? 'ok' : 'failed', count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof step.result?.status === 'number' && step.result.status > 0 ? { status: step.result.status } : {}) }),
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }

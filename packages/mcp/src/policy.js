@@ -379,6 +379,8 @@ const TOOL_VISIBILITY = {
   add_example: [[['requests', 'write']]],
   delete_example: [[['requests', 'delete']]],
   list_schemas: [[['requests', 'read']]],
+  list_flows: [[['requests', 'read']]],
+  get_flow: [[['requests', 'read']]],
   upsert_schema: [[['requests', 'write']]],
   set_request_schemas: [[['requests', 'write']]],
 };

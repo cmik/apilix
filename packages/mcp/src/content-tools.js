@@ -1,9 +1,10 @@
 'use strict';
 
-/** Tools for the active environment, saved response examples and response schemas (operations in content-ops.js). */
+/** Tools for the active environment, saved response examples, response schemas (operations in content-ops.js) and flows (flow-ops.js). */
 
 const ops = require('./ops');
 const content = require('./content-ops');
+const flows = require('./flow-ops');
 const { findNode } = require('./model');
 const { WorkspaceError } = require('./workspace');
 const { UNTRUSTED, READ_ONLY, REF, COLLECTION_ID, ENV_ID } = require('./tools');
@@ -15,6 +16,12 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
   async function readDoc(ctx, file) {
     const f = await ctx.workspaces.readWorkspaceFile(file);
     for (const env of Array.isArray(f.doc.environments) ? f.doc.environments : []) ctx.redactor.addEnvironment(env && env.values);
+    return f;
+  }
+  /** The same, with what a flow can hold or quote: its literal values, globals and collection variables. */
+  async function readFlowsDoc(ctx, file) {
+    const f = await readDoc(ctx, file);
+    ctx.redactor.addEnvironment([...flows.sharedVariables(f.doc), ...flows.namedValues(f.doc)]);
     return f;
   }
   const scrubbed = (ctx, value) => JSON.parse(ctx.redactor.scrub(JSON.stringify(value)));
@@ -93,6 +100,28 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       async handler(args, ctx) {
         const f = await readDoc(ctx, args.workspace);
         return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), schemas: scrubbed(ctx, content.publicSchemas(f.doc)) };
+      },
+    },
+    {
+      name: 'list_flows',
+      title: 'List flows',
+      description: 'The flows of a workspace: chains of requests with conditions, loops and variables, made in the app. Each comes with the requests it sends. Give `request` (an id or a name) for the flows that use one, for example before changing or deleting it.' + UNTRUSTED,
+      inputSchema: { type: 'object', additionalProperties: false, required: ['workspace'], properties: { workspace: WORKSPACE_ID, request: { type: 'string', minLength: 1, maxLength: 200, description: 'Only the flows that send this request (id or name).' } } },
+      annotations: READ_ONLY,
+      async handler(args, ctx) {
+        const f = await readFlowsDoc(ctx, args.workspace);
+        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flows: scrubbed(ctx, flows.publicFlows(f.doc, f.id, args.request)) };
+      },
+    },
+    {
+      name: 'get_flow',
+      title: 'Read a flow',
+      description: 'One flow: its blocks with their settings, the block each output leads to, and what keeps it from running. Flows are read-only here: the user edits and runs them in the app, or runs them with `apilix flow run`.' + UNTRUSTED,
+      inputSchema: { type: 'object', additionalProperties: false, required: ['workspace', 'flow'], properties: { workspace: WORKSPACE_ID, flow: { type: 'string', minLength: 1, maxLength: 200, description: 'Id or name, from list_flows.' } } },
+      annotations: READ_ONLY,
+      async handler(args, ctx) {
+        const f = await readFlowsDoc(ctx, args.workspace);
+        return { untrustedContent: true, workspace: f.id, revision: ops.revisionOf(f.doc), flow: scrubbed(ctx, flows.publicFlow(f.doc, f.id, args.flow)) };
       },
     },
     {
