@@ -52,7 +52,7 @@ describe('a run', () => {
     await startFlowRun('k', {}, log);
     const run = getFlowRun('k')!;
     expect([run.status, run.message, run.steps.length]).toEqual(['failed', 'no', 2]);
-    expect(run.nodes.get('a')).toEqual({ state: 'failed', active: 0, count: 2, ms: 5, status: 500 });
+    expect(run.nodes.get('a')).toEqual({ state: 'failed', active: 0, failed: true, count: 2, ms: 5, status: 500 });
     expect([...run.taken]).toEqual(['success a', 'failure a']);
     expect(log).toHaveBeenCalledTimes(2);
     clearFlowRun('k');
@@ -122,6 +122,12 @@ describe('things done at the same time', () => {
     expect(run.nodes.get('a')!.state).toBe('running');
     run = applyFlowEvent(run, 'step-end', at(4, 'a'));
     expect(run.nodes.get('a')).toMatchObject({ state: 'ok', count: 2 });
+    // a failure is not hidden by another run of the block that ends later, but by the next one
+    run = applyFlowEvent(applyFlowEvent(run, 'step-start', at(5, 'a')), 'step-start', at(6, 'a'));
+    run = applyFlowEvent(run, 'step-end', at(5, 'a', [], { ok: false, result: { status: 500 } as never }));
+    run = applyFlowEvent(run, 'step-end', at(6, 'a', [], { result: { status: 200 } as never }));
+    expect(run.nodes.get('a')).toMatchObject({ state: 'failed', status: 500 });
+    expect(applyFlowEvent(applyFlowEvent(run, 'step-start', at(7, 'a')), 'step-end', at(7, 'a')).nodes.get('a')!.state).toBe('ok');
     expect(applyFlowEvent(run, 'flow-end', { status: 'failed', message: 'm', durationMs: 1, failedStep: 3 }).failedStep).toBe(3);
   });
 });

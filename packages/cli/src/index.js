@@ -41,6 +41,7 @@ const { runConformance } = require('./conformance');
 const { planPreset } = require('./preset');
 const { planTags } = require('./tags');
 const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
+const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
 const { unreadableDatabase } = require('@apilix/core/stored-secrets');
@@ -405,14 +406,10 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
     }
   }
 
-  async function ensurePool(connectionId, resolvedConfig) {
-    const poolKey = poolKeyFor(connectionId, resolvedConfig);
-    const existing = activePoolByConnection.get(connectionId);
-    if (existing && existing !== poolKey) {
-      await closePool(existing);
-    }
-    activePoolByConnection.set(connectionId, poolKey);
-    if (sqlPools.has(poolKey)) return { poolKey, entry: sqlPools.get(poolKey) };
+  const leases = createPoolLeases({ open: ensurePool, close: closePool });
+
+  async function ensurePool(poolKey, resolvedConfig) {
+    if (sqlPools.has(poolKey)) return sqlPools.get(poolKey);
 
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
     const maxConns = resolvedConfig.maxConnections ?? 5;
@@ -446,14 +443,14 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
         max: maxConns,
       });
       pool.on('error', (err) => {
-        console.error(`[cli-db] Postgres pool error for ${connectionId}:`, err.message);
+        console.error(`[cli-db] Postgres pool error for ${resolvedConfig._id}:`, err.message);
       });
       sqlPools.set(poolKey, { type: 'postgres', client: pool, config: resolvedConfig });
     } else {
       throw new Error(`Unsupported SQL database type: ${resolvedConfig.type}`);
     }
 
-    return { poolKey, entry: sqlPools.get(poolKey) };
+    return sqlPools.get(poolKey);
   }
 
   async function query(connectionId, sql, params = [], scriptContext) {
@@ -468,8 +465,10 @@ function createCliDbQueryFn(databases, defaultRuntimeVars = {}) {
 
     const runtimeVars = buildRuntimeVars(scriptContext, defaultRuntimeVars);
     const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
-    const { entry } = await ensurePool(connectionId, resolvedConfig);
+    return leases.use(activePoolByConnection, connectionId, poolKeyFor(connectionId, resolvedConfig), resolvedConfig, (entry) => runQuery(entry, sql, params));
+  }
 
+  async function runQuery(entry, sql, params) {
     if (entry.type === 'mysql') {
       const [rows] = await entry.client.query({ sql, timeout: entry.config.queryTimeout ?? 30000 }, params);
       const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
@@ -509,13 +508,9 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
     }
   }
 
-  async function ensureClient(connectionId, resolvedConfig) {
-    const clientKey = poolKeyFor(connectionId, resolvedConfig);
-    const previousKey = activeClientByConnection.get(connectionId);
-    if (previousKey && previousKey !== clientKey) {
-      await closeClient(previousKey);
-    }
-    activeClientByConnection.set(connectionId, clientKey);
+  const leases = createPoolLeases({ open: ensureClient, close: closeClient });
+
+  async function ensureClient(clientKey, resolvedConfig) {
     if (mongoClients.has(clientKey)) return mongoClients.get(clientKey);
 
     const timeout = resolvedConfig.connectionTimeout ?? 10000;
@@ -551,8 +546,10 @@ function createCliMongoQueryFn(databases, defaultRuntimeVars = {}) {
 
     const runtimeVars = buildRuntimeVars(scriptContext, defaultRuntimeVars);
     const resolvedConfig = resolveDatabaseConfigTemplates(config, runtimeVars);
-    const client = await ensureClient(connectionId, resolvedConfig);
+    return leases.use(activeClientByConnection, connectionId, poolKeyFor(connectionId, resolvedConfig), resolvedConfig, (client) => runOperation(client, resolvedConfig, operation, document, options));
+  }
 
+  async function runOperation(client, resolvedConfig, operation, document, options) {
     const doc = (document && typeof document === 'object') ? document : {};
     const dbName = doc.database
       ? doc.database

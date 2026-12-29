@@ -281,7 +281,7 @@ const slowServer = () => {
   const srv = http.createServer((q, res) => {
     seen.urls.push(q.url); now++; seen.most = Math.max(seen.most, now);
     const ms = Number(new URL(q.url, 'http://x').searchParams.get('ms') || 60);
-    setTimeout(() => { now--; const name = q.url.split('/')[1].split('?')[0]; res.writeHead(name === 'bad' ? 500 : 200, { 'content-type': 'application/json', 'set-cookie': `${name}=1; Path=/` }); res.end(JSON.stringify({ name })); }, ms);
+    setTimeout(() => { now--; const name = q.url.split('/')[1].split('?')[0]; res.writeHead(name === 'bad' ? 500 : 200, { 'content-type': 'application/json', 'set-cookie': `${name}=1; Path=/` }); res.end(JSON.stringify({ name, items: ['a', 'b', 'old-secret'] })); }, ms);
   });
   return { srv, seen };
 };
@@ -334,6 +334,26 @@ test('parallel: a branch that fails stops the others, or not; its failure output
   assert.equal(seen.urls.length, 3);
   const handled = await go(flow(blocks({}), 's>p p.b1>x p.b2>a a>b p.failure>z'), items);
   assert.equal(handled.status, 'passed');
+}));
+
+test('parallel: a success at the end of one branch does not hide the failure of another', () => withSlow(async ({ one, go }) => {
+  const f = flow([par('p', { onFailure: 'wait' }), r('x', 'bad'), n('d', 'delay', { ms: 120 }), n('e', 'end')], 's>p p.b1>x p.b2>d d>e');
+  const out = await go(f, [one('bad', '/bad?ms=5')]);
+  assert.deepEqual([out.status, out.message, out.steps.find((s) => s.step === out.failedStep).nodeId], ['failed', 'branch 1: "bad" failed: status 500', 'x']);
+}));
+
+test('parallel: a value set again to what it was counts as a change', async () => {
+  const set = (id, value) => n(id, 'variable', { name: 'x', mode: 'value', value });
+  const f = flow([set('v', 'start'), par('p'), set('a', 'one'), set('b', 'start'), n('e', 'end', { message: '{{x}}' })], 's>v v>p p.b1>a p.b2>b p>e');
+  const out = await run(f);
+  assert.equal(out.message, 'start');
+  assert.match(out.steps.find((s) => s.nodeId === 'p').notes[0], /"x" is given different values/);
+});
+
+test('turns at the same time: an item is compared with the secrets this turn sees', () => withSlow(async ({ one, go }) => {
+  const f = flow([r('i', 'list'), n('l', 'loop', { mode: 'list', path: 'items', together: 2 }), r('a', 'a')], 's>i i>l l>a');
+  const out = await go(f, [one('list', '/list'), one('a', '/a?ms=20', 'if (apx.iterationData.get("item") === "a") apx.environment.set("pass", "another"); apx.test("item " + apx.iterationData.get("item"), () => {});')], { environment: { pass: 'old-secret' }, secretKeys: ['pass'] });
+  assert.deepEqual(out.steps.filter((s) => s.nodeId === 'a').map((s) => s.result.testResults[0].name).sort(), ['item a', 'item b', 'item undefined']);
 }));
 
 test('parallel: an End block ends the whole flow; a link back to the block ends the branch', () => withSlow(async ({ one, go, seen }) => {

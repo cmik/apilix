@@ -112,10 +112,15 @@ function createSlots(size) {
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-/** What changed from one dictionary to another. */
-function changesOf(before, after) {
-  const set = Object.keys(after).filter((k) => k !== '__proto__' && (!has(before, k) || before[k] !== after[k])).map((k) => [k, after[k]]);
-  return { set, removed: Object.keys(before).filter((k) => !has(after, k)) };
+/** Add to `names` those whose value is not the same in both dictionaries. */
+function noteChanges(names, before, after) {
+  for (const k of Object.keys(after)) if (k !== '__proto__' && (!has(before, k) || before[k] !== after[k])) names.add(k);
+  for (const k of Object.keys(before)) if (!has(after, k)) names.add(k);
+}
+
+/** What a dictionary now holds under these names: a name set again to the value it had is a change too. */
+function changesOf(names, after) {
+  return { set: [...names].filter((k) => has(after, k)).map((k) => [k, after[k]]), removed: [...names].filter((k) => !has(after, k)) };
 }
 
 /** The cookies of `after` that `before` does not have as they are. */
@@ -231,7 +236,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const collectionVariables = new Map([...init.collectionVariables].map(([key, vars]) => [key, { ...vars }]));
     const flowVars = { ...init.flowVars };
     const { halt } = init;
-    const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden) }));
+    const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), written: new Set() }));
+    /** The names given a value in this lane, by where they are. */
+    const written = { environment: new Set(), globals: new Set(), vars: new Set(), collections: new Map([...collectionVariables.keys()].map((key) => [key, new Set()])) };
     /** The loops being run in this lane, outermost first. */
     const frames = [];
     const allFrames = () => [...around, ...frames];
@@ -274,6 +281,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
       const frame = frameOf(name);
       (frame ? frame.vars : flowVars)[name] = value;
+      (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
     };
@@ -322,9 +330,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const name of Object.keys(kept)) {
           if (Object.prototype.hasOwnProperty.call(own, name)) environment[name] = own[name]; else delete environment[name];
         }
+        noteChanges(written.environment, own, environment);
       }
-      if (result.updatedCollectionVariables) collectionVariables.set(node.data.collectionId, result.updatedCollectionVariables);
-      if (result.updatedGlobals) globals = result.updatedGlobals;
+      if (result.updatedCollectionVariables) {
+        noteChanges(written.collections.get(node.data.collectionId), collectionVariables.get(node.data.collectionId), result.updatedCollectionVariables);
+        collectionVariables.set(node.data.collectionId, result.updatedCollectionVariables);
+      }
+      if (result.updatedGlobals) { noteChanges(written.globals, globals, result.updatedGlobals); globals = result.updatedGlobals; }
       if (result.updatedCookies) cookies = result.updatedCookies;
       if (schemaMode !== 'off') {
         const schemaTest = buildSchemaTest(result, request.request?.apilix?.schemaLinks, schemas, schemaMode, schemaCtx);
@@ -350,18 +362,18 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
       const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
-  }
+    }
 
     /** What a lane that starts here knows. */
     const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), responses: new Map(responses), last, lastCollection });
     const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden) }));
     /** What this lane changed since `before`, the snapshot it was made from. */
     const changesSince = (before) => ({
-      environment: changesOf(before.environment, environment),
-      globals: changesOf(before.globals, globals),
-      collections: [...collectionVariables].map(([key, vars]) => [key, changesOf(before.collectionVariables.get(key), vars)]),
-      vars: changesOf(before.flowVars, flowVars), hidden,
-      around: around.map((f, i) => ({ vars: changesOf(before.around[i].vars, f.vars), hidden: f.hidden })),
+      environment: changesOf(written.environment, environment),
+      globals: changesOf(written.globals, globals),
+      collections: [...collectionVariables].map(([key, vars]) => [key, changesOf(written.collections.get(key), vars)]),
+      vars: changesOf(written.vars, flowVars), hidden,
+      around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden })),
       cookies: newCookies(before.cookies, cookies),
       responses: [...responses].filter(([key, result]) => before.responses.get(key) !== result),
       ...(last !== before.last ? { last: { result: last, collection: lastCollection } } : {}),
@@ -381,7 +393,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         if (changed.has(key) && changed.get(key) !== value) several.set(name, by);
         changed.set(key, value);
       };
-      const into = (target, scope, { set, removed }, by) => {
+      const into = (target, scope, { set, removed }, by, names) => {
+        for (const name of [...set.map(([key]) => key), ...removed]) names?.add(name);
         for (const [name, value] of set) { target[name] = value; note(scope, name, value, by); }
         for (const name of removed) { delete target[name]; note(scope, name, undefined, by); }
       };
@@ -391,13 +404,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
       };
       function bring({ by, changes: c }) {
         environment = { ...environment }; globals = { ...globals };
-        into(environment, 'environment', c.environment, by);
-        into(globals, 'globals', c.globals, by);
-        for (const [key, change] of c.collections) { const vars = { ...collectionVariables.get(key) }; into(vars, `collection ${key}`, change, by); collectionVariables.set(key, vars); }
-        into(flowVars, 'flow', c.vars, by);
+        into(environment, 'environment', c.environment, by, written.environment);
+        into(globals, 'globals', c.globals, by, written.globals);
+        for (const [key, change] of c.collections) { const vars = { ...collectionVariables.get(key) }; into(vars, `collection ${key}`, change, by, written.collections.get(key)); collectionVariables.set(key, vars); }
+        into(flowVars, 'flow', c.vars, by, written.vars);
         flags(hidden, c.hidden, c.vars);
         const own = allFrames();
-        c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by); flags(own[i].hidden, f.hidden, f.vars); });
+        c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); });
         cookies = mergeCookies(cookies, c.cookies);
         for (const [key, result] of c.responses) responses.set(key, result);
         if (c.last) { last = c.last.result; lastCollection = c.last.collection; }
@@ -412,54 +425,61 @@ async function executePreparedFlowRun(prepared, options = {}) {
       };
     }
 
+    /** Lanes that go on together. `halt` is theirs: stopped with this lane, or by a failure of one of them. */
+    function createGroup() {
+      let first = null;
+      let stopped = false;
+      return {
+        fail(failure, stop) { if (!first) first = failure; if (stop) stopped = true; },
+        failure: () => first,
+        halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || stopped; }, get failure() { return first || halt.failure; } },
+      };
+    }
+
     /** The Parallel block: its branches at the same time, then one way on. */
     async function branchesTogether(node, step) {
-      const group = { stopped: false };
-      const inside = { get paused() { return halt.paused; }, get stopped() { return halt.stopped || group.stopped; } };
+      const group = createGroup();
       const outer = copyFrames(allFrames());
       const before = snapshot();
       const back = createReturn('branches', outer.length);
-      let first = null;
       let failures = 0;
       const branches = outputsOf(node).filter((out) => out.startsWith('b') && nextOf(node, out));
       await Promise.all(branches.map(async (out, i) => {
         const branch = Number(out.slice(1));
-        const from = { ...before, halt: inside, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set() }] };
+        const from = { ...before, halt: group.halt, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set() }] };
         const lane = createLane(from);
         const ended = await lane.walk(nextOf(node, out));
         if (ended.status === 'failed') {
           failures++;
-          if (!first) first = { branch, ...ended };
-          if (node.data.onFailure !== 'wait') group.stopped = true;
+          group.fail({ ...ended, branch, message: `branch ${branch}: ${ended.message}` }, node.data.onFailure !== 'wait');
         }
         back.add(i, `branch ${branch}`, lane.changesSince(from));
       }));
       const notes = back.notes();
       if (halt.stopped) return { out: null, notes, message: 'the flow ended before its branches' };
+      const first = group.failure();
       if (!first) return { out: 'done', notes, message: `${branches.length} branch${branches.length === 1 ? '' : 'es'}` };
-      return { out: 'failure', ok: false, notes, cause: first.step, message: `branch ${first.branch}: ${first.message}${failures > 1 ? ` (${failures} branches failed)` : ''}` };
+      return { out: 'failure', ok: false, notes, cause: first.step, message: `${first.message}${failures > 1 ? ` (${failures} branches failed)` : ''}` };
     }
 
     /** A loop that does several turns at the same time. */
     async function turnsTogether(node, frame, notes) {
-      const group = { stopped: false };
-      const inside = { get paused() { return halt.paused; }, get stopped() { return halt.stopped || group.stopped; } };
+      const group = createGroup();
       const outer = copyFrames(allFrames());
       const before = snapshot();
       const back = createReturn('turns', outer.length);
       let next = 0;
-      let first = null;
       const worker = async () => {
-        while (next < frame.items.length && (await waitForResume(inside)) !== 'stopped' && next < frame.items.length && !atLimit()) {
+        while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !atLimit()) {
           const turn = { ...frame, index: next++ };
-          startTurn(node.data, turn);
-          const from = { ...before, halt: inside, around: [...outer, turn] };
+          const from = { ...before, halt: group.halt, around: [...outer, turn] };
           const mark = begin(node, from.around);
           turn.step = mark.base.step;
           end(mark, { out: 'each', message: `turn ${turn.index + 1} of ${frame.items.length}` });
           const lane = createLane(from);
+          lane.startTurn(node.data); // with the variables this turn sees, not those the turns already over changed
           const ended = await lane.walk(nextOf(node, 'each'));
-          if (ended.status === 'failed') { if (!first) first = ended; group.stopped = true; }
+          if (ended.status === 'failed') group.fail(ended, true);
           back.add(turn.index, `turn ${turn.index + 1}`, lane.changesSince(from));
         }
       };
@@ -467,6 +487,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       notes.push(...back.notes());
       // as a loop that does one turn after the other: what fails in a turn fails the flow
       if (halt.stopped) return { out: null, notes, message: 'the flow ended before its turns' };
+      const first = group.failure();
       if (first) return { out: null, ok: false, failed: true, notes, cause: first, message: first.message };
       return { out: 'done', notes, message: `${frame.items.length} turns, ${node.data.together} at the same time` };
     }
@@ -608,6 +629,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         end(step, done);
 
         if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
+        if (done.end === 'success' && halt.failure) { finish('failed', halt.failure.message, halt.failure.step); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
         if (done.end) { finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step); return { status: 'stopped' }; }
         if (halt.stopped) return { status: 'stopped' };
         const next = nextOf(node, done.out);
@@ -618,7 +640,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { status: 'done' };
     }
 
-    return { walk, changesSince };
+    return { walk, changesSince, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
   send('run-id', { runId });

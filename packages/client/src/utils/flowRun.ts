@@ -25,7 +25,7 @@ export interface FlowStep {
   bodyDropped?: boolean;
 }
 
-export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number }
+export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number; /** One of those that ran at the same time failed. */ failed?: boolean }
 
 export interface FlowRun {
   status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
@@ -99,16 +99,19 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
   if (event === 'step-start') {
     const { nodeId, outs } = data as FlowStep & { outs?: string[] };
     const was = run.nodes.get(nodeId);
-    return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1 }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
+    return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1, ...(was?.active ? { failed: was.failed, status: was.status } : {}) }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
   }
   if (event === 'step-end') {
     const step = data as FlowStep;
     const was = run.nodes.get(step.nodeId);
     const active = Math.max(0, (was?.active ?? 0) - 1);
+    const failed = !step.ok || (was?.failed === true && (was.active ?? 0) > 0);
+    // the status shown is that of the failure, when there was one
+    const status = step.ok && failed ? was?.status : step.result?.status;
     return {
       ...now,
       steps: trimBodies([...run.steps, step]),
-      nodes: new Map(run.nodes).set(step.nodeId, { state: active > 0 ? 'running' : step.ok ? 'ok' : 'failed', active, count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof step.result?.status === 'number' && step.result.status > 0 ? { status: step.result.status } : {}) }),
+      nodes: new Map(run.nodes).set(step.nodeId, { state: active > 0 ? 'running' : failed ? 'failed' : 'ok', active, failed, count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof status === 'number' && status > 0 ? { status } : {}) }),
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }

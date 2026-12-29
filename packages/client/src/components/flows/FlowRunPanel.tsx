@@ -115,7 +115,7 @@ export default function FlowRunPanel({ run, focusNode, height, onStep, onOpenReq
               <button type="button" aria-current={s === step} className={`flex w-full items-center gap-2 px-3 py-0.5 text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(s.nodeId); }}>
                 <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={{ marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
                 <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
-                <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {s.message}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
+                <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {mask(s.message ?? '')}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
                 <span className="shrink-0 tabular-nums text-[10px] text-slate-500">{typeof s.result?.status === 'number' && s.result.status > 0 ? `${s.result.status} · ` : ''}{s.durationMs} ms</span>
               </button>
             </li>
