@@ -74,31 +74,47 @@ function restore(given, shown, real, where) {
 }
 
 /** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
-const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|credential|cookie|private[-_]?key/i;
+const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|credential|cookie|private[-_]?key/i;
 const ORDER = /^(gt|gte|lt|lte|length-.*)$/;
 
-/** Would this text be masked when read: a password in a URL or in a JSON body, a known secret? */
-function holdsCredential(value, redactor, body) {
+/** A value under a name that says it is a credential. */
+const underName = (name, value) => { const m = CREDENTIAL_NAME.exec(String(name)); return !!m && typeof value === 'string' && value !== '' && coreRedact.redactByName(m[0], value, false) !== value; };
+
+/** A JSON or a form with a password in it. */
+function bodyHolds(text) {
+  if (!CREDENTIAL_NAME.test(text)) return false;
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return String(coreRedact.redactBodyText(text, false)).includes(PLACEHOLDER); }
+  const walk = (v, name, depth) => {
+    if (depth > 60) return true;
+    if (Array.isArray(v)) return v.some((x) => walk(x, name, depth + 1));
+    if (isPlain(v)) return Object.entries(v).some(([k, x]) => walk(x, CREDENTIAL_NAME.test(k) ? k : name, depth + 1));
+    return name !== '' && v !== null && underName(name, String(v));
+  };
+  return walk(parsed, '', 0);
+}
+
+/** Does it hold a literal credential: a password in a URL or in a JSON body, a known secret? Whatever the server may show (--include-credentials). */
+function holdsCredential(value, redactor, { body = false, code = false } = {}) {
   if (typeof value !== 'string' || !value || value.includes(PLACEHOLDER)) return false;
-  // whatever the server may show (--include-credentials)
-  return [coreRedact.redactUrlsInCode(value, false), redactor.scrub(value), body ? coreRedact.redactBodyText(value, false) : ''].some((v) => String(v).includes(PLACEHOLDER));
+  const clean = code ? coreRedact.redactUrlsInCode(value, false) : coreRedact.redactUrlsInText(value, false, true);
+  return [clean, redactor.scrub(value)].some((v) => String(v).includes(PLACEHOLDER)) || (body && bodyHolds(value));
 }
 
 /** A literal password or token is typed by the user in the app, never by an agent. `known`: what was there already, as it is stored and as it is read. */
 function noCredential(data, known, redactor, where) {
   const refuse = (name) => fail(`${where}: ${name} would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
-  const byName = (name, value) => typeof value === 'string' && value !== '' && coreRedact.redactByName(String(name), value, false) !== value;
   const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
   const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
-    if (byName(name, value) || holdsCredential(value, redactor, true)) refuse(`"${String(name).slice(0, 80)}"`);
+    if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name).slice(0, 80)}"`);
   }
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
-    const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string' && CREDENTIAL_NAME.test(n));
-    if ((!ORDER.test(check.op) && names.some((n) => byName(CREDENTIAL_NAME.exec(n)[0], check.value))) || holdsCredential(check.value, redactor, true)) refuse('a rule');
+    const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
+    if ((!ORDER.test(check.op) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
   }
-  for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, false)) refuse(`"${key}"`);
+  for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
 
 /** The settings that would not be stored as they were given: what the agent wrote, what it would become. */
@@ -134,7 +150,7 @@ function links(doc, file, block, old, shown, where) {
   const text = (key) => { if (block[key] === undefined || block[key] === null) return null; if (typeof block[key] !== 'string') fail(`${where}: "${key}" must be a text`); return block[key]; };
   /** Not given, or given as get_flow showed it (even when it is gone since). */
   const unchanged = (...keys) => !!old && keys.every((k) => block[k] === undefined || block[k] === shown[k]);
-  /** One that is gone is shown as null: null then takes it away. */
+  /** null takes it away; one that is gone is not shown, and stays when it is not given. */
   const kept = (key, stored) => unchanged(key) && !(block[key] === null && stored);
   switch (block.type) {
     case 'request': {
@@ -194,7 +210,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   let label = own;
   if (block.label !== undefined && !(old && block.label === shown.label)) {
     if (typeof block.label !== 'string' || hidden(block.label)) fail(`${where}: "label" must be a text, not a masked one`);
-    if (holdsCredential(block.label, redactor, false)) fail(`${where}: "label" would hold a literal credential`);
+    if (holdsCredential(block.label, redactor)) fail(`${where}: "label" would hold a literal credential`);
     label = block.label.trim().slice(0, model.MAX_NAME);
   }
   if (label && label !== nodeLabel({ type, data: node.data })) node.label = label;
@@ -320,7 +336,7 @@ function openFlow(workspace, file, wanted, redactor) {
 }
 
 function texts(next, args, old, shown, changes, redactor) {
-  for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor, false)) fail(`${key}: a literal credential cannot be written`);
+  for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor)) fail(`${key}: a literal credential cannot be written`);
   if (args.name !== undefined && !(old && args.name === shown.name)) {
     if (hidden(args.name)) fail('name: a masked text cannot be written');
     const name = cleanName(args.name, 'name').slice(0, model.MAX_NAME);
@@ -351,7 +367,7 @@ function upsertFlow(workspace, args, { file, redactor }) {
   texts(next, args, old, opened && opened.shown, what, redactor);
   const ignored = [];
   if (args.blocks !== undefined) next = graph(workspace, file, next, readBlocks(args.blocks), opened, { merge: false, redactor, remove: [], arrangeAll: args.arrange === true }, what, ignored);
-  const changes = old ? [`~ flow "${redactor.code(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
+  const changes = old ? [`~ flow "${redactor.prose(old.name)}": ${what.join(', ') || 'no change'}`] : [`+ flow "${next.name}": ${next.nodes.length} blocks${scriptsIn(next)}`];
   return finish(workspace, doc, next, old, changes, ignored);
 }
 
@@ -369,7 +385,7 @@ function patchFlow(workspace, args, { file, redactor }) {
   if (args.blocks !== undefined || remove.length > 0 || args.arrange === true) {
     next = graph(workspace, file, next, args.blocks === undefined ? [] : readBlocks(args.blocks), opened, { merge: true, redactor, remove, arrangeAll: args.arrange === true }, what, ignored);
   }
-  return finish(workspace, doc, next, opened.flow, [`~ flow "${redactor.code(opened.flow.name)}": ${what.join(', ') || 'no change'}`], ignored);
+  return finish(workspace, doc, next, opened.flow, [`~ flow "${redactor.prose(opened.flow.name)}": ${what.join(', ') || 'no change'}`], ignored);
 }
 
 /** The flow with the blocks that were given. `merge`: over those it has; otherwise in their place. */
@@ -410,7 +426,7 @@ function deleteFlow(workspace, { flow: wanted }, { redactor }) {
   const { flow, error } = findFlow(doc.flows, wanted);
   if (!flow) fail(`${error}: list_flows gives the ids`);
   doc.flows = doc.flows.filter((f) => !isPlain(f) || f.id !== flow.id);
-  return { doc, id: flow.id, changes: [`- flow "${redactor.code(flow.name)}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
+  return { doc, id: flow.id, changes: [`- flow "${redactor.prose(flow.name)}"`], sensitive: false, breaks: brokenBy(workspace, doc, flow.id) };
 }
 
 module.exports = { upsertFlow, patchFlow, deleteFlow };

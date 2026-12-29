@@ -48,11 +48,17 @@ test('redaction helpers are exposed as the public @apilix/core/redact subpath', 
 });
 
 test('code and sentences: what reads a variable stays, a literal does not, and a long text takes no time', () => {
-  for (const same of ['`https://h/?token=${t}`;', '(see https://h/a(b))', 'a ? token = 1 : 2', 'Bearer `${t}`', 'x{{__tpl7__}}']) assert.equal(r.redactUrlsInCode(same, false), same);
+  for (const same of ['`https://h/?token=${t}`;', '(see https://h/a(b))', 'a ? token = 1 : 2', 'Bearer `${t}`', 'x{{__tpl7__}}', 'if(res?.code===200){go()}', 'x?.key!==null', 'this.#token=abc', 'a?token=5:1', 'a&&token=b', '// Basic authentication', 'BASIC AUTH', '`Basic ${btoa(`${u}:${p}`)}`', 'const f = (a) => { return `${a}`; };', '${'.repeat(30) + '}'.repeat(30)]) assert.equal(r.redactUrlsInCode(same, false), same);
   assert.equal(r.redactUrlsInCode('(https://h/?token=abc)', false), `(https://h/?token=${r.REDACTED})`);
   assert.equal(r.redactUrlsInText('(https://h/?token=abc))', false), `(https://h/?token=${r.REDACTED}))`);
   assert.equal(r.redactUrlsInCode('`https://${u}:pass1@h/`', false), `\`https://${r.REDACTED}@h/\``);
+  for (const literal of ["'/a?token=abc123'", '`{{url}}?token=abc123`', "'&token=abc123'", 'x/items?ids=1,2&token=abc123', '`${ok("https://bob:pass1@h/")}`', '`${`Bearer eyJ.abc1`}`', "'Basic dXNlcjpwYXNz'"]) {
+    assert.ok(r.redactUrlsInCode(literal, false).includes(r.REDACTED), literal);
+  }
+  assert.equal(r.redactUrlsInText('Basic Auth login', false, true), 'Basic Auth login');
+  assert.equal(r.redactUrlsInText('{{baseUrl}}/items?ids=1,2&token=abc123456', false, true), `{{baseUrl}}/items?ids=1,2&token=${r.REDACTED}`);
   const from = Date.now();
+  for (const part of ['${', '{', '${}', '&a', '/', '{{', '?a=', '@:', '//', '/?']) r.redactUrlsInCode(part.repeat(50000), false);
   for (const closers of [')', '])', '}])']) r.redactUrlsInText(`//${closers.repeat(50000)}`, false);
-  assert.ok(Date.now() - from < 1000);
+  assert.ok(Date.now() - from < 2000);
 });

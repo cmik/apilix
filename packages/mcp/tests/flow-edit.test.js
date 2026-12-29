@@ -261,3 +261,23 @@ test('long scripts do not cut the short ones', () => {
   assert.ok(shown.slice(3).every((s) => s === script(3000)));
   assert.ok(shown.join('').length < 51000);
 });
+
+test('a flow sent back as it was shown keeps an environment and a collection that are gone; null takes them away', () => {
+  const doc = workspace([stored([{ id: 'x', type: 'script', data: { collectionId: 'gone', script: 'go()' } }])]);
+  doc.flows[0].nodes[0].data.environmentId = 'gone';
+  const { blocks } = show(doc, 'f');
+  assert.deepEqual([blocks[0].environment, blocks[1].collection], [undefined, undefined]);
+  const r = create(doc, { flow: 'f', name: 'New', blocks });
+  assert.deepEqual([dataOf(r, 's').environmentId, dataOf(r, 'x').collectionId], ['gone', 'gone']);
+  const cleared = patch(doc, { flow: 'f', blocks: [{ id: 's', environment: null }, { id: 'x', collection: null }] });
+  assert.deepEqual([dataOf(cleared, 's').environmentId, dataOf(cleared, 'x').collectionId], ['', '']);
+});
+
+test('a plain value under "countryCode" or "sort_key" can be written, a password cannot', () => {
+  const one = (inputs) => () => create(workspace(), { name: 'F', blocks: [start({}, { settings: { inputs } })] });
+  const fine = [{ name: 'countryCode', value: 'FR' }, { name: 'sort_key', value: 'name' }, { name: 'body', value: '{"code":"FR","key":"a","token":"{{tok}}"}' }];
+  assert.deepEqual(one(fine)().doc.flows[0].nodes[0].data.inputs, fine);
+  for (const [name, value] of [['userPassword', 'hunter2'], ['body', '{"a":{"password":"hunter2"}}'], ['body', '{"tokens":["abc"]}'], ['body', 'user=ada&password=hunter2'], ['url', '{{baseUrl}}/items?ids=1,2&token=abc123456']]) {
+    refused(one([{ name, value }]), /literal credential/);
+  }
+});

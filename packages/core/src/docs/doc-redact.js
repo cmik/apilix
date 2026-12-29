@@ -169,12 +169,12 @@ const URL_IN_TEXT = /(?<![a-z0-9+.\-:/])(?:[a-z0-9+.-]+:)?\/\/[^\s<>"',;]+/gi;
 const BEARER_IN_TEXT = /\b(Bearer|Basic)([ \t]+)([^\s,;"']+)/gi;
 
 /** Redact literal `Bearer <value>` / `Basic <value>` credentials in free text. */
-function redactAuthSchemesInText(text, isCode) {
-  return text.replace(BEARER_IN_TEXT, (m, scheme, ws, value) => (isVarRefOnly(value) || (isCode && noLiteral(value)) ? m : `${scheme}${ws}${REDACTED}`));
+function redactAuthSchemesInText(text, prose) {
+  return text.replace(BEARER_IN_TEXT, (m, scheme, ws, value) => (isVarRefOnly(value) || (prose && noLiteral(value)) ? m : `${scheme}${ws}${REDACTED}`));
 }
 
 /** "A Bearer token", in a comment or a name, is a sentence. */
-const PLAIN_WORD = /^[a-z]{1,12}[`)\]}.:!?]*$/;
+const PLAIN_WORD = /^(?:[A-Za-z]?[a-z]{1,14}|[A-Z]{1,15})[`)\]}.:!?]*$/;
 const noLiteral = (value) => PLAIN_WORD.test(value) || isVarRefOnly(value.replace(/^[`(]/, '').replace(/[`)\]]{1,20}$/, ''));
 
 /** Redact one URL candidate while keeping unbalanced trailing closers like ')'. */
@@ -197,10 +197,11 @@ function redactUrlCandidate(m) {
  * Scrub URLs inside an arbitrary string (e.g. a Location or Link header value):
  * every scheme URL is redacted individually; otherwise the whole value is.
  * Literal Bearer/Basic credentials in the text are redacted as well.
+ * `prose`: a name or a message, where "Basic authentication" is not one.
  */
-function redactUrlsInText(text, includeCredentials) {
+function redactUrlsInText(text, includeCredentials, prose = false) {
   if (includeCredentials || typeof text !== 'string' || text === '') return text;
-  const scrubbed = redactAuthSchemesInText(text);
+  const scrubbed = redactAuthSchemesInText(text, prose);
   URL_IN_TEXT.lastIndex = 0;
   if (URL_IN_TEXT.test(scrubbed)) {
     URL_IN_TEXT.lastIndex = 0;
@@ -209,22 +210,51 @@ function redactUrlsInText(text, includeCredentials) {
   return redactUrl(scrubbed, false);
 }
 
-const TEMPLATE_VAR = /\$\{[^{}`]*\}/g;
+/** Where the `${...}` of a code stand, the outer ones: braces are counted, so one can hold another template. */
+function templatesOf(code) {
+  const open = [];
+  const found = [];
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] === '{') open.push(code[i - 1] === '$' ? i - 1 : -1);
+    else if (code[i] === '}' && open.length > 0) {
+      const from = open.pop();
+      if (from < 0) continue;
+      while (found.length > 0 && found[found.length - 1][0] > from) found.pop();
+      found.push([from, i + 1]);
+    }
+  }
+  return found;
+}
+
 const CODE_WORD = /[^\s<>"'`,;]+/g;
+/** A query in a word of code: "/a?token=x", "{{url}}?token=x", "?token=x", "&token=x". Not `a?.key==b`, `a?b=c:d` or `a&&b=c`. */
+const holdsQuery = (word) => {
+  const at = word.search(/[?#][\w%]/);
+  return at === 0 || (at > 0 && (word.lastIndexOf('/', at) >= 0 || word.lastIndexOf('{{', at) >= 0));
+};
+const PARAM_IN_WORD = /(?<!&)&[\w%.[\]-]{1,200}=(?!=)/;
+
+function redactCodeWord(word) {
+  if (word.includes('//')) return word.replace(URL_IN_TEXT, redactUrlCandidate);
+  if (word.includes('@') || holdsQuery(word)) return redactUrlCandidate(word);
+  return !word.includes('&&') && PARAM_IN_WORD.test(word) ? redactPairs(word) : word;
+}
 
 /**
- * The same for the code of a script, or a sentence: `Bearer ${token}` and `https://h/?token=${t}` read variables, and
- * only the words that look like a URL are taken for one ("a ? token = b : c" is not).
+ * The same for the code of a script. `Bearer ${token}` and `https://h/?token=${t}` read variables, and only the words
+ * that look like a URL or a query are taken for one. A literal inside a `${...}` is masked too.
+ * A credential put together from pieces ('Bearer ' + 'abc') is not recognised.
  */
-function redactUrlsInCode(code, includeCredentials) {
+function redactUrlsInCode(code, includeCredentials, depth = 0) {
   if (includeCredentials || typeof code !== 'string' || code === '') return code;
-  const vars = [];
-  const flat = code.replace(TEMPLATE_VAR, (m) => `{{__tpl${vars.push(m) - 1}__}}`);
-  const clean = redactAuthSchemesInText(flat, true).replace(CODE_WORD, (word) => {
-    if (word.includes('//')) return word.replace(URL_IN_TEXT, redactUrlCandidate);
-    return word.includes('@') || (word.includes('=') && /[?#]/.test(word)) ? redactUrlCandidate(word) : word;
-  });
-  return clean.replace(/\{\{__tpl(\d{1,9})__\}\}/g, (m, i) => vars[Number(i)] ?? m);
+  const templates = depth > 20 || code.includes('{{__tpl') ? [] : templatesOf(code);
+  let flat = '';
+  let at = 0;
+  for (const [n, [from, to]] of templates.entries()) { flat += `${code.slice(at, from)}{{__tpl${n}__}}`; at = to; }
+  flat += code.slice(at);
+  const clean = redactAuthSchemesInText(flat, true).replace(CODE_WORD, redactCodeWord);
+  if (templates.length === 0) return clean;
+  return clean.replace(/\{\{__tpl(\d{1,9})__\}\}/g, (m, n) => `\${${redactUrlsInCode(code.slice(templates[n][0] + 2, templates[n][1] - 1), false, depth + 1)}}`);
 }
 
 function redactJsonValue(node, includeCredentials, forced = false) {

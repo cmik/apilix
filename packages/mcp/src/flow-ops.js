@@ -19,6 +19,8 @@ const list = (v) => (Array.isArray(v) ? v : []);
 
 const collectionOf = (doc, file, node) => { const index = list(doc.collections).findIndex((c) => isObject(c) && c._id === node.data.collectionId); return index < 0 ? null : `${file}#${index}`; };
 const environmentOf = (doc, file, id) => { const index = id ? list(doc.environments).findIndex((e) => isObject(e) && e._id === id) : -1; return index < 0 ? null : `${file}#${index}`; };
+/** One that is gone is left out: null says that there is none. */
+const orGone = (key, id, found) => (id && found === null ? {} : { [key]: found });
 /** How a request block names its request: the collection as in list_collections, the request by its id and the name it has now (the one it had when it is gone). */
 function requestOf(doc, file, names, node) {
   return { collection: collectionOf(doc, file, node), request: node.data.requestId, name: names.get(node.data.collectionId)?.get(node.data.requestId) || node.data.name };
@@ -61,9 +63,9 @@ function publicFlow(doc, file, wanted) {
     // what it leads to is told by ids the other tools take, next to the settings
     const refs = {
       request: () => requestOf(doc, file, names, n),
-      script: () => ({ collection: collectionId ? collectionOf(doc, file, n) : null }),
+      script: () => orGone('collection', collectionId, collectionId ? collectionOf(doc, file, n) : null),
       flow: () => ({ flow: flowId, name: (known.find((f) => f.id === flowId) || n.data).name }),
-      start: () => ({ environment: environmentOf(doc, file, environmentId) }),
+      start: () => orGone('environment', environmentId, environmentOf(doc, file, environmentId)),
     }[n.type];
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
     return { id: n.id, type: n.type, label: nodeLabel(n), ...(refs ? refs() : {}), settings, outputs };
@@ -74,7 +76,7 @@ function publicFlow(doc, file, wanted) {
 
 /** Every text of an answer without the passwords of its URLs and the known secrets: names, labels and messages quote each other. */
 function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScript = false) {
-  if (typeof v === 'string') return redactor.scrub(redactor.code(v, isScript ? scriptMax : MAX_TEXT_SHOWN));
+  if (typeof v === 'string') return redactor.scrub(isScript ? redactor.code(v, scriptMax) : redactor.prose(v, MAX_TEXT_SHOWN));
   if (!v || typeof v !== 'object' || depth > 60) return v;
   if (Array.isArray(v)) return v.map((x) => cleanTexts(x, redactor, scriptMax, depth + 1));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script')]));
@@ -85,7 +87,7 @@ function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScri
  * URLs. Done on this answer only: a value of a flow ("CARD_DECLINED" under `error.code`) must not be masked elsewhere.
  */
 function maskFlow(flow, redactor) {
-  const text = (v) => (typeof v === 'string' ? redactor.code(v, MAX_TEXT_SHOWN) : v);
+  const text = (v) => (typeof v === 'string' ? redactor.prose(v, MAX_TEXT_SHOWN) : v);
   // a value can also be a JSON or a form with a password in it
   const named = (name, v) => (v === undefined || v === null || v === '' ? v : text(redactor.body(redactor.byName(String(name ?? ''), v))));
   const namesOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean);

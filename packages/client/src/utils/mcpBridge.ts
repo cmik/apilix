@@ -210,6 +210,8 @@ const countRequests = (items: any[] = []): number => items.reduce((n, i) => n + 
 const belowText = (items: any[] = []): string => { const n = countRequests(items); return ` (${n} request${n === 1 ? '' : 's'} below)`; };
 
 const isScript = (n: any): boolean => n?.type === 'script' && !!n.data && typeof n.data === 'object';
+/** An id or a kind that is not a plain word is quoted: it must not pass for another line. */
+const plainId = (v: unknown): string => (typeof v === 'string' && /^[\w-]{1,200}$/.test(v) ? v : JSON.stringify(v) ?? 'undefined');
 /** A flow as text: a line for each block and each link, with everything they hold but the scripts and the ids of the links. */
 function flowText(flow: unknown): string {
   const { id: _id, name, nodes, edges, ...rest } = flowContent(flow) as Record<string, any>;
@@ -220,9 +222,9 @@ function flowText(flow: unknown): string {
     if (!n || typeof n !== 'object') { lines.push(JSON.stringify(n)); continue; }
     const { id, type, data, ...more } = n;
     const shown = isScript(n) ? { ...data, script: undefined } : data;
-    lines.push(`[${id}] ${type}: ${JSON.stringify(shown)}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
+    lines.push(`[${plainId(id)}] ${plainId(type)}: ${JSON.stringify(shown)}${Object.keys(more).length > 0 ? ` ${JSON.stringify(more)}` : ''}`);
   }
-  for (const e of edges) lines.push(e && typeof e === 'object' ? `${e.from} (${e.out}) → ${e.to}` : JSON.stringify(e));
+  for (const e of edges) lines.push(e && typeof e === 'object' ? `${plainId(e.from)} (${plainId(e.out)}) → ${plainId(e.to)}` : JSON.stringify(e));
   return [...lines, ...texts].join('\n');
 }
 
