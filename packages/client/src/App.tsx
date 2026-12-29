@@ -40,6 +40,7 @@ const BrowserCapturePanel = lazy(() => import('./components/BrowserCapturePanel'
 const DatabasePanel = lazy(() => import('./components/DatabasePanel'));
 const SchemaLibraryPanel = lazy(() => import('./components/SchemaLibraryPanel'));
 const SchedulesPanel = lazy(() => import('./components/SchedulesPanel'));
+const FlowsPanel = lazy(() => import('./components/FlowsPanel'));
 const CookieManagerModal = lazy(() => import('./components/CookieManagerModal'));
 const ConflictMergeModal = lazy(() => import('./components/ConflictMergeModal'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
@@ -1460,6 +1461,13 @@ export default function App() {
           <div className="flex-1 flex flex-col overflow-hidden">
             <Suspense fallback={null}>
               <RequiresAgent feature="The schema library" why="Schemas are stored, checked and linked by the server."><SchemaLibraryPanel /></RequiresAgent>
+            </Suspense>
+          </div>
+        )}
+        {state.view === 'flows' && (
+          <div className="flex-1 flex flex-col overflow-hidden">
+            <Suspense fallback={null}>
+              <RequiresAgent feature="Flows" why="Flows are run by the server."><FlowsPanel /></RequiresAgent>
             </Suspense>
           </div>
         )}

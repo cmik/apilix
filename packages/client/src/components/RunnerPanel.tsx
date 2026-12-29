@@ -29,7 +29,8 @@ import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findIte
 import { useToast } from './Toast';
 import { IconDatabase, IconFile } from './Icons';
 import DataSourceDialog from './DataSourceDialog';
-import { allDescendants, countDescendants, directChildren, inRunOrder, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
+import { consoleEntries } from '../utils/consoleEntries';
+import { allDescendants, countDescendants, directChildren, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
 import { describeDataSource } from '../utils/dataSourceLabel';
 import type { ChildRequestLog, DataSourcePreview } from '../api';
 import RunSummaryPanel from './RunSummaryPanel';
@@ -1380,64 +1381,7 @@ export default function RunnerPanel() {
             }
 
             // Log to console in real-time
-            const logBase = Date.now();
-            let logSeq = 0;
-
-            const order = inRunOrder(data);
-            const logChild = (child: ChildRequestLog) => {
-              dispatch({
-                type: 'ADD_CONSOLE_LOG',
-                payload: {
-                  id: (logBase + logSeq).toString(36) + Math.random().toString(36).slice(2),
-                  timestamp: logBase + logSeq++,
-                  method: child.method,
-                  url: child.result.resolvedUrl ?? child.name,
-                  requestHeaders: Object.entries(child.result.requestHeaders ?? {}).map(([key, value]) => ({ key, value: String(value) })),
-                  requestBody: child.result.requestBody,
-                  scriptLogs: child.result.scriptLogs ?? [],
-                  response: {
-                    status: child.result.status,
-                    statusText: child.result.statusText,
-                    responseTime: child.result.responseTime,
-                    headers: child.result.headers ?? {},
-                    body: child.result.body ?? '',
-                    size: child.result.size ?? 0,
-                    testResults: child.result.testResults ?? [],
-                    error: child.result.error,
-                  },
-                },
-              });
-            };
-
-            // Child requests launched by the pre-request script, at any depth (appear lowest/oldest)
-            order.before.forEach(logChild);
-
-            // Main request
-            dispatch({
-              type: 'ADD_CONSOLE_LOG',
-              payload: {
-                id: (logBase + logSeq).toString(36) + Math.random().toString(36).slice(2),
-                timestamp: logBase + logSeq++,
-                method: data.method,
-                url: data.resolvedUrl ?? data.url,
-                requestHeaders: Object.entries(data.requestHeaders ?? {}).map(([key, value]) => ({ key, value: String(value) })),
-                requestBody: data.requestBody,
-                scriptLogs: data.scriptLogs ?? [],
-                response: {
-                  status: data.status,
-                  statusText: data.statusText,
-                  responseTime: data.responseTime,
-                  headers: data.headers ?? {},
-                  body: data.body ?? '',
-                  size: data.size ?? 0,
-                  testResults: data.testResults,
-                  error: data.error,
-                },
-              },
-            });
-
-            // Child requests launched by the test script, at any depth (appear topmost/newest)
-            order.after.forEach(logChild);
+            for (const entry of consoleEntries(data)) dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry });
           },
           onError(errorMsg) {
             runErrors.push(errorMsg);

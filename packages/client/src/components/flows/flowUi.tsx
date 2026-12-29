@@ -1,0 +1,52 @@
+import type { ReactNode } from 'react';
+import type { FlowNode, FlowNodeType } from '../../types';
+
+/** How each kind of block looks and is explained. */
+export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: string; text: string; icon: ReactNode }> = {
+  start: { label: 'Start', help: 'Where the flow begins: its inputs and its environment', dot: 'bg-emerald-500', text: 'text-emerald-400', icon: <path d="M8 5v14l11-7z" /> },
+  request: { label: 'Request', help: 'Send a request of a collection', dot: 'bg-orange-500', text: 'text-orange-400', icon: <path d="M4 12h14m-6-6 6 6-6 6" /> },
+  condition: { label: 'Condition', help: 'Go one way or the other, after the response or a variable', dot: 'bg-sky-500', text: 'text-sky-300', icon: <path d="M4 12h6m0 0 8-6m-8 6 8 6" /> },
+  loop: { label: 'Loop', help: 'Do the same thing for each item of a list, or a number of times', dot: 'bg-purple-500', text: 'text-purple-400', icon: <path d="M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5" /> },
+  variable: { label: 'Variable', help: 'Keep a value of a response, or any text, for the next blocks', dot: 'bg-amber-500', text: 'text-amber-300', icon: <path d="M8 4c-3 0-1 7-4 8 3 1 1 8 4 8m8-16c3 0 1 7 4 8-3 1-1 8-4 8" /> },
+  delay: { label: 'Delay', help: 'Wait before going on', dot: 'bg-slate-500', text: 'text-slate-400', icon: <path d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /> },
+  end: { label: 'End', help: 'Stop here, as a success or a failure', dot: 'bg-red-500', text: 'text-red-400', icon: <path d="M6 6h12v12H6z" /> },
+};
+
+export const OUTPUT_LABEL: Record<string, string> = { next: '', success: 'success', failure: 'failure', true: 'true', false: 'false', each: 'each item', done: 'when done' };
+
+export function BlockIcon({ type, className = 'w-3.5 h-3.5' }: { type: string; className?: string }) {
+  return (
+    <svg className={`${className} shrink-0`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {BLOCKS[type as FlowNodeType]?.icon ?? <path d="M6 6h12v12H6z" />}
+    </svg>
+  );
+}
+
+export function Svg({ d, className = 'w-4 h-4' }: { d: string; className?: string }) {
+  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+}
+
+export const ICON = {
+  play: 'M7 5v14l11-7z', pause: 'M8 5v14M16 5v14', stop: 'M6 6h12v12H6z', back: 'M15 5l-7 7 7 7', undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
+  arrange: 'M4 5h5v5H4zM15 5h5v5h-5zM15 15h5v5h-5zM9 7.5h6M12 7.5v10h3', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6 6 18', pencil: 'M4 20h4L19 9l-4-4L4 16z',
+};
+
+export const fieldClass = 'w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-orange-500';
+export const buttonClass = 'inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-medium border border-slate-600 bg-slate-700 text-slate-300 hover:bg-slate-600 hover:text-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+export const primaryClass = 'inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium bg-orange-600 hover:bg-orange-500 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+
+/** What a block does, in a line under its name. */
+export function blockSummary(node: FlowNode): string {
+  const d = node.data;
+  switch (node.type) {
+    case 'start': { const n = Array.isArray(d.inputs) ? d.inputs.filter((i: { name?: unknown }) => i?.name).length : 0; return n > 0 ? `${n} input${n > 1 ? 's' : ''}` : ''; }
+    case 'condition': { const n = Array.isArray(d.rules) ? d.rules.length : 0; return `${n} rule${n === 1 ? '' : 's'}${n > 1 ? `, ${d.match === 'any' ? 'any' : 'all'}` : ''}`; }
+    case 'loop': return d.mode === 'count' ? `${str(d.count) || '1'} times` : d.mode === 'variable' ? `items of {{${str(d.variable)}}}` : `items of ${str(d.path) || 'the response'}`;
+    case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${d.pick === 'header' ? `header ${str(d.header)}` : d.pick === 'json' || !d.pick ? str(d.path) || 'response' : str(d.pick)}` : ''}` : 'no name yet';
+    case 'delay': return `${Number(d.ms ?? 1000) / 1000} s`;
+    case 'end': return d.status === 'failure' ? 'failure' : 'success';
+    default: return '';
+  }
+}

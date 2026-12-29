@@ -675,7 +675,7 @@ export interface HistoryRequest {
   source?: 'agent';
 }
 
-export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules';
+export type AppView = 'request' | 'runner' | 'environments' | 'globals' | 'variables' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
 
 // ─── Application Settings ─────────────────────────────────────────────────────────────
 

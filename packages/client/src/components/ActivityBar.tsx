@@ -17,11 +17,12 @@ import {
   IconDatabase,
   IconSchema,
   IconSchedule,
+  IconFlow,
 } from './Icons';
 
 const WorkspaceManagerModal = lazy(() => import('./WorkspaceManagerModal'));
 
-type View = 'request' | 'runner' | 'environments' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules';
+type View = 'request' | 'runner' | 'environments' | 'mock' | 'capture' | 'history' | 'database' | 'schemas' | 'schedules' | 'flows';
 
 interface NavItem {
   key: View;
@@ -34,6 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'environments', label: 'Envs',     icon: IconEnvironments },
   { key: 'history',      label: 'History',  icon: IconHistory },
   { key: 'runner',       label: 'Runner',   icon: IconRunner },
+  { key: 'flows',        label: 'Flows',    icon: IconFlow },
   { key: 'mock',         label: 'Mock',     icon: IconMock },
   { key: 'capture',      label: 'Capture',  icon: IconCapture },
   { key: 'database',     label: 'Database', icon: IconDatabase },

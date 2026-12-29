@@ -1,3 +1,4 @@
+import { REQUEST_DRAG_TYPE } from '../utils/flowEdit';
 import { useState, useRef, useEffect, useMemo, createContext, useContext, lazy, Suspense } from 'react';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { approveCollection, pendingScripts } from '../utils/scriptQuarantine';
@@ -720,6 +721,7 @@ function ItemNode({ item, collectionId, collection, depth, startRenaming }: Item
     if (!item.id || renaming) return;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', item.id);
+    if (item.request) e.dataTransfer.setData(REQUEST_DRAG_TYPE, JSON.stringify({ collectionId, requestId: item.id })); // dropped on a flow
     dragCtx.startDrag(item.id, collectionId);
   }
 
