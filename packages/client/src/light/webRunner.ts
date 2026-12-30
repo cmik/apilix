@@ -42,7 +42,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const flush = () => { clearTimeout(timer); timer = undefined; const now = waiting; waiting = []; for (const [event, data] of now) onEvent(event, data); };
   try {
     await executePreparedFlowRun(prepared, {
-      runState: runStates.get(runId), collectSteps: false, breathe: breather(), signal: runAborts.get(runId)!.signal,
+      runState: runStates.get(runId), collectSteps: false, tellVariables: true, breathe: breather(), signal: runAborts.get(runId)!.signal,
       onEvent: (event: string, data: unknown) => { waiting.push([event, data]); timer ??= setTimeout(flush, 8); },
     });
   } catch (err) {

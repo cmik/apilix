@@ -660,3 +660,58 @@ test('script: a turn of a loop has its own variables; a waiting script keeps the
   assert.throws(() => prepareFlowRun({ flow: flow([code('x', '1', 'nope')], 's>x'), collections: collections() }), /collection that no longer exists/);
   assert.throws(() => prepareFlowRun({ flow: flow([code('x', ' ')], 's>x'), collections: [] }), /has no script/);
 });
+
+// ---- the variables told with the steps ----
+const changesIn = (step) => step.variables.filter((v) => v.change).map((v) => `${v.scope} ${v.name} ${v.change}${v.was === undefined ? '' : ` ${v.was}`}${v.text === undefined ? '' : `>${v.text}`}`);
+
+test('variables: what each step changed, and the others of the flow; only when asked', async () => {
+  const f = flow([n('v', 'variable', { name: 'a', mode: 'value', value: 'one' }), n('l', 'loop', { mode: 'count', count: '2' }), code('x', 'apx.flow.set("a", apx.flow.get("a") + apx.flow.get("item")); apx.environment.set("e", "new"); apx.environment.unset("gone"); apx.globals.set("g", "1"); apx.collectionVariables.set("c", "2");', 'c1'), n('e', 'end')], 's>v v>l l>x l.done>e');
+  const out = await run(f, { environment: { gone: 'old', quiet: 'q' } }, { tellVariables: true });
+  passes(out);
+  const [s, v, l1, x1, l2, x2, done, e] = out.steps;
+  assert.deepEqual(s.variables, []);
+  assert.deepEqual(changesIn(v), ['flow a added>one']);
+  assert.deepEqual(changesIn(l1), ['loop item added>1', 'loop index added>0']);
+  assert.deepEqual(changesIn(x1), ['flow a changed one>one1', 'environment e added>new', 'environment gone removed old', 'globals g added>1', 'collection c added>2']);
+  assert.deepEqual(x1.variables.filter((o) => !o.change), [{ name: 'item', scope: 'loop', text: '1' }, { name: 'index', scope: 'loop', text: '0' }]);
+  assert.deepEqual(changesIn(l2), ['loop item changed 1>2', 'loop index changed 0>1']);
+  assert.deepEqual(changesIn(x2), ['flow a changed one1>one12']);
+  assert.deepEqual(changesIn(done), ['loop item removed 2', 'loop index removed 1']);
+  assert.deepEqual(e.variables, [{ name: 'a', scope: 'flow', text: 'one12' }]);
+  assert.ok((await run(f)).steps.every((o) => !('variables' in o)));
+});
+
+test('variables: a branch tells its own, the Parallel block what is kept; a flow that is run has its own', async () => {
+  const inner = sub('in', [n('v', 'variable', { name: 'inside', mode: 'value', value: 'i' }), n('e', 'end', { values: [{ name: 'back', value: '{{inside}}' }] })], 's>v v>e');
+  const f = flow([n('p', 'parallel', { branches: 2, onFailure: 'stop' }), n('a', 'variable', { name: 'a', mode: 'value', value: '1' }), n('b', 'variable', { name: 'b', mode: 'value', value: '2' }), f_('c', 'in')], 's>p p.b1>a p.b2>b p>c');
+  const out = await run(f, { flows: [inner] }, { tellVariables: true });
+  const of = (id) => out.steps.find((o) => o.nodeId === id);
+  assert.deepEqual(of('a').variables.map((v) => v.name), ['a']);
+  assert.deepEqual(of('b').variables.map((v) => v.name), ['b']);
+  assert.deepEqual(changesIn(of('p')), ['flow a added>1', 'flow b added>2']);
+  assert.deepEqual(of('v').variables.map((v) => v.name), ['inside']);
+  assert.deepEqual(changesIn(of('c')), ['flow back added>i']);
+});
+
+test('variables: a secret is not told, by its name, its value, or the value it had before', async () => {
+  const f = flow([n('v', 'variable', { name: 'copy', mode: 'value', value: 'Bearer {{pass}}' }), code('x', 'apx.environment.set("pass", "n3w-s3cret"); apx.environment.set("old", "was " + apx.environment.get("pass")); apx.environment.set("plain", "p".repeat(600) + "n3w-s3cret");', 'c1'), n('e', 'end')], 's>v v>x x>e');
+  for (const protection of [{ hiddenKeys: ['pass'] }, { secretKeys: { c1: ['pass'] } }]) {
+    const out = await run(f, { environment: { pass: 'pa55-word' }, ...protection }, { tellVariables: true });
+    passes(out);
+    const told = JSON.stringify(out.steps.map((o) => o.variables));
+    assert.ok(!/pa55|n3w-s3/.test(told), told);
+    assert.ok(changesIn(out.steps[2]).includes('environment pass changed ••••••>••••••'));
+  }
+});
+
+test('variables: a long value is cut, and a run that has too much to tell stops telling', async () => {
+  const f = flow([n('l', 'loop', { mode: 'count', count: '150', max: 500 }), code('x', 'for (let i = 0; i < 300; i++) apx.flow.set("v" + i, "x".repeat(600) + apx.flow.get("index"));')], 's>l l>x');
+  const out = await run(f, {}, { tellVariables: true });
+  passes(out);
+  const first = out.steps.find((o) => o.nodeId === 'x');
+  assert.equal(first.variables.length, 200);
+  assert.equal(first.variablesCut, true);
+  assert.equal(first.variables[0].text.length, 501);
+  assert.deepEqual([out.steps.at(-1).variables, out.steps.at(-1).variablesCut], [undefined, true]);
+  assert.ok(JSON.stringify(out.steps.map((o) => o.variables)).length < 10_000_000);
+});

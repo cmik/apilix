@@ -128,6 +128,7 @@ test('a SQLite request: the rows are read by the next block', async (t) => {
   );
   assert.equal(outcome(events).status, 'passed', outcome(events).message);
   assert.equal(events.at(-2)[1].value.text, '12345');
+  assert.deepEqual(events.at(-2)[1].variables, [{ name: 'id', scope: 'flow', text: '12345', change: 'added' }]);
 });
 
 test('a connection sees the variables as the request does: a protected flow variable wins, a removed one is gone', async (t) => {
@@ -156,7 +157,7 @@ test('turns at the same time on a connection whose file holds a variable', async
 });
 
 test('names that are not texts are refused; a wait sends something', async (t) => {
-  for (const extra of [{ secretKeys: [{ key: 'src' }] }, { secretKeys: { c: [1] } }, { allowedDomains: [null] }]) {
+  for (const extra of [{ secretKeys: [{ key: 'src' }] }, { secretKeys: { c: [1] } }, { allowedDomains: [null] }, { hiddenKeys: { c: ['x'] } }]) {
     assert.equal((await post('/flow/run', { flow: flow([], []), collections: [], ...extra })).status, 400, JSON.stringify(extra));
   }
   const express = require('express');

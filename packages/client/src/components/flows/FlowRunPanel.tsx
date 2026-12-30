@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep } from '../../utils/flowRun';
+import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep, type StepVariable } from '../../utils/flowRun';
 import { allDescendants } from '../../utils/childRequests';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
@@ -23,8 +23,35 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section className="space-y-1"><h4 className="text-[11px] font-medium text-slate-400">{title}</h4>{children}</section>;
 }
 
-function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text: string) => string; onOpenRequest?: () => void }) {
+const SCOPE: Record<StepVariable['scope'], string> = { flow: '', loop: 'loop', environment: 'environment', globals: 'globals', collection: 'collection' };
+
+/** What the step changed, then the other variables of the flow. */
+function StepVariables({ step, mask }: { step: FlowStep; mask: (text: string) => string }) {
+  const all = step.variables ?? [];
+  const changed = all.filter(v => v.change);
+  const others = all.filter(v => !v.change);
+  const value = (text: string) => <span className="whitespace-pre-wrap break-all">{mask(text) || <em className="text-slate-500">empty</em>}</span>;
+  const row = (v: StepVariable, i: number) => (
+    <li key={i} className="space-y-0.5 rounded bg-slate-950 px-2 py-1">
+      <div className="flex items-baseline gap-2"><span className="min-w-0 break-all font-semibold text-slate-200">{v.name}</span>{SCOPE[v.scope] && <span className="shrink-0 text-[10px] text-slate-500">{SCOPE[v.scope]}</span>}{v.change && <span className={`ml-auto shrink-0 text-[10px] ${v.change === 'removed' ? 'text-red-400' : v.change === 'added' ? 'text-emerald-400' : 'text-amber-300'}`}>{v.change}</span>}</div>
+      {v.was !== undefined && <div className="text-slate-500"><span aria-hidden="true">− </span><span className="sr-only">Before: </span>{value(v.was)}</div>}
+      {v.text !== undefined && <div className="text-slate-300">{v.change && <><span aria-hidden="true">+ </span><span className="sr-only">After: </span></>}{value(v.text)}</div>}
+    </li>
+  );
+  return (
+    <div className="space-y-3">
+      {changed.length > 0 && <Section title="Changed by this step"><ul className="space-y-1 font-mono text-[11px]">{changed.map(row)}</ul></Section>}
+      {others.length > 0 && <Section title={changed.length > 0 ? 'The other variables of the flow' : 'Variables of the flow'}><ul className="space-y-1 font-mono text-[11px]">{others.map(row)}</ul></Section>}
+      {all.length === 0 && !step.variablesCut && <p className="text-slate-500">The flow has no variable at this step.</p>}
+      {step.variablesCut && <p className="text-[11px] text-slate-500">{all.length > 0 ? 'Only a part is shown: there are too many variables.' : 'Not kept: this run has too many variables and steps.'}</p>}
+    </div>
+  );
+}
+
+function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep; mask: (text: string) => string; tab: 'result' | 'variables'; onTab: (tab: 'result' | 'variables') => void; onOpenRequest?: () => void }) {
   const r = step.result;
+  const told = step.variables !== undefined || step.variablesCut === true;
+  const changes = step.variables?.filter(v => v.change).length ?? 0;
   const [headers, setHeaders] = useState(false);
   const { text, cut } = useMemo(() => pretty(mask(r?.body ?? '')), [r?.body, mask]);
   return (
@@ -35,6 +62,12 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
         {step.path.length > 0 && <span className="text-[11px] text-slate-500">{step.path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ')}</span>}
         {onOpenRequest && <button type="button" className={`${buttonClass} ml-auto`} onClick={onOpenRequest}>Open in the request builder</button>}
       </div>
+      {told && (
+        <div role="tablist" aria-label="What to show of the step" className="flex gap-3 border-b border-slate-700">
+          {(['result', 'variables'] as const).map(t => <button key={t} type="button" role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 pb-1 text-[11px] font-medium ${tab === t ? 'border-orange-500 text-slate-100' : 'border-transparent text-slate-400 hover:text-slate-200'}`} onClick={() => onTab(t)}>{t === 'result' ? 'Result' : `Variables${changes > 0 ? ` (${changes} changed)` : ''}`}</button>)}
+        </div>
+      )}
+      {told && tab === 'variables' ? <StepVariables step={step} mask={mask} /> : <>
       {step.message && <p className={step.ok ? 'text-slate-300' : 'text-red-400'}>{mask(step.message)}</p>}
       {step.value && <Section title={`{{${step.value.name}}}`}><pre className="whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-slate-200">{mask(step.value.text) || '(empty)'}</pre></Section>}
       {step.returned && <Section title="Given back"><dl className="space-y-0.5 font-mono text-[11px]">{step.returned.map(v => <div key={v.name} className="break-all"><dt className="inline text-slate-400">{v.name}: </dt><dd className="inline text-slate-200">{mask(v.text) || '(empty)'}</dd></div>)}</dl></Section>}
@@ -59,6 +92,7 @@ function StepDetail({ step, mask, onOpenRequest }: { step: FlowStep; mask: (text
           )}
         </>
       )}
+      </>}
     </div>
   );
 }
@@ -82,6 +116,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
     const secrets = masked ? buildAllSecretValues(environments, globalVariables, globalVariableMeta) : new Set<string>();
     return (text: string) => maskSecrets(text, secrets);
   }, [masked, environments, globalVariables, globalVariableMeta]);
+  const [tab, setTab] = useState<'result' | 'variables'>('result');
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const active = isActive(run);
@@ -132,7 +167,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
             </Fragment>
           ))}
         </ol>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} tab={tab} onTab={setTab} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
       </div>
     </div>
   );

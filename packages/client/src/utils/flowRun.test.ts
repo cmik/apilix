@@ -36,6 +36,11 @@ describe('what the server gets', () => {
     const p = buildFlowPayload(flow, { ...sources, settings: { checkDomains: false } } as unknown as FlowRunSources) as Record<string, any>;
     expect(JSON.parse(JSON.stringify(p.allowedDomains))).toEqual({ c1: null });
   });
+  it('secrets are named to keep them out of the results, also when scripts may read them', () => {
+    const p = buildFlowPayload(flow, { ...sources, settings: { protectScriptSecrets: false } } as unknown as FlowRunSources) as Record<string, any>;
+    expect(p.secretKeys.c1).toEqual([]);
+    expect(p.hiddenKeys.sort()).toEqual(['key', 'pin']);
+  });
 });
 
 describe('a run', () => {

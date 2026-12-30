@@ -34,6 +34,11 @@ const MAX_ALL_STEPS = 5000;
 const MAX_AT_ONCE = 10;
 const MAX_ITEM_FIELDS = 100;
 const MAX_SHOWN = 200;
+/** Variables told with each step: characters of a value, names in a step, characters in the whole run. */
+const MAX_TOLD_VALUE = 500;
+const MAX_TOLD_NAMES = 200;
+const MAX_TOLD = 8_000_000;
+const DOTS = '••••••';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const asText = (v) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v));
@@ -168,6 +173,9 @@ function prepareFlowRun(payload, options = {}) {
  *   `path`: the loops and branches it runs in, outermost first (`{ nodeId, turn, of }`, `{ nodeId, branch }`, or
  *   `{ nodeId, flow: name }` for the steps of a flow it runs), with the `step` that started it when others run at the same time.
  *   Steps are numbered as they start; `failedStep` is the one that made the flow fail.
+ *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
+ *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
+ *   Protected values and those of `payload.hiddenKeys` (names) are not told.
  */
 async function executePreparedFlowRun(prepared, options = {}) {
   const { payload, flow, subs, byCollection, runId } = prepared;
@@ -207,6 +215,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
   const slots = createSlots(MAX_AT_ONCE);
   const steps = [];
+  /** Values that are not told, with those a secret had earlier in the run. */
+  const untold = new Set();
+  const hiddenKeys = Array.isArray(payload.hiddenKeys) ? payload.hiddenKeys : [];
+  let told = 0;
+  const collectionDefaults = [...byCollection.values()].map(({ collection }) => Object.fromEntries((Array.isArray(collection.variable) ? collection.variable : []).filter((v) => v && typeof v.key === 'string').map((v) => [v.key, v.value])));
   let count = 0;
   let counted = 0; // without the loops
   /** Set by what ends the whole flow, from any lane: an End block, a limit. */
@@ -227,11 +240,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
     send('step-start', outs ? { ...base, outs } : base);
     return { base, from: Date.now() };
   }
-  function end({ base, from }, done) {
+  function end({ base, from }, done, variables) {
     if (done.notes && done.notes.length === 0) delete done.notes;
-    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...told } = done;
+    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...rest } = done;
     void [_end, _failed, _cause, _goTo, _values];
-    const step = { ...base, ok: true, ...told, durationMs: Date.now() - from };
+    const step = { ...base, ok: true, ...rest, ...variables, durationMs: Date.now() - from };
     if (collectSteps) steps.push(step);
     send('step-end', step);
   }
@@ -306,6 +319,39 @@ async function executePreparedFlowRun(prepared, options = {}) {
       delete (frame ? frame.vars : flowVars)[name];
       (frame ? frame.written : written.vars)?.add(name);
       (frame ? frame.hidden : hidden).delete(name);
+    };
+
+    /** The variables as they are now, to tell what a step changed. */
+    const look = () => {
+      const names = new Set([...protectedNames(), ...hiddenKeys]);
+      const places = [environment, globals, ...collectionVariables.values(), ...collectionDefaults, row()];
+      for (const place of places) for (const name of names) if (has(place, name) && String(place[name] ?? '').length >= 4) untold.add(String(place[name]));
+      return { names, vars: row(), inLoop: new Set(allFrames().flatMap((f) => Object.keys(f.vars))), environment, globals, collections: new Map(collectionVariables) };
+    };
+    /** What is told of a step: the variables of the flow after it, and those it changed in the environment, the globals or a collection. */
+    const tell = (before, after) => {
+      if (told > MAX_TOLD) return { variablesCut: true };
+      const text = (name, value) => {
+        const full = asText(value);
+        if (before.names.has(name) || after.names.has(name) || [...untold].some((secret) => full.includes(secret))) return DOTS;
+        return full.length > MAX_TOLD_VALUE ? `${full.slice(0, MAX_TOLD_VALUE)}…` : full;
+      };
+      const list = [];
+      const compare = (scopeOf, was, now, all) => {
+        if (was === now) return;
+        for (const name of new Set([...Object.keys(now), ...Object.keys(was)])) {
+          const change = !has(was, name) ? 'added' : !has(now, name) ? 'removed' : was[name] !== now[name] ? 'changed' : null;
+          if (!change && !all) continue;
+          list.push({ name: shown(name), scope: scopeOf(name), ...(has(now, name) ? { text: text(name, now[name]) } : {}), ...(change ? { change } : {}), ...(change && has(was, name) ? { was: text(name, was[name]) } : {}) });
+        }
+      };
+      compare((name) => (after.inLoop.has(name) || (before.inLoop.has(name) && !has(after.vars, name)) ? 'loop' : 'flow'), before.vars, after.vars, true);
+      compare(() => 'environment', before.environment, after.environment, false);
+      compare(() => 'globals', before.globals, after.globals, false);
+      for (const [key, vars] of after.collections) compare(() => 'collection', before.collections.get(key) || {}, vars, false);
+      const variables = list.sort((a, b) => Number(!a.change) - Number(!b.change)).slice(0, MAX_TOLD_NAMES);
+      told += variables.reduce((sum, v) => sum + v.name.length + (v.text || '').length + (v.was || '').length + 40, 0);
+      return { variables, ...(list.length > variables.length ? { variablesCut: true } : {}) };
     };
 
     /** What a request or a script of a collection sees and may use. `kept`: the variables of the flow scripts cannot read. '': no collection. */
@@ -753,11 +799,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
         }
         const step = begin(node, pathOf(allFrames().filter((f) => f.nodeId !== node.id)), node.type === 'parallel' ? branchesOf(node) : undefined);
         const { label } = step.base;
+        const before = options.tellVariables ? look() : null;
         let done;
         try { done = await run[node.type](node, step.base.step); } catch (e) {
           done = { out: null, ok: false, failed: true, message: e instanceof BlockError ? e.message : `it could not run (${shown(String(e && e.message))})` };
         } finally { if (sends) slots.give(); }
-        end(step, done);
+        end(step, done, before ? tell(before, look()) : undefined);
 
         if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
         if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step, done.values); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
