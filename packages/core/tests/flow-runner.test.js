@@ -736,6 +736,28 @@ test('variables: the words of a secret list are not secrets elsewhere, its items
   }
 });
 
+test('variables: what is made from a secret is not told, also when scripts may read it', async () => {
+  const list = JSON.stringify([{ key: 'k3y-of-one', n: 12 }]);
+  const inner = withInputs(sub('in', [n('e', 'end', { message: 'x{{q}}', values: [{ name: 'back', value: '{{q}}' }] })], 's>e'), { q: '' });
+  const f = flow([n('c', 'variable', { name: 'copy', mode: 'value', value: '{{accounts}}' }), n('l', 'loop', { mode: 'variable', variable: 'copy' }), n('k', 'variable', { name: 'k', mode: 'value', value: '{{item.key}}' }), n('q', 'variable', { name: 'q', mode: 'value', value: '?cvv={{cvv}}' }), f_('i', 'in', { q: '{{q}}' }), n('p', 'parallel', { branches: 2, onFailure: 'stop' }), n('b', 'variable', { name: 'b', mode: 'value', value: '{{k}}' }), n('z', 'variable', { name: 'z', mode: 'value', value: 'plain 12' })],
+    's>c c>l l>k l.done>q q>i i>p p.b1>b p.b2>z');
+  const out = await run(f, { flows: [inner], environment: { accounts: list, cvv: '123' }, hiddenKeys: ['accounts', 'cvv'] }, { tellVariables: true });
+  passes(out);
+  const told = JSON.stringify(out.steps);
+  assert.ok(!/k3y|cvv=123/.test(told), told);
+  assert.deepEqual(changesIn(out.steps.find((o) => o.nodeId === 'p')), ['flow b added>••••••', 'flow z added>plain 12']);
+});
+
+test('variables: a large variable does not slow each step down, and a form that holds a secret is not told', async () => {
+  const environment = { pass: 'p@ss word!1', ...Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, `secret-number-${i}`])) };
+  const f = flow([code('x', 'apx.flow.set("big", "x".repeat(3000000)); apx.flow.set("form", "password=p%40ss+word%211&a=1");', 'c1'), n('l', 'loop', { mode: 'count', count: '300', max: 500 }), n('v', 'variable', { name: 'i', mode: 'value', value: '{{index}}' })], 's>x x>l l>v');
+  const from = Date.now();
+  const out = await run(f, { environment, hiddenKeys: Object.keys(environment) }, { tellVariables: true });
+  passes(out);
+  assert.ok(Date.now() - from < 5000, `${Date.now() - from} ms`);
+  assert.equal(out.steps[1].variables.find((v) => v.name === 'form').text, '••••••');
+});
+
 test('variables: a secret set for the time of a request, written in JSON or in a URL, or very short, is not told', async () => {
   const cols = collections();
   cols[0].item.push(req('brief', '/brief', { auth: { type: 'noauth' } }, [script('prerequest', 'apx.environment.set("pass", "tmp-s3cret"); apx.environment.set("auth", "Bearer tmp-s3cret");'), script('test', 'apx.environment.unset("pass");')]));

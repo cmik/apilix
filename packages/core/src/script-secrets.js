@@ -85,4 +85,4 @@ function sanitizeChildResult(result, isHidden, values, depth = 0) {
   return out;
 }
 
-module.exports = { MASK, nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult };
+module.exports = { MASK, encodedForms, nameSet, secretValues, maskText, maskHeaders, omit, sanitizeChildResult };
