@@ -239,6 +239,7 @@ function setHeldAside<T extends Held>(route: T): T {
 
 export const approveRoutes = (routes: MockRoute[]): MockRoute[] => routes.map(enableHeld);
 export const approveFlow = (flow: ApilixFlow): ApilixFlow => mapScripts(flow, enableHeld);
+export const quarantineFlow = (flow: ApilixFlow): ApilixFlow => mapScripts(flow, setHeldAside);
 
 /** An imported workspace file: the scripts of its collections, of its mock routes and of its flows. */
 export function quarantineWorkspaceData(data: WorkspaceData): WorkspaceData {
@@ -246,7 +247,7 @@ export function quarantineWorkspaceData(data: WorkspaceData): WorkspaceData {
     ...data,
     collections: (data.collections ?? []).map(quarantineCollection),
     mockRoutes: (data.mockRoutes ?? []).map(setHeldAside),
-    ...(data.flows ? { flows: readFlows(data.flows).map((f) => mapScripts(f, setHeldAside)) } : {}),
+    ...(data.flows ? { flows: readFlows(data.flows).map(quarantineFlow) } : {}),
   };
 }
 

@@ -220,6 +220,10 @@ export function useImportFile() {
     // ── JSON: Postman Collection, Postman Environment, or OpenAPI JSON ────────
     try {
       const json = JSON.parse(text);
+      if (json?.apilixFlowExport !== undefined) {
+        toast.error('This file is a flow: open Flows in the side bar, then Import.');
+        return false;
+      }
       if (json.info && json.item) {
         const { collection: col, schemas: importedSchemas, version, validationWarnings } = await parseCollectionFile(json);
         dispatch({ type: 'ADD_COLLECTION', payload: col });

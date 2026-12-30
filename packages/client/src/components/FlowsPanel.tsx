@@ -15,6 +15,8 @@ import ConfirmModal from './ConfirmModal';
 import { buttonClass, ICON, primaryClass, Svg } from './flows/flowUi';
 
 const FlowEditor = lazy(() => import('./flows/FlowEditor'));
+const FlowExportDialog = lazy(() => import('./flows/FlowExportDialog'));
+const FlowImportDialog = lazy(() => import('./flows/FlowImportDialog'));
 
 /** The flow each workspace has open, kept while the user looks at another page. */
 const opened = new Map<string, string>();
@@ -31,6 +33,8 @@ export default function FlowsPanel() {
   const [, refresh] = useState(0);
   const [deleting, setDeleting] = useState<ApilixFlow | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [exporting, setExporting] = useState<ApilixFlow | null>(null);
+  const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState('');
   const request = useSyncExternalStore(subscribeAskedRequest, getAskedRequest);
   const asked = request?.workspaceId === workspaceId ? request : null;
@@ -63,6 +67,7 @@ export default function FlowsPanel() {
             <h2 className="text-sm font-semibold text-slate-100">Flows</h2>
             <p className="mt-1 text-xs text-slate-400">Chain requests on a canvas: use a value of one response in the next, choose a path with a condition, repeat for each item of a list.</p>
           </div>
+          <button type="button" className={buttonClass} disabled={full} title={full ? `A workspace holds ${MAX_FLOWS} flows at most` : 'Add a flow from a file'} onClick={() => setImporting(true)}><Svg d={ICON.import} className="h-3.5 w-3.5" />Import</button>
           <button type="button" className={primaryClass} disabled={full} title={full ? `A workspace holds ${MAX_FLOWS} flows at most` : undefined} onClick={create}><Svg d={ICON.plus} className="h-3.5 w-3.5" />New flow</button>
         </div>
         {state.flows.length === 0 && <p className="rounded border border-dashed border-slate-700 p-6 text-center text-xs text-slate-500">No flow in this workspace yet.</p>}
@@ -84,11 +89,14 @@ export default function FlowsPanel() {
               <RunState runKey={flowRunKey(workspaceId, f.id)} />
               <button type="button" className={buttonClass} title="Rename" aria-label={`Rename ${f.name}`} onClick={() => setRenaming({ id: f.id, name: f.name })}><Svg d={ICON.pencil} className="h-3.5 w-3.5" /></button>
               <button type="button" className={buttonClass} title="Duplicate" aria-label={`Duplicate ${f.name}`} disabled={full} onClick={() => dispatch({ type: 'FLOW_ADD', payload: duplicateFlow(f, state.flows) })}><Svg d={ICON.copy} className="h-3.5 w-3.5" /></button>
+              <button type="button" className={buttonClass} title="Export" aria-label={`Export ${f.name}`} onClick={() => setExporting(f)}><Svg d={ICON.export} className="h-3.5 w-3.5" /></button>
               <button type="button" className={`${buttonClass} hover:!text-red-400`} title="Delete" aria-label={`Delete ${f.name}`} onClick={() => setDeleting(f)}><Svg d={ICON.trash} className="h-3.5 w-3.5" /></button>
             </li>
           ))}
         </ul>
       </div>
+      {exporting && <Suspense fallback={null}><FlowExportDialog flow={exporting} onClose={() => setExporting(null)} /></Suspense>}
+      {importing && <Suspense fallback={null}><FlowImportDialog onDone={id => { setImporting(false); open(id); }} onClose={() => setImporting(false)} /></Suspense>}
       {deleting && (
         <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' Its run is stopped.' : ''}${callers.length > 0 ? ` ${callers.length === 1 ? 'A flow runs it and will not start any more' : `${callers.length} flows run it and will not start any more`}: ${callers.slice(0, 5).map(f => `"${f.name}"`).join(', ')}${callers.length > 5 ? '…' : ''}.` : ''}${scheduled.length > 0 ? ` No longer run by the schedule${scheduled.length === 1 ? '' : 's'} ${scheduled.map(s => `"${s.name}"`).join(', ')}.` : ''}`} confirmLabel="Delete"
           onConfirm={() => { void stopFlowRun(flowRunKey(workspaceId, deleting.id)); forgetInputs(workspaceId, deleting.id); forgetBreakpoints(workspaceId, deleting.id); forgetRunsOf(workspaceId, deleting.id, true).catch(() => { /* not readable */ }); dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
