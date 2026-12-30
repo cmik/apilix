@@ -237,3 +237,25 @@ test('flow run: Ctrl+C still runs the cleanup', { skip: process.platform === 'wi
   assert.match(err, /the cleanup of the flow still runs/);
   assert.match(err, /stopped: 4 steps, \d+ ms\. Stopped\. The cleanup failed: "Bad": status 500/);
 }));
+
+test('flow run: once per row of a CSV or JSON file, with reports per row', () => setup(async ({ base, hits, dir }) => {
+  const doc = workspace(base);
+  doc.collections[0].item[1].request.url.raw = `${base}/{{path}}/{{user}}`;
+  doc.flows = [{ id: 'f', name: 'Rows', version: 1, nodes: [n('s', 'start', { inputs: [{ name: 'user', value: 'x' }] }), n('i', 'request', { collectionId: 'c', requestId: 'item', name: 'Item' })], edges: [e('s', 'next', 'i')] }];
+  await fs.writeFile(path.join(dir, 'd.csv'), 'user;path\nada;ok\nbob;bad\neve;ok\n');
+  await fs.writeFile(path.join(dir, 'd.json'), JSON.stringify([{ user: 'ada', path: 'ok' }]));
+  const table = await cli(dir, doc, ['flow', 'run', 'w.json', '--csv', 'd.csv']);
+  assert.deepEqual([table.code, hits], [1, ['/ok/ada', '/bad/bob', '/ok/eve']]);
+  assert.match(table.err, /Row 2 of 3[\s\S]*Flow "Rows, row 2" failed: 2 steps, \d+ ms\. "Item" failed: status 500[\s\S]*Flow "Rows" failed: \d+ ms\. 2 of 3 rows passed, 1 failed/);
+  assert.doesNotMatch(table.err, /ada/);
+  const report = JSON.parse((await cli(dir, doc, ['flow', 'run', 'w.json', '--csv', 'd.csv', '--bail', '--reporter', 'json'])).out);
+  assert.deepEqual([report.kind, report.skipped, report.rows.map((r) => [r.row, r.status, r.data.user, r.steps.length])], ['flow', 1, [[1, 'passed', 'ada', 2], [2, 'failed', 'bob', 2]]]);
+  const json = await cli(dir, doc, ['flow', 'run', 'w.json', '--data', 'd.json', '--reporter', 'junit']);
+  assert.equal(json.code, 0);
+  assert.match(json.out, /<testsuite name="Rows \(row 1\)" tests="2" failures="0"/);
+  for (const [args, why] of [[['--csv', 'd.csv', '--data', 'd.json'], /not both/], [['--bail'], /data file/], [['--data', 'd.csv'], /Invalid JSON/], [['--csv', 'none.csv'], /Unable to read data file/]]) {
+    const bad = await cli(dir, doc, ['flow', 'run', 'w.json', ...args]);
+    assert.equal(bad.code, 2);
+    assert.match(bad.err, why);
+  }
+}));

@@ -47,6 +47,7 @@ const budgets = require('./budgets');
 const runPresets = require('./run-presets');
 const flowModel = require('./flow-model');
 const flowRunner = require('./flow-runner');
+const flowData = require('./flow-data');
 const runTags = require('./run-tags');
 const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
@@ -86,6 +87,8 @@ module.exports = {
   analyzeFlakiness: runFlaky.analyzeFlakiness,
   prepareFlowRun: flowRunner.prepareFlowRun,
   executePreparedFlowRun: flowRunner.executePreparedFlowRun,
+  readFlowData: flowData.readFlowData,
+  executeFlowDataRun: flowData.executeFlowDataRun,
   checkFlow: flowModel.checkFlow,
   findFlow: flowModel.findFlow,
   readFlows: flowModel.readFlows,

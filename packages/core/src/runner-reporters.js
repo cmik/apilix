@@ -246,6 +246,26 @@ function buildJUnitReport({ collectionName, iterations, errors }) {
  * for is not a failure of the flow: only the block it stopped on is, and what it was is told in the output of the case.
  */
 function buildFlowJUnitReport({ flowName, run }) {
+  // a data file: one suite per row
+  const suites = Array.isArray(run.rows) ? run.rows.map(row => flowSuite(`${flowName} (row ${row.row})`, row)) : [flowSuite(flowName, run)];
+  // what kept rows from running is no failure of a row
+  if (Array.isArray(run.rows) && run.skipped > 0) suites.push(junitSuite(flowName, [{ name: `[flow] ${flowName}`, classname: 'flow', timeMs: 0, failureMessage: run.message }], 0));
+  const sum = key => suites.reduce((n, s) => n + s[key], 0);
+  return ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites name="${xmlEscape(flowName)}" tests="${sum('tests')}" failures="${sum('failures')}" errors="0" skipped="0" time="${toSeconds(run.durationMs)}">`,
+    ...suites.flatMap(s => s.lines), '</testsuites>'].join('\n');
+}
+
+function junitSuite(name, cases, durationMs) {
+  const failures = cases.filter(c => c.failureMessage).length;
+  return {
+    tests: cases.length,
+    failures,
+    lines: [`  <testsuite name="${xmlEscape(name)}" tests="${cases.length}" failures="${failures}" errors="0" skipped="0" time="${toSeconds(durationMs)}">`,
+      ...cases.flatMap(c => buildCaseXml(c).split('\n').map(line => `    ${line}`)), '  </testsuite>'],
+  };
+}
+
+function flowSuite(flowName, run) {
   const steps = run.steps.filter(step => step.result);
   const last = run.steps[run.steps.length - 1];
   const cases = steps.map(step => {
@@ -261,10 +281,7 @@ function buildFlowJUnitReport({ flowName, run }) {
   });
   const failed = run.status !== 'passed';
   cases.push({ name: `[flow] ${flowName}`, classname: 'flow', timeMs: 0, failureMessage: failed ? (run.message || run.status) : '' });
-  const failures = cases.filter(c => c.failureMessage).length;
-  const attrs = `name="${xmlEscape(flowName)}" tests="${cases.length}" failures="${failures}" errors="0" skipped="0" time="${toSeconds(run.durationMs)}"`;
-  return ['<?xml version="1.0" encoding="UTF-8"?>', `<testsuites ${attrs}>`, `  <testsuite ${attrs}>`,
-    ...cases.flatMap(c => buildCaseXml(c).split('\n').map(line => `    ${line}`)), '  </testsuite>', '</testsuites>'].join('\n');
+  return junitSuite(flowName, cases, run.durationMs);
 }
 
 module.exports = {

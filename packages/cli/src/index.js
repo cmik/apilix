@@ -20,6 +20,8 @@ const {
   resolveVariables,
   prepareFlowRun,
   executePreparedFlowRun,
+  executeFlowDataRun,
+  readFlowData,
   buildFlowJUnitReport,
   findFlow,
   checkFlow,
@@ -950,6 +952,9 @@ function createProgram(io) {
     .description('Run one flow of a workspace file (Workspaces > Export). Exit code 1 when the flow fails')
     .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one)')
     .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
+    .option('--csv <file>', 'Run the flow once per row of this CSV file: a column is the input of the same name, or a variable')
+    .option('--data <file>', 'The same with a JSON file: a list of objects')
+    .option('--bail', 'With a data file, stop at the first row that fails')
     .option('--env <name|id>', 'Environment of the workspace to use, instead of the one of the Start block')
     .option('-e, --environment <file>', 'Environment JSON file with values[], instead of one of the workspace')
     .option('--globals <file>', 'Globals JSON file or key/value map, on top of those of the workspace')
@@ -1525,10 +1530,13 @@ async function runFlowCommand(args, io) {
   if (!['table', 'json', 'junit'].includes(f.reporter)) throw new Error('Reporter must be one of: table, json, junit');
   if (f.out && f.reporter === 'table') throw new Error('The table reporter writes to the terminal only; choose json or junit to write a file');
   if (!['off', 'warn', 'strict'].includes(f.schemaMode)) throw new Error(`Invalid --schema-mode "${f.schemaMode}": expected off, warn or strict`);
+  if (f.csv && f.data) throw new Error('Use either --csv or --data, not both');
+  if (f.bail && !f.csv && !f.data) throw new Error('--bail is for a data file: use it with --csv or --data');
   if (f.env !== undefined && f.environment) throw new Error('Use either --env or --environment, not both');
   if (f.flow === undefined && flows.length !== 1) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
   const { flow, error } = f.flow === undefined ? { flow: flows[0] } : findFlow(flows, f.flow);
   if (!flow) throw new Error(error);
+  const data = f.csv || f.data ? readFlowData(await readTextFile(io, f.csv || f.data, 'data'), f.csv ? 'csv' : 'json') : null;
   const start = checkFlow(flow).flow?.nodes.find((n) => n.type === 'start');
   const inputs = parseInputs(f.var, start ? start.data.inputs.map((i) => i.name) : []);
   const unknown = (f.allowScriptSecretsOf || []).find((id) => !workspace.collections.some((c) => c && c._id === id));
@@ -1611,15 +1619,21 @@ async function runFlowCommand(args, io) {
     if (unknown.length > 0) throw new Error(`The flow has no input named ${unknown.map((n) => `"${n}"`).join(', ')}`);
 
     const startedAt = new Date().toISOString();
-    const run = await executePreparedFlowRun(prepared, {
-      runState,
-      onEvent: (event, step) => { if (event === 'step-end') io.stderr.write(`${formatStep(step, chalk)}\n`); },
-    });
-    const notes = [...new Set(run.steps.flatMap((s) => [...(s.notes || []), ...((s.result && s.result.warnings) || [])].map((n) => `${s.label}: ${n}`)))];
+    const onEvent = (event, told) => {
+      if (event === 'step-end') io.stderr.write(`${formatStep(told, chalk)}\n`);
+      if (event === 'row-start') io.stderr.write(`Row ${told.row} of ${data.rows.length}\n`);
+      if (event === 'row-end') io.stderr.write(`${formatOutcome(told, `${prepared.flow.name}, row ${told.row}`, chalk)}\n\n`);
+    };
+    const { ranMs: _ranMs, ...run } = data ? await executeFlowDataRun(prepared, data, { runState, onEvent, bail: f.bail === true }) : await executePreparedFlowRun(prepared, { runState, onEvent });
+    void _ranMs;
+    const steps = data ? run.rows.flatMap((row) => row.steps) : run.steps;
+    const notes = [...new Set(steps.flatMap((s) => [...(s.notes || []), ...((s.result && s.result.warnings) || [])].map((n) => `${s.label}: ${n}`)))];
     for (const note of notes) io.stderr.write(`  ! ${note}\n`);
-    const untrusted = new Map(run.steps.flatMap((s) => (s.result && s.result.untrustedHosts) || []).map((h) => [h.host, h.reason]));
+    const untrusted = new Map(steps.flatMap((s) => (s.result && s.result.untrustedHosts) || []).map((h) => [h.host, h.reason]));
     if (untrusted.size > 0) io.stderr.write(certificateHint(untrusted));
     io.stderr.write(`${formatOutcome(run, prepared.flow.name, chalk)}\n`);
+    // the report says which values each row had
+    if (data) for (const row of run.rows) row.data = Object.fromEntries(data.columns.map((name, i) => [name, data.rows[row.row - 1][i]]).filter(([, value]) => value !== null));
 
     if (f.reporter !== 'table') {
       const content = f.reporter === 'junit'

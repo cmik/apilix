@@ -89,7 +89,7 @@ function formatStep(step, chalk) {
 
 function formatOutcome(run, name, chalk) {
   const word = run.status === 'passed' ? chalk.green('passed') : chalk.red(run.status);
-  return `Flow "${name}" ${word}: ${run.stepCount} step${run.stepCount === 1 ? '' : 's'}, ${run.durationMs} ms${run.message ? `. ${run.message}` : ''}${run.cleanup && run.cleanup.message && run.cleanup.message !== run.message ? `. ${run.cleanup.message}` : ''}`;
+  return `Flow "${name}" ${word}: ${run.stepCount === undefined ? '' : `${run.stepCount} step${run.stepCount === 1 ? '' : 's'}, `}${run.durationMs} ms${run.message ? `. ${run.message}` : ''}${run.cleanup && run.cleanup.message && run.cleanup.message !== run.message ? `. ${run.cleanup.message}` : ''}`;
 }
 
 module.exports = { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome };

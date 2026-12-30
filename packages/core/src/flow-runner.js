@@ -192,6 +192,7 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
+ *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data.js).
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
  *   these blocks; `step: 'asked'` with `paused: false`: do one block, then pause again. Each of these pauses sends a `paused`
@@ -1137,7 +1138,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const given = isObject(payload.inputs) ? payload.inputs : {};
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
-    flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph: mainGraph,
+    flowVars: isObject(payload.variables) ? payload.variables : {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph: mainGraph,
     call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
   });
   const ended = await lane.walk(mainGraph.start);
@@ -1153,7 +1154,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   if (cleaned && cleaned.status !== 'passed' && over.status === 'passed') over = { status: cleaned.status, message: cleaned.message, ...(cleaned.step ? { failedStep: cleaned.step } : {}) };
   const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, durationMs: Date.now() - startedAt };
   send('flow-end', outcome);
-  return { ...outcome, steps: steps.sort((a, b) => a.step - b.step) };
+  return { ...outcome, ranMs: ranFor(), steps: steps.sort((a, b) => a.step - b.step) };
 }
 
 module.exports = { MAX_STEPS, MAX_AT_ONCE, prepareFlowRun, executePreparedFlowRun };
