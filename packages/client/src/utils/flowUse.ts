@@ -1,10 +1,11 @@
 // Which flows send a request: to find them from the collection tree, and to say it before the request is deleted.
 import type { ApilixFlow, AppCollection, CollectionItem, FlowNode } from '../types';
+import { sendsRequest } from '@apilix/core/flow-model';
 import { drawable } from './flowEdit';
 
 export interface RequestRef { collectionId: string; requestId: string; name: string }
 
-const requestBlocks = (flow: ApilixFlow): FlowNode[] => drawable(flow.nodes).filter(n => n.type === 'request');
+const requestBlocks = (flow: ApilixFlow): FlowNode[] => drawable(flow.nodes).filter(sendsRequest);
 
 /** These flows, and those that run them, directly or not. */
 export function withCallers(flows: readonly ApilixFlow[], some: readonly ApilixFlow[]): ApilixFlow[] {

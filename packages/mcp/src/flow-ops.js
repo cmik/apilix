@@ -2,7 +2,7 @@
 
 /** The flows of a workspace document, as the agent reads them (flow-edit-ops.js changes them). */
 
-const { readFlows, checkFlow, subFlows, findFlow, nodeLabel, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
+const { readFlows, checkFlow, subFlows, findFlow, nodeLabel, sendsRequest, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
 const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
@@ -40,7 +40,7 @@ function publicFlows(doc, file, request) {
   const names = indexRequests(doc.collections);
   const known = context(doc);
   const checked = readFlows(doc.flows).slice(0, MAX_FLOWS).map((raw) => ({ raw, ...checkFlow(raw, known) }));
-  const requestsOf = (flow) => (flow ? flow.nodes.filter((n) => n.type === 'request').map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : []);
+  const requestsOf = (flow) => (flow ? flow.nodes.filter(sendsRequest).map((n) => ({ block: n.id, ...requestOf(doc, file, names, n) })) : []);
   const sends = (requests) => requests.some((r) => r.request === request || r.name.trim().toLowerCase() === wanted);
   const senders = wanted === null ? null : new Set(checked.filter((c) => sends(requestsOf(c.flow))).map((c) => c.raw.id));
   for (const { raw, flow, issues } of checked) {
@@ -63,10 +63,11 @@ function publicFlow(doc, file, wanted) {
   const known = readFlows(doc.flows);
   const blocks = flow.nodes.map((n) => {
     const { collectionId, requestId: _r, flowId, environmentId, ...settings } = n.data;
-    if (n.type === 'request' || n.type === 'flow') delete settings.name;
+    if (sendsRequest(n) || n.type === 'flow') delete settings.name;
     // what it leads to is told by ids the other tools take, next to the settings
     const refs = {
       request: () => requestOf(doc, file, names, n),
+      wait: () => requestOf(doc, file, names, n),
       script: () => orGone('collection', collectionId, collectionId ? collectionOf(doc, file, n) : null),
       flow: () => ({ flow: flowId, name: (known.find((f) => f.id === flowId) || n.data).name }),
       start: () => orGone('environment', environmentId, environmentOf(doc, file, environmentId)),

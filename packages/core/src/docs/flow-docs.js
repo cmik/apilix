@@ -8,7 +8,7 @@
  * Values flagged secret (`options.secretValues`) are always masked; literal credentials are redacted unless `includeCredentials`.
  */
 
-const { checkFlow, outputsOf, nodeLabel, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
+const { checkFlow, outputsOf, nodeLabel, sendsRequest, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
 const { COLUMN, ROW, arrange } = require('../flow-layout');
 const { describeAssertion } = require('../assertions');
 const { encodedForms } = require('../script-secrets');
@@ -122,7 +122,7 @@ function buildFlowDoc(raw, context, options) {
 
   const { order, next } = walk(flow);
   const number = new Map(order.map((n, i) => [n.id, i + 1]));
-  const requests = findRequests(context.collections, new Set(flow.nodes.filter((n) => n.type === 'request').map((n) => JSON.stringify([n.data.collectionId, n.data.requestId]))));
+  const requests = findRequests(context.collections, new Set(flow.nodes.filter(sendsRequest).map((n) => JSON.stringify([n.data.collectionId, n.data.requestId]))));
   const flows = new Map(readFlows(context.flows).map((f) => [f.id, f]));
   const collectionName = (id) => { const c = list(context.collections).find((x) => x._id === id); return c && isObject(c.info) ? text(c.info.name) : ''; };
 
@@ -135,26 +135,28 @@ function buildFlowDoc(raw, context, options) {
   };
   /** Compared as a whole or in part: a type, a length or a format is no credential, whatever it is the one of. */
   const compared = (op, names, v) => (['equals', 'not-equals', 'contains', 'not-contains', 'starts-with'].includes(op) ? named(names, v) : text(v));
-  const rule = (r) => {
+  const rule = (r, own) => {
     if (r.on === 'variable') {
       const told = describeAssertion({ type: 'json', path: '$', op: r.op, value: compared(r.op, [r.name, ...namesOf(r.path)], r.value) });
       return [variable(r.name), ...(r.path ? [' at ', { code: text(r.path) }] : []), told.slice('JSON $'.length)];
     }
     const a = r.assertion;
     const value = typeof a.value === 'string' ? compared(a.op, [a.name, ...namesOf(a.path)], a.value) : a.value;
-    return [text(describeAssertion({ ...a, ...(value === undefined ? {} : { value }) })), ', in ', ...response(r.from)];
+    return [text(describeAssertion({ ...a, ...(value === undefined ? {} : { value }) })), ...(own ? [] : [', in ', ...response(r.from)])];
   };
   const valuesOf = (values) => values.map((v) => ({ name: text(v.name), value: named([v.name], v.value), description: text(v.description) }));
 
+  const sends = (d) => {
+    const r = requests.get(JSON.stringify([d.collectionId, d.requestId]));
+    if (!r) return ['Sends a request that is not in this workspace.'];
+    const url = redact.redactUrl(mask(r.url), inc);
+    return ['Sends ', { code: `${text(r.method)}${url ? ` ${url}` : ''}` }, ` ("${text(r.name)}" of the collection "${text(r.collection)}").`];
+  };
   const tell = {
     start: (d) => [`The flow starts here${d.inputs.length > 0 ? `, with ${count(d.inputs.length, 'input')}` : ''}.`],
-    request: (d) => {
-      const r = requests.get(JSON.stringify([d.collectionId, d.requestId]));
-      if (!r) return ['Sends a request that is not in this workspace.'];
-      const url = redact.redactUrl(mask(r.url), inc);
-      return ['Sends ', { code: `${text(r.method)}${url ? ` ${url}` : ''}` }, ` ("${text(r.name)}" of the collection "${text(r.collection)}").`,
-        ...(d.retries > 0 ? [` When it fails, it is sent again up to ${count(d.retries, 'time')}, ${seconds(d.retryDelay)} apart.`] : [])];
-    },
+    wait: (d) => [...sends(d), ` It is sent every ${seconds(d.interval)}, for ${seconds(d.timeout)} at most, until ${d.rules.length === 1 ? 'this is' : d.match === 'any' ? 'one of these is' : 'all of these are'} true:`],
+    request: (d) => [...sends(d),
+      ...(d.retries > 0 ? [` When it fails, it is sent again up to ${count(d.retries, 'time')}, ${seconds(d.retryDelay)} apart.`] : [])],
     condition: (d) => [d.rules.length === 1 ? 'Checks that this is true:' : `Checks that ${d.match === 'any' ? 'one' : 'all'} of these ${d.match === 'any' ? 'is' : 'are'} true:`],
     loop: (d) => [
       ...(d.mode === 'count' ? ['Repeats the steps of its first link ', { code: text(d.count) }, ' times'] : ['Repeats the steps of its first link for each item of ', ...(d.mode === 'variable' ? [variable(d.variable)] : read({ ...d, pick: 'json' }))]),
@@ -185,10 +187,10 @@ function buildFlowDoc(raw, context, options) {
   }
   const steps = order.map((n) => {
     const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(out), to: next.get(n.id).get(out) }));
-    const failsAlone = outputsOf(n).includes('failure') && !next.get(n.id).has('failure') && (inBranch.has(n.id) ? 'the branch fails' : 'the flow fails');
+    const failsAlone = outputsOf(n).filter((out) => (out === 'failure' || out === 'timeout') && !next.get(n.id).has(out)).map((out) => `${out} → ${inBranch.has(n.id) ? 'the branch fails' : 'the flow fails'}`);
     return {
       id: n.id, number: number.get(n.id), label: label(n), type: n.type, kind: TYPE_LABEL[n.type], ...(n.note ? { note: text(n.note) } : {}),
-      sentence: tell[n.type](n.data), rules: n.type === 'condition' ? n.data.rules.map(rule) : [],
+      sentence: tell[n.type](n.data), rules: (n.data.rules || []).map((r) => rule(r, n.type === 'wait')),
       values: n.type === 'flow' ? valuesOf(n.data.inputs) : n.type === 'end' ? valuesOf(n.data.values) : [], links, failsAlone,
     };
   });
@@ -196,12 +198,12 @@ function buildFlowDoc(raw, context, options) {
   const seen = new Set();
   const used = { requests: [], flows: [] };
   for (const n of order) {
-    const key = n.type === 'request' ? JSON.stringify([n.data.collectionId, n.data.requestId]) : n.type === 'flow' ? n.data.flowId : null;
+    const key = sendsRequest(n) ? JSON.stringify([n.data.collectionId, n.data.requestId]) : n.type === 'flow' ? n.data.flowId : null;
     if (key === null || seen.has(key)) continue;
     seen.add(key);
-    if (n.type === 'request' && requests.has(key)) {
+    if (sendsRequest(n) && requests.has(key)) {
       const r = requests.get(key);
-      used.requests.push({ name: text(r.name), method: text(r.method), url: redact.redactUrl(mask(r.url), inc), collection: text(r.collection), steps: usedBy((x) => x.type === 'request' && JSON.stringify([x.data.collectionId, x.data.requestId]) === key) });
+      used.requests.push({ name: text(r.name), method: text(r.method), url: redact.redactUrl(mask(r.url), inc), collection: text(r.collection), steps: usedBy((x) => sendsRequest(x) && JSON.stringify([x.data.collectionId, x.data.requestId]) === key) });
     }
     if (n.type === 'flow' && flows.has(key)) used.flows.push({ name: text(flows.get(key).name), about: firstWords(text(flows.get(key).description)), steps: usedBy((x) => x.type === 'flow' && x.data.flowId === key) });
   }
@@ -220,7 +222,7 @@ function buildFlowDoc(raw, context, options) {
 
 // ─── HTML ────────────────────────────────────────────────────────────────────
 
-const COLOR = { start: '#10b981', request: '#f97316', condition: '#0ea5e9', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444' };
+const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444' };
 const WIDTH = 208;
 const HEAD = 42;
 const LINE = 18;
@@ -279,7 +281,7 @@ function renderFlowHtml(doc, options) {
     part('outputs', 'Outputs', doc.outputs.length > 0 && grid(['Name', 'Value', 'Description', 'Given by'], doc.outputs.map((v) => [`<code>${esc(v.name)}</code>`, esc(v.value), esc(v.description), step(v.step)]))),
     part('steps', 'Steps', doc.steps.map((s) => `<section class="req" id="s${s.number}"><h3>${s.number}. ${esc(s.label)}${s.label === s.kind ? '' : ` <span class="muted">${s.kind}</span>`}</h3>${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}<p>${say(s.sentence)}</p>`
       + (s.rules.length > 0 ? `<ul>${s.rules.map((r) => `<li>${say(r)}</li>`).join('')}</ul>` : '') + (s.values.length > 0 ? values(s.values, 'Value') : '')
-      + (s.links.length > 0 || s.failsAlone ? `<p class="muted">${[...s.links.map((l) => `${l.label ? `${l.label}` : 'then'} → ${step(l.to)}`), ...(s.failsAlone ? [`failure → ${s.failsAlone}`] : [])].join('<br>')}</p>` : '') + '</section>').join('\n')),
+      + (s.links.length > 0 || s.failsAlone.length > 0 ? `<p class="muted">${[...s.links.map((l) => `${l.label ? `${l.label}` : 'then'} → ${step(l.to)}`), ...s.failsAlone].join('<br>')}</p>` : '') + '</section>').join('\n')),
     part('apart', 'Not linked to the start', doc.apart.length > 0 && `<p>These blocks do not run: ${doc.apart.map(esc).join(', ')}.</p>`),
     part('requests', 'Requests', doc.used.requests.length > 0 && grid(['Request', 'Collection', 'Used by'], doc.used.requests.map((r) => [`${esc(r.name)}<br><code>${esc(`${r.method} ${r.url}`.trim())}</code>`, esc(r.collection), steps(r.steps)]))),
     part('flows', 'Flows', doc.used.flows.length > 0 && grid(['Flow', 'About', 'Used by'], doc.used.flows.map((f) => [esc(f.name), esc(f.about), steps(f.steps)]))),
@@ -352,7 +354,7 @@ function renderFlowMarkdown(doc) {
     out.push(say(s.sentence));
     if (s.rules.length > 0) out.push(s.rules.map((r) => `- ${say(r)}`).join('\n'));
     if (s.values.length > 0) out.push(values(s.values, 'Value'));
-    const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...(s.failsAlone ? [`- failure → ${s.failsAlone}`] : [])];
+    const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...s.failsAlone.map((x) => `- ${x}`)];
     if (after.length > 0) out.push(...(s.rules.length > 0 ? ['Then:'] : []), after.join('\n')); // or it would go on with the list of the rules
   }
   if (doc.apart.length > 0) out.push('## Not linked to the start', `These blocks do not run: ${doc.apart.map(inline).join(', ')}.`);

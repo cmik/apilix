@@ -20,9 +20,14 @@ export const MAX_FLOW_LEVELS: number;
 export const MAX_SCRIPT: number;
 export const MAX_RETRIES: number;
 export const MAX_WAIT_MS: number;
+/** Of a Wait until block, in milliseconds: between two requests, and in all. */
+export const MIN_INTERVAL: number;
+export const MAX_UNTIL_MS: number;
 export const NODE_TYPES: FlowNodeType[];
 export const OUTPUTS: Record<FlowNodeType, string[]>;
 export function outputsOf(node: { type: string; data?: unknown } | null | undefined): string[];
+/** Does this block send a request of a collection, whose response the next ones can read? */
+export function sendsRequest(node: { type?: unknown } | null | undefined): boolean;
 export const PICKS: Array<'json' | 'header' | 'status' | 'body'>;
 export const TYPE_LABEL: Record<FlowNodeType, string>;
 export function readFlows(raw: unknown): ApilixFlow[];

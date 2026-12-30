@@ -173,3 +173,13 @@ test('what the user wrote about a flow is kept, within limits', () => {
   assert.deepEqual([flow.description.length, flow.nodes[0].note.length, flow.nodes[0].data.inputs[0].description.length], [10000, 2000, 500]);
   assert.deepEqual([flow.nodes[0].data.inputs[1], flow.nodes[1].data.values, 'note' in flow.nodes[1]], [{ name: 'b', value: '' }, [{ name: 'o', value: '1', description: 'Out' }], false]);
 });
+
+test('a Wait until block: its request, its rules on its own response, its limits', () => {
+  const rule = { on: 'response', from: 'other', assertion: { type: 'status', op: 'equals', value: '200' } };
+  const raw = (data) => ({ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'w', type: 'wait', x: 0, y: 0, data }, { id: 'v', type: 'variable', x: 0, y: 0, data: { name: 'x', mode: 'response', from: 'w', path: 'id' } }], edges: [{ id: '1', from: 's', out: 'next', to: 'w' }, { id: '2', from: 'w', out: 'ready', to: 'v' }] });
+  const { flow, issues } = checkFlow(raw({ collectionId: 'c', requestId: 'r', name: 'Job', rules: [rule], interval: 1, timeout: 1e12, extra: 1 }));
+  assert.deepEqual(issues, []);
+  assert.deepEqual(flow.nodes[1].data, { collectionId: 'c', requestId: 'r', name: 'Job', match: 'all', rules: [{ ...rule, from: '', assertion: { type: 'status', op: 'equals', value: '200' } }], interval: 500, timeout: 1200000 });
+  assert.match(checkFlow(raw({})).issues.map((i) => i.message).join(), /"Wait until" has no rule.*"Wait until" has no request/);
+  assert.match(checkFlow(raw({ collectionId: 'c', requestId: 'r', rules: [rule] }), { collections: [{ _id: 'c', item: [] }] }).issues[0].message, /no longer exists/);
+});

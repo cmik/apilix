@@ -175,10 +175,11 @@ function links(doc, file, block, old, shown, where) {
   /** null takes it away; one that is gone is not shown, and stays when it is not given. */
   const kept = (key, stored) => unchanged(key) && !(block[key] === null && stored);
   switch (block.type) {
-    case 'request': {
+    case 'request':
+    case 'wait': {
       if (unchanged('collection', 'request')) return { collectionId: before.collectionId, requestId: before.requestId, name: before.name };
       const ref = block.collection === undefined ? shown && shown.collection : text('collection');
-      if (!ref || !text('request')) fail(`${where}: a request block needs "collection" and "request"`);
+      if (!ref || !text('request')) fail(`${where}: a ${block.type} block needs "collection" and "request"`);
       const collection = collectionOf(doc, file, ref, where);
       let hit;
       try { hit = findNode(collection, block.request, { type: 'request' }); } catch (e) { fail(`${where}: ${e.message}`); }
@@ -208,7 +209,7 @@ function links(doc, file, block, old, shown, where) {
 }
 
 const KEYS = {
-  request: ['collection', 'request'], script: ['collection'], flow: ['flow'], start: ['environment'],
+  request: ['collection', 'request'], wait: ['collection', 'request'], script: ['collection'], flow: ['flow'], start: ['environment'],
 };
 const ID_SETTINGS = new Set(['collectionId', 'requestId', 'flowId', 'environmentId', ...PENDING]);
 

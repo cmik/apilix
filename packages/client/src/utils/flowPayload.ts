@@ -1,4 +1,4 @@
-import { hasLooseScript, subFlows } from '@apilix/core/flow-model';
+import { hasLooseScript, sendsRequest, subFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppEnvironment, AppSettings, AppState } from '../types';
 import { allowedDomainsFor } from './domains';
 import { drawable } from './flowEdit';
@@ -16,7 +16,7 @@ export function flowEnvironment(flow: ApilixFlow, sources: Pick<AppState, 'envir
 
 /** The collections a flow uses, by itself or by the flows it runs, in the order of the workspace. */
 export function flowCollections(flow: ApilixFlow, collections: AppState['collections'], flows: readonly ApilixFlow[]): AppState['collections'] {
-  const used = new Set([flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => n.type === 'request' || n.type === 'script').map(n => n.data.collectionId));
+  const used = new Set([flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => sendsRequest(n) || n.type === 'script').map(n => n.data.collectionId));
   return collections.filter(c => used.has(c._id));
 }
 

@@ -13,7 +13,7 @@ export interface TouchOutputs { taken: ReadonlySet<string>; linking: string | nu
 export const TOUCH_ZOOM = 0.6;
 export const TouchContext = createContext<TouchOutputs | null>(null);
 
-const OUTPUT_TONE: Record<string, string> = { success: 'text-emerald-400', true: 'text-emerald-400', failure: 'text-red-400', false: 'text-red-400' };
+const OUTPUT_TONE: Record<string, string> = { success: 'text-emerald-400', ready: 'text-emerald-400', timeout: 'text-amber-400', true: 'text-emerald-400', failure: 'text-red-400', false: 'text-red-400' };
 const HANDLE = '!h-3 !w-3 !rounded-full !border-2 !border-slate-900 !bg-slate-400 hover:!bg-orange-500';
 
 /** A block on the canvas. It reads its own state in the run, so that a step redraws one block and not the canvas. */

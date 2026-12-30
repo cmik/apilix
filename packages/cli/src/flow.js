@@ -82,7 +82,7 @@ function formatStep(step, chalk) {
   const branch = step.path.slice(step.path.findLastIndex((p) => p.flow) + 1).filter((p) => p.branch).map((p) => p.branch).join('.');
   const where = branch ? ` [branch ${branch}]` : '';
   const told = step.type === 'condition' ? ` → ${step.out}` : step.message ? `  ${step.message}` : '';
-  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${['request', 'script', 'delay'].includes(step.type) ? `  (${step.durationMs} ms)` : ''}`;
+  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${['request', 'wait', 'script', 'delay'].includes(step.type) ? `  (${step.durationMs} ms)` : ''}`;
   return step.ok ? line : chalk.red(line);
 }
 

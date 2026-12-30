@@ -906,3 +906,47 @@ test('the time of a pause does not count in the time a run may take', async () =
   const slow = await run(flow([n('d', 'delay', { ms: 400 }), v('b')], 's>d d>b'), {}, { maxRuntimeMs: 250 });
   assert.match(slow.message, /ran for more than/);
 });
+
+const until = (id, requestId, rules, data = {}) => n(id, 'wait', { collectionId: 'c1', requestId, name: requestId, rules, interval: 500, timeout: 2000, ...data });
+const COUNT = 'apx.environment.set("tries", String(Number(apx.environment.get("tries") || 0) + 1)); apx.test("fine", () => { throw new Error("not yet") });';
+const third = [{ on: 'variable', name: 'tries', op: 'gte', value: '3' }];
+
+test('wait until: the request is sent again until the rules are true, whatever its status and its tests', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([until('w', 'job', [...third, { on: 'response', from: '', assertion: { type: 'status', op: 'equals', value: '500' } }]), v('ok'), n('e', 'end', { values: [{ name: 'got', value: '{{ok}}' }] })], 's>w w.ready>ok ok>e');
+  f.nodes.find((x) => x.id === 'ok').data = { name: 'ok', mode: 'response', from: 'w', pick: 'status' };
+  const out = await go(f, [one('job', '/bad?ms=5', COUNT)]);
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.urls.length, 3);
+  const step = out.steps[1];
+  assert.deepEqual([step.out, step.ok, step.message, step.rules.map((x) => x.passed)], ['ready', true, 'ready after 3 requests', [true, true]]);
+  assert.equal(out.steps[2].value.text, '500');
+}));
+
+test('wait until: the time is over, a request that cannot be sent, a stop', () => withSlow(async ({ one, go, seen }) => {
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const items = [one('job', '/job?ms=5'), { id: 'gone', name: 'gone', request: { method: 'GET', url: { raw: 'http://127.0.0.1:1/' } } }];
+  const loose = await go(flow([until('w', 'job', never, { timeout: 700 })], 's>w'), items);
+  assert.deepEqual([loose.status, loose.message], ['failed', '"job" failed: not ready after 0.7 s and 3 requests']);
+  const linked = await go(flow([until('w', 'job', never, { timeout: 500 }), n('e', 'end')], 's>w w.timeout>e'), items);
+  assert.deepEqual([linked.status, linked.steps[1].out, linked.steps[1].ok], ['passed', 'timeout', false]);
+  const lost = await go(flow([until('w', 'gone', never, { timeout: 500 }), n('e', 'end')], 's>w w.failure>e'), items);
+  assert.deepEqual([lost.status, lost.steps[1].out], ['passed', 'failure']);
+  // a domain that is not allowed is not asked again
+  const before = Date.now();
+  const refused = await go(flow([until('w', 'job', never, { timeout: 5000 })], 's>w'), items, { allowedDomains: { c1: ['example.test'] } });
+  assert.equal(refused.steps[1].out, 'failure');
+  assert.ok(Date.now() - before < 2000);
+  seen.urls.length = 0;
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.stopped = true; }, 200);
+  assert.equal((await go(flow([until('w', 'job', never, { timeout: 60000 })], 's>w'), items, {}, { runState })).status, 'stopped');
+  assert.equal(seen.urls.length, 1);
+}));
+
+test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.paused = true; setTimeout(() => { runState.paused = false; }, 900); }, 100);
+  const out = await go(flow([until('w', 'job', third, { timeout: 1500 })], 's>w'), [one('job', '/job?ms=5', COUNT)], {}, { runState });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.urls.length, 3);
+}));
