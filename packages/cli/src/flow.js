@@ -3,15 +3,30 @@
 /** Pieces of `apilix flow` that need no network: reading a workspace file, the inputs, the text of a run. */
 
 const { looksEncrypted } = require('@apilix/core/stored-secrets');
+const { isFlowPackage, readFlowPackage } = require('@apilix/core/flow-package');
 const { normalizePattern } = require('@apilix/core/domain-allowlist');
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The workspace of an export of the app (`{ apilixWorkspaceExport, data }`) or of a workspace file. */
+/** What a flow file holds, as a workspace. It has neither the values of its environment nor the database connections. */
+function fromFlowFile(json) {
+  const file = readFlowPackage(json);
+  if (file.collections.length === 0 && file.links.length > 0) throw new Error('This flow was exported without its requests: export it again with "Include the requests", or use an export of the workspace');
+  const notes = [];
+  const start = file.flow.nodes.find((n) => isObject(n) && n.type === 'start');
+  const environment = file.environments.find((e) => isObject(start) && isObject(start.data) && e._id === start.data.environmentId);
+  if (environment) notes.push({ about: 'environment', text: `the values of the environment "${environment.name}" are not in a flow file: pass them with --environment.` });
+  if (file.masked > 0) notes.push({ text: `${file.masked} value(s) were masked by the export: replace each <redacted> in the file, or the requests are sent with it.` });
+  if (file.databases.length > 0) notes.push({ text: `the database connections are not in a flow file (${file.databases.map((d) => d.name).join(', ')}): use an export of the workspace for the requests that need them.` });
+  return { flows: file.flows, collections: file.collections, environments: file.environments.map((e) => ({ ...e, values: [] })), responseSchemas: file.responseSchemas, mainFlow: file.flow.id, notes };
+}
+
+/** The workspace of an export of the app (`{ apilixWorkspaceExport, data }`), of a workspace file or of a flow file. */
 function readWorkspace(json) {
+  if (isFlowPackage(json)) return fromFlowFile(json);
   const data = isObject(json) && isObject(json.data) ? json.data : json;
   if (!isObject(data) || !Array.isArray(data.collections)) {
-    throw new Error('This is not a workspace file: export the workspace from Apilix (Workspaces > Export)');
+    throw new Error('This is not a workspace file: export the workspace (Workspaces > Export) or the flow (Flows > Export) from Apilix');
   }
   return data;
 }

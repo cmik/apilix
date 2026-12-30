@@ -949,8 +949,8 @@ function createProgram(io) {
     .action((workspacePath) => { parsed.command = 'flow'; parsed.flow = { action: 'list', workspacePath }; });
   flow
     .command('run <workspace>')
-    .description('Run one flow of a workspace file (Workspaces > Export). Exit code 1 when the flow fails')
-    .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one)')
+    .description('Run one flow of a workspace file (Workspaces > Export), or a flow file (Flows > Export). Exit code 1 when the flow fails')
+    .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one, nor for a flow file)')
     .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
     .option('--csv <file>', 'Run the flow once per row of this CSV file: a column is the input of the same name, or a variable')
     .option('--data <file>', 'The same with a JSON file: a list of objects')
@@ -1536,8 +1536,8 @@ async function runFlowCommand(args, io) {
   if (dataPath === '') throw new Error(`--${f.csv === '' ? 'csv' : 'data'} needs the path of a file`);
   if (f.bail && dataPath === undefined) throw new Error('--bail is for a data file: use it with --csv or --data');
   if (f.env !== undefined && f.environment) throw new Error('Use either --env or --environment, not both');
-  if (f.flow === undefined && flows.length !== 1) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
-  const { flow, error } = f.flow === undefined ? { flow: flows[0] } : findFlow(flows, f.flow);
+  if (f.flow === undefined && flows.length !== 1 && !workspace.mainFlow) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
+  const { flow, error } = f.flow === undefined ? { flow: flows.find((x) => x.id === workspace.mainFlow) || flows[0] } : findFlow(flows, f.flow);
   if (!flow) throw new Error(error);
   const data = dataPath === undefined ? null : readFlowData(await fs.readFile(resolvePath(io, dataPath)).catch(() => { throw new Error(`Unable to read data file: ${resolvePath(io, dataPath)}`); }), dataFormat);
   const start = checkFlow(flow).flow?.nodes.find((n) => n.type === 'start');
@@ -1546,6 +1546,7 @@ async function runFlowCommand(args, io) {
   if (unknown !== undefined) throw new Error(`--allow-script-secrets-of: no collection has the id "${unknown}"`);
 
   const warn = (text) => io.stderr.write(`Warning: ${text}\n`);
+  for (const note of workspace.notes || []) if (note.about !== 'environment' || !f.environment) warn(note.text);
   const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
   const globalsJson = f.globals ? await readJsonFile(io, f.globals, 'globals') : null;
   const environment = normalizeEnvironment(environmentJson);
