@@ -472,6 +472,21 @@ test('the message of a run does not quote what an input with the name of a secre
   const said = async (message, more = {}) => (await run(main(message), { inputs, ...more })).message;
   assert.equal(await said('refused with {{password}}'), 'refused with {{password}}');
   assert.equal(await said('refused in {{postal_code}}'), 'refused in 75001');
+  // by its name when the value is short; a word of the author is no quote
+  assert.equal(await said('bad {{ password }}', { inputs: { password: '123' } }), 'bad {{ password }}');
+  assert.equal(await said('test failed in {{postal_code}}', { inputs: { ...inputs, password: 'test' } }), 'test failed in 75001');
+  // a column of a data file, a long value that is cut, an error of the network, a way of a Switch
+  const bare = (nodes, links, variables) => run(flow(nodes, links), { variables });
+  assert.equal((await bare([n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e', { password: 'hunter 22' })).message, 'no {{password}}');
+  const long = 'A1b2'.repeat(80);
+  const told = await bare([n('c', 'condition', { rules: [{ on: 'variable', name: 'password', op: 'equals', value: 'x' }] }), n('w', 'switch', { mode: 'value', value: '{{password}}', cases: [{ id: 'c1', op: 'equals', value: 'x' }] })], 's>c c.false>w', { password: long });
+  assert.ok(!JSON.stringify(told.steps).includes('A1b2'), JSON.stringify(told.steps));
+  const askedSecrets = new Set();
+  const lost = collections();
+  lost[0].item.push({ id: 'lost', name: 'Lost', request: { method: 'GET', url: { raw: 'http://{{password}}.invalid/' } } });
+  const network = await run(withInputs(flow([r('a', 'lost')], 's>a'), { password: 'hunter22zz' }), { collections: lost }, { askedSecrets });
+  assert.match(network.message, /the error quotes a secret/);
+  assert.deepEqual([...askedSecrets], ['hunter22zz']);
   const outer = flow([f_('a', 'in', { password: 'hunter 22' })], 's>a');
   const inner = withInputs(sub('in', [n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e'), { password: '' });
   assert.ok(!(await run(outer, { flows: [inner, outer] })).message.includes('hunter'));

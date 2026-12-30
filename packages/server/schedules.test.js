@@ -329,6 +329,18 @@ describe('a schedule that runs a flow', () => {
     } finally { srv.closeAllConnections(); srv.close(); }
   });
 
+  it('what an input with the name of a secret was given is not in the failed requests an alert names', async () => {
+    const { summarizeOutcome } = require('@apilix/core/monitor-alerts');
+    const p = JSON.parse(JSON.stringify(payload('http://127.0.0.1:1')).replaceAll('who', 'password'));
+    p.inputs.password = 'hunter22';
+    p.collections[0].item[0].name = 'Sign in';
+    const out = await execute(p, { runState: {} });
+    const outcome = summarizeOutcome(out.report, out.exitCode, out.message);
+    assert.deepEqual([outcome.status, outcome.failures.length, outcome.failures[0].request], ['fail', 1, 'Sign in']);
+    assert.ok(outcome.failures[0].url.startsWith('http://127.0.0.1:1/'));
+    assert.ok(!JSON.stringify(outcome).includes('hunter22'), JSON.stringify(outcome));
+  });
+
   it('a run cut before its end leaves no result and sends no alert', async () => {
     const h = harness(async () => ({ exitCode: 1, stopped: true, report: { kind: 'flow' } }));
     h.scheduler.sync([sched({ alerts: { webhooks: [{ url: 'https://hooks.example/x' }] } })]);

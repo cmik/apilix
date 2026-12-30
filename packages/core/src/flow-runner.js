@@ -193,6 +193,7 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
+ *   `options.askedSecrets`: a set that receives what the inputs with the name of a secret were given, for who shows the results.
  *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data-runner.js).
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
@@ -262,8 +263,21 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
   let quietNoted = 0;
   /** What the inputs with the name of a secret were given: not in the messages of the run, which alerts repeat. */
-  const askedSecrets = new Set();
-  const quotesInput = (text) => [...askedSecrets].some((value) => text.includes(value));
+  const askedSecrets = options.askedSecrets || new Set();
+  const askedNames = new Set();
+  const askSecret = (name, value) => {
+    const text = asText(value);
+    if (text === '' || !isSecretInput(name)) return;
+    askedNames.add(name);
+    if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form);
+  };
+  /** By its name in the template (a value can be short, or cut), or by its value, unless that is a word the author wrote. */
+  const quotesInput = (text, template) => {
+    const asked = String(template ?? '');
+    if ((asked.match(/\{\{[^{}]*\}\}/g) || []).some((ref) => askedNames.has(ref.slice(2, -2).trim()))) return true;
+    const written = asked.replace(/\{\{[^{}]*\}\}/g, '\n');
+    return [...askedSecrets].some((value) => text.includes(value) && !written.includes(value));
+  };
   const noteQuiet = (value) => {
     if (!options.tellVariables || quietNoted >= MAX_QUIET || value.length > 2000 || untold.has(value)) return;
     if (value.length < 20 && !(value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value))) return;
@@ -453,7 +467,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const withoutSecret = (text, template, instead) => {
       const asked = String(template ?? '');
       const names = [...protectedNames(), ...(options.tellVariables ? [...secretNames, ...quietNow()] : [])];
-      return holdsSecret('', text) || isQuiet('', text) || quotesInput(text) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
+      return holdsSecret('', text) || isQuiet('', text) || quotesInput(text, template) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
@@ -783,7 +797,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         if (rule.on === 'variable') {
           const checked = checkVariable(rule, variables(), resolve);
           if (!checked.error) return checked;
-          return { ...checked, error: isProtected(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
+          return { ...checked, error: isProtected(rule.name) || askedNames.has(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
         }
         const result = responseOf(rule.from);
         if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
@@ -812,7 +826,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const input of node.data.inputs) {
           const given = call.inputs.get(input.name);
           const value = given ? given.value : resolve(input.value);
-          if (isSecretInput(input.name) && String(value).trim().length >= 4) for (const form of encodedForms(String(value))) askedSecrets.add(form);
+          askSecret(input.name, value);
           setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value), (given && given.quiet) || isQuiet(input.value, value));
         }
         return { out: 'next' };
@@ -835,7 +849,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const failedTests = (result.testResults || []).filter((t) => t && t.passed === false).length;
         return {
           out: ok ? 'success' : 'failure', ok, notes,
-          ...(ok ? {} : { message: result.error || (failedTests > 0 ? `${failedTests} failed test${failedTests > 1 ? 's' : ''}` : `status ${result.status}`) }),
+          ...(ok ? {} : { message: (result.error && withoutSecret(String(result.error), '', 'the request failed (the error quotes a secret)')) || (failedTests > 0 ? `${failedTests} failed test${failedTests > 1 ? 's' : ''}` : `status ${result.status}`) }),
           result: { ...toResultData(request, result, turnNow()), collectionId: node.data.collectionId },
         };
       },
@@ -864,11 +878,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
           const passed = all && !result.error; // "does not contain" is true of an answer that did not come
           const left = leftOf();
           if (!passed && !blocked && left > 0 && !halt.stopped && await waitToSendAgain(Math.min(d.interval, left))) continue;
+          const why = result.error && withoutSecret(String(result.error), '', 'the request failed (the error quotes a secret)');
           const times = `${sent} request${sent === 1 ? '' : 's'}`;
           if (passed) return told('ready', `ready after ${times}`, { rules });
           if (halt.stopped && !blocked) return told(null, 'the run ended before it was ready', { rules });
           // it answered before: it is late, not lost
-          return told(blocked || !answered ? 'failure' : 'timeout', blocked || !answered ? result.error : `not ready after ${d.timeout / 1000} s and ${times}${result.error ? ` (the last one: ${result.error})` : ''}`, { rules });
+          return told(blocked || !answered ? 'failure' : 'timeout', blocked || !answered ? why : `not ready after ${d.timeout / 1000} s and ${times}${why ? ` (the last one: ${why})` : ''}`, { rules });
         }
       },
       condition(node) {
@@ -1026,7 +1041,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           value = resolve(template);
           if (value === template && /^\s*\{\{[^{}]*\}\}\s*$/.test(template)) missing = `${template.trim()} is not set`;
         }
-        const untold = missing === null && (holdsSecret(template, value) || isQuiet(template, value));
+        const untold = missing === null && (holdsSecret(template, value) || isQuiet(template, value) || quotesInput(value, template));
         const chosen = missing === null ? d.cases.find((c) => isCase(d, c, value, found)) : undefined;
         // without a name, a case says what the value is
         const way = !chosen ? 'other' : untold && !chosen.name ? `case ${d.cases.indexOf(chosen) + 1}` : withoutSecret(caseLabel(chosen), '', `case ${d.cases.indexOf(chosen) + 1}`);
@@ -1049,7 +1064,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       },
       end(node) {
         const text = resolve(node.data.message);
-        const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) || quotesInput(text) ? node.data.message : text;
+        const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) || quotesInput(text, node.data.message) ? node.data.message : text;
         const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value), quiet: isQuiet(v.value, value) }; });
         return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
       },
@@ -1141,6 +1156,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
   send('run-id', { runId });
   const given = isObject(payload.inputs) ? payload.inputs : {};
+  for (const [name, value] of Object.entries(isObject(payload.variables) ? payload.variables : {})) askSecret(name, value);
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
     flowVars: isObject(payload.variables) ? payload.variables : {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph: mainGraph,

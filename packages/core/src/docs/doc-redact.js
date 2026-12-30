@@ -29,10 +29,18 @@ function isSensitiveName(name) {
   return words.some(w => SENSITIVE_WORDS.has(w.toLowerCase()));
 }
 
-/** Names a code or a key that is no secret: `postal_code`, `primaryKey`. */
-const PLAIN_CODE = /^(?:[a-z]+[\W_]*)?(?:country|postal|post|zip|status|area|lang|language|locale|currency|product|item|promo|coupon|discount|error|state|region|city|color|colour|primary|foreign|sort|cache|object|row|partition|idempotency)[\W_]*(?:code|key)$/i;
+/** A code or a key with one of these before it is no secret: `postal_code`, `primaryKey`. */
+const PLAIN_CODES = 'country|postal|post|zip|status|area|lang|language|locale|currency|product|item|promo|coupon|discount|error|state|region|city|color|colour|primary|foreign|sort|cache|object|row|partition|idempotency'.split('|');
+function isPlainCode(name) {
+  const text = name.trim().toLowerCase();
+  if (!text.endsWith('code') && !text.endsWith('key')) return false;
+  let end = text.length - (text.endsWith('key') ? 3 : 4);
+  while (end > 0 && !/[a-z0-9]/.test(text[end - 1])) end--;
+  const kind = text.slice(0, end);
+  return PLAIN_CODES.some((word) => kind.endsWith(word) && /^[a-z]*[^a-z0-9]*$/.test(kind.slice(0, -word.length)));
+}
 /** Is the value of an input of a flow hidden, by its name? */
-const isSecretInput = (name) => isSensitiveName(name) && !PLAIN_CODE.test(String(name).trim());
+const isSecretInput = (name) => isSensitiveName(name) && !isPlainCode(name);
 
 /**
  * Like isSensitiveName but also looks at the percent-decoded form, so keys such
