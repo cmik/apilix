@@ -23,9 +23,15 @@ export interface FlowStep {
   rules?: Array<{ name: string; passed: boolean; error?: string | null }>;
   result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
   notes?: string[];
+  /** The variables of the flow after the step, and those it changed elsewhere: these come first. */
+  variables?: StepVariable[];
+  /** Some variables, or all, are not told: there are too many. */
+  variablesCut?: boolean;
   /** The body was let go of to spare the memory (see MAX_KEPT_BODIES). */
   bodyDropped?: boolean;
 }
+
+export interface StepVariable { name: string; scope: 'flow' | 'loop' | 'environment' | 'globals' | 'collection'; /** None when it was removed. */ text?: string; change?: 'added' | 'changed' | 'removed'; was?: string }
 
 export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number; /** One of those that ran at the same time failed. */ failed?: boolean }
 

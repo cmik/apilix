@@ -1294,6 +1294,7 @@ async function executeRequestCore(item, context) {
     if (sink) {
       const scopes = { environment: result.updatedEnvMutations || {}, collectionVariables: result.updatedCollVarMutations || {}, globals: result.updatedGlobalMutations || {} };
       for (const [scope, set] of Object.entries(scopes)) for (const name of [...Object.keys(set), ...result.removed[scope]]) sink[scope].add(name);
+      if (sink.onValue) for (const set of [...Object.values(scopes), result.updatedVariables || {}]) for (const [name, value] of Object.entries(set)) sink.onValue(name, value);
       // written without a scope: routed as in applyScopedMutations
       for (const name of Object.keys(result.updatedVariables || {})) if (!Object.values(scopes).some((set) => Object.hasOwn(set, name))) sink[originalEnvKeys.has(name) ? 'environment' : 'collectionVariables'].add(name);
     }

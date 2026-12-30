@@ -56,6 +56,21 @@ describe('the results of a run', () => {
     expect(screen.getByText('abc')).toBeInTheDocument();
   });
 
+  it('the variables of a step: what it changed first, and the tab stays open on the next step', () => {
+    const told = (n: number, variables: FlowStep['variables']): FlowStep => ({ ...step(n, ''), label: `Step ${n}`, path: [], variables });
+    const steps = [told(1, [{ name: 'token', scope: 'environment', change: 'changed', was: 's3cret-key', text: 'abc' }, { name: 'user', scope: 'flow', text: 'ada' }]), told(2, []), { ...told(3, undefined), variablesCut: true }];
+    const { container } = render(<FlowRunPanel run={{ ...run, steps }} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /Step 1/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables (1 changed)' }));
+    expect(screen.getByText('Changed by this step').nextSibling).toHaveTextContent('tokenenvironmentchanged− Before: ••••••••+ After: abc');
+    expect(screen.getByText('The other variables of the flow').nextSibling).toHaveTextContent('userada');
+    expect(container.innerHTML).not.toContain('s3cret-key');
+    fireEvent.click(screen.getByRole('button', { name: /Step 2/ }));
+    expect(screen.getByText('The flow has no variable at this step.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Step 3/ }));
+    expect(screen.getByText(/Not kept/)).toBeInTheDocument();
+  });
+
   it('says when the indented body is cut', () => {
     expect(pretty('{"a":1}')).toEqual({ text: '{\n  "a": 1\n}', cut: false });
     const big = pretty(JSON.stringify(Array.from({ length: 30_000 }, () => 1)));

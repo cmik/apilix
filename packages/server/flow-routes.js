@@ -12,6 +12,7 @@ function flowPayloadProblem(body) {
   const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   const lists = (v, none) => texts(v) || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((l) => texts(l) || (none && l === null)));
   if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return 'secretKeys must be an array of names, or one per collection id';
+  if (body.hiddenKeys !== undefined && !texts(body.hiddenKeys)) return 'hiddenKeys must be an array of names';
   if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return 'allowedDomains must be an array of domains, or an array or null per collection id';
   return null;
 }
@@ -57,7 +58,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     // a wait or a pause sends nothing: a proxy in between would close the connection, and stop the flow
     const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);
     try {
-      await executePreparedFlowRun(prepared, { runState, onEvent: send, collectSteps: false });
+      await executePreparedFlowRun(prepared, { runState, onEvent: send, collectSteps: false, tellVariables: true });
     } catch (err) {
       console.error('Flow error:', err);
       send('error', { error: err.message });

@@ -20,6 +20,7 @@ const { InputError, toResultData, generateRunId, waitForResume, awaitDelay, MAX_
 const { normalizeSchemaMode, schemaStatus, buildSchemaTest, createSchemaChecker } = require('./schema-link');
 const { untrustedList } = require('./tls-trust');
 const { runScript, without } = require('./script-runtime');
+const { encodedForms } = require('./script-secrets');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
@@ -34,6 +35,13 @@ const MAX_ALL_STEPS = 5000;
 const MAX_AT_ONCE = 10;
 const MAX_ITEM_FIELDS = 100;
 const MAX_SHOWN = 200;
+/** Variables told with each step: characters of a value, names in a step, characters in the whole run. */
+const MAX_TOLD_VALUE = 500;
+const MAX_TOLD_NAMES = 200;
+/** Values made from secrets that are recognised wherever they go. */
+const MAX_QUIET = 500;
+const MAX_TOLD = 8_000_000;
+const DOTS = '••••••';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const asText = (v) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v));
@@ -168,6 +176,9 @@ function prepareFlowRun(payload, options = {}) {
  *   `path`: the loops and branches it runs in, outermost first (`{ nodeId, turn, of }`, `{ nodeId, branch }`, or
  *   `{ nodeId, flow: name }` for the steps of a flow it runs), with the `step` that started it when others run at the same time.
  *   Steps are numbered as they start; `failedStep` is the one that made the flow fail.
+ *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
+ *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
+ *   Protected values and those of `payload.hiddenKeys` (names) are not told.
  */
 async function executePreparedFlowRun(prepared, options = {}) {
   const { payload, flow, subs, byCollection, runId } = prepared;
@@ -207,6 +218,39 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
   const slots = createSlots(MAX_AT_ONCE);
   const steps = [];
+  /** The variables whose value is not told, and the values they have or had in this run, also as they are written in JSON, a URL or a form. */
+  const secretNames = new Set([...(isObject(payload.secretKeys) ? Object.values(payload.secretKeys).flat() : payload.secretKeys || []), ...(Array.isArray(payload.hiddenKeys) ? payload.hiddenKeys : [])]);
+  const untold = new Set();
+  let longest = 0; // of these values
+  const note = (secret) => {
+    for (const form of secret.length < 4 ? [secret] : encodedForms(secret)) { untold.add(form); longest = Math.max(longest, form.length); }
+  };
+  const noteSecret = (name, value) => {
+    const secret = String(value ?? '');
+    if (options.tellVariables && secret !== '' && secretNames.has(name) && !untold.has(secret)) note(secret);
+  };
+  /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
+  let quietNoted = 0;
+  const noteQuiet = (value) => {
+    if (!options.tellVariables || quietNoted >= MAX_QUIET || value.length > 2000 || untold.has(value)) return;
+    if (value.length < 20 && !(value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value))) return;
+    quietNoted++;
+    note(value);
+  };
+  /** A value as it is told. Only what is shown is searched for secrets: a variable can hold a whole response. */
+  const asTold = (value) => {
+    const full = asText(value);
+    const seen = full.length > MAX_TOLD_VALUE + longest ? full.slice(0, MAX_TOLD_VALUE + longest) : full;
+    const words = new Set(seen.split(/[^A-Za-z0-9]+/));
+    // as in "Basic …": what base64 holds is as good as written
+    const decoded = (seen.match(/[A-Za-z0-9+/_-]{8,}/g) || []).map((run) => Buffer.from(run, 'base64').toString('utf8')).join('\n');
+    for (const secret of untold) {
+      if (secret.length < 3 ? full === secret : secret.length === 3 ? full === secret || words.has(secret) : seen.includes(secret) || decoded.includes(secret)) return DOTS;
+    }
+    return full.length > MAX_TOLD_VALUE ? `${full.slice(0, MAX_TOLD_VALUE)}…` : full;
+  };
+  let told = 0;
+  const collectionDefaults = new Map([...byCollection].map(([key, { collection }]) => [key, buildVariables({}, {}, {}, {}, Array.isArray(collection.variable) ? collection.variable.filter(isObject) : [])]));
   let count = 0;
   let counted = 0; // without the loops
   /** Set by what ends the whole flow, from any lane: an End block, a limit. */
@@ -227,11 +271,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
     send('step-start', outs ? { ...base, outs } : base);
     return { base, from: Date.now() };
   }
-  function end({ base, from }, done) {
+  function end({ base, from }, done, variables) {
     if (done.notes && done.notes.length === 0) delete done.notes;
-    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...told } = done;
+    const { end: _end, failed: _failed, cause: _cause, goTo: _goTo, values: _values, ...rest } = done;
     void [_end, _failed, _cause, _goTo, _values];
-    const step = { ...base, ok: true, ...told, durationMs: Date.now() - from };
+    const step = { ...base, ok: true, ...rest, ...variables, durationMs: Date.now() - from };
     if (collectSteps) steps.push(step);
     send('step-end', step);
   }
@@ -249,7 +293,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const flowVars = { ...init.flowVars };
     const { halt, graph, call } = init;
     const { nextOf } = graph;
-    const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), written: new Set() }));
+    const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold), written: new Set() }));
     /** The names given a value in this lane, by where they are. */
     const written = { environment: new Set(), globals: new Set(), vars: new Set(), collections: new Map([...collectionVariables.keys()].map((key) => [key, new Set()])) };
     /** The loops being run in this lane, outermost first. */
@@ -286,19 +330,37 @@ async function executePreparedFlowRun(prepared, options = {}) {
         return secret !== '' && value.includes(secret) && (secret.length >= 4 || template.includes(name));
       });
     };
+    /**
+     * Flow variables made from one of `secretNames`: scripts may read them, but they are not shown. Kept apart from
+     * `hidden`. A plain word taken from a secret list is not a secret in another variable (see noteQuiet).
+     */
+    const quiet = new Set(init.quiet);
+    const quietNow = () => Object.keys(row()).filter((name) => { const frame = frameOf(name); return (frame ? frame.untold : quiet).has(name); });
+    const isQuiet = (template, value) => {
+      if (!options.tellVariables || (template && !template.includes('{{'))) return false;
+      const vars = variables();
+      const uses = (name) => template.includes(name) && has(vars, name) && String(vars[name] ?? '') !== '' && value.includes(String(vars[name]));
+      return asTold(value) === DOTS || quietNow().some(uses) || [...secretNames].some((name) => {
+        const secret = has(vars, name) ? String(vars[name] ?? '') : '';
+        return secret.length >= 4 ? value.includes(secret) : uses(name);
+      });
+    };
     /** An error quotes the values, sometimes cut: not when one of them is protected. `template` is what was compared or read. */
     const withoutSecret = (text, template, instead) => {
       const asked = String(template ?? '');
-      return holdsSecret('', text) || (asked.includes('{{') && [...protectedNames()].some((name) => asked.includes(name))) ? instead : text;
+      const names = [...protectedNames(), ...(options.tellVariables ? [...secretNames, ...quietNow()] : [])];
+      return holdsSecret('', text) || isQuiet('', text) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
-    const setVariable = (name, value, secret) => {
+    const setVariable = (name, value, secret, untoldToo) => {
       // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
       const frame = frameOf(name);
       (frame ? frame.vars : flowVars)[name] = value;
       (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
+      const shy = frame ? frame.untold : quiet;
+      if (secret || untoldToo) { shy.add(name); noteQuiet(asText(value)); } else shy.delete(name);
     };
     /** Take away a variable of the flow: the innermost one of this name. */
     const dropVariable = (name) => {
@@ -306,7 +368,42 @@ async function executePreparedFlowRun(prepared, options = {}) {
       delete (frame ? frame.vars : flowVars)[name];
       (frame ? frame.written : written.vars)?.add(name);
       (frame ? frame.hidden : hidden).delete(name);
+      (frame ? frame.untold : quiet).delete(name);
     };
+
+    /** The variables as they are now, to tell what a step changed. */
+    const look = () => {
+      const names = new Set([...secretNames, ...hiddenNow(), ...quietNow()]);
+      const collections = new Map([...collectionVariables].map(([key, vars]) => [key, { ...collectionDefaults.get(key), ...vars }]));
+      const vars = row();
+      for (const place of [environment, globals, ...collections.values(), vars]) for (const name of secretNames) if (has(place, name)) noteSecret(name, place[name]);
+      return { names, vars, inLoop: new Set(allFrames().flatMap((f) => Object.keys(f.vars))), environment, globals, collections };
+    };
+    /** What is told of a step: the variables of the flow after it, and those it changed in the environment, the globals or a collection. */
+    const tell = (before, after) => {
+      if (told > MAX_TOLD) return { variablesCut: true };
+      const text = (name, value) => (before.names.has(name) || after.names.has(name) ? DOTS : asTold(value));
+      const list = [];
+      const compare = (scopeOf, was, now, all) => {
+        if (was === now) return;
+        for (const name of new Set([...Object.keys(now), ...Object.keys(was)])) {
+          const change = !has(was, name) ? 'added' : !has(now, name) ? 'removed' : was[name] !== now[name] ? 'changed' : null;
+          if (!change && !all) continue;
+          list.push({ name, scope: scopeOf(name), now, was, change });
+        }
+      };
+      compare((name) => (after.inLoop.has(name) || (before.inLoop.has(name) && !has(after.vars, name)) ? 'loop' : 'flow'), before.vars, after.vars, true);
+      compare(() => 'environment', before.environment, after.environment, false);
+      compare(() => 'globals', before.globals, after.globals, false);
+      for (const [key, vars] of after.collections) compare(() => 'collection', before.collections.get(key) || {}, vars, false);
+      const variables = list.sort((a, b) => Number(!a.change) - Number(!b.change)).slice(0, MAX_TOLD_NAMES).map(({ name, scope, now, was, change }) => (
+        { name: shown(name), scope, ...(has(now, name) ? { text: text(name, now[name]) } : {}), ...(change ? { change } : {}), ...(change && has(was, name) ? { was: text(name, was[name]) } : {}) }));
+      told += variables.reduce((sum, v) => sum + v.name.length + (v.text || '').length + (v.was || '').length + 40, 0);
+      return { variables, ...(list.length > variables.length ? { variablesCut: true } : {}) };
+    };
+
+    /** Look now; the function it gives tells what changed since. */
+    const watch = () => { const before = options.tellVariables ? look() : null; return () => (before ? tell(before, look()) : undefined); };
 
     /** What a request or a script of a collection sees and may use. `kept`: the variables of the flow scripts cannot read. '': no collection. */
     const contextOf = (collectionId) => {
@@ -358,7 +455,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     };
     const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; };
 
-    const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set() });
+    const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set(), onValue: noteSecret });
     /** The names scripts wrote, even with the value they had. */
     const noteWritten = (sink, kept, collectionId) => {
       for (const name of sink.environment) if (!has(kept, name)) written.environment.add(name);
@@ -399,23 +496,27 @@ async function executePreparedFlowRun(prepared, options = {}) {
     function startTurn(d, frame) {
       const item = frame.items[frame.index];
       frame.hidden = new Set(); // that of the turn before
+      frame.untold = new Set();
       frame.vars = { [d.itemVar]: asText(item), [d.indexVar]: String(frame.index) };
       // {{item.id}}: the plain fields of an item
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
       const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
+      const untoldNames = values.filter(([name, value]) => frame.hidden.has(name) || frame.quiet || isQuiet('', value)).map(([name]) => name);
+      frame.untold = new Set(untoldNames);
+      for (const [name, value] of values) if (frame.untold.has(name)) noteQuiet(asText(value));
     }
 
     /** What a lane that starts here knows. */
-    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), responses: new Map(responses), last, lastCollection, graph, call });
-    const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden) }));
+    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), quiet: new Set(quiet), responses: new Map(responses), last, lastCollection, graph, call });
+    const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold) }));
     /** What this lane changed since `before`, the snapshot it was made from. */
     const changesSince = (before) => ({
       environment: changesOf(written.environment, environment),
       globals: changesOf(written.globals, globals),
       collections: [...collectionVariables].map(([key, vars]) => [key, changesOf(written.collections.get(key), vars)]),
-      vars: changesOf(written.vars, flowVars), hidden,
-      around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden })),
+      vars: changesOf(written.vars, flowVars), hidden, quiet,
+      around: around.map((f) => ({ vars: changesOf(f.written, f.vars), hidden: f.hidden, untold: f.untold })),
       cookies: newCookies(before.cookies, cookies),
       responses: [...responses].filter(([key, result]) => before.responses.get(key) !== result),
       ...(last !== before.last ? { last } : {}),
@@ -452,8 +553,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const [key, change] of c.collections) { const vars = { ...collectionVariables.get(key) }; into(vars, `collection ${key}`, change, by, written.collections.get(key)); collectionVariables.set(key, vars); }
         into(flowVars, 'flow', c.vars, by, written.vars);
         flags(hidden, c.hidden, c.vars);
+        flags(quiet, c.quiet, c.vars);
         const own = allFrames();
-        c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); });
+        c.around.slice(0, frameCount).forEach((f, i) => { into(own[i].vars, `loop ${i}`, f.vars, by, own[i].written); flags(own[i].hidden, f.hidden, f.vars); flags(own[i].untold, f.untold, f.vars); });
         cookies = mergeCookies(cookies, c.cookies);
         for (const [key, result] of c.responses) responses.set(key, result);
         if (c.last) last = c.last;
@@ -491,7 +593,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const branches = branchesOf(node);
       await Promise.all(branches.map(async (out, i) => {
         const branch = Number(out.slice(1));
-        const from = { ...before, halt: group.halt, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set() }] };
+        const from = { ...before, halt: group.halt, around: [...outer, { nodeId: node.id, branch, step, vars: {}, hidden: new Set(), untold: new Set() }] };
         const lane = createLane(from);
         const ended = await lane.walk(nextOf(node, out));
         if (ended.status === 'failed') {
@@ -521,9 +623,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
           const from = { ...before, halt: group.halt, around: [...outer, turn] };
           const mark = begin(node, pathOf(outer));
           turn.step = mark.base.step;
-          end(mark, { out: 'each', message: `turn ${turn.index + 1} of ${frame.items.length}` });
           const lane = createLane(from);
+          const changes = lane.watch();
           lane.startTurn(node.data); // with the variables this turn sees, not those the turns already over changed
+          end(mark, { out: 'each', message: `turn ${turn.index + 1} of ${frame.items.length}` }, changes());
           const ended = await lane.walk(nextOf(node, 'each'));
           if (ended.status === 'failed') group.fail(ended, true);
           if (ended.at && ended.at !== node.id && !left) { left = { to: ended.at, turn: turn.index + 1 }; group.stop(); }
@@ -545,7 +648,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const input of node.data.inputs) {
           const given = call.inputs.get(input.name);
           const value = given ? given.value : resolve(input.value);
-          setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value));
+          setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value), (given && given.quiet) || isQuiet(input.value, value));
         }
         return { out: 'next' };
       },
@@ -583,7 +686,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           if (rule.on === 'variable') {
             const checked = checkVariable(rule, variables(), resolve);
             if (!checked.error) return checked;
-            return { ...checked, error: isProtected(rule.name) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
+            return { ...checked, error: isProtected(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
           }
           const result = responseOf(rule.from);
           if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
@@ -628,7 +731,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           else if (variableNameError(name) === null) flowChanges.set[name] = value;
         }
         for (const name of flowChanges.removed) dropVariable(name);
-        for (const [name, value] of Object.entries(flowChanges.set)) setVariable(name, value, holdsSecret('', value));
+        for (const [name, value] of Object.entries(flowChanges.set)) setVariable(name, value, holdsSecret('', value), isQuiet('', value));
         if (r.skipRequest || r.nextRequest !== undefined || r.nextRequestById !== undefined) notes.push('skipRequest() and setNextRequest() have no effect in a flow: the links decide what runs next');
         const failed = r.tests.filter((t) => t.passed === false);
         const broken = failed.find((t) => t.name === '__ScriptError__');
@@ -652,9 +755,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const d = node.data;
         const inner = graphs.get(d.flowId);
         let result = null; // set by its End block
-        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value) }]; }));
+        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value), quiet: isQuiet(i.value, value) }]; }));
         const lane = createLane({
-          ...snapshot(), flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, around: [], graph: inner,
+          ...snapshot(), flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, around: [], graph: inner,
           halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || result !== null; } },
           call: { inputs, trail: [...pathOf(allFrames()), { nodeId: node.id, flow: inner.name, step }], finish: (status, message, at, values) => { if (!result) result = { status, message, step: at, values }; } },
         });
@@ -669,8 +772,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const { status, message, step: at, values = [] } = result || { ...ended, status: ended.status === 'failed' ? 'failed' : 'passed' };
         // an output this end does not give must not keep the value of an earlier call
         for (const name of inner.outputs) if (!values.some((v) => v.name === name)) dropVariable(name);
-        for (const v of values) setVariable(v.name, v.value, v.secret);
-        const returned = values.map((v) => ({ name: v.name, text: v.secret ? '••••••' : shown(v.value) }));
+        for (const v of values) setVariable(v.name, v.value, v.secret, v.quiet);
+        const returned = values.map((v) => ({ name: v.name, text: v.secret || v.quiet ? DOTS : shown(v.value) }));
         const more = returned.length > 0 ? { returned } : {};
         if (status === 'passed') return { out: 'success', ...more, ...(message ? { message } : {}) };
         return { out: 'failure', ok: false, ...more, message: message || `the flow "${inner.name}" ended as a failure`, cause: at };
@@ -706,7 +809,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
             items = list.slice(0, d.max);
           }
           if (total > items.length) notes.push(`${total} turns asked, limited to ${items.length} by the block`);
-          frame = { nodeId: node.id, index: 0, items, vars: {}, hidden: new Set(), secret: d.mode === 'variable' && isProtected(d.variable) };
+          frame = { nodeId: node.id, index: 0, items, vars: {}, hidden: new Set(), untold: new Set(), secret: d.mode === 'variable' && isProtected(d.variable), quiet: d.mode === 'variable' && (secretNames.has(d.variable) || quietNow().includes(d.variable)) };
           frames.push(frame);
         }
         if (frame.index === 0 && d.together > 1 && frame.items.length > 1 && nextOf(node, 'each')) {
@@ -724,8 +827,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const d = node.data;
         const value = d.mode === 'response' ? asText(pickValue(d, responseOf(d.from))) : resolve(d.value);
         const secret = holdsSecret(d.mode === 'response' ? '' : d.value, value);
-        setVariable(d.name, value, secret);
-        return { out: 'next', value: { name: d.name, text: secret ? '••••••' : shown(value) } };
+        const untoldToo = isQuiet(d.mode === 'response' ? '' : d.value, value);
+        setVariable(d.name, value, secret, untoldToo);
+        return { out: 'next', value: { name: d.name, text: secret || untoldToo ? DOTS : shown(value) } };
       },
       async delay(node) {
         await awaitDelay(halt, node.data.ms);
@@ -733,8 +837,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
       },
       end(node) {
         const text = resolve(node.data.message);
-        const message = holdsSecret(node.data.message, text) ? node.data.message : text;
-        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value) }; });
+        const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) ? node.data.message : text;
+        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value), quiet: isQuiet(v.value, value) }; });
         return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
       },
     };
@@ -753,11 +857,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
         }
         const step = begin(node, pathOf(allFrames().filter((f) => f.nodeId !== node.id)), node.type === 'parallel' ? branchesOf(node) : undefined);
         const { label } = step.base;
+        const changes = watch();
         let done;
         try { done = await run[node.type](node, step.base.step); } catch (e) {
           done = { out: null, ok: false, failed: true, message: e instanceof BlockError ? e.message : `it could not run (${shown(String(e && e.message))})` };
         } finally { if (sends) slots.give(); }
-        end(step, done);
+        end(step, done, changes());
 
         if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
         if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step, done.values); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
@@ -772,7 +877,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { status: 'done', ...(node ? { at: node.id } : {}) };
     }
 
-    return { walk, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
+    return { walk, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
   send('run-id', { runId });
@@ -780,7 +885,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const given = isObject(payload.inputs) ? payload.inputs : {};
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
-    flowVars: {}, hidden: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [], graph,
+    flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [], graph,
     call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
   });
   const ended = await lane.walk(graph.start);
