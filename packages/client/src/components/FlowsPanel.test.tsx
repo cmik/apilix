@@ -8,11 +8,12 @@ import type { ApilixFlow, AppAction, AppState } from '../types';
 const ctx = vi.hoisted(() => ({ current: null as unknown as { state: AppState; dispatch: (a: AppAction) => void } }));
 vi.mock('../store', async (original) => ({ ...(await original<object>()), useApp: () => ctx.current }));
 vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
-const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
+const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void, _signal?: AbortSignal) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
 vi.mock('../api', async (original) => ({ ...(await original<object>()), ...api }));
 import FlowsPanel from './FlowsPanel';
 import { showFlowsUsing } from '../utils/flowUse';
 import BlockSettings from './flows/BlockSettings';
+import FlowDocsDialog from './flows/FlowDocsDialog';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
@@ -122,6 +123,29 @@ describe('the list of flows', () => {
     expect(offered.some(t => t!.includes('home'))).toBe(false);
   });
 
+  it('documentation that changes elsewhere while it is open', () => {
+    const save = vi.fn();
+    const dialog = (text: string) => <FlowDocsDialog name="F" text={text} onSave={save} onClose={() => {}} />;
+    const { rerender } = render(dialog('first'));
+    rerender(dialog('second'));
+    expect(screen.getByText('second')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Write' }));
+    fireEvent.change(screen.getByLabelText('Documentation'), { target: { value: 'mine' } });
+    rerender(dialog('third'));
+    expect(screen.getByLabelText('Documentation')).toHaveValue('mine');
+    expect(screen.getByText(/changed elsewhere/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Take that text' }));
+    expect(screen.getByLabelText('Documentation')).toHaveValue('third');
+  });
+
+  it('a note that is not a text does not break the editor', async () => {
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {}, note: 5 as never }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    expect(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Note:/)).toBeNull();
+  });
+
   it('documentation: of the flow, of an input, of a block', async () => {
     render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'user', value: '' }] } }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
     fireEvent.click(screen.getByText('Checkout'));
@@ -143,6 +167,24 @@ describe('the list of flows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: 'Flows' }));
     expect(screen.getByText(/^Orders Pays one/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Documentation' }));
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a flow deleted while it is paused does not leave its run waiting', async () => {
+    let signal!: AbortSignal;
+    api.runFlowStream.mockImplementationOnce((_p: any, on: any, s?: AbortSignal) => new Promise<void>((_, reject) => { signal = s!; signal.addEventListener('abort', () => reject(new Error('cut'))); on('paused', { nodeId: 'd', type: 'delay', label: 'Delay', path: [], reason: 'breakpoint' }); }));
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Flows' }));
+    fireEvent.click(screen.getByLabelText('Delete Checkout'));
+    expect(screen.getByText(/Its run is stopped/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(signal.aborted).toBe(true));
   });
 
   it('a breakpoint: from the menu of a block or its settings, disabled, removed; a run gets those that are on', async () => {

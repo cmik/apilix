@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { upsertFlow, patchFlow, deleteFlow } = require('../src/flow-edit-ops');
-const { publicFlow, maskFlow, sharedVariables } = require('../src/flow-ops');
+const { publicFlow, publicFlows, maskFlow, maskList, sharedVariables } = require('../src/flow-ops');
 const { createRedactor } = require('../src/redact');
 
 const FILE = 'demo/w.json';
@@ -312,6 +312,21 @@ test('notes of blocks, descriptions of inputs and outputs: read, written, taken 
   assert.deepEqual([made.flows[0].nodes[0].note, made.flows[0].nodes[0].data.inputs[0].description, made.flows[0].nodes[1].note], ['First', 'Who signs in', 'Why']);
   assert.equal(get(made).blocks[0].settings.inputs[0].description, 'Who signs in');
   assert.equal('note' in patch(made, { flow: 'f', blocks: [{ id: 'v', note: '' }] }).doc.flows[0].nodes[1], false);
+  // a whole set of blocks without the note: it stays, as the label does
+  const { blocks } = get(doc);
+  assert.equal(create(doc, { flow: 'f', blocks: blocks.map(({ note: _n, ...b }) => b) }).doc.flows[0].nodes[1].note, 'Why');
+  // a password in a sample of a body
+  const sample = '{"password":"Sup3rS3cret99"}';
+  assert.doesNotMatch(JSON.stringify(get(workspace([stored([{ id: 'e', type: 'end', note: sample, data: { status: 'success', values: [{ name: 'o', value: '1', description: sample }] } }])]))), /Sup3r/);
+  refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'v', note: sample }] }), /literal credential/);
+  // many long notes leave room for the rest, and one that was cut is not written back
+  const many = workspace([stored(Array.from({ length: 60 }, (_, i) => ({ id: `v${i}`, type: 'variable', note: i === 0 ? 'short' : 'n'.repeat(1900), data: { name: `x${i}`, mode: 'value', value: '1' } })), { description: 'd'.repeat(3000) })]);
+  const shownMany = get(many);
+  assert.ok(JSON.stringify(shownMany).length < 40000);
+  assert.equal(shownMany.blocks[1].note, 'short');
+  refused(() => patch(many, { flow: 'f', blocks: [{ id: 'v5', note: `${shownMany.blocks[6].note} more` }] }), /not a masked one/);
+  assert.equal(patch(many, { flow: 'f', blocks: [{ id: 'v5', note: shownMany.blocks[6].note, label: 'L' }] }).doc.flows[0].nodes[6].note.length, 1900);
+  assert.ok(maskList(publicFlows(many, 'w.json'), createRedactor(many))[0].description.length < 400);
   refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'v', note: 'see https://bob:pass1234@h/' }] }), /literal credential/);
   refused(() => patch(doc, { flow: 'f', blocks: [{ id: 's', settings: { inputs: [{ name: 'user', value: '', description: 'https://bob:pass1234@h/' }] } }] }), /literal credential/);
 });

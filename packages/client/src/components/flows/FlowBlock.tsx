@@ -33,7 +33,7 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
       <div className="flex items-center gap-2 px-3 pt-2">
         <span className={kind?.text ?? 'text-slate-400'}><BlockIcon type={node.type} /></span>
         <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={name}>{name}</span>
-        {node.note?.trim() && <span role="img" aria-label={`Note: ${node.note}`} title={node.note} className="shrink-0 text-sky-300"><Svg d={ICON.note} className="h-3.5 w-3.5" /></span>}
+        {typeof node.note === 'string' && node.note.trim() && <span role="img" aria-label={`Note: ${node.note}`} title={node.note} className="shrink-0 text-sky-300"><Svg d={ICON.note} className="h-3.5 w-3.5" /></span>}
         {problems.length > 0 && <span role="img" aria-label={warning ? 'Warning' : 'Problem'} title={problems.join('\n')} className={`shrink-0 font-bold ${warning ? 'text-slate-400' : 'text-amber-300'}`}>!</span>}
       </div>
       <div className="flex min-h-[1.25rem] items-center gap-2 px-3 pb-1.5 pt-0.5 text-[10px] text-slate-400">

@@ -880,6 +880,24 @@ test('breakpoint: when the block that was told is stopped by another branch, the
   assert.deepEqual(seen.slice(-3), ['|b', '|after', 'after']);
 }));
 
+test('breakpoint: a request that is tried again waits while another branch does its step', () => withSlow(async ({ one, seen }) => {
+  const cols = [{ _id: 'c1', info: { name: 'One' }, item: [one('a', '/bad?ms=5')] }];
+  const f = flow([n('p', 'parallel', { branches: 2, onFailure: 'wait' }), r('a', 'a', { retries: 4, retryDelay: 60 }), n('d', 'delay', { ms: 30 }), n('slow', 'delay', { ms: 500 }), v('b2'), v('z')], 's>p p.b1>a a.failure>z p.b2>d d>slow slow>b2');
+  const sent = [];
+  const { out, told } = await debug(f, { f: ['slow'] }, (at) => { sent.push(seen.urls.length); return at.nodeId === 'slow' ? 'step' : 'resume'; }, { collections: cols });
+  passes(out);
+  assert.match(told, /\|slow slow \|b2/);
+  assert.equal(sent[1], sent[0], told);
+  assert.equal(seen.urls.length, 5);
+  // the only lane there is: a step asked during a pause made by hand is not waited for
+  const runState = { paused: false, stopped: false, step: null };
+  const alone = await executePreparedFlowRun(prepareFlowRun({ flow: flow([r('a', 'a', { retries: 1, retryDelay: 60 }), v('z')], 's>a a.failure>z'), collections: cols }), { runState, onEvent: (event, data) => {
+    if (event === 'step-start' && data.nodeId === 'a') setTimeout(() => { runState.paused = true; setTimeout(() => { runState.step = 'asked'; runState.paused = false; }, 60); }, 20);
+    if (event === 'paused') { runState.step = null; setTimeout(() => { runState.paused = false; }, 5); }
+  } });
+  passes(alone);
+}));
+
 test('the time of a pause does not count in the time a run may take', async () => {
   const f = flow([v('a'), v('b')], 's>a a>b');
   const runState = { paused: false, stopped: false, step: null, breakpoints: { f: ['b'] } };

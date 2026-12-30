@@ -10,6 +10,10 @@ const MAX_TEXT_SHOWN = 4000;
 const MAX_SCRIPT_SHOWN = 20000;
 /** For all the scripts of a flow: an answer holds 100000 characters. */
 const MAX_SCRIPTS_SHOWN = 50000;
+/** For all the notes of its blocks. */
+const MAX_NOTES_SHOWN = 15000;
+/** Of a description in the list of flows. */
+const MAX_LISTED = 300;
 /** The name of a missing request, cut in the message: a URL without its end could not be cleaned. The block gives the name. */
 const CUT_NAME = /(uses a (?:request|flow) that no longer exists) \("[\s\S]*$/;
 /** Same for the other names a message quotes: what looks like a URL goes, as its password could have lost the "@" that tells it. */
@@ -101,24 +105,31 @@ function maskFlow(flow, redactor) {
   const settings = (d) => {
     const out = { ...d };
     if (d.value !== undefined) out.value = named(d.name, d.value);
-    for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value) }));
+    for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value), ...(x.description ? { description: text(redactor.body(x.description)) } : {}) }));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     return out;
   };
-  // the short scripts are shown whole; the long ones share what is left
-  const lengths = flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [Math.min(b.settings.script.length, MAX_SCRIPT_SHOWN)] : [])).sort((a, b) => a - b);
-  let left = MAX_SCRIPTS_SHOWN;
-  let scriptMax = MAX_SCRIPT_SHOWN;
-  for (const [i, length] of lengths.entries()) {
-    const share = Math.floor(left / (lengths.length - i));
-    if (length > share) { scriptMax = share; break; }
-    left -= length;
-  }
-  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, settings: settings(b.settings) })) }, redactor, scriptMax);
+  /** The short ones are shown whole; the long ones share what is left. */
+  const fairMax = (texts, each, all) => {
+    const lengths = texts.map((t) => Math.min(t.length, each)).sort((a, b) => a - b);
+    let left = all;
+    for (const [i, length] of lengths.entries()) {
+      const share = Math.floor(left / (lengths.length - i));
+      if (length > share) return share;
+      left -= length;
+    }
+    return each;
+  };
+  const scriptMax = fairMax(flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [b.settings.script] : [])), MAX_SCRIPT_SHOWN, MAX_SCRIPTS_SHOWN);
+  const noteMax = fairMax(flow.blocks.flatMap((b) => (b.note ? [b.note] : [])), MAX_TEXT_SHOWN, MAX_NOTES_SHOWN);
+  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, ...(b.note ? { note: redactor.prose(redactor.body(b.note), noteMax) } : {}), settings: settings(b.settings) })) }, redactor, scriptMax);
 }
 
 /** The same for a list. */
-const maskList = (flows, redactor) => cleanTexts(flows, redactor);
+function maskList(flows, redactor) {
+  const clean = cleanTexts(flows, redactor);
+  return Array.isArray(clean) ? clean.map((f) => (f.description ? { ...f, description: redactor.prose(f.description, MAX_LISTED) } : f)) : clean;
+}
 
 /** The variables of the workspace that are not in an environment, with their secret flag. */
 function sharedVariables(doc) {

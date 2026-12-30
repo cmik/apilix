@@ -130,7 +130,7 @@ function noCredential(data, known, redactor, where) {
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
     if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name).slice(0, 80)}"`);
   }
-  for (const { name, description } of [...fresh('inputs'), ...fresh('values')]) if (holdsCredential(description, redactor)) refuse(`the description of "${String(name).slice(0, 80)}"`);
+  for (const { name, description } of [...fresh('inputs'), ...fresh('values')]) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
@@ -241,10 +241,10 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   let note = ownNote;
   if (block.note !== undefined && !(old && block.note === shown.note)) {
     if (block.note !== null && (typeof block.note !== 'string' || hidden(block.note))) fail(`${where}: "note" must be a text, not a masked one`);
-    if (holdsCredential(block.note, redactor)) fail(`${where}: "note" would hold a literal credential`);
+    if (holdsCredential(block.note, redactor, { body: true })) fail(`${where}: "note" would hold a literal credential`);
     if (block.note && block.note.length > model.MAX_NOTE) fail(`${where}: "note": ${model.MAX_NOTE} characters at most`);
     note = block.note || undefined;
-  } else if (block.note === undefined && !merge) note = undefined;
+  }
   if (note !== undefined) node.note = note;
 
   const raw = old && isPlain(old.data) ? old.data : {};

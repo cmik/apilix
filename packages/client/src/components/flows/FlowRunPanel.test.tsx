@@ -76,7 +76,7 @@ describe('the results of a run', () => {
 
   it('a pause: where the run is, with the variables of the moment, until a step is chosen', () => {
     const at = { nodeId: 'a', type: 'request' as const, label: 'Pay', path: [{ nodeId: 'l', turn: 2, of: 3 }], reason: 'breakpoint' as const, variables: [{ name: 'user', scope: 'flow' as const, text: 'ada' }] };
-    const paused = { ...run, status: 'paused' as const, at, steps: [{ ...step(1, ''), label: 'Before', path: [] }] };
+    const paused = { ...run, status: 'paused' as const, at, steps: [{ ...step(1, ''), nodeId: 'b', label: 'Before', path: [] }] };
     const panel = (r: FlowRun) => <FlowRunPanel run={r} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
     const { rerender } = render(panel(paused));
     expect(screen.getByTestId('flow-pause-detail')).toHaveTextContent('Paused before Payturn 2 of 3Variables of the flowuserada');
@@ -86,6 +86,10 @@ describe('the results of a run', () => {
     const turns = { ...paused, steps: [...paused.steps, { ...step(2, 'first turn'), nodeId: 'a' }] };
     rerender(panel(turns));
     fireEvent.click(screen.getByRole('button', { name: 'Pay' }));
+    rerender(<FlowRunPanel run={turns} focusNode="a" height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />);
+    expect(screen.getByTestId('flow-pause-detail')).toBeInTheDocument();
+    rerender(panel(turns));
+    fireEvent.click(screen.getByRole('button', { name: /Before/ }));
     rerender(<FlowRunPanel run={turns} focusNode="a" height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />);
     expect(screen.getByTestId('flow-pause-detail')).toBeInTheDocument();
     rerender(panel({ ...paused, at: { ...at, label: 'Next' } }));
