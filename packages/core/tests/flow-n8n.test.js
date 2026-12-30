@@ -72,7 +72,7 @@ test('what would be lost without a word is said, or refused', () => {
   const said = (request, more, options) => todo(convert([R('a', more)], link, [req('a', request)], options));
   assert.match(said({ apilix: { schemaLinks: [{ schemaId: 'x', match: '200' }] } }), /check of its response against a schema/);
   assert.match(said({ requestSettings: { proxyEnabled: true, httpProxy: 'http://p' } }), /proxy is left out/);
-  assert.deepEqual(byName(convert([R('a')], link, [req('a', { requestSettings: { followRedirects: false, timeout: 900, sslVerification: false } })]).workflow, 'a').parameters.options, { response: { response: { fullResponse: true } }, redirect: { redirect: { followRedirects: false } }, timeout: 900, allowUnauthorizedCerts: true });
+  assert.deepEqual(byName(convert([R('a')], link, [req('a', { requestSettings: { followRedirects: false, timeout: 900, sslVerification: false } })]).workflow, 'a').parameters.options, { response: { response: { fullResponse: true, neverError: true } }, redirect: { redirect: { followRedirects: false } }, timeout: 900, sendCredentialsOnCrossOriginRedirect: false, allowUnauthorizedCerts: true });
   assert.throws(() => convert([n('c', 'condition', { rules: [] }), R('a')], [e('s', 'next', 'c'), e('c', 'true', 'a')], [req('a')]), /cannot run as it is, correct it first: "Condition" has no rule/);
   assert.match(todo(convert([n('p', 'parallel', { branches: 2 }), n('z', 'end', { status: 'success' }), R('a')], [e('s', 'next', 'p'), e('p', 'b1', 'z'), e('p', 'b2', 'a')], [req('a')])), /End: In a branch, it ends this branch only/);
   const file = { flow: { id: 'F', name: 'F', nodes: [n('s', 'start'), R('a')], edges: link }, collections: [{ _id: 'c', info: { name: 'S' }, variable: [{ key: 'base', value: 'http://localhost' }], item: [req('a')] }] };
@@ -85,6 +85,28 @@ test('the end of a cleanup does not start it again', () => {
   const walk = (name, trail) => { assert.ok(!trail.includes(name), [...trail, name].join(' > ')); seen.add(name); for (const out of (w.connections[name] || { main: [] }).main) for (const t of out) walk(t.node, [...trail, name]); };
   walk('Start', []);
   assert.ok(seen.has('b') && seen.has('End 2'));
+});
+
+test('each collection keeps its own value, and nothing grows without end', () => {
+  const ids = ['one', 'two', 'three'];
+  const nodes = [n('s', 'start'), ...ids.map((id) => n(id, 'request', { collectionId: id, requestId: id, name: id }))];
+  const flow = { id: 'F', name: 'F', nodes, edges: [e('s', 'next', 'one'), e('one', 'success', 'two'), e('two', 'success', 'three')] };
+  const w = flowToN8n({ flow, flows: [flow], collections: ids.map((id) => ({ _id: id, info: { name: 'Same' }, variable: [{ key: 'base', value: `http://${id}` }], item: [req(id)] })) }).workflow;
+  const values = Object.fromEntries(byName(w, 'Values').parameters.assignments.assignments.map((a) => [a.name, a.value]));
+  for (const id of ids) {
+    const url = byName(w, id).parameters.url;
+    assert.equal(values[Object.keys(values).find((k) => url.includes(`.json.${k} }}`) || url.includes(`[${JSON.stringify(k)}]`))], `http://${id}`, url);
+  }
+  const inputs = Array.from({ length: 40 }, (_, i) => ({ name: `v${i}`, value: i === 0 ? 'x' : `{{v${i - 1}}}{{v${i - 1}}}` }));
+  const wide = { id: 'F', name: 'F', nodes: [n('s', 'start', { inputs }), n('z', 'end', { status: 'success' })], edges: [e('s', 'next', 'z')] };
+  assert.throws(() => flowToN8n({ flow: wide, flows: [wide], collections: [] }), /too large/);
+});
+
+test('a value kept by a script on some path only is not converted', () => {
+  const event = [{ listen: 'test', script: { exec: ['const d = apx.response.json();', "apx.environment.set('a', d.a);", 'if (d.ok) {', "apx.environment.set('b', d.b);", '}'] } }];
+  const r = convert([R('a')], [e('s', 'next', 'a')], [req('a', {}, { event })]);
+  assert.deepEqual(byName(r.workflow, 'a: variables').parameters.assignments.assignments.map((a) => a.name), ['a']);
+  assert.match(todo(r), /only their beginning/);
 });
 
 test('a flow it runs is inside its node, and too many of them are refused', () => {
