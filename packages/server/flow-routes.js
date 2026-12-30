@@ -72,8 +72,8 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     const runState = { paused: false, stopped: false, step: null, breakpoints: body.breakpoints };
     runStates.set(runId, runState);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    // the page was closed or reloaded: nobody is left to stop the flow
-    res.on('close', () => { runState.stopped = true; });
+    // the page was closed or reloaded: nobody is left to stop the flow, nor to resume its cleanup
+    res.on('close', () => { runState.stopped = true; runState.paused = false; runState.step = null; });
     const send = (event, data) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
     // a wait or a pause sends nothing: a proxy in between would close the connection, and stop the flow
     const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);

@@ -306,7 +306,8 @@ A workspace export holds its flows; the export of a single collection does not.
 | Requests sent and scripts run at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
-| Cleanup | 2 minutes, 100 steps |
+| Cleanup | 2 minutes, 100 steps (500 with the turns of its loops) |
+| Cleanups of the flows a flow runs, all together | 5,000 steps |
 | Delay | 5 minutes |
 | Wait until | 20 minutes, every 500 ms at most often |
 

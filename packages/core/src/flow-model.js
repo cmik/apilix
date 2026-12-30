@@ -544,6 +544,7 @@ function stopFlow(runState) {
   if (runState.stopped || runState.cleaning) runState.cut = true;
   runState.stopped = true;
   runState.paused = false;
+  runState.step = null; // no more one block at a time
 }
 
 /** What counts as a change of a flow when two copies are compared: not where the blocks stand, nor the date. */

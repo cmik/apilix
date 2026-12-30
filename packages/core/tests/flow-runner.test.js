@@ -1183,6 +1183,28 @@ test('cleanup: its own limits; a request does not outlive them', async () => {
   assert.ok(Date.now() - from < 2000);
 });
 
+test('cleanup: a Stop ends the step by step in the cleanup of a flow it runs, and what that cleanup left is told', async () => {
+  const inner = { ...cleaned([n('d', 'delay', { ms: 0 }), n('w', 'delay', { ms: 150 }), r('m', 'missing'), r('z', 'me')], 's>d k>w w>m m>z'), id: 'in', name: 'In' };
+  const outer = flow([n('f1', 'flow', { flowId: 'in' })], 's>f1');
+  const state = { paused: false, stopped: false, step: null, breakpoints: { in: ['w'] } };
+  const pauses = [];
+  const out = await run(outer, { flows: [inner] }, { runState: state, onEvent: (event, data) => {
+    if (event === 'paused') { pauses.push(data.nodeId); setTimeout(() => { state.step = 'asked'; state.paused = false; }, 10); }
+    if (event === 'step-start' && data.nodeId === 'w') setTimeout(() => stopFlow(state), 20);
+  } });
+  assert.deepEqual([pauses, out.status, out.message, calls.length], [['w'], 'stopped', 'Stopped', 2]);
+  assert.deepEqual(out.cleanup, { status: 'failed', message: 'The cleanup of "In" failed: "missing": status 404' });
+  assert.equal(out.steps.find((x) => x.nodeId === 'f1').ok, false);
+});
+
+test('cleanup: those of the flows it runs do not use up its own', async () => {
+  const chain = Array.from({ length: 25 }, (_, i) => n(`v${i}`, 'variable', { name: 'x', value: '1' }));
+  const inner = { ...cleaned([n('d', 'delay', { ms: 0 }), ...chain], `s>d k>v0 ${chain.slice(1).map((_, i) => `v${i}>v${i + 1}`).join(' ')}`), id: 'in', name: 'In' };
+  const out = await run(cleaned([n('l', 'loop', { mode: 'count', count: '250', max: 300 }), n('f1', 'flow', { flowId: 'in' }), r('z', 'me')], 's>l l.each>f1 k>z'), { flows: [inner] });
+  assert.match(out.message, /the cleanups of the flows it runs took more than 5000 steps/);
+  assert.deepEqual([out.cleanup, calls.length], [{ status: 'passed' }, 1]);
+});
+
 test('cleanup: a flow that runs another: each has its own, in the order they end', async () => {
   FIRST.cleanup = 'next';
   const inner = { ...cleaned([r('m', 'missing'), r('ki', 'login')], 's>m k>ki'), id: 'in', name: 'In' };

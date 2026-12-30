@@ -224,13 +224,14 @@ test('flow run: the way a switch took is printed, not the value it compared', ()
   assert.equal(line, '✓ Which → = {{wanted}}');
 });
 
+// npm hands on the signal: it comes twice
 test('flow run: Ctrl+C still runs the cleanup', { skip: process.platform === 'win32' }, () => setup(async ({ base, hits, dir }) => {
   const doc = workspace(base);
   doc.flows = [{ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('d', 'delay', { ms: 20000 }), n('k', 'cleanup'), n('b', 'request', { collectionId: 'c', requestId: 'bad', name: 'Bad' })], edges: [e('s', 'next', 'd'), e('k', 'next', 'b')] }];
   await fs.writeFile(path.join(dir, 'w.json'), JSON.stringify(doc));
   const child = spawn(process.execPath, [path.join(__dirname, '../../../bin/apilix.js'), 'flow', 'run', 'w.json'], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
-  child.stderr.on('data', (c) => { const told = err.includes('Start'); err += c; if (!told && err.includes('Start')) child.kill('SIGINT'); });
+  child.stderr.on('data', (c) => { const told = err.includes('Start'); err += c; if (!told && err.includes('Start')) { child.kill('SIGINT'); setTimeout(() => child.kill('SIGINT'), 30); } });
   const code = await new Promise((done) => child.on('exit', done));
   assert.deepEqual([code, hits], [1, ['/bad']], err);
   assert.match(err, /the cleanup of the flow still runs/);

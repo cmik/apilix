@@ -1576,11 +1576,15 @@ async function runFlowCommand(args, io) {
   const chalk = new Chalk.Instance({ level: f.color === false || !io.stderr.isTTY ? 0 : 1 });
   const runState = { paused: false, stopped: false };
   const cleans = [flow, ...subFlows(flow, flows).flows].some((x) => (Array.isArray(x.nodes) ? x.nodes : []).some((n) => n && n.type === 'cleanup'));
-  let signals = 0;
+  let lastSignal = -Infinity;
   const onSignal = () => {
-    if (++signals > (cleans ? 2 : 1)) process.exit(130);
+    // npm hands on the signal the terminal already sent: one Ctrl+C comes twice
+    const now = performance.now();
+    if (now - lastSignal < 1000) return;
+    lastSignal = now;
+    if (cleans ? runState.cut : runState.stopped) process.exit(130);
     stopFlow(runState);
-    if (cleans) io.stderr.write(signals === 1 ? 'Stopping: the cleanup of the flow still runs. Press Ctrl+C again to stop it too.\n' : 'Stopping the cleanup.\n');
+    if (cleans) io.stderr.write(!runState.cut ? 'Stopping: the cleanup of the flow still runs. Press Ctrl+C again to stop it too.\n' : 'Stopping the cleanup.\n');
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);

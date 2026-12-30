@@ -208,3 +208,16 @@ test('a stop, or a page that goes away, starts the cleanup; a second stop cuts i
   await new Promise((r) => setTimeout(r, 1000));
   assert.deepEqual(hits, ['/slow', '/list']);
 });
+
+test('a page that goes away while the cleanup is paused: the cleanup goes on', async () => {
+  const f = flow([n('d', 'delay', { ms: 0 }), n('k', 'cleanup'), req('list')], [e('s', 'next', 'd'), e('k', 'next', 'list')]);
+  const gone = new AbortController();
+  const res = await post('/flow/run', { flow: f, collections: collections(), breakpoints: { f: ['list'] } }, undefined, gone.signal);
+  const reader = res.body.getReader();
+  let text = '';
+  while (!text.includes('event: paused')) text += new TextDecoder().decode((await reader.read()).value);
+  assert.deepEqual(hits, []);
+  gone.abort();
+  await new Promise((r) => setTimeout(r, 600));
+  assert.deepEqual(hits, ['/list']);
+});

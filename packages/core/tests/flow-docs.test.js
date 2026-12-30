@@ -219,4 +219,6 @@ test('flow docs: the cleanup comes last, and a failure in it does not stop it', 
   assert.match(content, /### 1\. Start[\s\S]*### 2\. Delay[\s\S]*### 3\. Cleanup\n\nWhat comes next runs when the flow is over[\s\S]*### 4\. Login[\s\S]*failure → the cleanup goes on/);
   assert.deepEqual(warnings, []);
   assert.match(make('html', f).content, /id="s3"/);
+  // one that has lost its Start
+  assert.match(make('markdown', { ...f, nodes: f.nodes.filter((x) => x.id !== 's'), edges: f.edges.slice(1) }).content, /### 1\. Cleanup/);
 });

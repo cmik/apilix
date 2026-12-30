@@ -217,7 +217,7 @@ function buildFlowDoc(raw, context, options) {
     }
     if (n.type === 'flow' && flows.has(key)) used.flows.push({ name: text(flows.get(key).name), about: firstWords(text(flows.get(key).description)), steps: usedBy((x) => x.type === 'flow' && x.data.flowId === key) });
   }
-  const start = order[0];
+  const start = order.find((n) => n.type === 'start');
   const environment = start && start.data.environmentId ? list(context.environments).find((e) => e._id === start.data.environmentId) : undefined;
   return {
     title: text(flow.name), description: text(flow.description), steps, number,
