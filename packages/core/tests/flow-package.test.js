@@ -174,6 +174,41 @@ test('a credential is masked where it stands, and the text around it stays', () 
   assert.deepEqual(requestOf({ auth: { type: 'oauth2', oauth2: [{ key: 'accessToken', value: 'live-123' }, { key: 'clientSecret', value: 'cs-1' }] } }, { includeCredentials: true }).auth.oauth2, [{ key: 'clientSecret', value: 'cs-1' }]);
 });
 
+test('a credential that looks like something else', () => {
+  const basic = (value) => requestOf({ auth: { type: 'basic', basic: [{ key: 'password', value }] } }).auth.basic[0].value;
+  for (const value of ['@dmin2024', '$ecret2024', ':abc', 'a${b}1']) assert.equal(basic(value), '<redacted>', value);
+  assert.equal(requestOf({ header: [{ key: 'X-Auth-Token', value: '12345' }] }).header[0].value, '<redacted>');
+  assert.equal(requestOf({ url: { raw: 'https://a.test/?password=@dmin2024' } }).url.raw, 'https://a.test/?password=<redacted>');
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIabc123\n-----END PRIVATE KEY-----';
+  assert.equal(bodyOf(`a ${pem} b`), 'a <redacted> b');
+  assert.equal(bodyOf('{"k":"-----BEGIN RSA PRIVATE KEY-----abc","n":1}'), '{"k":"<redacted>","n":1}');
+});
+
+test('a body that is neither JSON, XML nor a form on one line', () => {
+  assert.equal(bodyOf('user=ada&password=my secret1'), 'user=ada&password=<redacted>');
+  assert.equal(bodyOf('password=hunter22\nuser=ada'), 'password=<redacted>\nuser=ada');
+  assert.equal(bodyOf('db:\n  password: hunter22\n  port: 5432'), 'db:\n  password: <redacted>\n  port: 5432');
+  const part = (value) => `--x\r\nContent-Disposition: form-data; name="password"\r\n\r\n${value}\r\n--x--`;
+  assert.equal(bodyOf(part('hunter22')), part('<redacted>'));
+});
+
+test('a credential found in a body or an address is masked where it is repeated', () => {
+  for (const more of [{ body: { mode: 'raw', raw: '{"password":"hunter-22x"}' } }, { body: { mode: 'raw', raw: '<password>hunter-22x</password>' } }, { url: { raw: 'https://bob:hunter-22x@a.test/' } }]) {
+    const ws = workspace();
+    Object.assign(ws.collections[0].item[0].item[0].request, more);
+    ws.collections[0].item[0].item[0].event = [js("apx.expect(p).to.equal('hunter-22x')")];
+    assert.ok(!JSON.stringify(build({}, ws).file).includes('hunter-22x'), JSON.stringify(more));
+  }
+});
+
+test('names, hosts and numbers that only look like a credential stay', () => {
+  const body = '{"token_type":"bearer","session_timeout":3600,"max_tokens":1024,"tokens":500}';
+  assert.equal(bodyOf(body), body);
+  assert.equal(requestOf({ sql: { query: 'select pk_orders_2024 from t' } }).sql.query, 'select pk_orders_2024 from t');
+  const r = requestOf({ url: { raw: 'https://staging-2.api.test/{{sk_live_base_url1}}/v1' }, header: [{ key: 'X-Session-Env', value: 'staging-2' }] });
+  assert.equal(r.url.raw, 'https://staging-2.api.test/{{sk_live_base_url1}}/v1');
+});
+
 test('what a response is compared with is not a credential', () => {
   const nodes = [n('s', 'start'), n('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'json', path: 'error.code', op: 'equals', value: 'ORDER_404' } }, { on: 'variable', name: 'token_type', op: 'equals', value: 'bearer' }] }), n('w', 'switch', { mode: 'response', pick: 'json', path: 'error.code', cases: [{ id: 'c1', op: 'equals', value: 'E1001' }, { id: 'c2', op: 'equals', value: '1001' }] }), n('x', 'script', { script: "if (r.code === 'ORDER_404') apx.flow.set('kind', 'token');" })];
   assert.deepEqual(buildFlowPackage({ ...flow, nodes }, {}).file.flows[0].nodes, nodes);
@@ -208,10 +243,10 @@ test('a request launched by a script under a name that is put together is said t
 test('long texts are read in a bounded time', () => {
   const long = 'password: a1 --x "k":'.repeat(20000);
   const ws = workspace();
-  ws.collections[0].item[0].item[0].request.body.raw = long;
+  ws.collections[0].item[0].item[0].request.body.raw = long + 'name="a"\n'.repeat(30000) + 'password=a\n'.repeat(30000);
   ws.collections[0].item[0].item[0].description = long;
   ws.collections[0].event = [js(`executeRequest${' '.repeat(100000)}(`.repeat(3))];
-  ws.collections[0].variable = ['a'.repeat(200000), '{'.repeat(200000), 'eyJ'.repeat(70000), 'https://a:'.repeat(30000), '"\\'.repeat(60000), 'executeRequest("\\'.repeat(20000)].map((value, i) => ({ key: `k${i}`, value }));
+  ws.collections[0].variable = ['a'.repeat(200000), '{'.repeat(200000), 'eyJ'.repeat(70000), 'https://a:'.repeat(30000), '"\\'.repeat(60000), 'executeRequest("\\'.repeat(20000), '-----BEGIN PRIVATE KEY-----'.repeat(20000), 'name="a"\n'.repeat(30000), 'password=a\n'.repeat(30000)].map((value, i) => ({ key: `k${i}`, value }));
   const at = Date.now();
   build({}, ws);
   assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);

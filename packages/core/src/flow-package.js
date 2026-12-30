@@ -50,17 +50,18 @@ const quote = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * Hides these values wherever they are written, but in a `{{variable}}`. One that is a word or a short number ("admin",
  * "1234") is only hidden where it stands for a value of its own: not in "/admin", nor in the name of something.
+ * `guessed`: they were taken for credentials after their name, so that "shop-2024" is left in "shop-2024.example.com".
  */
-function maskText(values) {
+function maskText(values, guessed = false) {
   const forms = new Map();
   for (const v of values) {
     if (typeof v !== 'string' || v.length < 4) continue;
     const common = (PLAIN_WORD.test(v) && v.length < 16) || /^\d{1,8}$/.test(v);
-    for (const form of encodedForms(v)) if (!forms.has(form)) forms.set(form, common);
+    for (const form of encodedForms(v)) if (!forms.has(form)) forms.set(form, common ? 'common' : guessed && !looksLikeKey(v) ? 'short' : 'any');
   }
-  const sorted = [...forms].sort(([a], [b]) => b.length - a.length).map(([form, common]) => ({
-    form, common,
-    pattern: new RegExp(common ? `${REF}|(^|[=:][ \\t]{0,3}["'\`]?|(?<![(\\[\\w])["'\`])${quote(form)}(?=$|["'\`&,;@}\\]\\s])(?!["'\`]\\s{0,3}:)` : `${REF}|${quote(form)}`, 'g'),
+  const sorted = [...forms].sort(([a], [b]) => b.length - a.length).map(([form, kind]) => ({
+    form, common: kind === 'common',
+    pattern: new RegExp(kind === 'short' ? `${REF}|(?<![\\w/.-])${quote(form)}(?![\\w-]|[./]\\w)` : kind === 'common' ? `${REF}|(^|[=:][ \\t]{0,3}["'\`]?|(?<![(\\[\\w])["'\`])${quote(form)}(?=$|["'\`&,;@}\\]\\s])(?!["'\`]\\s{0,3}:)` : `${REF}|${quote(form)}`, 'g'),
   }));
   return (text, key) => sorted.reduce((t, { form, common, pattern }) => (!t.includes(form) || (common && NAMES.has(key)) ? t : t.replace(pattern, (m, before) => (m.startsWith('{{') && m !== form ? m : (common ? before : '') + REDACTED))), text);
 }
@@ -75,29 +76,49 @@ function mapTexts(v, fn, key = '', depth = 0) {
 }
 
 /** Kinds of keys that are known by how they begin. */
-const KNOWN_KEY = /(?<![\w-])(?:eyJ[\w-]{8,4000}(?:\.[\w-]{1,8000}){1,2}|(?:sk|pk|rk)[-_][\w-]{10,300}|gh[a-z]_\w{16,300}|github_pat_\w{16,300}|glpat-[\w-]{16,300}|xox[a-z]-[\w-]{10,300}|AKIA[0-9A-Z]{12,40}|AIza[\w-]{16,100})/g;
+const KNOWN_KEY = /(?<![\w-])(?:eyJ[\w-]{8,4000}(?:\.[\w-]{1,8000}){1,2}|(?:sk|pk|rk)_(?:live|test)_\w{8,300}|sk-[\w-]{16,300}|gh[a-z]_\w{16,300}|github_pat_\w{16,300}|glpat-[\w-]{16,300}|xox[a-z]-[\w-]{10,300}|AKIA[0-9A-Z]{12,40}|AIza[\w-]{16,100})/g;
 const isKnownKey = (v) => /\d/.test(v);
+const REF_OR_KEY = new RegExp(`${REF}|${KNOWN_KEY.source}`, 'g');
 /** A key and not a word, a number or a name: long, with letters and digits. */
-const looksLikeKey = (v) => (/^[\w+/=.~-]{16,}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) || (v.match(KNOWN_KEY) ?? []).some(isKnownKey);
+const looksLikeKey = (v) => (/^[\w+/=.~-]{16,}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) || (v.match(REF_OR_KEY) ?? []).some((m) => !m.startsWith('{{') && isKnownKey(m));
 
+const MEASURE = /^(?:type|timeout|ttl|count|size|length|limit|duration|lifetime|expiry|expires|expiration|enabled|required)$/i;
 /** `api_key`, `password`, `token`; and not `key`, `code` or `sort_key`, that say nothing of the value. */
 function isSecretName(name) {
   const n = String(name).slice(0, 200).trim();
   if (n.startsWith('#') || !redact.isSensitiveKey(n)) return false; // "#token": the alias of a column in DynamoDB
+  const words = n.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9%]+/).filter(Boolean);
+  // `token_type`, `session_timeout`, `max_tokens` say something about it
+  if (words.length > 1 && (MEASURE.test(words[words.length - 1]) || /^(?:max|min|num|total)$/i.test(words[0]))) return false;
   if (/(?:api|access|private|secret|client|encryption|signing|licen[cs]e|auth|master|shared)[-_ ]?key/i.test(n)) return true;
-  return redact.isSensitiveKey(n.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9%]+/).filter((w) => !/^(?:keys?|codes?)$/i.test(w)).join('_'));
+  return redact.isSensitiveKey(words.filter((w) => !/^(?:keys?|codes?)$/i.test(w)).join('_'));
 }
 /** A flag, or a number too short to be a credential. */
 const isFlag = (v) => /^(?:true|false|null|undefined|-?\d{1,2})$/.test(v);
-/** `$1`, `?`, `:id`, `${x}`: read from elsewhere. */
-const isReference = (v) => redact.isVarRefOnly(v) || v.includes('${') || /^(?:\?|[$:@]\w{1,60})$/.test(v);
 
 /** Is this value a credential, under this name? */
 function isSecretValue(name, value) {
   const v = String(value).trim();
-  if (v === '' || v === REDACTED || isFlag(v) || isReference(v)) return false;
+  if (v === '' || v === REDACTED || isFlag(v) || redact.isVarRefOnly(v)) return false;
   if (!isSecretName(name)) return redact.isSensitiveKey(String(name)) && looksLikeKey(v) && isCredential(name, v);
-  return !(/^\d{1,5}$/.test(v) && !/pass|pwd|pin/i.test(name));
+  return !(/tokens$/i.test(name) && /^\d+$/.test(v)); // how many
+}
+
+/** Up to its end, or to the end of the text it is in. */
+function withoutPrivateKeys(text) {
+  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/g;
+  let out = '';
+  let at = 0;
+  for (let m = begin.exec(text); m; m = begin.exec(text)) {
+    const from = begin.lastIndex;
+    const end = /-----END [A-Z ]{0,40}PRIVATE KEY-----|["'`]|$/g;
+    end.lastIndex = from;
+    const stop = end.exec(text);
+    out += text.slice(at, m.index) + REDACTED;
+    at = stop[0].startsWith('-') ? end.lastIndex : stop.index;
+    begin.lastIndex = Math.max(at, from);
+  }
+  return out + text.slice(at);
 }
 
 /** What a file must not hold of a request, a collection or a flow. `found`: the credentials it masked, to look for elsewhere. */
@@ -105,11 +126,26 @@ function cleaner(includeCredentials) {
   const found = new Set();
   const hide = (value) => {
     const v = String(value);
-    if (v === '' || isReference(v)) return value;
+    if (v === '' || redact.isVarRefOnly(v)) return value;
+    note(v);
+    return REDACTED;
+  };
+  const note = (v) => {
     const own = v.replace(/^(?:bearer|basic|token|digest)[ \t]{1,20}/i, '');
     // a plain word is found everywhere
     if (own.length >= 6 && own.length <= 5000 && !PLAIN_WORD.test(own) && !own.includes('{{') && own !== REDACTED) found.add(own);
-    return REDACTED;
+  };
+  /** For the readers of a JSON and of an XML: which names hold a credential, and which of their values is one after all. */
+  const judge = () => {
+    let last = '';
+    return [
+      (name) => { const yes = isSecretName(name); if (yes) last = name; return yes; },
+      (value) => {
+        if (!isSecretValue(last, value)) return true;
+        try { note(String(JSON.parse(`"${value}"`))); } catch { note(value); }
+        return false;
+      },
+    ];
   };
   const pairs = (text) => text.split('&').map((pair) => {
     const at = pair.indexOf('=');
@@ -123,33 +159,39 @@ function cleaner(includeCredentials) {
     const before = info.slice(0, Math.max(at, 0));
     // "host:3000/users/ada@example.com" has no password; without a scheme, neither has "users/a:b@c"
     const plain = at < 0 || /^[^/:]*(?::(?:\d{1,5}|\{\{[^{}]*\}\}))?\//.test(before) || (!scheme && !/^[^/:]+:[^/]*$/.test(before));
+    if (!plain) note(redact.safeDecode(before.slice(before.indexOf(':') + 1)));
     const clean = plain ? url : scheme + redact.redactUrlUserinfo(`//${info}`, false, true).slice(2) + rest.slice(info.length);
     const query = clean.search(/[?#]/);
     return query < 0 ? clean : clean.slice(0, query + 1) + clean.slice(query + 1).split('#').map(pairs).join('#');
   }
   /** A URL, `Bearer abc` or a known kind of key in any text. */
-  const spots = (text) => text
+  const spots = (text) => withoutPrivateKeys(text)
     .replace(/[a-z][a-z0-9+.-]{0,20}:\/\/[^\s<>"'`]+/gi, (m) => (m.includes('${') ? m : address(m)))
     .replace(/\b(Bearer|Basic)([ \t]{1,10})([\w.~+/=-]{8,})/gi, (m, scheme, space, value) => (/\d/.test(value) || value.length >= 20 ? `${scheme}${space}${hide(value)}` : m))
-    .replace(KNOWN_KEY, (m) => (isKnownKey(m) ? hide(m) : m));
+    .replace(REF_OR_KEY, (m) => (!m.startsWith('{{') && isKnownKey(m) ? hide(m) : m));
   /** `password = 'abc'`, `token: "abc"`. In a script, a word can be the name of something. */
-  const assigned = (text, code) => text.replace(/([\w-]{1,60})(["'`]?\s{0,3}(?::=|=|:)\s{0,3})(["'])([^"'\n]{1,500})\3/g, (m, name, sign, q, value) => ((code && PLAIN_WORD.test(value)) || !isSecretValue(name, value) ? m : `${name}${sign}${q}${hide(value)}${q}`));
+  const assigned = (text, code) => text.replace(/([\w-]{1,60})(["'`]?\s{0,3}(?::=|=|:)\s{0,3})(["'])([^"'\n]{1,500})\3/g, (m, name, sign, q, value) => ((code && (PLAIN_WORD.test(value) || value.includes('${'))) || !isSecretValue(name, value) ? m : `${name}${sign}${q}${hide(value)}${q}`));
+
+  /** `password: abc` or `password=abc` on a line of a body, and the parts of a form written by hand. */
+  const lines = (text) => text
+    .replace(/^([ \t]{0,40}(?:- )?)([\w.-]{1,60})([ \t]{0,3}[=:][ \t]{0,3})([^\s"'][^\r\n]{0,2000})/gm, (m, before, name, sign, value) => (isSecretValue(name, value) ? before + name + sign + hide(value) : m))
+    .replace(/(\bname="([^"\r\n]{1,100})"[^\r\n]{0,200}\r?\n(?:[^\r\n]{1,200}\r?\n){0,3}\r?\n)([^\r\n]{1,2000})/g, (m, before, name, value) => (isSecretValue(name, value) ? before + hide(value) : m));
 
   /** A body, a query, a value: whatever it is written in, it stays as it is around what is masked. */
-  function sent(text) {
+  function sent(text, key) {
     const t = text.trim();
     // `{ user(token: $t) { id } }` is GraphQL
-    if (/^(?:\{\s*["'}/]|\[)/.test(t)) return spots(redact.redactJsonLike(text, isSecretName, isFlag));
-    if (t.startsWith('<')) return spots(redact.redactXmlText(text, isSecretName));
-    if (/^[^\s=&]+=\S*$/.test(t)) return spots(pairs(text));
-    return assigned(spots(text), false);
+    if (/^(?:\{\s*["'}/]|\[)/.test(t)) return spots(redact.redactJsonLike(text, ...judge()));
+    if (t.startsWith('<')) return spots(redact.redactXmlText(text, ...judge()));
+    if (/^[^\s=&]+=[^\n]*$/.test(t)) return spots(pairs(text));
+    return assigned(spots(key === 'raw' ? lines(text) : text), false);
   }
   function plain(text, key) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
-    if (CODE.has(key)) return assigned(spots(redact.redactUrlsInCode(text)), true);
+    if (CODE.has(key)) return assigned(redact.redactUrlsInCode(spots(text)), true);
     if (/(?:url|uri|proxy)$/i.test(key)) return spots(address(text));
     // the message of a gRPC call is a JSON
-    return PROSE.has(key) && text.length <= MAX_SENTENCE && !/^\s*[{[<]/.test(text) ? redactSentence(text) : sent(text);
+    return PROSE.has(key) && text.length <= MAX_SENTENCE && !/^\s*[{[<]/.test(text) ? redactSentence(withoutPrivateKeys(text)) : sent(text, key);
   }
   /** The names a value goes by: a row, a check of a response or of a variable. */
   const namesOf = (o) => [o.key, o.name, str(o.path).split(/[.[\]]/).filter(Boolean).pop(), o.header].filter((n) => typeof n === 'string' && n);
@@ -187,10 +229,10 @@ function cleaner(includeCredentials) {
     if (kind === 'auth') return !PLAIN_AUTH.has(names[0]) || (names[0] === 'username' && looksLikeKey(String(value)) && !String(value).includes('{{'));
     // "token_type is bearer" checks a word
     if (compared && PLAIN_WORD.test(String(value))) return false;
-    return names.some((n) => isSecretValue(n, value) || (kind === 'header' && redact.isSensitiveHeader(n) && /^(?:proxy-)?authorization$|^(?:set-)?cookie$/i.test(n) && !isReference(String(value)) && String(value) !== ''));
+    return names.some((n) => isSecretValue(n, value) || (kind === 'header' && redact.isSensitiveHeader(n) && /^(?:proxy-)?authorization$|^(?:set-)?cookie$/i.test(n) && !redact.isVarRefOnly(String(value)) && String(value) !== ''));
   }
   /** `passphrase`, `clientKey`: a field that says it is a credential. */
-  const isFieldSecret = (key, value) => !PLAIN_AUTH.has(key) && !/(?:url|uri)$/i.test(key) && isSecretName(key) && !isReference(value) && value !== '';
+  const isFieldSecret = (key, value) => !PLAIN_AUTH.has(key) && !/(?:url|uri)$/i.test(key) && isSecretName(key) && isSecretValue(key, value);
 
   /** The samples a JSON Schema gives of a property that is a credential. What it describes stays. */
   function schema(node, hidden = false, depth = 0) {
@@ -346,7 +388,7 @@ function buildFlowPackage(flow, workspace, options = {}) {
   const known = maskText(options.secretValues ?? []);
   const cleaned = clean(mapTexts(content, known));
   const cleanedSchemas = schemas.map((s) => cleanSchema(mapTexts(s, known)));
-  const again = maskText(found);
+  const again = maskText(found, true);
   const file = {
     apilixFlowExport: FLOW_FILE_VERSION,
     exportedAt: new Date().toISOString(),

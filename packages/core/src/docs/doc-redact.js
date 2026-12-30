@@ -407,7 +407,7 @@ function keyName(text, from, to) {
  * tokens in between cannot clear it. Empty strings, null and pure {{var}}
  * values survive. With `stopAtEnd` the scan begins right after a key's colon
  * and stops where that value ends. `names`: which keys are sensitive, and
- * `keep`: the bare values (numbers, booleans) left alone all the same.
+ * `keep`: the values left alone all the same.
  */
 function scanJsonLike(text, start, forced0, stopAtEnd, names = isSensitiveKey, keep = () => false) {
   const n = text.length;
@@ -435,7 +435,7 @@ function scanJsonLike(text, start, forced0, stopAtEnd, names = isSensitiveKey, k
       }
       if (forcedNow()) {
         const inner = text.slice(i + 1, e - 1);
-        if (inner !== '' && inner !== REDACTED && !isVarRefOnly(inner)) edits.push([i, e]);
+        if (inner !== '' && inner !== REDACTED && !isVarRefOnly(inner) && !keep(inner)) edits.push([i, e]);
       }
       if (stack.length === 0) valueSeen = true;
       i = e;
@@ -561,7 +561,7 @@ function makeFinder(text) {
 const isNameChar = c => /[\w.:-]/.test(c);
 
 /** Redact sensitive attribute values in one opening tag (linear manual scan). */
-function redactTagAttrs(tag, names = isSensitiveName) {
+function redactTagAttrs(tag, names = isSensitiveName, keep = () => false) {
   const n = tag.length;
   let k = 1;
   while (k < n && isNameChar(tag[k])) k++;
@@ -592,7 +592,7 @@ function redactTagAttrs(tag, names = isSensitiveName) {
     }
     const val = tag.slice(vs, ve);
     const local = name.includes(':') ? name.split(':').pop() : name;
-    if (name.startsWith('xmlns') || !names(local) || val === '' || isVarRefOnly(val)) continue;
+    if (name.startsWith('xmlns') || !names(local) || val === '' || isVarRefOnly(val) || keep(val)) continue;
     out += tag.slice(last, vs) + REDACTED;
     last = ve;
   }
@@ -604,7 +604,7 @@ function redactTagAttrs(tag, names = isSensitiveName) {
  * sensitive leaf element (text, CDATA and comments only, in any mix) and
  * sensitive attributes are replaced; everything else is preserved byte-for-byte.
  */
-function redactXmlText(text, names = isSensitiveName) {
+function redactXmlText(text, names = isSensitiveName, keep = () => false) {
   const find = makeFinder(text);
   const n = text.length;
   let out = '';
@@ -631,7 +631,7 @@ function redactXmlText(text, names = isSensitiveName) {
     }
     if (gt < 0) { pos = i + 1; continue; }
     const tagText = text.slice(i, gt + 1);
-    const newTag = redactTagAttrs(tagText, names);
+    const newTag = redactTagAttrs(tagText, names, keep);
     const selfClosing = text[gt - 1] === '/';
     const local = qname.includes(':') ? qname.split(':').pop() : qname;
     if (!selfClosing && local && names(local)) {
@@ -663,7 +663,7 @@ function redactXmlText(text, names = isSensitiveName) {
       }
       if (closeEnd >= 0) {
         const t = eff.trim();
-        if (t !== '' && !isVarRefOnly(t)) {
+        if (t !== '' && !isVarRefOnly(t) && !keep(t)) {
           out += `${text.slice(last, i)}${newTag}${REDACTED}</${qname}>`;
           last = closeEnd;
           pos = closeEnd;

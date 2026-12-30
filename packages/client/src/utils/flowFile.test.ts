@@ -93,6 +93,11 @@ describe('the file of a flow', () => {
     expect(plan.notes[0]).toMatch(/^1 block/);
   });
 
+  it('has the values the variables of a collection have now', () => {
+    const from = { ...source(), collections: [collection({ variable: [{ key: 'base', value: 'old' }, { key: 'pwd', value: '', type: 'secret' }] })], collectionVariables: { c: { base: 'new', extra: 'v2', pwd: 'S3cret-1' } } };
+    expect(fileOf({}, from as AppState).collections[0].variable).toEqual([{ key: 'base', value: 'new' }, { key: 'pwd', value: '', type: 'secret' }, { key: 'extra', value: 'v2' }]);
+  });
+
   it('gives new ids to the folders too', () => {
     expect(planFlowImport(fileOf(), source(), false).collections[0].item[0].id).not.toBe('dir');
   });

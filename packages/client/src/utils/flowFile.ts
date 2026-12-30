@@ -17,12 +17,20 @@ export interface FlowExportOptions { includeRequests: boolean; includeCredential
 export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExportOptions) {
   // the file holds the scripts as they are; whoever imports it reviews them again
   const flows = state.flows.map(approveFlow);
-  const { file, ...told } = buildFlowPackage(approveFlow(flow), { flows, collections: state.collections.map(approveCollection), environments: state.environments, databases: state.databases ?? [] }, {
+  const { file, ...told } = buildFlowPackage(approveFlow(flow), { flows, collections: state.collections.map(c => approveCollection(withCurrentValues(c, state.collectionVariables))), environments: state.environments, databases: state.databases ?? [] }, {
     ...options,
     secretValues: knownSecrets(state),
     schemasOf: (collections, scripts) => [...new Map([...collections.flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)), ...schemasUsedByItems([], state.responseSchemas, asEvents(scripts))].map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
   });
   return { ...told, content: JSON.stringify(file, null, 2) };
+}
+
+/** The collection with the values its variables have now: they win over those it was made with. */
+function withCurrentValues(c: AppCollection, values: AppState['collectionVariables']): AppCollection {
+  const now = new Map(Object.entries((Object.hasOwn(values, c._id) && values[c._id]) || {}));
+  if (now.size === 0) return c;
+  const rows = (c.variable ?? []).map(v => { const value = now.get(v.key); now.delete(v.key); return value === undefined ? v : { ...v, value }; });
+  return { ...c, variable: [...rows, ...[...now].map(([key, value]) => ({ key, value }))] };
 }
 
 const asEvents = (scripts: string[]): CollectionEvent[] => scripts.map(exec => ({ listen: 'test', script: { type: 'text/javascript', exec } }));
