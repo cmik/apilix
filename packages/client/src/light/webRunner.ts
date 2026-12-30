@@ -7,12 +7,15 @@ import { setRunSignal } from './shims/requestEngine';
  * setNextRequest, bail, budgets, schema checks), bundled for the browser and fed by the browser engine
  * (see shims/requestEngine.ts). It sends the same events as the server's /run, so the Runner panel is unchanged.
  */
-interface RunState { paused: boolean; stopped: boolean }
+interface RunState { paused: boolean; stopped: boolean; /** Of a flow only, as `breakpoints`. */ step?: string | null; breakpoints?: unknown }
 const runStates = new Map<string, RunState>();
 const runAborts = new Map<string, AbortController>();
 
 export function pauseWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = true; }
-export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = false; }
+export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.paused = false; s.step = null; } }
+/** Of a flow: one block, then pause again. */
+export function stepWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.step = 'asked'; s.paused = false; } }
+export function setWebBreakpoints(runId: string, breakpoints: Record<string, string[]>) { const s = runStates.get(runId); if (s) s.breakpoints = breakpoints; }
 export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } runAborts.get(runId)?.abort(); }
 
 /** Gives control back to the page when the flow kept it for more than a few ms: blocks that send nothing never do. */
@@ -33,7 +36,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const { prepareFlowRun, executePreparedFlowRun } = await import('@apilix/core/flow-runner');
   const prepared = prepareFlowRun({ ...payload, databases: [], mongoConnections: {} });
   const { runId } = prepared;
-  runStates.set(runId, { paused: false, stopped: false });
+  runStates.set(runId, { paused: false, stopped: false, step: null, breakpoints: payload.breakpoints });
   runAborts.set(runId, new AbortController());
   const stop = () => stopWebRun(runId);
   if (cancel?.aborted) stop(); else cancel?.addEventListener('abort', stop);

@@ -9,10 +9,11 @@ import { useFlowHistory } from '../../utils/flowHistory';
 import { webFlowNotes } from '../../light/flowLimits';
 import { useWebOnly } from '../../light/useWebOnly';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
+import { breakpointsOf, getBreakpoints, setBreakpoint, subscribeBreakpoints } from '../../utils/breakpoints';
 import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from '../../utils/flowInputs';
 import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
-import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { blockOf, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -47,6 +48,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const runKey = flowRunKey(state.activeWorkspaceId, flow.id);
   const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey));
   const active = isActive(run);
+  const breakpoints = useSyncExternalStore(subscribeBreakpoints, () => getBreakpoints(state.activeWorkspaceId, flow.id));
+  const setPause = (id: string, on: boolean | null) => setBreakpoint(state.activeWorkspaceId, flow.id, id, on);
 
   const write = useCallback((g: FlowGraph) => dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { ...g, updatedAt: new Date().toISOString() } } }), [dispatch, flow.id]);
   const history = useFlowHistory(flow, write);
@@ -55,6 +58,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [chosenNodes, setSelected] = useState<ReadonlySet<string>>(NONE);
   const [chosenEdges, setSelectedEdges] = useState<ReadonlySet<string>>(NONE);
   const [menu, setMenu] = useState<AddMenu | null>(null);
+  /** The menu of a block (right click). */
+  const [blockMenu, setBlockMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [showProblems, setShowProblems] = useState(false);
   /** The values of the inputs are asked, before a run. */
   const [asking, setAsking] = useState(false);
@@ -85,11 +90,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const own = issues.filter(i => i.nodeId === n.id);
     const request = n.type === 'request' ? requests.get(`${n.data.collectionId} ${n.data.requestId}`) : undefined;
     const runs = n.type === 'flow' ? state.flows.find(f => f.id === n.data.flowId) : undefined;
-    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : n.type === 'script' ? state.collections.find(c => c._id === n.data.collectionId)?.info.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning') };
+    const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : n.type === 'script' ? state.collections.find(c => c._id === n.data.collectionId)?.info.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning'), breakpoint: breakpoints[n.id] };
     const old = was?.data;
-    const sameData = old && old.node === n && old.runKey === runKey && old.detail === data.detail && old.warning === data.warning && old.problems.join('\n') === data.problems.join('\n');
+    const sameData = old && old.node === n && old.runKey === runKey && old.detail === data.detail && old.warning === data.warning && old.breakpoint === data.breakpoint && old.problems.join('\n') === data.problems.join('\n');
     return { ...was, id: n.id, type: 'block', position: was?.dragging ? was.position : { x: n.x, y: n.y }, data: sameData ? old : data, selected: selected.has(n.id), ...(phone ? { draggable: selected.has(n.id) } : { draggable: undefined }), ariaLabel: `${BLOCKS[n.type]?.label ?? 'Block'}: ${nodeLabel(n)}` };
-  }, [issues, phone, requests, runKey, selected, state.flows, state.collections]);
+  }, [breakpoints, issues, phone, requests, runKey, selected, state.flows, state.collections]);
   const [canvasNodes, setCanvasNodes] = useState<BlockNode[]>(() => nodes.map(n => toCanvas(n)));
   useEffect(() => { setCanvasNodes(prev => { const byId = new Map(prev.map(n => [n.id, n])); return nodes.map(n => toCanvas(n, byId.get(n.id))); }); }, [nodes, toCanvas]);
 
@@ -153,7 +158,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     if (target.closest('input, textarea, select, [contenteditable="true"], [data-add-menu]')) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
-    if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) remove();
+    if (e.key === 'F9' && only) setPause(only.id, breakpoints[only.id] === undefined ? true : null);
+    else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) remove();
     else if (mod && key === 'z') { if (e.shiftKey) history.redo(); else history.undo(); } else if (mod && key === 'y') history.redo();
     // a text chosen in the results is what the user copies
     else if (mod && key === 'c' && selected.size > 0 && !window.getSelection()?.toString()) { clipboard = copyBlocks(flow, selected); } else if (mod && key === 'v' && clipboard) { paste(clipboard); clipboard = { ...clipboard, nodes: clipboard.nodes.map(n => ({ ...n, x: n.x + 40, y: n.y + 40 })) }; } else if (mod && key === 'd' && selected.size > 0) duplicate();
@@ -209,7 +215,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const toRun = withInputs(flow, values ?? {});
     const payload = buildFlowPayload(toRun, state);
     payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows)];
-    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }), secretInputValues(toRun));
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }), {
+      secrets: secretInputValues(toRun),
+      // read again during the run: a breakpoint can be set meanwhile, also in a flow it runs
+      breakpoints: () => breakpointsOf(workspaceId, toRun, state.flows),
+    });
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 
@@ -226,6 +236,17 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     pick([id]);
     setCenter(node.x + 104, node.y + 40, { zoom: Math.max(0.8, getZoom()), duration: 200 });
   }
+
+  // where the run is paused comes into view when it is not
+  const pausedBlock = run?.at && blockOf(run.at);
+  useEffect(() => {
+    const node = pausedBlock && nodes.find(n => n.id === pausedBlock);
+    const r = box.current?.getBoundingClientRect();
+    if (!node || !r) return;
+    const from = screenToFlowPosition({ x: r.left, y: r.top });
+    const to = screenToFlowPosition({ x: r.right, y: r.bottom });
+    if (node.x < from.x || node.y < from.y || node.x + 208 > to.x || node.y + 60 > to.y) void setCenter(node.x + 104, node.y + 40, { zoom: getZoom(), duration: 200 });
+  }, [run?.at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
   const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
@@ -258,11 +279,16 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const environment = flowEnvironment(flow, state);
   const settings = only && (
-    <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf}
+    <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf} breakpoint={breakpoints[only.id]} onBreakpoint={on => setPause(only.id, on)}
       onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />
   );
   const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
   const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse);
+
+  const blockItems = (id: string): Array<[string, () => void]> => [
+    ...(breakpoints[id] === undefined ? [['Add a breakpoint', () => setPause(id, true)]] : [[breakpoints[id] ? 'Disable the breakpoint' : 'Enable the breakpoint', () => setPause(id, !breakpoints[id])], ['Remove the breakpoint', () => setPause(id, null)]]) as Array<[string, () => void]>,
+    ...(nodes.find(n => n.id === id)?.type === 'start' ? [] : [['Duplicate', duplicate], ['Delete', remove]] as Array<[string, () => void]>),
+  ];
 
   // ---- phone ----
   const askNext = (after: { id: string; out: string } | null) => { setLinking(null); setMenu({ screen: { x: 0, y: 0 }, at: { x: NaN, y: NaN }, after, requests: false }); };
@@ -380,6 +406,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           {active && (run!.status === 'paused'
             ? <button type="button" className={primaryClass} onClick={control(resumeFlowRun)}><Svg d={ICON.play} className="h-3.5 w-3.5" />Resume</button>
             : <button type="button" className={buttonClass} disabled={!run!.runId} onClick={control(pauseFlowRun)}><Svg d={ICON.pause} className="h-3.5 w-3.5" />Pause</button>)}
+          {run?.status === 'paused' && <button type="button" className={buttonClass} title="Run one block, then pause again" onClick={control(stepFlowRun)}><Svg d={ICON.step} className="h-3.5 w-3.5" />Step</button>}
           {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />Stop</button>}
         </div>
       </div>
@@ -405,7 +432,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       <div className="flex min-h-0 flex-1">
         <div ref={box} tabIndex={-1} className="relative min-w-0 flex-1 outline-none" onKeyDown={onKeyDown} onDrop={onDrop} data-testid="flow-canvas"
           onDragOver={e => { if ([REQUEST_DRAG_TYPE, BLOCK_DRAG_TYPE].some(t => e.dataTransfer.types.includes(t))) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
-          onPointerDownCapture={e => { setShowProblems(false); if (!(e.target as HTMLElement).closest('[data-add-menu]')) { setMenu(null); if (!phone && !(e.target as HTMLElement).closest('input, select, textarea, button')) box.current?.focus({ preventScroll: true }); } }}>
+          onPointerDownCapture={e => { setShowProblems(false); if (!(e.target as HTMLElement).closest('[data-add-menu]')) { setBlockMenu(null); setMenu(null); if (!phone && !(e.target as HTMLElement).closest('input, select, textarea, button')) box.current?.focus({ preventScroll: true }); } }}>
           <TouchContext.Provider value={touch}>
           <ReactFlow<BlockNode>
             nodes={canvasNodes}
@@ -420,6 +447,15 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             nodesConnectable={!phone}
             edgesReconnectable={!phone}
             onNodeClick={onBlockTap}
+            onNodeContextMenu={(e, node) => {
+              if (phone) return;
+              e.preventDefault();
+              if (!selected.has(node.id)) pick([node.id]);
+              setMenu(null);
+              const r = box.current!.getBoundingClientRect();
+              setBlockMenu({ id: node.id, x: Math.max(4, Math.min(e.clientX - r.left, r.width - 200)), y: Math.max(4, Math.min(e.clientY - r.top, r.height - 150)) });
+            }}
+            onMoveStart={() => setBlockMenu(null)}
             onPaneClick={() => setLinking(null)}
             deleteKeyCode={null}
             multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
@@ -435,6 +471,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           </ReactFlow>
           </TouchContext.Provider>
           {nodes.length <= 1 && edges.length === 0 && <p className="pointer-events-none absolute inset-x-0 bottom-8 text-center text-xs text-slate-500">{phone ? 'Tap the + of the Start block to add what comes next.' : 'Drag from the dot of the Start block, or click a block above.'}</p>}
+          {blockMenu && nodes.some(n => n.id === blockMenu.id) && (
+            <div data-add-menu role="menu" aria-label="Block" className="absolute z-20 w-48 rounded border border-slate-600 bg-slate-800 py-1 text-xs text-slate-200 shadow-xl" style={{ left: blockMenu.x, top: blockMenu.y }} onKeyDown={e => { if (e.key === 'Escape') { setBlockMenu(null); box.current?.focus(); } }}>
+              {blockItems(blockMenu.id).map(([label, act], i) => <button key={label} type="button" role="menuitem" autoFocus={i === 0} className="block w-full px-3 py-1.5 text-left hover:bg-slate-700" onClick={() => { act(); setBlockMenu(null); box.current?.focus({ preventScroll: true }); }}>{label}</button>)}
+            </div>
+          )}
           {menu && !phone && (
             <div data-add-menu className="absolute z-20 w-64 rounded border border-slate-600 bg-slate-800 p-1.5 shadow-xl" style={{ left: menu.screen.x, top: menu.screen.y }} onKeyDown={e => { if (e.key === 'Escape') { setMenu(null); box.current?.focus(); } }} aria-label="Add a block" role="dialog">
               {menu.requests

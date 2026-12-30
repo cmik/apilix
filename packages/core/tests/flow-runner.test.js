@@ -783,3 +783,81 @@ test('variables: a secret set for the time of a request, written in JSON or in a
   assert.ok(!/s3cret|line|123/.test(told), told);
   assert.ok(changesIn(out.steps[1]).includes('environment auth added>••••••'));
 });
+
+// ---- breakpoints and steps ----
+/** Runs with breakpoints; `each(pause, state)` decides what to do at each pause: 'resume', 'step' or 'stop'. */
+const debug = async (f, breakpoints, each, payload = {}, options = {}) => {
+  const runState = { paused: false, stopped: false, step: null, breakpoints };
+  const events = [];
+  const onEvent = (event, data) => {
+    events.push(event === 'paused' ? `|${data.nodeId}` : event === 'step-start' ? data.nodeId : '');
+    if (event !== 'paused') return;
+    assert.equal(runState.paused, true);
+    setTimeout(() => { const act = each(data, runState) || 'resume'; if (act === 'stop') runState.stopped = true; else { runState.step = act === 'step' ? 'asked' : null; runState.paused = false; } }, 5);
+  };
+  const out = await executePreparedFlowRun(prepareFlowRun({ flow: f, collections: collections(), ...payload }), { runState, onEvent, tellVariables: true, ...options });
+  return { out, told: events.filter(Boolean).join(' ') };
+};
+const v = (id, value = id) => n(id, 'variable', { name: id, mode: 'value', value });
+
+test('breakpoint: pauses before the block, at each turn, with the variables of the moment; resume, step, stop', async () => {
+  const f = flow([v('a'), n('l', 'loop', { mode: 'count', count: '2' }), v('b'), v('c')], 's>a a>l l>b l.done>c');
+  const seen = [];
+  const { out, told } = await debug(f, { f: ['b'], other: ['c'] }, (at) => { seen.push(at); });
+  passes(out);
+  assert.equal(told, 's a l |b b l |b b l c');
+  assert.deepEqual([seen[0].reason, seen[0].label, seen[0].path], ['breakpoint', 'Variable', [{ nodeId: 'l', turn: 1, of: 2 }]]);
+  assert.deepEqual(seen[1].variables.map((o) => `${o.name}=${o.text}${o.change || ''}`), ['a=a', 'b=b', 'item=2', 'index=1']);
+  // one block at a time, then on
+  const steps = await debug(f, { f: ['a'] }, (at) => (at.nodeId === 'b' ? 'resume' : 'step'));
+  assert.equal(steps.told, 's |a a |l l |b b l b l c');
+  passes(steps.out);
+  const stopped = await debug(f, { f: ['b'] }, () => 'stop');
+  assert.deepEqual([stopped.out.status, stopped.told], ['stopped', 's a l |b']);
+  // taken away during the pause
+  const once = await debug(f, { f: ['b'] }, (_at, state) => { state.breakpoints = {}; });
+  assert.equal(once.told, 's a l |b b l b l c');
+  for (const odd of [undefined, null, [], { f: 'b' }, { __proto__: ['b'] }]) assert.equal((await debug(f, odd, () => 'stop')).out.status, 'passed');
+});
+
+test('breakpoint: every branch waits; a step does one block of the branch that was stopped, then goes on with the others', async () => {
+  const f = flow([n('p', 'parallel', { branches: 2, onFailure: 'stop' }), v('a1'), v('a2'), n('d', 'delay', { ms: 30 }), v('b1'), v('b2'), v('z')], 's>p p.b1>a1 a1>a2 p.b2>d d>b1 b1>b2 p>z');
+  const { out, told } = await debug(f, { f: ['a1'] }, () => 'step');
+  passes(out);
+  assert.equal(told.split(' ').filter((t) => !t.startsWith('|')).length, 9 - 1);
+  const list = told.split(' ');
+  for (const id of ['a1', 'a2', 'b1', 'b2', 'z']) assert.equal(list[list.indexOf(id) - 1], `|${id}`, told); // each one after its own pause
+  assert.ok(list.indexOf('a2') < list.indexOf('b1'), told);
+  // two branches stop at the same time: both are seen
+  const both = await debug(f, { f: ['a1', 'b1', 'z'] }, () => 'resume');
+  assert.deepEqual(both.told.split(' ').filter((t) => t.startsWith('|')), ['|a1', '|b1', '|z']);
+  passes(both.out);
+});
+
+test('breakpoint: in a flow that is run, a step goes in and comes back out', async () => {
+  const inner = sub('in', [v('x'), n('e', 'end')], 's>x x>e');
+  const f = flow([f_('i', 'in'), v('z')], 's>i i>z');
+  const at = await debug(f, { in: ['x'] }, () => 'resume', { flows: [inner] });
+  assert.equal(at.told, 's i s |x x e z');
+  const steps = await debug(f, { f: ['i'] }, () => 'step', { flows: [inner] });
+  assert.equal(steps.told, 's |i i |s s |x x |e e |z z');
+  passes(steps.out);
+});
+
+test('breakpoint: turns at the same time, requests waiting for a place, and a step on a slow request', () => withSlow(async ({ one, seen }) => {
+  const f = flow([n('l', 'loop', { mode: 'count', count: '12', together: 10 }), r('a', 'a'), v('z')], 's>l l>a l.done>z');
+  const cols = [{ _id: 'c1', info: { name: 'One' }, item: [one('a', '/a?ms=20')] }];
+  const { out, told } = await debug(f, { f: ['a'] }, () => 'step', { collections: cols });
+  passes(out);
+  assert.equal(seen.most, 1);
+  assert.deepEqual([told.split(' ').filter((t) => t === '|a').length, told.endsWith('|z z')], [12, true]);
+}));
+
+test('the time of a pause does not count in the time a run may take', async () => {
+  const f = flow([v('a'), v('b')], 's>a a>b');
+  const runState = { paused: false, stopped: false, step: null, breakpoints: { f: ['b'] } };
+  const out = await executePreparedFlowRun(prepareFlowRun({ flow: f, collections: [] }), { maxRuntimeMs: 250, runState, onEvent: (event) => { if (event === 'paused') setTimeout(() => { runState.paused = false; }, 600); } });
+  passes(out);
+  const slow = await run(flow([n('d', 'delay', { ms: 400 }), v('b')], 's>d d>b'), {}, { maxRuntimeMs: 250 });
+  assert.match(slow.message, /ran for more than/);
+});

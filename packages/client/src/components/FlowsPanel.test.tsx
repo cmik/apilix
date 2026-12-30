@@ -106,6 +106,29 @@ describe('the list of flows', () => {
     expect(offered.some(t => t!.includes('home'))).toBe(false);
   });
 
+  it('a breakpoint: from the menu of a block or its settings, disabled, removed; a run gets those that are on', async () => {
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 });
+    const block = () => document.querySelector('[data-block="delay"]')!;
+    const choose = (label: string) => { fireEvent.contextMenu(block()); fireEvent.click(within(screen.getByRole('menu')).getByText(label)); };
+    choose('Add a breakpoint');
+    expect(within(block() as HTMLElement).getByLabelText('Breakpoint')).toBeInTheDocument();
+    expect(screen.getByLabelText('Pause before this block')).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(api.runFlowStream.mock.calls.at(-1)![0]).toMatchObject({ breakpoints: { f: ['d'] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument());
+    choose('Disable the breakpoint');
+    expect(within(block() as HTMLElement).getByLabelText('Disabled breakpoint')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(api.runFlowStream.mock.calls.at(-1)![0]).toMatchObject({ breakpoints: {} });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument());
+    choose('Remove the breakpoint');
+    expect(screen.queryByLabelText(/reakpoint$/)).toBeNull();
+    fireEvent.click(screen.getByLabelText('Pause before this block'));
+    expect(within(block() as HTMLElement).getByLabelText('Breakpoint')).toBeInTheDocument();
+  });
+
   it('on a phone: + adds after an output, an output then a block makes a link, and it can be undone', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     try {
@@ -182,7 +205,7 @@ describe('the settings of a block', () => {
   function Form({ type, data }: { type: 'condition' | 'delay' | 'loop'; data: Record<string, unknown> }) {
     const [d, setD] = useState(data);
     seen = d;
-    return <BlockSettings node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
+    return <BlockSettings onBreakpoint={() => {}} node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
   }
   let seen: Record<string, any> = {};
 
@@ -203,7 +226,7 @@ describe('the settings of a block', () => {
   it('an input has its name and its value on two lines, and can be removed', () => {
     const onPatch = vi.fn();
     const node = { id: 's', type: 'start' as const, x: 0, y: 0, data: { inputs: [{ name: 'id', value: '42' }, { name: 'url', value: 'https://example.com' }] } };
-    render(<BlockSettings node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    render(<BlockSettings onBreakpoint={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
     const row = within(screen.getByRole('group', { name: 'Input 2' }));
     expect(row.getByText('Default value')).toBeInTheDocument();
     // side by side in this narrow panel, the name left no room for the value and the cross

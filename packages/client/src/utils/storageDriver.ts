@@ -49,6 +49,8 @@ const LS_MANIFEST = 'apilix_workspaces';
 const LS_WORKSPACE = (id: string) => `apilix_workspace_${id}`;
 /** The values last given to the inputs of the flows (see flowInputs.ts). */
 export const LS_FLOW_INPUTS = (id: string) => `apilix_flow_inputs_${id}`;
+/** The breakpoints of the flows (see breakpoints.ts). */
+export const LS_FLOW_BREAKPOINTS = (id: string) => `apilix_flow_breakpoints_${id}`;
 const LS_SETTINGS = 'apilix_settings';
 const LS_SYNC_CONFIG = 'apilix_sync_config';
 const LS_SYNC_ACTIVITY = 'apilix_sync_activity';
@@ -141,6 +143,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
   // ── localStorage ──────────────────────────────────────────────────────────
   lsDelete(LS_WORKSPACE(id));
   lsDelete(LS_FLOW_INPUTS(id));
+  lsDelete(LS_FLOW_BREAKPOINTS(id));
   lsDelete(LS_REQUEST_HISTORY(id));
   lsDelete(LS_RUNNER_RECENT(id));
   lsDelete(LS_RUNNER_SAVED(id));

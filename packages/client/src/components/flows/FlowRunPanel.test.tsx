@@ -74,6 +74,20 @@ describe('the results of a run', () => {
     expect(screen.getByText(/Not kept/)).toBeInTheDocument();
   });
 
+  it('a pause: where the run is, with the variables of the moment, until a step is chosen', () => {
+    const at = { nodeId: 'a', type: 'request' as const, label: 'Pay', path: [{ nodeId: 'l', turn: 2, of: 3 }], reason: 'breakpoint' as const, variables: [{ name: 'user', scope: 'flow' as const, text: 'ada' }] };
+    const paused = { ...run, status: 'paused' as const, at, steps: [{ ...step(1, ''), label: 'Before', path: [] }] };
+    const panel = (r: FlowRun) => <FlowRunPanel run={r} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
+    const { rerender } = render(panel(paused));
+    expect(screen.getByTestId('flow-pause-detail')).toHaveTextContent('Paused before Payturn 2 of 3Variables of the flowuserada');
+    fireEvent.click(screen.getByRole('button', { name: /Before/ }));
+    expect(screen.queryByTestId('flow-pause-detail')).toBeNull();
+    rerender(panel({ ...paused, at: { ...at, label: 'Next' } }));
+    expect(screen.getByTestId('flow-pause-detail')).toHaveTextContent('Paused before Next');
+    rerender(panel({ ...paused, status: 'running', at: undefined }));
+    expect(screen.queryByTestId('flow-pause-detail')).toBeNull();
+  });
+
   it('says when the indented body is cut', () => {
     expect(pretty('{"a":1}')).toEqual({ text: '{\n  "a": 1\n}', cut: false });
     const big = pretty(JSON.stringify(Array.from({ length: 30_000 }, () => 1)));

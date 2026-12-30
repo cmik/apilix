@@ -31,7 +31,7 @@ export function Svg({ d, className = 'w-4 h-4' }: { d: string; className?: strin
 }
 
 export const ICON = {
-  play: 'M7 5v14l11-7z', pause: 'M8 5v14M16 5v14', stop: 'M6 6h12v12H6z', back: 'M15 5l-7 7 7 7', undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
+  play: 'M7 5v14l11-7z', step: 'M5 5v14l9-7zM18 5v14', pause: 'M8 5v14M16 5v14', stop: 'M6 6h12v12H6z', back: 'M15 5l-7 7 7 7', undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
   arrange: 'M4 5h5v5H4zM15 5h5v5h-5zM15 15h5v5h-5zM9 7.5h6M12 7.5v10h3', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6 6 18', pencil: 'M4 20h4L19 9l-4-4L4 16z',
 };
 

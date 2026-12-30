@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep, type StepVariable } from '../../utils/flowRun';
+import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep, type PausedAt, type StepVariable } from '../../utils/flowRun';
 import { allDescendants } from '../../utils/childRequests';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
@@ -26,7 +26,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const SCOPE: Record<StepVariable['scope'], string> = { flow: '', loop: 'loop', environment: 'environment', globals: 'globals', collection: 'collection' };
 
 /** What the step changed, then the other variables of the flow. */
-function StepVariables({ step, mask }: { step: FlowStep; mask: (text: string) => string }) {
+function StepVariables({ step, mask }: { step: Pick<FlowStep, 'variables' | 'variablesCut'>; mask: (text: string) => string }) {
   const all = step.variables ?? [];
   const changed = all.filter(v => v.change);
   const others = all.filter(v => !v.change);
@@ -48,6 +48,22 @@ function StepVariables({ step, mask }: { step: FlowStep; mask: (text: string) =>
   );
 }
 
+const placeOf = (path: FlowStep['path']) => path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ');
+
+/** Where the run is paused, with the variables of that moment. */
+function PauseDetail({ at, mask }: { at: PausedAt; mask: (text: string) => string }) {
+  return (
+    <div className="space-y-3 p-3 text-xs" data-testid="flow-pause-detail">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={BLOCKS[at.type]?.text}><BlockIcon type={at.type} /></span>
+        <h3 className="font-semibold text-amber-300">Paused before {at.label}</h3>
+        {at.path.length > 0 && <span className="text-[11px] text-slate-500">{placeOf(at.path)}</span>}
+      </div>
+      <StepVariables step={at} mask={mask} />
+    </div>
+  );
+}
+
 function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep; mask: (text: string) => string; tab: 'result' | 'variables'; onTab: (tab: 'result' | 'variables') => void; onOpenRequest?: () => void }) {
   const r = step.result;
   const told = step.variables !== undefined || step.variablesCut === true;
@@ -59,7 +75,7 @@ function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep;
       <div className="flex flex-wrap items-center gap-2">
         <span className={BLOCKS[step.type]?.text}><BlockIcon type={step.type} /></span>
         <h3 className="font-semibold text-slate-200">{step.label}</h3>
-        {step.path.length > 0 && <span className="text-[11px] text-slate-500">{step.path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ')}</span>}
+        {step.path.length > 0 && <span className="text-[11px] text-slate-500">{placeOf(step.path)}</span>}
         {onOpenRequest && <button type="button" className={`${buttonClass} ml-auto`} onClick={onOpenRequest}>Open in the request builder</button>}
       </div>
       {told && (
@@ -121,12 +137,16 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const active = isActive(run);
+  const { at } = run;
+  // a new pause is what the user waits for
+  useEffect(() => { if (at) setChosen(null); }, [at]);
   useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt]);
   useEffect(() => { if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
-  useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, active, chosen]);
+  useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, at, active, chosen]);
   const failed = !active ? run.steps.find(s => s.step === run.failedStep) : undefined;
   const step = run.steps.find(s => s.step === chosen) ?? failed ?? run.steps[run.steps.length - 1];
+  const waitingShown = !!at && !run.steps.some(s => s.step === chosen);
   // the steps of a flow it runs can be folded under the block that runs it
   const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
   const all = useMemo(() => orderSteps(run.steps), [run.steps]);
@@ -158,7 +178,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
             {branchOf(s) && (i === 0 || branchOf(ordered[i - 1]) !== branchOf(s)) && <li className="px-3 pt-1 text-[10px] font-medium text-slate-400" style={{ paddingLeft: 12 + Math.min(s.path.length - 1, 5) * 12 }}>Branch {branchOf(s)}</li>}
             <li className="flex items-center">
               {s.type === 'flow' && <button type="button" aria-label={`Steps of ${s.label}`} aria-expanded={!folded.has(s.step)} className="shrink-0 pl-2 text-[10px] text-slate-400 hover:text-slate-100" style={{ marginLeft: Math.min(s.path.length, 5) * 12 }} onClick={() => setFolded(was => { const next = new Set(was); if (!next.delete(s.step)) next.add(s.step); return next; })}>{folded.has(s.step) ? '▸' : '▾'}</button>}
-              <button type="button" aria-current={s === step} className={`flex min-w-0 flex-1 items-center gap-2 ${phone ? 'py-2' : 'py-0.5'} pr-3 ${s.type === 'flow' ? 'pl-1' : 'pl-3'} text-left text-xs hover:bg-slate-800 ${s === step ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(blockOf(s)); }}>
+              <button type="button" aria-current={s === step && !waitingShown} className={`flex min-w-0 flex-1 items-center gap-2 ${phone ? 'py-2' : 'py-0.5'} pr-3 ${s.type === 'flow' ? 'pl-1' : 'pl-3'} text-left text-xs hover:bg-slate-800 ${s === step && !waitingShown ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(s.step); onStep(blockOf(s)); }}>
                 <span className={s.ok ? 'text-emerald-400' : 'text-red-400'} style={s.type === 'flow' ? undefined : { marginLeft: Math.min(s.path.length, 5) * 12 }}>{s.ok ? '✓' : '✗'}</span>
                 <span className={`shrink-0 ${BLOCKS[s.type]?.text ?? ''}`}><BlockIcon type={s.type} className="h-3 w-3" /></span>
                 <span className="min-w-0 flex-1 truncate text-slate-200">{s.label}{s.type === 'condition' && <span className="text-slate-400"> → {OUTPUT_LABEL[s.out ?? '']}</span>}{(s.type === 'loop' || s.type === 'parallel') && <span className="text-slate-400"> · {mask(s.message ?? '')}</span>}{s.path.some(l => l.turn) && <span className="text-slate-500"> ({s.path.filter(l => l.turn).map(l => l.turn).join('.')})</span>}</span>
@@ -167,8 +187,9 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
             </li>
             </Fragment>
           ))}
+          {at && <li><button type="button" aria-current={!waitingShown ? undefined : true} className={`flex w-full items-center gap-2 px-3 ${phone ? 'py-2' : 'py-0.5'} text-left text-xs text-amber-300 hover:bg-slate-800 ${waitingShown ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(null); onStep(blockOf(at)); }}><Svg d={ICON.pause} className="h-3 w-3 shrink-0" /><span className="min-w-0 flex-1 truncate">{at.label}</span></button></li>}
         </ol>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{step && <StepDetail key={step.step} step={step} mask={mask} tab={tab} onTab={setTab} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{waitingShown ? <PauseDetail at={at!} mask={mask} /> : step && <StepDetail key={step.step} step={step} mask={mask} tab={tab} onTab={setTab} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
       </div>
     </div>
   );

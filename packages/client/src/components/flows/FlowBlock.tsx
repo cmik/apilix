@@ -2,10 +2,10 @@ import { createContext, memo, useContext, useSyncExternalStore } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
-import { getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
+import { blockOf, getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
 import { BLOCKS, BlockIcon, blockSummary, ICON, OUTPUT_LABEL, Svg } from './flowUi';
 
-export type BlockNode = Node<{ node: FlowNode; runKey: string; /** Method and collection of a request block. */ detail?: string; problems: string[]; warning: boolean }, 'block'>;
+export type BlockNode = Node<{ node: FlowNode; runKey: string; /** Method and collection of a request block. */ detail?: string; problems: string[]; warning: boolean; /** false: kept, but the runs do not pause there. */ breakpoint?: boolean }, 'block'>;
 
 /** On a phone a link is not drawn with the finger: an output has a button that adds the next block, and one that asks for it. */
 export interface TouchOutputs { taken: ReadonlySet<string>; linking: string | null; /** seen from too far to tap one output */ small: boolean; onAdd: (id: string, out: string) => void; onLink: (id: string, out: string) => void }
@@ -18,15 +18,17 @@ const HANDLE = '!h-3 !w-3 !rounded-full !border-2 !border-slate-900 !bg-slate-40
 
 /** A block on the canvas. It reads its own state in the run, so that a step redraws one block and not the canvas. */
 function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) {
-  const { node, runKey, detail, problems, warning } = data;
+  const { node, runKey, detail, problems, warning, breakpoint } = data;
   const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey)?.nodes.get(id));
+  const pausedHere = useSyncExternalStore(subscribeFlowRuns, () => { const at = getFlowRun(runKey)?.at; return !!at && blockOf(at) === id; });
   const touch = useContext(TouchContext);
   const kind = BLOCKS[node.type];
   const name = nodeLabel(node);
   const summary = detail ?? blockSummary(node);
-  const border = run?.state === 'running' ? 'border-orange-400 animate-pulse' : run?.state === 'failed' ? 'border-red-500' : run?.state === 'ok' ? 'border-emerald-500' : problems.length > 0 && !warning ? 'border-amber-600' : 'border-slate-600';
+  const border = pausedHere ? 'border-amber-300 ring-4 ring-amber-300/40' : run?.state === 'running' ? 'border-orange-400 animate-pulse' : run?.state === 'failed' ? 'border-red-500' : run?.state === 'ok' ? 'border-emerald-500' : problems.length > 0 && !warning ? 'border-amber-600' : 'border-slate-600';
   return (
-    <div className={`w-52 rounded-lg border bg-slate-800 text-xs shadow-lg ${border} ${selected ? 'ring-2 ring-orange-500' : ''}`} data-block={node.type} data-run={run?.state}>
+    <div className={`w-52 rounded-lg border bg-slate-800 text-xs shadow-lg ${border} ${selected && !pausedHere ? 'ring-2 ring-orange-500' : ''}`} data-block={node.type} data-run={run?.state} data-paused={pausedHere || undefined}>
+      {breakpoint !== undefined && <span role="img" aria-label={breakpoint ? 'Breakpoint' : 'Disabled breakpoint'} title={breakpoint ? 'Runs pause before this block' : 'Disabled breakpoint'} className={`absolute -left-1.5 -top-1.5 z-10 h-3.5 w-3.5 rounded-full border-2 ${breakpoint ? 'border-slate-900 bg-red-500' : 'border-red-500 bg-slate-900'}`} />}
       {node.type !== 'start' && <Handle type="target" position={Position.Left} isConnectable={isConnectable} className={HANDLE} />}
       <div className="flex items-center gap-2 px-3 pt-2">
         <span className={kind?.text ?? 'text-slate-400'}><BlockIcon type={node.type} /></span>

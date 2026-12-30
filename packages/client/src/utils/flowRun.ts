@@ -1,5 +1,6 @@
-import { pauseRun, resumeRun, runFlowStream, stopRun } from '../api';
+import { pauseRun, resumeRun, runFlowStream, setRunBreakpoints, stepRun, stopRun } from '../api';
 import type { ConsoleEntry, FlowNodeType, RunnerIterationResult } from '../types';
+import { subscribeBreakpoints } from './breakpoints';
 import { allDescendants } from './childRequests';
 import { consoleEntries } from './consoleEntries';
 
@@ -33,11 +34,16 @@ export interface FlowStep {
 
 export interface StepVariable { name: string; scope: 'flow' | 'loop' | 'environment' | 'globals' | 'collection'; /** None when it was removed. */ text?: string; change?: 'added' | 'changed' | 'removed'; was?: string }
 
+/** Where a run is paused: before this block, for a breakpoint or after a step. */
+export interface PausedAt extends Pick<FlowStep, 'nodeId' | 'type' | 'label' | 'path' | 'variables' | 'variablesCut'> { reason: 'breakpoint' | 'step' }
+
 export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number; /** One of those that ran at the same time failed. */ failed?: boolean }
 
 export interface FlowRun {
   status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
   message: string;
+  /** None when the user asked for the pause: it can then be anywhere. */
+  at?: PausedAt;
   runId: string | null;
   startedAt: number;
   durationMs: number;
@@ -100,7 +106,7 @@ export function orderSteps(steps: readonly FlowStep[]): FlowStep[] {
 }
 
 /** The block of the flow on the canvas a step belongs to: for the steps of a flow it runs, the one that runs it. */
-export const blockOf = (step: FlowStep): string => step.path.find(p => p.flow !== undefined)?.nodeId ?? step.nodeId;
+export const blockOf = (step: Pick<FlowStep, 'nodeId' | 'path'>): string => step.path.find(p => p.flow !== undefined)?.nodeId ?? step.nodeId;
 /** Is it a step of a flow that the flow runs? Its blocks can have the ids of those on the canvas. */
 export const isInner = (step: Pick<FlowStep, 'path'>): boolean => (step.path ?? []).some(p => p.flow !== undefined);
 
@@ -132,27 +138,41 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }
+  if (event === 'paused') return { ...now, status: 'paused', at: data as PausedAt };
   if (event === 'flow-end') {
     const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number };
-    return { ...now, failedStep: end.failedStep, status: end.status, message: end.message, durationMs: end.durationMs };
+    return { ...now, at: undefined, failedStep: end.failedStep, status: end.status, message: end.message, durationMs: end.durationMs };
   }
-  if (event === 'error') return { ...now, status: 'failed', message: (data as { error: string }).error };
+  if (event === 'error') return { ...now, at: undefined, status: 'failed', message: (data as { error: string }).error };
   return run;
 }
 
-/** Run a flow; the promise ends with the run. Nothing is started when it is already running. */
-export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, secrets: string[] = []): Promise<void> {
+/**
+ * Run a flow; the promise ends with the run. Nothing is started when it is already running.
+ * `breakpoints`: the blocks it pauses before, read again when the user changes them.
+ */
+export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints }: { secrets?: string[]; breakpoints?: () => Record<string, string[]> } = {}): Promise<void> {
   if (isActive(runs.get(key))) return;
+  let sent = JSON.stringify(breakpoints?.() ?? {});
+  const tellBreakpoints = () => {
+    const { runId } = runs.get(key)!;
+    const now = JSON.stringify(breakpoints?.() ?? {});
+    if (!runId || now === sent) return;
+    sent = now;
+    setRunBreakpoints(runId, JSON.parse(now)).catch(() => { /* the run has just ended */ });
+  };
+  const forget = subscribeBreakpoints(tellBreakpoints);
   const stop = new AbortController();
   running.set(key, { stop });
   put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets });
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
     const run = runs.get(key)!;
-    put(key, { ...run, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
+    put(key, { ...run, at: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
   };
   try {
-    await runFlowStream(payload, (event, data) => {
+    await runFlowStream(breakpoints ? { ...payload, breakpoints: JSON.parse(sent) } : payload, (event, data) => {
       put(key, applyFlowEvent(runs.get(key)!, event, data));
+      if (event === 'run-id') tellBreakpoints(); // changed while it was being started
       const { result } = data as FlowStep;
       if (event === 'step-end' && result) for (const entry of consoleEntries(result)) onConsole(entry);
     }, stop.signal);
@@ -161,6 +181,7 @@ export async function startFlowRun(key: string, payload: Record<string, unknown>
     if (stop.signal.aborted) end('Stopped', 'stopped');
     else end((e as Error).message);
   } finally {
+    forget();
     running.delete(key);
   }
 }
@@ -173,13 +194,21 @@ export async function pauseFlowRun(key: string): Promise<void> {
   if (now.status === 'running') put(key, { ...now, status: 'paused' });
 }
 
-export async function resumeFlowRun(key: string): Promise<void> {
+/** Shown as running at once: the next pause can come before the answer, and a second click would let it go too. */
+async function goOn(key: string, act: (runId: string) => Promise<void>): Promise<void> {
   const run = runs.get(key);
   if (run?.status !== 'paused' || !run.runId) return;
-  await resumeRun(run.runId);
-  const now = runs.get(key)!;
-  if (now.status === 'paused') put(key, { ...now, status: 'running' });
+  put(key, { ...run, status: 'running', at: undefined });
+  try { await act(run.runId); } catch (e) {
+    const now = runs.get(key)!;
+    if (now.status === 'running' && now.runId === run.runId) put(key, { ...now, status: 'paused', at: run.at });
+    throw e;
+  }
 }
+/** To the next breakpoint, or to the end. */
+export const resumeFlowRun = (key: string): Promise<void> => goOn(key, resumeRun);
+/** One block, then pause again. */
+export const stepFlowRun = (key: string): Promise<void> => goOn(key, stepRun);
 
 /** Stop a run: the request being sent ends first. When the server does not answer, the connection is cut, which stops it too. */
 export async function stopFlowRun(key: string): Promise<void> {

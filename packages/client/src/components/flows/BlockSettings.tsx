@@ -32,6 +32,9 @@ export interface BlockSettingsProps {
   onLabel: (label: string) => void;
   onOpenRequest: (collectionId: string, requestId: string) => void;
   onOpenFlow: (id: string) => void;
+  /** true: the runs pause before this block; false: the breakpoint is kept but disabled. */
+  breakpoint?: boolean;
+  onBreakpoint: (on: boolean | null) => void;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
@@ -62,7 +65,7 @@ function NumberField({ label, value, min, max, hint, onChange }: { label: string
 }
 
 export default function BlockSettings(props: BlockSettingsProps) {
-  const { node, problems, readOnly, onPatch, onLabel } = props;
+  const { node, problems, readOnly, onPatch, onLabel, breakpoint, onBreakpoint } = props;
   const kind = BLOCKS[node.type];
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-3 p-3" aria-label="Block settings">
@@ -71,6 +74,10 @@ export default function BlockSettings(props: BlockSettingsProps) {
         <h3 className="text-xs font-semibold text-slate-200">{kind?.label ?? 'Unknown block'}</h3>
       </div>
       <p className="text-[11px] text-slate-500">{kind?.help ?? 'This block was made with a newer version of Apilix.'}</p>
+      <div className="flex min-h-6 items-center gap-2 text-[11px] text-slate-300">
+        <label className="flex min-w-0 flex-1 items-center gap-2" title="Only on this device: not exported nor synced. Schedules and the command line do not pause."><input type="checkbox" className="accent-red-500" checked={breakpoint !== undefined} onChange={e => onBreakpoint(e.target.checked ? true : null)} />Pause before this block</label>
+        {breakpoint !== undefined && <button type="button" className="shrink-0 text-slate-400 underline hover:text-slate-200" onClick={() => onBreakpoint(!breakpoint)}>{breakpoint ? 'Disable' : 'Enable'}</button>}
+      </div>
       {problems.length > 0 && <ul className="space-y-1 rounded border border-amber-800 bg-amber-900/20 px-2 py-1.5 text-[11px] text-amber-300">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
       {kind && node.type !== 'start' && (
         <Field label="Name"><input className={fieldClass} maxLength={MAX_NAME} value={str(node.label)} placeholder={nodeLabel({ ...node, label: undefined })} onChange={e => onLabel(e.target.value)} /></Field>
