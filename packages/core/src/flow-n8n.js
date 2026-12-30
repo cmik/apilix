@@ -76,7 +76,7 @@ function emitParts(pieces) {
   const template = parts.map((p) => p.text).join('');
   if (parts.every((p) => p.code === undefined)) return template.startsWith('=') || template.includes('{{') ? `={{ ${literal(template)} }}` : template;
   if (parts.length === 1) return `={{ ${parts[0].code} }}`;
-  const plain = parts.every((p, i) => p.code !== undefined || (!p.text.includes('{{') && !(parts[i + 1] && /[{\\]$/.test(p.text))));
+  const plain = parts.every((p, i) => p.code !== undefined || (!p.text.includes('{{') && !p.text.includes('\\\\') && !(parts[i + 1] && /[{\\]$/.test(p.text))));
   if (plain) return `=${parts.map((p) => (p.code === undefined ? p.text : `{{ ${p.code} }}`)).join('')}`;
   return `={{ ${parts.map((p) => (p.code === undefined ? literal(p.text) : `(${p.code})`)).join(' + ')} }}`;
 }
@@ -250,7 +250,7 @@ function convertFlow(raw, all, isMain) {
     const gives = (n) => (n.response !== undefined && (!blockId || n.response === blockId) ? responseIn(n) : undefined);
     const sources = givers(node, gives);
     if (sources.found.length > 1 && !several.has('')) { several.add(''); severalOf(sources.found, 'The last response is given'); }
-    return latest(sources, gives, '({})');
+    return latest(sources, gives, '(undefined)');
   };
 
   // ── the values the flow starts with ──
@@ -313,18 +313,22 @@ function convertFlow(raw, all, isMain) {
   function valueFor(name, collectionId, { onlyShared, orNothing }) {
     const { value: found, collection } = fromCollections(name, collectionId);
     const value = found ?? '';
-    // one name can have a value for each collection
+    // one name can have a value for each collection, also when it has to be filled in: it may be a secret of that one
+    const blank = value === '' || value === REDACTED;
+    const owner = blank && found !== undefined ? collectionId : null;
     let key = name;
-    for (let i = 1; known.has(key) && (known.get(key).input ? onlyShared || !inputs.has(name) || key !== name : known.get(key).text !== value); i++) key = `${name} (${known.get(name).input && i === 1 ? 'environment' : collection || 'other'}${i > 1 ? ` ${i}` : ''})`;
+    for (let i = 1; known.has(key) && (known.get(key).input ? onlyShared || !inputs.has(name) || key !== name : known.get(key).text !== value || known.get(key).owner !== owner); i++) key = `${name} (${known.get(name).input && i === 1 ? 'environment' : collection || 'other'}${i > 1 ? ` ${i}` : ''})`;
     if (!known.has(key)) {
       // the environment is common to the flows: the one that runs this one gives what it knows of it
-      if (!isMain && !asks.has(name)) asks.set(name, value !== '' && value !== REDACTED);
-      known.set(key, { key, text: value, value: () => (isMain ? emitParts([{ text: value }]) : `={{ ${field('', name)} ?? ${literal(value)} }}`) });
-      if (value === '' || value === REDACTED) { if (isMain) all.missing.add(key); } else overridden(name);
+      if (!isMain) { asks.add(name); if (blank) blanks.set(blankName(name, owner), { name, owner }); }
+      known.set(key, { key, text: value, owner, value: () => (isMain ? emitParts([{ text: value }]) : `={{ ${field('', name)} ?? ${blank ? `${field('', blankName(name, owner))} ?? ` : ''}${literal(value)} }}`) });
+      if (blank) { if (isMain) all.missing.add(key); } else overridden(name);
     }
     return orNothing && found === undefined ? `(${ownValue(key)} || undefined)` : ownValue(key);
   }
-  const asks = new Map(); // name -> has it a value of its own, without the flow that runs this one?
+  const asks = new Set(); // what the flow that runs this one can give: a script there may have kept it
+  const blanks = new Map(); // and what has to be filled in there, for one collection or for all: name in the item -> { name, owner }
+  const blankName = (name, owner) => `${name} (to fill in${owner ? `, ${owner}` : ''})`;
 
   // ── rules ──
   const TRUE = { type: 'boolean', operation: 'true', singleValue: true };
@@ -376,12 +380,13 @@ function convertFlow(raw, all, isMain) {
       if (a.op === 'class') return isTrue(`String(${status})[0] === ${literal(against.trim()[0] || '')}`);
       return compare(status, a.op, against.trim(), read);
     }
+    if (a.type === 'header' && a.op === 'not-exists') return isTrue(`${response} !== undefined && ${pick({ pick: 'header', header: a.name }, response)} === undefined`);
     if (a.type === 'header') return compare(pick({ pick: 'header', header: a.name }, response), a.op, against, read);
     if (a.type === 'body') {
       const text = bodyText(response);
       // a file is apart, and an empty JSON becomes {}
       const filled = `(!!${response.replace(/\.last\(0\)\?\.json/g, '.last(0)?.binary')} || (${response}?.headers?.["content-length"] !== "0" && ${text}.trim() !== ""))`;
-      if (a.op === 'is-empty') return isTrue(`!${filled}`);
+      if (a.op === 'is-empty') return isTrue(`${response} !== undefined && !${filled}`);
       if (a.op === 'not-empty') return isTrue(filled);
       if (a.op === 'is-json') return isTrue(`${filled} && ${bodyJson(response)} !== undefined`);
       return compare(text, a.op, against, read);
@@ -519,9 +524,10 @@ function convertFlow(raw, all, isMain) {
     let rest = false;
     for (const codeText of entry.codes) {
       const bodies = new Set();
-      for (const rawLine of codeText.slice(0, 100000).split(/[\n;]/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('//')) continue;
+      // a comment goes to the end of its line, whatever it holds
+      const pieces = codeText.slice(0, 100000).split(/[\r\n\u2028\u2029]/).flatMap((row) => { const all = row.split(';').map((x) => x.trim()); const end = all.findIndex((x) => x.startsWith('//')); return end < 0 ? all : all.slice(0, end); });
+      for (const line of pieces) {
+        if (!line) continue;
         const json = /^(?:const|let|var) (\w{1,60})\s?=\s?(?:apx|pm)\.response\.json\(\)$/.exec(line);
         if (json) { bodies.add(json[1]); continue; }
         const set = /^(?:apx|pm)\.(?:environment|globals|collectionVariables|variables)\.set\(\s?(["'])([^"'{}\\]{1,200})\1\s?,\s?((?:apx|pm)\.response\.json\(\)|\w{1,60})((?:\??\.[A-Za-z_]\w{0,99}|\[\d{1,9}\]){0,30})\s?\)$/.exec(line);
@@ -709,6 +715,7 @@ function convertFlow(raw, all, isMain) {
         const end = within(at(merge, i), after);
         end.branch = end;
         end.back = new Map([...((after && after.back) || new Map()).keys()].map((loop) => [loop, end])); // going back ends the branch
+        end.back.set(block.id, end);
         bodies.push(() => wire(node, 0, follow(block, o, end)));
       });
     },
@@ -720,10 +727,12 @@ function convertFlow(raw, all, isMain) {
       const passed = entry(block, setNode(`${label}: inputs`, () => {
         const read = reader(passed, block);
         // what no script keeps: what this flow was given, or a value to fill in. Never that of a collection of this flow, which the other does not see
-        const received = (name) => { if (!asks.has(name)) asks.set(name, inner.asks.get(name)); return field(`$(${literal(trigger.name)}).last()`, name); };
-        const readShared = reader(passed, block, undefined, { onlyShared: true, without: (name) => (!isMain ? received(name) : inner.asks.get(name) ? 'undefined' : valueFor(name, null, { onlyShared: true })) });
+        const received = (name) => field(`$(${literal(trigger.name)}).last()`, name);
+        if (!isMain) { for (const name of inner.asks) asks.add(name); for (const [key, blank] of inner.blanks) blanks.set(key, blank); }
+        const readShared = reader(passed, block, undefined, { onlyShared: true, without: (name) => (isMain ? 'undefined' : received(name)) });
         const isKept = (name) => givers(passed, (n) => (n.shared && Object.prototype.hasOwnProperty.call(n.writes, name) ? true : undefined)).found.length > 0;
-        return [...d.inputs.map((i) => [i.name, emit(i.value, read)]), ...[...inner.asks].filter(([name, has]) => !d.inputs.some((i) => i.name === name) && (!has || !isMain || isKept(name))).map(([name]) => [name, `={{ ${readShared(name)} }}`])];
+        return [...d.inputs.map((i) => [i.name, emit(i.value, read)]), ...[...inner.asks].filter((name) => !d.inputs.some((i) => i.name === name) && (!isMain || isKept(name))).map((name) => [name, `={{ ${readShared(name)} }}`]),
+          ...[...inner.blanks].map(([key, { name, owner }]) => [key, `={{ ${isMain ? valueFor(name, owner, { onlyShared: true }) : received(key)} }}`])];
       }, []));
       const failed = lazyIf(block, 'failure', after);
       const inner = convertFlow(called, all, false);
@@ -796,12 +805,18 @@ function convertFlow(raw, all, isMain) {
   for (let i = 0; ;) {
     if (i < wires.length) { const w = wires[i++]; if (w.to.lazy) w.to = w.to.lazy(); } else if (bodies.length > 0) bodies.shift()(); else break;
   }
-  const linked = wires.filter((w) => w.to && w.to.node).map((w) => ({ from: w.from, out: w.out, to: w.to.node, in: w.to.in }));
+  const everyLink = wires.filter((w) => w.to && w.to.node).map((w) => ({ from: w.from, out: w.out, to: w.to.node, in: w.to.in }));
+  // what nothing leads to is not in the workflow: nothing may read it
+  const reached = new Set([trigger]);
+  const leads = new Map();
+  for (const w of everyLink) leads.set(w.from, [...(leads.get(w.from) || []), w.to]);
+  for (const n of reached) for (const to of leads.get(n) || []) reached.add(to);
+  const linked = everyLink.filter((w) => reached.has(w.from));
   for (const w of linked) { into.set(w.to, [...(into.get(w.to) || []), w]); out.set(w.from, [...(out.get(w.from) || []), w.to]); }
   // "Values" comes last: the others say what it holds
-  for (const n of [...nodes.filter((x) => x !== values), values]) if (typeof n.parameters === 'function') n.parameters = n.parameters();
+  for (const n of [...nodes.filter((x) => x !== values && reached.has(x)), values]) if (typeof n.parameters === 'function') n.parameters = n.parameters();
   if (flow.nodes.some((n) => n.type !== 'cleanup' && n !== start && ![...made.values()].some((m) => m.has(n.id)))) note(null, 'The blocks that nothing leads to are left out', 'check');
-  return { workflow: workflowOf(flow, nodes, linked), outputs, asks, kept };
+  return { workflow: workflowOf(flow, nodes, linked), outputs, asks, blanks, kept };
 }
 
 /** The nodes in columns, in the order they run. */
@@ -865,7 +880,7 @@ function flowToN8n(file, { otherVariables = [], settings = {} } = {}) {
   if (all.missing.size > 0) all.note('Values', `Fill in: ${[...all.missing].slice(0, 20).join(', ')}${all.missing.size > 20 ? '…' : ''}`, 'todo');
   const masked = JSON.stringify(workflow).split(REDACTED).length - 1;
   if (masked > 0) all.note('', `Replace the ${masked} masked value${masked === 1 ? '' : 's'} (<redacted>), better with credentials of n8n`, 'todo');
-  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'n8n reads a JSON response itself: whole numbers of more than 15 digits are rounded, an empty one becomes an empty object, and one that cannot be read is an error. What comes as a file (application/octet-stream) cannot be read by the next blocks', 'check');
+  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'n8n reads a JSON response itself: whole numbers of more than 15 digits are rounded, an empty one becomes an empty object, and one that cannot be read is an error. What comes as a file (application/octet-stream) cannot be read by the next blocks, nor a value in an XML response without the XML node of n8n', 'check');
   if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'The cookies that a response sets are not sent again by the next requests', 'check');
   notes.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'todo' ? -1 : 1));
   const lines = (kind) => notes.filter((n) => n.kind === kind).slice(0, 40).map((n) => `- ${n.block ? `**${plain(n.block)}**: ` : ''}${plain(n.text)}`);

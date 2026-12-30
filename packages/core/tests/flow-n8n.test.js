@@ -106,6 +106,38 @@ test('the settings n8n has to be given are named', () => {
   assert.ok(notes.some((x) => x.kind === 'todo' && /the proxy/.test(x.text)));
 });
 
+test('what is in a comment of a script stays there', () => {
+  const event = [{ listen: 'test', script: { exec: ["// const old = 1; pm.environment.set('tok', pm.response.json().old)", "pm.environment.set('id', pm.response.json().id); // pm.environment.set('x', pm.response.json().x)"] } }];
+  const r = convert([R('a')], [e('s', 'next', 'a')], [req('a', {}, { event })]);
+  assert.deepEqual(byName(r.workflow, 'a: variables').parameters.assignments.assignments.map((a) => a.name), ['id']);
+});
+
+test('no expression reads a node that is not in the workflow', () => {
+  const nodes = [n('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'status', op: 'equals', value: '200' } }] }), n('p', 'parallel', { branches: 2 }), n('x', 'end', { status: 'failure', message: 'no' }), n('y', 'end', { status: 'failure', message: 'no' }), R('d')];
+  const r = convert(nodes, [e('s', 'next', 'c'), e('c', 'true', 'p'), e('p', 'b1', 'x'), e('p', 'b2', 'y'), e('p', 'done', 'd')], [req('d')]);
+  const names = new Set(r.workflow.nodes.map((x) => x.name));
+  for (const [, name] of JSON.stringify(r.workflow).replace(/\\"/g, '"').matchAll(/\$\("([^"]*)"\)/g)) assert.ok(names.has(name), name);
+});
+
+test('a secret to fill in is asked for each collection, and goes to its requests only', () => {
+  const block = (id) => n(id, 'request', { collectionId: id, requestId: id, name: id });
+  const run = (id) => n('g', 'flow', { flowId: id, name: id, inputs: [] });
+  const L = { id: 'L', name: 'L', nodes: [n('s', 'start'), block('one'), block('two')], edges: [e('s', 'next', 'one'), e('one', 'success', 'two')] };
+  const M = { id: 'M', name: 'M', nodes: [n('s', 'start'), run('L')], edges: [e('s', 'next', 'g')] };
+  const F = { id: 'F', name: 'F', nodes: [n('s', 'start'), run('M')], edges: [e('s', 'next', 'g')] };
+  const collections = ['one', 'two'].map((id) => ({ _id: id, info: { name: id }, variable: [{ key: 'token', value: '' }], item: [req(id, { header: [{ key: 'X', value: '{{token}}' }] })] }));
+  const { workflow, notes } = flowToN8n({ flow: F, flows: [F, M, L], collections });
+  const set = (w, name) => byName(w, name).parameters.assignments.assignments;
+  const inner = (w) => JSON.parse(w.nodes.find((x) => x.type.endsWith('.executeWorkflow')).parameters.workflowJson);
+  assert.equal(set(workflow, 'Values').filter((a) => a.name.startsWith('token')).length, 2);
+  assert.match(notes.find((x) => /Fill in/.test(x.text)).text, /token, .*token \(two\)/);
+  const l = inner(inner(workflow));
+  const values = Object.fromEntries(set(l, 'Values').map((a) => [a.name, a.value]));
+  assert.match(values.token, /\(to fill in, one\)/);
+  assert.match(values['token (two)'], /\(to fill in, two\)/);
+  assert.match(byName(l, 'two').parameters.headerParameters.parameters[0].value, /token \(two\)/);
+});
+
 test('a name is never an expression', () => {
   const nodes = [R('a', { }), n('w', 'wait', { collectionId: 'c', requestId: 'a', name: 'a', rules: [{ on: 'response', assertion: { type: 'status', op: 'equals', value: '200' } }] }, { label: '={{ $env.B }}' }), n('v', 'variable', { name: '=v', mode: 'value', value: '1' }, { label: '=1+1' })];
   nodes[0].label = '={{ $env.SECRET }}';
