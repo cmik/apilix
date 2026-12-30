@@ -1546,7 +1546,7 @@ async function runFlowCommand(args, io) {
   if (unknown !== undefined) throw new Error(`--allow-script-secrets-of: no collection has the id "${unknown}"`);
 
   const warn = (text) => io.stderr.write(`Warning: ${text}\n`);
-  for (const note of workspace.notes || []) if (note.about !== 'environment' || !f.environment) warn(note.text);
+  for (const note of workspace.notes || []) if (!(note.about === 'environment' && f.environment) && !(note.orGlobals && f.globals)) warn(note.text);
   const environmentJson = f.environment ? await readJsonFile(io, f.environment, 'environment') : chooseEnvironment(workspace, flow, f.env);
   const globalsJson = f.globals ? await readJsonFile(io, f.globals, 'globals') : null;
   const environment = normalizeEnvironment(environmentJson);

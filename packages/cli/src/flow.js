@@ -8,6 +8,32 @@ const { normalizePattern } = require('@apilix/core/domain-allowlist');
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
+const someNames = (names) => `${names.slice(0, 10).join(', ')}${names.length > 10 ? '…' : ''}`;
+
+/** What is asked for by {{name}} in a flow file, and nothing in it gives. */
+function namesToGive(file) {
+  const given = new Set(file.collections.flatMap((c) => (Array.isArray(c.variable) ? c.variable : []).filter((v) => isObject(v) && !v.disabled).map((v) => v.key)));
+  const items = [];
+  for (const node of file.flows.flatMap((f) => f.nodes)) {
+    const d = isObject(node) && isObject(node.data) ? node.data : {};
+    for (const v of [...(Array.isArray(d.inputs) ? d.inputs : []), ...(Array.isArray(d.values) ? d.values : [])]) if (isObject(v)) given.add(v.name);
+    if (node.type === 'variable') given.add(d.name);
+    if (node.type === 'loop') { given.add(d.indexVar || 'index').add(d.itemVar || 'item'); items.push(`${d.itemVar || 'item'}.`); }
+  }
+  const asked = [...JSON.stringify([file.flows, file.collections]).matchAll(/\{\{([^{}"\\]{1,200})\}\}/g)].map((m) => m[1].trim());
+  return [...new Set(asked)].filter((name) => name && !name.startsWith('$') && !given.has(name) && !items.some((start) => name.startsWith(start)));
+}
+
+/** The scripts of the requests that wait for a review: they do not run. */
+function countPending(v, depth = 0) {
+  if (!v || typeof v !== 'object' || depth > 100) return 0;
+  if (Array.isArray(v)) return v.reduce((n, x) => n + countPending(x, depth + 1), 0);
+  return Object.entries(v).reduce((n, [key, x]) => n + (key === 'apilixPendingEvent' && Array.isArray(x) ? x.length : key === 'apilixPendingScript' && typeof x === 'string' && x.trim() ? 1 : countPending(x, depth + 1)), 0);
+}
+
+/** The variables flagged secret, which the export empties. */
+const emptySecrets = (o) => [...(Array.isArray(o.variable) ? o.variable : []).filter((v) => isObject(v) && (v.type === 'secret' || v.secret === true) && !v.value && !v.disabled).map((v) => v.key), ...(Array.isArray(o.item) ? o.item : []).filter(isObject).flatMap(emptySecrets)];
+
 /** What a flow file holds, as a workspace. It has neither the values of its environment nor the database connections. */
 function fromFlowFile(json) {
   const file = readFlowPackage(json);
@@ -16,9 +42,15 @@ function fromFlowFile(json) {
   const start = file.flow.nodes.find((n) => isObject(n) && n.type === 'start');
   const environment = file.environments.find((e) => isObject(start) && isObject(start.data) && e._id === start.data.environmentId);
   if (environment) notes.push({ about: 'environment', text: `the values of the environment "${environment.name}" are not in a flow file: pass them with --environment.` });
+  const secrets = [...new Set(file.collections.flatMap(emptySecrets))];
+  if (secrets.length > 0) notes.push({ about: 'environment', text: `the secret variables are empty in a flow file: give ${someNames(secrets)} a value with --environment.` });
+  const unknown = namesToGive(file);
+  if (unknown.length > 0 && !environment) notes.push({ about: 'environment', orGlobals: true, text: `nothing in the file gives a value to ${someNames(unknown)}: unless a script does, pass it with --environment or --globals.` });
+  const pending = countPending(file.collections);
+  if (pending > 0) notes.push({ text: `${pending} script(s) of the requests waited for a review when the flow was exported: they do not run, nor do their tests. Enable them in the app and export the flow again.` });
   if (file.masked > 0) notes.push({ text: `${file.masked} value(s) were masked by the export: replace each <redacted> in the file, or the requests are sent with it.` });
   if (file.databases.length > 0) notes.push({ text: `the database connections are not in a flow file (${file.databases.map((d) => d.name).join(', ')}): use an export of the workspace for the requests that need them.` });
-  return { flows: file.flows, collections: file.collections, environments: file.environments.map((e) => ({ ...e, values: [] })), responseSchemas: file.responseSchemas, mainFlow: file.flow.id, notes };
+  return { flows: file.flows, collections: file.collections, environments: file.environments.map((e) => ({ ...e, values: [] })), responseSchemas: file.responseSchemas, ...(json.allowedDomains === undefined ? {} : { allowedDomains: json.allowedDomains }), mainFlow: file.flow.id, notes };
 }
 
 /** The workspace of an export of the app (`{ apilixWorkspaceExport, data }`), of a workspace file or of a flow file. */
