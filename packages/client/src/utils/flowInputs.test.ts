@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApilixFlow, AppState } from '../types';
 import { deleteWorkspace } from './storageDriver';
-import { forgetInputs, knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from './flowInputs';
+import { forgetInputs, isSecretInput, knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from './flowInputs';
 
 beforeEach(() => localStorage.clear());
 const none = new Set<string>();
@@ -41,9 +41,17 @@ describe('the values given to the inputs of a flow', () => {
     const inner = { id: 'in', name: 'In', version: 1, nodes: [node('s', 'start', { inputs: [{ name: 'password', value: '' }] })], edges: [] };
     const flow = { id: 'f', name: 'F', version: 1, nodes: [node('s', 'start', { inputs: [{ name: 'apiKey', value: 'typed-one' }, { name: 'token', value: '{{t}}' }, { name: 'user', value: 'ada-l' }] }), node('i', 'flow', { flowId: 'in' }), node('r', 'request', { collectionId: 'c', requestId: 'r' })], edges: [] } as unknown as ApilixFlow;
     expect(secretInputNames(flow, [flow, inner as unknown as ApilixFlow])).toEqual(['apiKey', 'token', 'password']);
-    expect(secretInputValues(flow)).toEqual(['typed-one']);
-    const state = { flows: [flow], environments: [], globalVariables: {}, globalVariableMeta: {}, collections: [{ _id: 'c', item: [], variable: [{ key: 'client', value: 's3cret', type: 'secret' }, { key: 'plain', value: 'open' }] }], collectionVariables: { c: { client: 'n3wer' } } } as unknown as AppState;
-    expect([...knownSecrets(flow, state)].sort()).toEqual(['n3wer', 's3cret']);
+    expect(secretInputValues(flow, [], {})).toEqual(['typed-one']);
+    const more = { ...flow, nodes: [node('s', 'start', { inputs: [{ name: 'password', value: 'p@ss "{{suffix}}' }, { name: 'token', value: 'left-{{later}}' }, { name: 'zipCode', value: '75001' }] }), node('i', 'flow', { flowId: 'in', inputs: [{ name: 'password', value: 'given-one' }] })] } as unknown as ApilixFlow;
+    const deep = { ...inner, nodes: [node('s', 'start', { inputs: [{ name: 'password', value: 'by-default' }] })] } as unknown as ApilixFlow;
+    const hidden = secretInputValues(more, [more, deep], { suffix: 'x y' });
+    for (const v of ['p@ss "x y', 'p@ss \\"x y', 'p%40ss+%22x+y', 'p%40ss%20%22x%20y', 'left-', 'given-one', 'by-default']) expect(hidden).toContain(v);
+    expect(hidden).not.toContain('75001');
+    expect(['postal_code', 'countryCode', 'primaryKey', 'status-code', 'password', 'apiKey', 'code', 'pin', 'secret_key'].map(isSecretInput)).toEqual([false, false, false, false, true, true, true, true, true]);
+    const state = { flows: [flow], environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'disabled-one', secret: true, enabled: false }] }], globalVariables: {}, globalVariableMeta: {}, collections: [{ _id: 'c', item: [], variable: [{ key: 'client', value: 's3cret', type: 'secret' }, { key: 'plain', value: 'open' }] }], collectionVariables: { c: { client: 'n3wer' } } } as unknown as AppState;
+    expect([...knownSecrets(state)].sort()).toEqual(['disabled-one', 'n3wer', 's3cret']);
+    rememberInputs('w', 'f', { password: 'hopper-1906', confirm: 'hopper-1906', login: 'ada:hopper-1906', user: 'ada' }, none);
+    expect(lastInputs('w', 'f')).toEqual({ user: 'ada' });
   });
 
   it('take the place of the default values for one run', () => {

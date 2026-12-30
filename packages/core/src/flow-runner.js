@@ -295,6 +295,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let laneCount = 0;
   let stepLane = 0;
   const waiting = new Set();
+  /** The lane whose block was told at the pause, and whether it was stopped meanwhile: another one then tells its own. */
+  let announced = 0;
+  let orphan = false;
   const isBreakpoint = (graph, node) => {
     const all = runState.breakpoints;
     return isObject(all) && has(all, graph.id) && Array.isArray(all[graph.id]) && all[graph.id].includes(node.id);
@@ -303,25 +306,30 @@ async function executePreparedFlowRun(prepared, options = {}) {
    * Wait until a lane may do its next block. 'stopped', or 'go'.
    * A step is 'asked', then 'running' in one lane, until this lane or one it started comes to its next block, or is 'over'
    * when the lane ended first: the next lane that comes to a block pauses the run. Meanwhile the others wait.
+   * `visit.seen`: the run was already paused before this block, for this turn.
    */
-  async function gate({ family, halt, graph }, node, told) {
+  async function gate({ family, halt, graph }, visit, told) {
+    const { node } = visit;
     const me = family[family.length - 1];
-    let released = false;
-    const pause = (reason) => { runState.paused = true; runState.step = null; stepLane = me; released = true; send('paused', { ...told(), reason }); };
+    const pause = (reason) => { runState.paused = true; runState.step = null; stepLane = me; announced = me; orphan = false; visit.seen = true; send('paused', { ...told(), reason }); };
     waiting.add(me);
     try {
       for (;;) {
-        if ((await waitForResume(halt)) === 'stopped') return 'stopped';
-        if (runState.paused) continue; // another lane, let go at the same moment, has just paused the run
+        if (halt.stopped) { if (halt.paused && announced === me) orphan = true; return 'stopped'; }
+        if (halt.paused) { if (orphan) pause('step'); await new Promise((resolve) => setTimeout(resolve, 50)); continue; }
+        orphan = false;
         if (runState.step === 'asked' && (stepLane === me || !waiting.has(stepLane))) { runState.step = 'running'; stepLane = me; return 'go'; }
         if (!runState.step) {
-          if (released || !isBreakpoint(graph, node)) return 'go';
+          if (visit.seen || !isBreakpoint(graph, node)) return 'go';
           pause('breakpoint');
         } else if (runState.step === 'over' || (runState.step === 'running' && family.includes(stepLane))) pause('step');
         else await new Promise((resolve) => setTimeout(resolve, 50));
       }
     } finally { waiting.delete(me); }
   }
+
+  /** Not when the run was paused since the gate, nor while another lane does its step. */
+  const mayGo = ({ family, halt }) => !halt.paused && (!runState.step || (runState.step === 'running' && stepLane === family[family.length - 1]));
 
   /**
    * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
@@ -892,21 +900,21 @@ async function executePreparedFlowRun(prepared, options = {}) {
       try { return await walkFrom(first); } finally { if (runState.step === 'running' && stepLane === family[family.length - 1]) runState.step = 'over'; }
     }
     async function walkFrom(first) {
-      let cleared = null; // the block it may do, when it had to wait for its turn to send
+      let visit = null; // of the block that comes next
       const inside = new Set(around.map((f) => f.nodeId));
       let node = first;
       while (node && !inside.has(node.id)) {
         if (options.breathe) await options.breathe(); // web version: the page draws and answers between two blocks
         const at = pathOf(allFrames().filter((f) => f.nodeId !== node.id));
-        if (cleared !== node && (await gate({ family, halt, graph }, node, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
-        cleared = node;
-        if ((await waitForResume(halt)) === 'stopped' || atLimit()) return { status: 'stopped' };
+        visit ??= { node, seen: false };
+        if ((await gate({ family, halt, graph }, visit, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
+        if (halt.stopped || atLimit()) return { status: 'stopped' };
         const sends = node.type === 'request' || node.type === 'script';
         if (sends) {
           await slots.take();
-          if (halt.stopped || halt.paused || atLimit()) { slots.give(); continue; }
-        }
-        cleared = null;
+          if (halt.stopped || atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
+        } else if (!mayGo({ family, halt })) continue;
+        visit = null;
         const step = begin(node, at, node.type === 'parallel' ? branchesOf(node) : undefined);
         const { label } = step.base;
         const changes = watch();

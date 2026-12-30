@@ -82,6 +82,12 @@ describe('the results of a run', () => {
     expect(screen.getByTestId('flow-pause-detail')).toHaveTextContent('Paused before Payturn 2 of 3Variables of the flowuserada');
     fireEvent.click(screen.getByRole('button', { name: /Before/ }));
     expect(screen.queryByTestId('flow-pause-detail')).toBeNull();
+    // back to the pause: its block is chosen on the canvas too, and has a step of the turn before
+    const turns = { ...paused, steps: [...paused.steps, { ...step(2, 'first turn'), nodeId: 'a' }] };
+    rerender(panel(turns));
+    fireEvent.click(screen.getByRole('button', { name: 'Pay' }));
+    rerender(<FlowRunPanel run={turns} focusNode="a" height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />);
+    expect(screen.getByTestId('flow-pause-detail')).toBeInTheDocument();
     rerender(panel({ ...paused, at: { ...at, label: 'Next' } }));
     expect(screen.getByTestId('flow-pause-detail')).toHaveTextContent('Paused before Next');
     rerender(panel({ ...paused, status: 'running', at: undefined }));

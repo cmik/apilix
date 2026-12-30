@@ -31,7 +31,7 @@ export default function InputsDialog({ name, inputs, last, suggestions, onRun, o
             return (
               <label key={input.name} className="block space-y-1">
                 <span className="block break-all font-mono text-[11px] font-medium text-slate-300">{input.name}</span>
-                <VarInput autoFocus={i === 0} aria-label={input.name} type={secret ? 'password' : undefined} autoComplete="off" className={fieldClass} value={values[input.name]} variableSuggestions={suggestions}
+                <VarInput autoFocus={i === 0} aria-label={input.name} type={secret ? 'password' : undefined} autoComplete={secret ? 'new-password' : 'off'} className={fieldClass} value={values[input.name]} variableSuggestions={suggestions}
                   placeholder={secret && input.value ? 'the default value' : input.value || 'empty by default'} onChange={value => setValues(v => ({ ...v, [input.name]: value }))} />
               </label>
             );

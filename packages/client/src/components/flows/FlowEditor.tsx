@@ -14,6 +14,7 @@ import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInput
 import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { blockOf, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { maskDeep } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -76,6 +77,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const selected = useMemo<ReadonlySet<string>>(() => new Set(nodes.filter(n => chosenNodes.has(n.id)).map(n => n.id)), [nodes, chosenNodes]);
   // and a link is not made from an output that is gone
   if (linking && !nodes.some(n => n.id === linking.id && outputsOf(n).includes(linking.out))) setLinking(null);
+  if (blockMenu && !selected.has(blockMenu.id)) setBlockMenu(null);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
   const webOnly = useWebOnly();
   const issues = useMemo(() => [
@@ -210,13 +212,15 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
     if (inputs.length > 0 && !values) { setAsking(true); return; }
     setAsking(false);
-    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(flow, state));
+    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(state));
     setSheet('run');
     const toRun = withInputs(flow, values ?? {});
     const payload = buildFlowPayload(toRun, state);
     payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows)];
-    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }), {
-      secrets: secretInputValues(toRun),
+    const secrets = secretInputValues(toRun, state.flows, { ...payload.globals as Record<string, string>, ...payload.environment as Record<string, string> });
+    const typed = new Set(state.settings?.maskSecrets === false ? [] : secrets); // the Console only knows the secrets of the workspace
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, typed), workspaceId }), {
+      secrets,
       // read again during the run: a breakpoint can be set meanwhile, also in a flow it runs
       breakpoints: () => breakpointsOf(workspaceId, toRun, state.flows),
     });
@@ -247,6 +251,14 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     const to = screenToFlowPosition({ x: r.right, y: r.bottom });
     if (node.x < from.x || node.y < from.y || node.x + 208 > to.x || node.y + 60 > to.y) void setCenter(node.x + 104, node.y + 40, { zoom: getZoom(), duration: 200 });
   }, [run?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // its items are for what is selected: a press anywhere else closes it
+  useEffect(() => {
+    if (!blockMenu) return undefined;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.('[role="menu"]')) setBlockMenu(null); };
+    document.addEventListener('pointerdown', close, true);
+    return () => document.removeEventListener('pointerdown', close, true);
+  }, [blockMenu]);
 
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
   const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
