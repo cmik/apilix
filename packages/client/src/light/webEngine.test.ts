@@ -173,6 +173,15 @@ describe('web engine: scripts', () => {
     expect([r.updatedEnvironment, r.updatedGlobals]).toEqual([{ keep: '1' }, {}]);
   });
 
+  it('tells each value scripts write, also one that is replaced before the request ends', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
+    vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ updatedEnvMutations: { pass: 'tmp' } })).mockResolvedValueOnce(outcome({ updatedEnvMutations: { pass: 'last' } }));
+    const onValue = vi.fn();
+    const both = [{ listen: 'prerequest', script: { exec: ['a'] } }, { listen: 'test', script: { exec: ['b'] } }];
+    await executeInBrowser({ ...payload({ method: 'GET', url: { raw: 'https://a.test' } }), item: { name: 'r', event: both, request: { method: 'GET', url: { raw: 'https://a.test' } } } } as unknown as ExecutePayload, { writtenSink: { environment: new Set(), collectionVariables: new Set(), globals: new Set(), onValue } });
+    expect(onValue.mock.calls).toEqual([['pass', 'tmp'], ['pass', 'last']]);
+  });
+
   it('a pre-request script sets a variable the request then uses, and adds a header', async () => {
     const fn = mockFetch(new Response('{}', { headers: { 'content-type': 'application/json' } }));
     vi.mocked(runScriptInWorker).mockResolvedValueOnce(outcome({ updatedEnvMutations: { base: 'https://api.test' }, updatedVariables: { base: 'https://api.test' }, headers: { 'X-Pre': 'yes' }, consoleLogs: [{ level: 'log', args: ['hi'] }] }));

@@ -715,3 +715,35 @@ test('variables: a long value is cut, and a run that has too much to tell stops 
   assert.deepEqual([out.steps.at(-1).variables, out.steps.at(-1).variablesCut], [undefined, true]);
   assert.ok(JSON.stringify(out.steps.map((o) => o.variables)).length < 10_000_000);
 });
+
+test('variables: turns at the same time tell their item, and a change of a variable the collection defines tells its value before', async () => {
+  const f = flow([n('l', 'loop', { mode: 'count', count: '3', together: 2 }), n('d', 'delay', { ms: 1 }), code('x', 'apx.collectionVariables.set("where", "c2");', 'c1')], 's>l l>d l.done>x');
+  const out = await run(f, {}, { tellVariables: true });
+  passes(out);
+  assert.deepEqual(out.steps.filter((o) => o.out === 'each').map((o) => changesIn(o).join()).sort(), ['1>0', '2>1', '3>2'].map((t) => `loop item added>${t[0]},loop index added>${t[2]}`));
+  assert.deepEqual(changesIn(out.steps.at(-1)), ['collection where changed c1>c2']);
+});
+
+test('variables: the words of a secret list are not secrets elsewhere, its items are not told', async () => {
+  const list = JSON.stringify([{ active: true, key: 'k3y-of-one' }]);
+  for (const protection of [{ hiddenKeys: ['accounts'] }, { secretKeys: { c1: ['accounts'] } }]) {
+    const f = flow([n('l', 'loop', { mode: 'variable', variable: 'accounts' }), n('v', 'variable', { name: 'done', mode: 'value', value: 'true' })], 's>l l.done>v l>d'.replace(' l>d', ''));
+    f.nodes.push(n('d', 'delay', { ms: 1 })); f.edges.push({ id: 'x', from: 'l', out: 'each', to: 'd' });
+    const out = await run(f, { environment: { accounts: list }, ...protection }, { tellVariables: true });
+    passes(out);
+    assert.ok(!JSON.stringify(out.steps.map((o) => o.variables)).includes('k3y'));
+    assert.deepEqual(changesIn(out.steps.at(-1)), ['flow done added>true']);
+  }
+});
+
+test('variables: a secret set for the time of a request, written in JSON or in a URL, or very short, is not told', async () => {
+  const cols = collections();
+  cols[0].item.push(req('brief', '/brief', { auth: { type: 'noauth' } }, [script('prerequest', 'apx.environment.set("pass", "tmp-s3cret"); apx.environment.set("auth", "Bearer tmp-s3cret");'), script('test', 'apx.environment.unset("pass");')]));
+  const pem = 'line "one"\nline two & more';
+  const f = flow([r('b', 'brief'), code('x', 'const pem = apx.environment.get("pem"); apx.flow.set("body", JSON.stringify({ pem })); apx.flow.set("query", "?k=" + encodeURIComponent(pem));', 'c1'), n('v', 'variable', { name: 'code', mode: 'value', value: '{{cvv}}' })], 's>b b>x x>v');
+  const out = await executePreparedFlowRun(prepareFlowRun({ flow: f, collections: cols, environment: { pass: 'first-one', pem, cvv: '123' }, hiddenKeys: ['pass', 'pem', 'cvv'] }), { tellVariables: true });
+  passes(out);
+  const told = JSON.stringify(out.steps.map((o) => o.variables));
+  assert.ok(!/s3cret|line|123/.test(told), told);
+  assert.ok(changesIn(out.steps[1]).includes('environment auth added>••••••'));
+});

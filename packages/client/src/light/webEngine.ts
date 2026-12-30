@@ -59,7 +59,10 @@ const scriptCode = (item: any, listen: string): string => {
   return (Array.isArray(exec) ? exec.join('\n') : exec || '').trim();
 };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal; writtenSink?: Record<'environment' | 'collectionVariables' | 'globals', Set<string>> } = {}): Promise<ExecuteResult> {
+/** The names scripts write, by scope, and each value written. */
+export type WrittenSink = Record<'environment' | 'collectionVariables' | 'globals', Set<string>> & { onValue?: (name: string, value: unknown) => void };
+
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal; writtenSink?: WrittenSink } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -92,6 +95,7 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
     }
     const written = { environment: o.updatedEnvMutations, collectionVariables: o.updatedCollVarMutations, globals: o.updatedGlobalMutations };
     for (const scope of ['environment', 'collectionVariables', 'globals'] as const) for (const k of [...Object.keys(written[scope]), ...removed[scope]]) internal.writtenSink?.[scope].add(k);
+    for (const set of [...Object.values(written), o.updatedVariables]) for (const [k, v] of Object.entries(set)) internal.writtenSink?.onValue?.(k, v);
     environment = env;
     collectionVariables = coll;
     globals = { ...without(globals, removed.globals), ...o.updatedGlobalMutations };

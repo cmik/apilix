@@ -3,7 +3,7 @@
  * (light mode), with the flow runner: the names they use, backed by the browser engine.
  */
 import { flattenItems, flattenItemsWithScripts } from '@apilix/core/flatten-items';
-import { executeInBrowser } from '../webEngine';
+import { executeInBrowser, type WrittenSink } from '../webEngine';
 import type { ExecutePayload } from '../../api';
 import { webSettings } from '../webSettings';
 import { WIRE_TEXT } from '../wireText';
@@ -24,7 +24,7 @@ interface RunnerContext {
   allowedDomains?: string[] | null;
   schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null;
   /** The names scripts write, by scope (flows). */
-  writtenSink?: Record<'environment' | 'collectionVariables' | 'globals', Set<string>>;
+  writtenSink?: WrittenSink;
   /** Stops the request being sent. A flow has its own; the Runner uses the one of `setRunSignal`. */
   signal?: AbortSignal;
 }
