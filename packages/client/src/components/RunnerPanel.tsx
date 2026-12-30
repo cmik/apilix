@@ -24,10 +24,11 @@ import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/run
 import type { PresetRunOptions } from '../utils/runPresets';
 import { collectionTags, tagsByRequestId, requestIdsMatching, cycleTagInFilter, hasTagFilter, NO_TAG_FILTER } from '../utils/itemTags';
 import type { TagFilter } from '../utils/itemTags';
-import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
+import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
-import { IconDatabase, IconFile } from './Icons';
+import { IconDatabase, IconFile, IconSchedule } from './Icons';
+import { scheduleUnavailableReason } from '../utils/scheduleFromRun';
 import DataSourceDialog from './DataSourceDialog';
 import { consoleEntries } from '../utils/consoleEntries';
 import { allDescendants, countDescendants, directChildren, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
@@ -792,6 +793,8 @@ interface RunParams {
   /** Rows read from a database connection at every run (instead of a file). */
   dataSource?: DataSource | null;
   chains: ChainEntry[][] | null;
+  /** Preset applied in the Runner. */
+  presetId?: string;
   /** Set to run again only the failed requests of an earlier run. */
   rerun?: { plan: RerunPlan; source: { id: string; name: string } };
 }
@@ -850,7 +853,7 @@ export default function RunnerPanel() {
   const dragOverRef = useRef<number | null>(null);
 
   const selectedCollection = state.collections.find(c => c._id === selectedCollectionId);
-  const hasBaseRunToSave = !!lastRunRef.current;
+  const hasBaseRunToSave = !!(lastRunRef.current ?? loadedRunDataRef.current);
   const presets = useMemo(() => presetsOf(selectedCollection), [selectedCollection]);
   const runnerTags = useMemo(() => (selectedCollection ? collectionTags(selectedCollection.item) : []), [selectedCollection]);
   const activeTagFilter = hasTagFilter(tagFilter) && tagFilterOrder.length === executionOrder.length && tagFilterOrder.every((id, i) => id === executionOrder[i])
@@ -948,6 +951,8 @@ export default function RunnerPanel() {
     setIsViewingLoadedRun(true);
     loadedSavedRunIdRef.current = state.savedRuns.some(r => r.id === run.id) ? run.id : null;
     loadedRunDataRef.current = loadedSavedRunIdRef.current ? run : null;
+    lastRunRef.current = loadedSavedRunIdRef.current ? null : run; // what Save Run keeps is the run on screen
+    setActivePresetId(null);
     setConfigOpen(false);
     setError(null);
   }, [dispatch, state.runnerLoadedRun]);
@@ -1185,6 +1190,7 @@ export default function RunnerPanel() {
       csvFile,
       dataSource,
       chains: conditionalChains,
+      ...(activePresetId ? { presetId: activePresetId } : {}),
     });
   }
 
@@ -1256,6 +1262,7 @@ export default function RunnerPanel() {
     setResults(null);
     setIsViewingLoadedRun(false);
     loadedRunDataRef.current = null;
+    lastRunRef.current = null;
     dispatch({ type: 'SET_RUNNER_RESULTS', payload: null });
 
     try {
@@ -1318,6 +1325,8 @@ export default function RunnerPanel() {
             environmentId: state.activeEnvironmentId ?? null,
             environmentName: environmentName(state.environments, state.activeEnvironmentId),
             ...(rerun ? { rerunOf: rerun.source } : {}),
+            ...(p.presetId ? { presetId: p.presetId } : {}),
+            ...(useMockServer && state.mockServerRunning ? { mockServer: true as const } : {}),
           },
           summary: buildRunSummary(streamingResults),
           // Kept with the run so an exported report does not look like a clean, complete run.
@@ -1432,6 +1441,8 @@ export default function RunnerPanel() {
     setRunId(null);
   }
 
+  const scheduleReason = shownRun ? scheduleUnavailableReason(shownRun, state.collections.find(c => c._id === shownRun.config.collectionId), webOnly) : null;
+
   // Summary stats
   const summary = results ? buildRunSummary(results) : null;
 
@@ -1494,25 +1505,7 @@ export default function RunnerPanel() {
     const base = liveRun ?? loadedRun;
     if (!base) return;
 
-    const updatedConfig: RunnerRunConfig = liveRun
-      ? base.config
-      : {
-          collectionId: selectedCollectionId,
-          selectedRequestIds: [...selectedRequestIds],
-          executionOrder,
-          iterations,
-          delay,
-          executeChildRequests,
-          conditionalExecution,
-          maxRetries,
-          retryDelay,
-          retryBackoff,
-          retryOn,
-          budgetMaxMs,
-          budgetP95Ms,
-        };
-
-    const payload: SavedRunnerRun = { ...base, config: updatedConfig, name: saveRunName.trim(), timestamp: liveRun ? base.timestamp : Date.now() };
+    const payload: SavedRunnerRun = { ...base, name: saveRunName.trim(), timestamp: liveRun ? base.timestamp : Date.now() };
     const existingId = loadedSavedRunIdRef.current;
 
     if (mode === 'update' && existingId && state.savedRuns.some(r => r.id === existingId)) {
@@ -2174,7 +2167,7 @@ export default function RunnerPanel() {
 
           {/* Save Run button */}
           {!isRunning && results.length > 0 && (
-            <div className="flex items-center justify-end gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
               {compareCandidates.length > 0 && (
                 <select
                   value={compareWithId ?? ''}
@@ -2218,6 +2211,15 @@ export default function RunnerPanel() {
               >
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" /></svg>
                 Save Run
+              </button>
+              <button
+                disabled={!shownRun || !!scheduleReason}
+                onClick={() => { if (shownRun) dispatch({ type: 'SCHEDULE_RUN', payload: shownRun }); }}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 disabled:hover:bg-slate-700 border border-slate-600 text-slate-300 hover:text-slate-100 disabled:text-slate-500 text-xs rounded font-medium transition-colors disabled:cursor-not-allowed"
+                title={scheduleReason ?? 'Repeat this run on an interval, with the same requests, options and environment'}
+              >
+                <IconSchedule className="w-3.5 h-3.5" />
+                Schedule…
               </button>
               <RunReportMenu disabled={!shownRun} onExport={handleExportReport} />
               <button

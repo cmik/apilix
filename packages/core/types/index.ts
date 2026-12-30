@@ -607,6 +607,10 @@ export interface RunnerRunConfig {
   environmentName?: string;
   /** Set on a run that only re-ran the failed requests of another run. */
   rerunOf?: { id: string; name: string };
+  /** Run preset applied in the Runner (its options or requests may have been changed since). */
+  presetId?: string;
+  /** The requests went to the mock server. */
+  mockServer?: true;
 }
 
 /** Aggregate counts shown in the sidebar run rows. */
@@ -1511,6 +1515,8 @@ export interface AppState {
   runnerLoadedRun: SavedRunnerRun | null;
   /** A run whose failed requests the Runner panel must run again (set from the side panel). */
   runnerRerunRequest: SavedRunnerRun | null;
+  /** Run to make a schedule from, until the Schedules page opens its form. */
+  runToSchedule: SavedRunnerRun | null;
   terminalSession: TerminalSessionState;
   // ── AI ───────────────────────────────────────────────────────────────────
   ai: AiState;
@@ -1680,6 +1686,8 @@ export type AppAction =
   | { type: 'SET_SAVED_RUNS'; payload: SavedRunnerRun[] }
   | { type: 'LOAD_RUNNER_RUN'; payload: SavedRunnerRun }
   | { type: 'CLEAR_LOADED_RUNNER_RUN' }
+  | { type: 'SCHEDULE_RUN'; payload: SavedRunnerRun }
+  | { type: 'CLEAR_SCHEDULE_RUN' }
   | { type: 'RERUN_FAILED_REQUESTS'; payload: SavedRunnerRun }
   | { type: 'CLEAR_RERUN_REQUEST' }
   // ── Tab session actions ──────────────────────────────────────────────────
