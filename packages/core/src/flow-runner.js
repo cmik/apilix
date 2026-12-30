@@ -520,15 +520,21 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (collectionId) for (const name of sink.collectionVariables) written.collections.get(collectionId).add(name);
     };
 
-    const sendRequest = async (node, request, maxTimeout) => {
+    /** `limit`: what the block that waits sets, the time left (`maxTimeout`) and the tokens it keeps. */
+    const sendRequest = async (node, request, limit) => {
       const { context, kept } = contextOf(node.data.collectionId);
       const writtenSink = newSink();
       let result;
-      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '', ...(maxTimeout ? { maxTimeout } : {}) }); } catch (e) {
+      let late;
+      try {
+        const sending = executeRequest(request, { ...context, writtenSink, requestId: request.id || '', ...limit });
+        // a database, or a script of the request, does not know the limit: its answer is no longer waited for
+        result = limit ? await Promise.race([sending, new Promise((_, no) => { late = setTimeout(() => no(new Error(`No answer within ${limit.maxTimeout} ms`)), limit.maxTimeout + 300); })]) : await sending;
+      } catch (e) {
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
-      }
+      } finally { clearTimeout(late); }
       if (result.updatedEnvironment) takeEnvironment(result.updatedEnvironment, kept);
       if (result.updatedCollectionVariables) takeCollectionVariables(node.data.collectionId, result.updatedCollectionVariables);
       if (result.updatedGlobals) takeGlobals(result.updatedGlobals);
@@ -701,11 +707,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
     }
 
     /** Between two sendings of the same request: false when the run ended meanwhile. The place of the block is free for another request until then. */
+    /** How long it was held while another lane did its step. */
+    let heldMs = 0;
     async function waitToSendAgain(ms) {
       slots.give();
       const waited = await awaitDelay(halt, ms);
       await slots.take();
+      const from = ranFor();
       while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
+      heldMs += ranFor() - from;
       return !(waited === 'stopped' || halt.stopped || outOfTime());
     }
 
@@ -768,12 +778,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
       async wait(node) {
         const d = node.data;
         const request = byCollection.get(d.collectionId).requests.get(d.requestId);
-        const from = ranFor();
-        const leftOf = () => d.timeout - (ranFor() - from);
+        const from = ranFor() - heldMs;
+        const leftOf = () => d.timeout - (ranFor() - heldMs - from);
+        const tokens = new Map();
         let answered = false;
         for (let sent = 1; ; sent++) {
           // the last one, sent when the time is over, still has a second
-          const result = await sendRequest(node, request, Math.max(1000, leftOf()));
+          const result = await sendRequest(node, request, { maxTimeout: Math.max(1000, leftOf()), tokens });
+          if (result.status === 401) tokens.clear();
+          if (result.grpcCode === 4 && !result.error) result.error = 'No answer in the time left'; // its body only says so
           result._retryAttempts = sent - 1;
           keepResponse(node, result);
           const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(result), result: { ...toResultData(request, result, turnNow()), collectionId: d.collectionId }, ...extra });

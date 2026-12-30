@@ -953,6 +953,17 @@ async function applyAuth(auth, headers, vars, currentUrl, authWarnings = [], tok
   return currentUrl;
 }
 
+/** A new token for each request, unless the sender gives a Map to keep them in: it sends the same request many times. */
+async function clientToken(oauth2, vars, { tokens, ...options }) {
+  if (!tokens) return refreshOAuth2Token(oauth2, vars, options);
+  const key = resolveVariables(JSON.stringify(oauth2), vars);
+  const kept = tokens.get(key);
+  if (kept && kept.expiresAt > Date.now() + 5000) return kept;
+  const token = await refreshOAuth2Token(oauth2, vars, options);
+  tokens.set(key, token);
+  return token;
+}
+
 /**
  * Handle OAuth 2.0 authentication
  * Check if token is valid; if expired or missing, refresh it
@@ -982,7 +993,7 @@ async function handleOAuth2(auth, headers, vars, tokenOptions) {
         const isPublicClient = oauth2.grantType === 'authorization_code' && !resolveVariables(oauth2.clientSecret, vars);
         const refreshResult = hasRefreshToken
           ? await renewOAuth2Token(isPublicClient ? oauth2 : { ...oauth2, grantType: 'refresh_token' }, vars, options)
-          : await refreshOAuth2Token(oauth2, vars, options);
+          : await clientToken(oauth2, vars, options);
         token = refreshResult.accessToken;
       } catch (error) {
         // Surface the real cause (e.g. ECONNREFUSED, token endpoint 4xx) as a
@@ -1474,6 +1485,7 @@ async function executeRequestCore(item, context) {
         checkUrl: (target) => { try { checkDomain(target, allowedDomains, blockedSink); } catch (err) { tokenBlocked = true; throw err; } },
         tls: tlsConfig,
         untrustedSink,
+        ...(context.tokens ? { tokens: context.tokens } : {}),
       });
     } catch (err) {
       if (!tokenBlocked && !err.untrustedHost) throw err;
@@ -1526,6 +1538,7 @@ async function executeRequestCore(item, context) {
   let certUrl = ''; // the server whose certificate is checked: the one of the call, or its https proxy for an http URL
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
+  let deadline = null;
   try {
     if (authError) throw authError;
     if (isDatabase) {
@@ -1775,6 +1788,8 @@ async function executeRequestCore(item, context) {
     const extraFor = (target) => buildAgentExtra(target, effectiveConfig, vars);
     let leftSite = false; // from then on the cookies are those of the jar for each address
 
+    // for all the hops and the body together: `timeout` starts again at each of them, and at each byte
+    deadline = context.maxTimeout > 0 ? AbortSignal.timeout(context.maxTimeout) : null;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = isHttps(curUrl);
       const proxy = effectiveConfig.proxyEnabled && !isGrpc
@@ -1799,6 +1814,7 @@ async function executeRequestCore(item, context) {
         responseType: 'arraybuffer',
         maxRedirects: 0,
         timeout: effectiveConfig.requestTimeout ?? 30000,
+        ...(deadline ? { signal: deadline } : {}),
         ...connection,
       });
       const hopTime = Date.now() - hopStart;
@@ -2014,7 +2030,7 @@ async function executeRequestCore(item, context) {
       error: null,
     }, wireText);
   } catch (error) {
-    const err = isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
+    const err = deadline?.aborted ? new Error(`No answer within ${context.maxTimeout} ms`) : isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),

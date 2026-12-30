@@ -279,7 +279,7 @@ test('JUnit: a request that went well is not a failure when a limit stops the fl
 // ─── at the same time ────────────────────────────────────────────────────────
 
 /** How long the server takes, by what a request asks for. */
-const WAITS = new Map([5, 6000, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
+const WAITS = new Map([5, 1500, 6000, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
 const slowServer = () => {
   let now = 0;
   const seen = { most: 0, urls: [] };
@@ -959,6 +959,44 @@ test('wait until: no answer is not ready, a slow answer does not go past the tim
   const out = await go(flow([par('p'), r('x', 'bad'), until('w', 'job', never, { timeout: 60000 })], 's>p p.b1>x p.b2>w'), [one('bad', '/bad?ms=150'), one('job', '/job?ms=5')]);
   const step = out.steps.find((x) => x.nodeId === 'w');
   assert.deepEqual([out.status, step.out, step.message], ['failed', null, 'the run ended before it was ready']);
+}));
+
+test('wait until: the limit counts for redirects, a slow body and a slow script; one token serves for all', async () => {
+  let tokens = 0;
+  let sent = 0;
+  const srv = http.createServer((q, res) => {
+    if (q.url === '/token') { tokens++; res.setHeader('content-type', 'application/json'); return res.end('{"access_token":"t","expires_in":3600}'); }
+    sent++;
+    if (q.url === '/drip') { const drip = setInterval(() => res.write('x'), 200); res.on('close', () => clearInterval(drip)); return undefined; }
+    if (q.url === '/hop') return setTimeout(() => { res.writeHead(302, { location: '/hop' }); res.end(); }, 400);
+    return res.end('{}');
+  });
+  await new Promise((r2) => srv.listen(0, '127.0.0.1', r2));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const go = (path, timeout, more = {}, event) => executePreparedFlowRun(prepareFlowRun({ flow: flow([until('w', 'job', never, { timeout })], 's>w'), collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: url + path }, ...more }, ...(event ? { event } : {}) }] }] }));
+  try {
+    for (const args of [['/drip', 600], ['/hop', 600], ['/x', 600, {}, [script('prerequest', `apx.sendRequest('${url}/drip', () => {});`)]]]) {
+      const before = Date.now();
+      const out = await go(...args);
+      assert.equal(out.steps[1].out, 'failure', args[0]);
+      assert.match(out.steps[1].message, /No answer within/);
+      assert.ok(Date.now() - before < 2500, `${args[0]} ${Date.now() - before}`);
+    }
+    sent = 0;
+    await go('/x', 1200, { auth: { type: 'oauth2', oauth2: { grantType: 'client_credentials', tokenUrl: `${url}/token`, clientId: 'a', clientSecret: 'b' } } });
+    assert.deepEqual([tokens, sent > 2], [1, true]);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('wait until: the time another branch takes for its step does not count', () => withSlow(async ({ one, go }) => {
+  const runState = { paused: false, stopped: false };
+  const f = flow([par('p', { onFailure: 'wait' }), until('w', 'job', third, { timeout: 900 }), r('x', 'slow')], 's>p p.b1>w p.b2>x');
+  const going = go(f, [one('job', '/job?ms=5', COUNT), one('slow', '/slow?ms=1500')], {}, { runState });
+  runState.step = 'running'; // that of another lane
+  setTimeout(() => { runState.step = undefined; }, 1300);
+  const out = await going;
+  assert.equal(out.steps.find((x) => x.nodeId === 'w').out, 'ready', out.message);
 }));
 
 test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
