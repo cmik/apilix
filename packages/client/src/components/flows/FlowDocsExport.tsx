@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { generateFlowDocs } from '@apilix/core/docs';
 import { useApp } from '../../store';
 import type { ApilixFlow, DocsResult, DocsTheme } from '../../types';
-import { docsFilename } from '../../utils/docsExport';
+import { docsFilename, previewHtml } from '../../utils/docsExport';
 import { knownSecrets } from '../../utils/flowInputs';
 import { saveResponseToFile } from '../../utils/responseFileSave';
+import { maskSecrets } from '../../utils/secretMask';
 import { useToast } from '../Toast';
 import { buttonClass, primaryClass } from './flowUi';
 
@@ -32,7 +33,7 @@ export default function FlowDocsExport({ flow, onClose }: { flow: ApilixFlow; on
     if (!result) return;
     setSaving(true);
     try {
-      const saved = await saveResponseToFile(docsFilename(flow.name, result), result.content, result.mimeType);
+      const saved = await saveResponseToFile(docsFilename(maskSecrets(flow.name, knownSecrets(state)), result), result.content, result.mimeType);
       if (!saved.ok) toast.error(`Export failed: ${saved.error}`);
       else if (!saved.canceled) { toast.success('Documentation exported.'); onClose(); }
     } finally { setSaving(false); }
@@ -57,7 +58,7 @@ export default function FlowDocsExport({ flow, onClose }: { flow: ApilixFlow; on
         {includeCredentials && <p role="alert" className="border-b border-amber-800 bg-amber-900/20 px-4 py-2 text-[11px] text-amber-300">The passwords and keys written in this flow or in the addresses of its requests will be in the file. The secret variables stay masked.</p>}
         <div className="flex min-h-0 flex-1 p-4">
           {error ? <p className="text-xs text-red-400">{error}</p>
-            : result && format === 'html' ? <iframe title="Documentation preview" sandbox="" srcDoc={result.content} className="w-full rounded border border-slate-700" />
+            : result && format === 'html' ? <iframe title="Documentation preview" sandbox="" srcDoc={previewHtml(result.content)} className="w-full rounded border border-slate-700" />
               : result && <pre className="w-full overflow-auto whitespace-pre-wrap rounded border border-slate-700 bg-slate-950 p-3 text-xs text-slate-300">{result.content.length > PREVIEW_LIMIT ? `${result.content.slice(0, PREVIEW_LIMIT)}\n\n… the file goes on …` : result.content}</pre>}
         </div>
         {result && result.warnings.length > 0 && <ul aria-label="Warnings" className="max-h-20 list-disc overflow-y-auto px-8 pb-2 text-[11px] text-amber-400">{result.warnings.map(w => <li key={w}>{w}</li>)}</ul>}

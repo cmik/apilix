@@ -14,7 +14,7 @@ const { describeAssertion } = require('../assertions');
 const { encodedForms } = require('../script-secrets');
 const redact = require('./doc-redact');
 const { esc, renderMarkdownSafe, themeCss, BASE_CSS } = require('./doc-html');
-const { inline, span, prose, table } = require('./doc-markdown');
+const { inline, span, prose, closed, table } = require('./doc-markdown');
 
 const FORMATS = ['html', 'markdown'];
 const MASK = '••••••';
@@ -98,7 +98,7 @@ function buildFlowDoc(raw, context, options) {
   const inc = options.includeCredentials === true;
   const mask = masker(options.secretValues);
   const text = (v) => redact.redactUrlsInText(mask(String(v ?? '')), inc, true);
-  const long = (v) => { const t = mask(String(v ?? '')); return text(isSentence(t) ? t : redact.redactBodyText(t, inc)); };
+  const long = (v) => { const t = mask(String(v ?? '')); return text(isSentence(t) ? t.replace(/\S*=\S*/g, (word) => redact.redactBodyText(word, inc)) : redact.redactBodyText(t, inc)); };
   // before anything is cut: the beginning of a secret, or a URL without the end of its password, would not be recognised
   const { flow, issues } = checkFlow(maskDeep(raw, mask, long), { collections: context.collections, environments: context.environments, ...(Array.isArray(context.flows) ? { flows: context.flows } : {}) });
   if (!flow) throw new Error(issues[0].message);
@@ -157,8 +157,13 @@ function buildFlowDoc(raw, context, options) {
 
   const label = (n) => text(nodeLabel(n));
   // in a branch of a Parallel block, a failure that is not linked ends the branch: the Parallel block says what comes next
-  const inBranch = new Set(order.filter((n) => n.type === 'parallel').flatMap((n) => [...next.get(n.id)].filter(([out]) => out.startsWith('b')).map(([, to]) => to)));
-  for (const id of inBranch) for (const to of next.get(id).values()) inBranch.add(to); // a Set is walked while it grows
+  const inBranch = new Set();
+  for (const n of order.filter((x) => x.type === 'parallel')) {
+    const before = new Set([n.id]); // a link to one of these goes back: it ends the branch
+    for (const at of before) for (const e of flow.edges) if (e.to === at) before.add(e.from); // a Set is walked while it grows
+    const mine = new Set([...next.get(n.id)].filter(([out, to]) => out.startsWith('b') && !before.has(to)).map(([, to]) => to));
+    for (const at of mine) { inBranch.add(at); for (const to of next.get(at).values()) if (!before.has(to)) mine.add(to); }
+  }
   const steps = order.map((n) => {
     const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(out), to: next.get(n.id).get(out) }));
     const failsAlone = outputsOf(n).includes('failure') && !next.get(n.id).has('failure') && (inBranch.has(n.id) ? 'the branch fails' : 'the flow fails');
@@ -304,18 +309,6 @@ function mermaid(doc) {
   });
   for (const e of doc.flow.edges) lines.push(`  ${ids.get(e.from)} -->${outputLabel(e.out) ? `|${outputLabel(e.out)}|` : ''} ${ids.get(e.to)}`);
   return ['```mermaid', 'flowchart LR', ...lines, '```'].join('\n');
-}
-
-/** A text whose last code fence is closed: what comes after it is not code. */
-function closed(text) {
-  let open = '';
-  for (const line of text.split('\n')) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (!mark) continue;
-    if (!open) open = mark[1];
-    else if (mark[1][0] === open[0] && mark[1].length >= open.length && line.trim() === mark[1]) open = '';
-  }
-  return open ? `${text}\n${open}` : text;
 }
 
 function renderFlowMarkdown(doc) {

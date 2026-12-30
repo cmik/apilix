@@ -109,3 +109,17 @@ test('flow docs: a block that is gone, a branch that fails, a check of a type, a
   assert.match(content, /```\n````\n\n```mermaid/);
   assert.match(make('html', f).content, /in the response of a block that is no longer there/);
 });
+
+test('flow docs: a query or a form in a sentence, fences of every kind, a branch that goes back', () => {
+  const { redactUrlsInText } = require('../src/docs/doc-redact');
+  for (const text of ['GET /login?ids=1,2&token=abc123def failed', 'GET /login?name=a b&token=abc123def', 'ada:hunt,abc123def@api.test/x is down', 'see /x#token=abc123def now']) assert.doesNotMatch(redactUrlsInText(text, false, true), /abc123def/, text);
+  assert.equal(redactUrlsInText('# Is token = 5 ? yes', false, true), '# Is token = 5 ? yes');
+  const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
+  const md = (description) => make('markdown', only({ description })).content;
+  assert.match(md('Log in with user=ada&password=hunter2hunter2 then pay'), /user=ada&amp;password=&lt;redacted&gt; then pay/);
+  for (const [text, before] of [['```npm start``` runs the app', '```npm start``` runs the app'], ['- ```\n  code\n  ```', '  ```'], ['- ```\n  code', '  ```'], ['~~~\ncode', '~~~']]) assert.ok(md(text).includes(`${before}\n\n\`\`\`mermaid`), md(text));
+  for (const text of ['```npm start``` x\n\n<script>1</script>', '- ```\n  a\n\nb <script>1</script>', '``` <script>1</script>`', 'a `b\nc` <script>1</script> `', '\\`<script>1</script>`', '> ```\n> a\n\n<script>1</script>']) assert.doesNotMatch(md(text), /<script/, text);
+  assert.match(md('```\n<b>kept</b>\n```'), /<b>kept/);
+  const f = only({}, [n('s', 'start'), n('p', 'parallel', { branches: 2 }), n('a', 'delay', { ms: 1 }), n('z', 'request', { collectionId: 'c', requestId: 'login' })], [e('s', 'next', 'p'), e('p', 'b1', 'a'), e('a', 'next', 'p'), e('p', 'done', 'z')]);
+  assert.doesNotMatch(make('markdown', f).content, /the branch fails/);
+});
