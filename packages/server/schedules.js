@@ -249,12 +249,8 @@ function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun
     try { prepared = prepareFlow(payload, databaseFns || (() => ({}))); } catch (e) {
       return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The flow could not be prepared' };
     }
-    const askedSecrets = new Set();
-    const run = await executePreparedFlowRun(prepared, { runState, askedSecrets });
     // an alert and the history name the requests that failed
-    const secrets = [...askedSecrets].sort((a, b) => b.length - a.length);
-    const mask = (v) => (typeof v === 'string' ? secrets.reduce((text, secret) => text.split(secret).join('••••'), v) : v);
-    if (secrets.length > 0) for (const { result } of run.steps) if (result) Object.assign(result, { name: mask(result.name), url: mask(result.url), error: mask(result.error), ...(Array.isArray(result.testResults) ? { testResults: result.testResults.map((t) => ({ ...t, name: mask(t.name) })) } : {}) });
+    const run = await executePreparedFlowRun(prepared, { runState, hideAsked: true });
     return { exitCode: run.status === 'passed' ? 0 : 1, stopped: run.status === 'stopped', report: { kind: 'flow', ...run } };
   }
 

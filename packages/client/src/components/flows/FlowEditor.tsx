@@ -452,7 +452,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setName(null); }}
           onBlur={() => { if (name !== null && name.trim() && name.trim() !== flow.name) dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { name: name.trim(), updatedAt: new Date().toISOString() } } }); setName(null); }} />
         <span className="hidden truncate text-[11px] text-slate-500 md:inline" title="The environment of this flow: change it in the Start block">{environment ? environment.name : 'No environment'}</span>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
           <button type="button" className={buttonClass} title="Past runs" aria-label="Past runs" onClick={() => setBrowsing(true)}><Svg d={ICON.history} className="h-3.5 w-3.5" />{!phone && 'History'}</button>
           <button type="button" className={buttonClass} title="Export the flow as a JSON file" aria-label="Export the flow" onClick={() => setSharing(true)}><Svg d={ICON.export} className="h-3.5 w-3.5" />{!phone && 'Export'}</button>

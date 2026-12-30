@@ -303,3 +303,14 @@ test('flow run: once per row of a CSV or JSON file, with reports per row', () =>
     assert.match(bad.err, why);
   }
 }));
+
+test('flow run: --hide-secret-inputs, which the monitor uses, masks what its alerts tell of a request', () => setup(async ({ dir }) => {
+  const doc = {
+    collections: [{ _id: 'c', info: { name: 'C' }, item: [{ id: 'r', name: 'Lost', request: { method: 'GET', url: { raw: 'http://{{password}}.invalid/' } } }] }], environments: [],
+    flows: [{ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'password', value: '' }] } }, { id: 'a', type: 'request', x: 0, y: 0, data: { collectionId: 'c', requestId: 'r', name: 'Lost' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'a' }] }],
+  };
+  const report = async (...args) => { await cli(dir, doc, ['flow', 'run', 'w.json', '--var', 'password=hunter22zz', '--reporter', 'json', '--out', 'r.json', ...args]); return JSON.parse(await fs.readFile(path.join(dir, 'r.json'), 'utf8')); };
+  assert.match((await report()).steps[1].result.error, /hunter22zz/);
+  const hidden = await report('--hide-secret-inputs');
+  assert.ok(!(hidden.message + hidden.steps[1].result.error + hidden.steps[1].result.url).includes('hunter22zz'));
+}));

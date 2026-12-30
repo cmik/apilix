@@ -481,12 +481,13 @@ test('the message of a run does not quote what an input with the name of a secre
   const long = 'A1b2'.repeat(80);
   const told = await bare([n('c', 'condition', { rules: [{ on: 'variable', name: 'password', op: 'equals', value: 'x' }] }), n('w', 'switch', { mode: 'value', value: '{{password}}', cases: [{ id: 'c1', op: 'equals', value: 'x' }] })], 's>c c.false>w', { password: long });
   assert.ok(!JSON.stringify(told.steps).includes('A1b2'), JSON.stringify(told.steps));
-  const askedSecrets = new Set();
   const lost = collections();
   lost[0].item.push({ id: 'lost', name: 'Lost', request: { method: 'GET', url: { raw: 'http://{{password}}.invalid/' } } });
-  const network = await run(withInputs(flow([r('a', 'lost')], 's>a'), { password: 'hunter22zz' }), { collections: lost }, { askedSecrets });
+  const network = await run(withInputs(flow([r('a', 'lost')], 's>a'), { password: 'Hunter22zz' }), { collections: lost }, { hideAsked: true });
   assert.match(network.message, /the error quotes a secret/);
-  assert.deepEqual([...askedSecrets], ['hunter22zz']);
+  assert.doesNotMatch(JSON.stringify([network.message, network.steps.map((s) => [s.message, s.result?.error, s.result?.url])]), /hunter22zz/i);
+  const read = await run(withInputs(flow([r('a', 'lost'), n('v', 'variable', { name: 'x', mode: 'response', from: 'a', path: 'id' })], 's>a a.failure>v'), { password: 'Hunter22zz' }), { collections: lost });
+  assert.match(read.message, /the error quotes a secret/);
   const outer = flow([f_('a', 'in', { password: 'hunter 22' })], 's>a');
   const inner = withInputs(sub('in', [n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e'), { password: '' });
   assert.ok(!(await run(outer, { flows: [inner, outer] })).message.includes('hunter'));

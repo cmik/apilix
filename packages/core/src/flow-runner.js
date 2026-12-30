@@ -193,7 +193,7 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
- *   `options.askedSecrets`: a set that receives what the inputs with the name of a secret were given, for who shows the results.
+ *   With `options.hideAsked`, what the inputs with the name of a secret were given is masked in what an alert tells of each request.
  *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data-runner.js).
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
@@ -260,16 +260,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const secret = String(value ?? '');
     if (options.tellVariables && secret !== '' && secretNames.has(name) && !untold.has(secret)) note(secret);
   };
-  /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
-  let quietNoted = 0;
   /** What the inputs with the name of a secret were given: not in the messages of the run, which alerts repeat. */
-  const askedSecrets = options.askedSecrets || new Set();
+  const askedSecrets = new Set();
   const askedNames = new Set();
   const askSecret = (name, value) => {
     const text = asText(value);
     if (text === '' || !isSecretInput(name)) return;
     askedNames.add(name);
-    if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form);
+    if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form).add(form.toLowerCase()); // a host is told in lower case
   };
   /** By its name in the template (a value can be short, or cut), or by its value, unless that is a word the author wrote. */
   const quotesInput = (text, template) => {
@@ -278,6 +276,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const written = asked.replace(/\{\{[^{}]*\}\}/g, '\n');
     return [...askedSecrets].some((value) => text.includes(value) && !written.includes(value));
   };
+  /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
+  let quietNoted = 0;
   const noteQuiet = (value) => {
     if (!options.tellVariables || quietNoted >= MAX_QUIET || value.length > 2000 || untold.has(value)) return;
     if (value.length < 20 && !(value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value))) return;
@@ -1096,7 +1096,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const changes = watch();
         let done;
         try { done = await run[node.type](node, step.base.step); } catch (e) {
-          done = { out: null, ok: false, failed: true, message: e instanceof BlockError ? e.message : `it could not run (${shown(String(e && e.message))})` };
+          done = { out: null, ok: false, failed: true, message: withoutSecret(e instanceof BlockError ? e.message : `it could not run (${shown(String(e && e.message))})`, '', 'it could not run (the error quotes a secret)') };
         } finally { if (sends) slots.give(); }
         end(step, done, changes());
 
@@ -1175,6 +1175,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
   if (cleaned && cleaned.status !== 'passed' && over.status === 'passed') over = { status: cleaned.status, message: cleaned.message, ...(cleaned.step ? { failedStep: cleaned.step } : {}) };
   const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, durationMs: Date.now() - startedAt };
   send('flow-end', outcome);
+  if (options.hideAsked && askedSecrets.size > 0) {
+    const secrets = [...askedSecrets].sort((a, b) => b.length - a.length);
+    const mask = (v) => (typeof v === 'string' ? secrets.reduce((text, secret) => text.split(secret).join(DOTS), v) : v);
+    for (const { result } of steps) {
+      if (!result) continue;
+      for (const key of ['name', 'url', 'error']) if (key in result) result[key] = mask(result[key]);
+      if (Array.isArray(result.testResults)) result.testResults = result.testResults.map((t) => ({ ...t, name: mask(t.name), error: mask(t.error) }));
+    }
+  }
   return { ...outcome, ranMs: ranFor(), steps: steps.sort((a, b) => a.step - b.step) };
 }
 

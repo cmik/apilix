@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 
 const { normalizePattern } = require('@apilix/core/domain-allowlist');
 const Chalk = require('chalk');
-const { Command } = require('commander');
+const { Command, Option } = require('commander');
 
 const pkg = require('../package.json');
 const {
@@ -952,6 +952,7 @@ function createProgram(io) {
     .description('Run one flow of a workspace file (Workspaces > Export), or a flow file (Flows > Export). Exit code 1 when the flow fails')
     .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one, nor for a flow file)')
     .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
+    .addOption(new Option('--hide-secret-inputs').hideHelp()) // for `apilix monitor`: its alerts quote the report
     .option('--csv <file>', 'Run the flow once per row of this CSV file: a column is the input of the same name, or a variable')
     .option('--data <file>', 'The same with a JSON file: a list of objects')
     .option('--bail', 'With a data file, stop at the first row that fails')
@@ -1628,7 +1629,7 @@ async function runFlowCommand(args, io) {
       if (event === 'row-start') io.stderr.write(`Row ${told.row} of ${data.rows.length}\n`);
       if (event === 'row-end') io.stderr.write(`${formatOutcome(told, `${prepared.flow.name}, row ${told.row}`, chalk)}\n\n`);
     };
-    const { ranMs: _ranMs, ...run } = data ? await executeFlowDataRun(prepared, data, { runState, onEvent, bail: f.bail === true, ...(f.reporter === 'json' ? {} : { maxKeptBodies: 0 }) }) : await executePreparedFlowRun(prepared, { runState, onEvent });
+    const { ranMs: _ranMs, ...run } = data ? await executeFlowDataRun(prepared, data, { runState, onEvent, bail: f.bail === true, ...(f.reporter === 'json' ? {} : { maxKeptBodies: 0 }) }) : await executePreparedFlowRun(prepared, { runState, onEvent, hideAsked: f.hideSecretInputs === true });
     void _ranMs;
     const steps = data ? run.rows.flatMap((row) => row.steps) : run.steps;
     const notes = [...new Set(steps.flatMap((s) => [...(s.notes || []), ...((s.result && s.result.warnings) || [])].map((n) => `${s.label}: ${n}`)))];
