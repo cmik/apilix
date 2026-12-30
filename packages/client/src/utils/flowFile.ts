@@ -1,7 +1,7 @@
 // A flow as a file: what leaves the workspace, and what a file brings to it (see @apilix/core/flow-package for the format).
 import { MAX_FLOWS } from '@apilix/core/flow-model';
 import { buildFlowPackage, connectionsOf, readFlowPackage, requestsOf, type FlowPackage } from '@apilix/core/flow-package';
-import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, CollectionItem, CollectionRequest, FlowNode, ResponseSchema } from '../types';
+import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, CollectionItem, CollectionRequest, CollectionVariable, FlowNode, ResponseSchema } from '../types';
 import { freeName, newId } from './flowEdit';
 import { knownSecrets } from './flowInputs';
 import { mergeImportedSchemas, readImportedSchemas, schemasUsedByItems } from './responseSchemas';
@@ -21,10 +21,14 @@ export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExpo
     secretValues: knownSecrets(state),
     schemasOf: (collections, scripts) => [...new Map([...collections.map(approveCollection).flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)), ...schemasUsedByItems([], state.responseSchemas, asEvents(scripts))].map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
   });
-  return { ...told, content: JSON.stringify(file, null, 2) };
+  const inFile = new Set((file.collections as AppCollection[]).map(c => c._id));
+  const saved = state.collections.filter(c => inFile.has(c._id) && Object.hasOwn(state.collectionVariables, c._id))
+    .flatMap(c => Object.keys(state.collectionVariables[c._id] ?? {}).filter(name => !(c.variable ?? []).some(v => v.key === name)));
+  const warnings = saved.length > 0 ? [...told.warnings, `Variables that scripts saved in a collection are not in the file: ${saved.slice(0, 5).join(', ')}${saved.length > 5 ? '…' : ''}`] : told.warnings;
+  return { ...told, warnings, content: JSON.stringify(file, null, 2) };
 }
 
-/** The collection with the values its variables have now: they win over those it was made with. */
+/** The collection with the values its variables have now: they win over those it was made with. What scripts saved under other names stays here. */
 function withCurrentValues(c: AppCollection, values: AppState['collectionVariables']): AppCollection {
   const now = new Map(Object.entries((Object.hasOwn(values, c._id) && values[c._id]) || {}));
   if (now.size === 0) return c;
@@ -38,7 +42,7 @@ function withCurrentValues(c: AppCollection, values: AppState['collectionVariabl
     void _off;
     return [{ ...row, value }];
   });
-  return { ...c, variable: [...rows, ...[...now].filter(([key]) => !done.has(key)).map(([key, value]) => ({ key, value }))] };
+  return { ...c, variable: rows };
 }
 
 const asEvents = (scripts: string[]): CollectionEvent[] => scripts.map(exec => ({ listen: 'test', script: { type: 'text/javascript', exec } }));
@@ -199,6 +203,9 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   }
 
   if (lost > 0) notes.push(`${plural(lost, 'block')} without ${lost === 1 ? 'its' : 'their'} request or collection: choose ${lost === 1 ? 'it' : 'them'} in the editor.`);
+  const secretsOf = (o: { variable?: CollectionVariable[]; item?: CollectionItem[] }): string[] => [...(o.variable ?? []).filter(v => v.value === '' && (v.type === 'secret' || (v as { secret?: boolean }).secret === true)).map(v => v.key), ...(o.item ?? []).flatMap(secretsOf)];
+  const empty = [...new Set(collections.flatMap(secretsOf))];
+  if (empty.length > 0) notes.push(`Give their value to the secret variables: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? '…' : ''}.`);
   if (unknown.size > 0) notes.push(`Database connection not found: ${[...unknown].join(', ')}. Choose another one in the requests that use it.`);
   for (const name of withoutEnvironment) notes.push(`${name ? `The environment "${name}" is not in this workspace` : 'Its environment is not in this workspace'}: the flow uses the active one.`);
   return { flows, collections, schemas: merged && merged.added > 0 ? merged.schemas : null, reused: [...new Set(reused)], notes, scripts: countScripts(collections) + pendingFlowScripts(flows).length };

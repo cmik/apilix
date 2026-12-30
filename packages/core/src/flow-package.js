@@ -147,6 +147,8 @@ function cleaner(includeCredentials) {
       (name) => { own = name; const yes = isSecretName(name); if (yes) last = name; return yes; },
       (value) => {
         // in "session": { "room": "A12" }, the room goes by its own name; in "token": { "S": "abc" } there is none
+        const outer = !isSecretName(own) && own !== last;
+        if (outer && !isFlag(value) && !/^\d+$/.test(value) && (/passw|pwd|secret/i.test(last) || (/key|token|credential/i.test(last) && !PLAIN_WORD.test(value)))) { note(value); return false; }
         if (!isSecretValue(/^(?:value|val|raw|text|#text|[SNB]|SS|NS|\$\w{1,20})$/.test(own) ? last : own, value)) return true;
         try { note(String(JSON.parse(`"${value}"`))); } catch { note(value); }
         return false;
@@ -176,12 +178,22 @@ function cleaner(includeCredentials) {
     .replace(/\b(Bearer|Basic)([ \t]{1,10})([\w.~+/=-]{8,})/gi, (m, scheme, space, value) => (/\d/.test(value) || value.length >= 20 ? `${scheme}${space}${hide(value)}` : m))
     .replace(REF_OR_KEY, (m) => (!m.startsWith('{{') && isKnownKey(m) ? hide(m) : m));
   /** `password = 'abc'`, `token: "abc"`. In a script, a word can be the name of something. */
-  const assigned = (text, code) => text.replace(/([\w-]{1,60})(["'`]?\s{0,3}(?::=|=|:)\s{0,3})(["'])([^"'\n]{1,500})\3/g, (m, name, sign, q, value) => ((code && (PLAIN_WORD.test(value) || value.includes('${'))) || !isSecretValue(name, value) ? m : `${name}${sign}${q}${hide(value)}${q}`));
+  const assigned = (text, code) => (code
+    ? text.replace(/([\w-]{1,60})(["'`]?\]?\s{0,3}[=:]\s{0,3})(["'`])((?:\\.|(?!\3)[^\\\n]){1,500})\3/g, (m, name, sign, q, value) => (isName(value) || !isSecretValue(name, value) ? m : `${name}${sign}${q}${hide(value)}${q}`))
+    : text.replace(/([\w-]{1,60})(["'`]?\s{0,3}(?::=|=|:)\s{0,3})(["'])([^"'\n]{1,500})\3/g, (m, name, sign, q, value) => (isSecretValue(name, value) ? `${name}${sign}${q}${hide(value)}${q}` : m)));
+  /** A word, a text put together, or a piece of a regular expression. */
+  const isName = (value) => PLAIN_WORD.test(value) || value.includes('${') || /^(?:[([\\]|\.[*+])/.test(value);
 
   /** A JSON written in a text: \"password\":\"abc\". */
   const escaped = (text) => text.replace(/([\w-]{1,60})(\\["']\s{0,3}:\s{0,3}\\["'])([^"'\\\n]{1,500})(?=\\["'])/g, (m, name, sign, value) => (isSecretValue(name, value) ? name + sign + hide(value) : m));
-  const stored = (code) => code.replace(/(\.set\(\s{0,5}(["'`])([\w.-]{1,60})\2\s{0,5},\s{0,5}(["'`]))([^"'`\n]{1,500})(?=\4)/g, (m, before, _q, name, _r, value) => (value.includes('${') || !isSecretValue(name, value) ? m : before + hide(value)));
+  /** `.set('token', 'abc')`, `{ key: 'Authorization', value: 'abc' }` */
+  const stored = (code) => [
+    /(\.(?:set|add|append|setHeader|setRequestHeader)\(\s{0,5}(["'`])([\w.-]{1,60})\2\s{0,5},\s{0,5}(["'`]))((?:\\.|(?!\4)[^\\\n]){1,500})(?=\4)/g,
+    /(\b(?:key|name)["']?\s{0,3}:\s{0,3}(["'`])([\w.-]{1,60})\2\s{0,5},\s{0,5}["']?value["']?\s{0,3}:\s{0,3}(["'`]))((?:\\.|(?!\4)[^\\\n]){1,500})(?=\4)/g,
+  ].reduce((text, form) => text.replace(form, (m, before, _q, name, _r, value) => (value.includes('${') || !isSecretValue(name, value) ? m : before + hide(value))), code);
   const commands = (text) => text.replace(/(\b(?:PASSWORD|IDENTIFIED\s{1,5}BY)\s{1,5}')([^'\n]{1,500})(?=')/gi, (m, before, value) => before + hide(value));
+  /** `Server=h;Password=abc`; and not `password=$1`. */
+  const connections = (text) => text.replace(/((?:^|[;\s"'])(?:password|passwd|pwd|pass)=)([^;\s"'&\\]{1,300})/gi, (m, before, value) => (/^(?:\?|[$:]\w{1,60}|\w{1,60}\.\w{1,60})$/.test(value) ? m : before + hide(value)));
 
   /** `password: abc` or `password=abc` on a line of a body, and the parts of a form written by hand. */
   const lines = (text) => text
@@ -192,10 +204,10 @@ function cleaner(includeCredentials) {
   function sent(text, key) {
     const t = text.trim();
     // `{ user(token: $t) { id } }` is GraphQL
-    if (/^(?:\{\s*["'}/]|\[)/.test(t)) return escaped(spots(redact.redactJsonLike(text, ...judge())));
+    if (/^(?:\{\s*["'}/]|\[)/.test(t)) return connections(escaped(spots(redact.redactJsonLike(text, ...judge()))));
     if (t.startsWith('<')) return spots(redact.redactXmlText(text, ...judge()));
-    if (/^[^\s=&]+=[^\n]*$/.test(t)) return spots(pairs(text));
-    return commands(assigned(escaped(spots(key === 'raw' ? lines(text) : text)), false));
+    if (/^[^\s=&]+=[^\n]*$/.test(t)) return connections(spots(pairs(text)));
+    return connections(commands(assigned(escaped(spots(key === 'raw' ? lines(text) : text)), false)));
   }
   function plain(text, key) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
@@ -276,6 +288,13 @@ function urlOf(url) {
   if (!host) return url;
   const query = list(url.query).filter((q) => !q.disabled).map((q) => `${encoded(q.key)}=${encoded(q.value)}`).join('&');
   return { raw: `${(str(url.protocol) || 'https').replace('://', '')}://${host}/${joined(url.path, '/').replace(/^\//, '')}${query ? `?${query}` : ''}`, ...pickFields(url, ['query', 'variable']) };
+}
+
+/** The values of the variables flagged secret, at any place. */
+function addFlagged(v, found, depth = 0) {
+  if (!v || typeof v !== 'object' || depth > MAX_DEPTH) return;
+  if (typeof v.value === 'string' && v.value && (v.secret === true || (v.type === 'secret' && v.secret !== false))) found.add(v.value);
+  for (const x of Object.values(v)) addFlagged(x, found, depth + 1);
 }
 
 /** The lines of a script as one text, or the text as lines: a private key stands on several. */
@@ -415,7 +434,9 @@ function buildFlowPackage(flow, workspace, options = {}) {
   };
   // the secret values first: once a text is cut around a credential, they would not be recognised
   const { clean, cleanSchema, found } = cleaner(options.includeCredentials === true);
-  const known = maskText(options.secretValues ?? []);
+  const secrets = new Set(options.secretValues ?? []);
+  addFlagged(content, secrets); // those of the folders too
+  const known = maskText(secrets);
   const cleaned = clean(mapTexts(mapScripts(content, asText), known));
   const cleanedSchemas = schemas.map((s) => cleanSchema(mapTexts(s, known)));
   const again = maskText(found, true);
@@ -426,7 +447,7 @@ function buildFlowPackage(flow, workspace, options = {}) {
     ...mapScripts(mapTexts(cleaned, again), (exec) => exec.split('\n')),
     ...(schemas.length > 0 ? { responseSchemas: mapTexts(cleanedSchemas, again) } : {}),
   };
-  const common = [...(options.secretValues ?? [])].filter((v) => typeof v === 'string' && v.length >= 4 && isCommon(v));
+  const common = [...secrets].filter((v) => typeof v === 'string' && v.length >= 4 && isCommon(v));
   let left = false;
   if (common.length > 0) mapTexts(file, (t, key) => { if (!left && !NAMES.has(key)) { const bare = t.replace(new RegExp(`${REF}|\\b(?:get|has|set|unset)\\(\\s{0,3}["'\`][^"'\`]{0,200}`, 'g'), ''); left = common.some((v) => bare.includes(v)); } return t; });
   if (left) warnings.push('The value of a secret variable is a plain word or a short number: it can still be read in a text or an address of this file');

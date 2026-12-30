@@ -103,7 +103,10 @@ describe('the file of a flow', () => {
 
   it('has the values the variables of a collection have now', () => {
     const from = { ...source(), collections: [collection({ variable: [{ key: 'base', value: 'old', disabled: true }, { key: 'base', value: 'older' }, { key: 'pwd', value: '', type: 'secret' }] })], collectionVariables: { c: { base: 'new', extra: 'v2', pwd: 'S3cret-1' } } };
-    expect(fileOf({}, from as AppState).collections[0].variable).toEqual([{ key: 'base', value: 'new' }, { key: 'pwd', value: '', type: 'secret' }, { key: 'extra', value: 'v2' }]);
+    expect(fileOf({}, from as AppState).collections[0].variable).toEqual([{ key: 'base', value: 'new' }, { key: 'pwd', value: '', type: 'secret' }]);
+    const told = exportFlow(from.flows[0], from as AppState, { includeRequests: true, includeCredentials: false });
+    expect(told.warnings).toEqual([expect.stringMatching(/are not in the file: extra$/)]);
+    expect(planFlowImport(readFlowFile(told.content), state()).notes[0]).toBe('Give their value to the secret variables: pwd.');
   });
 
   it('gives new ids to the folders too', () => {

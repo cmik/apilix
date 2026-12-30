@@ -250,6 +250,29 @@ test('a secret that is a word is masked where it is a value, and said when it ma
   assert.match(run('// the pass is winter now').warnings[0], /can still be read/);
 });
 
+test('the usual ways to write a credential in a script, and what only looks like one', () => {
+  const run = (script) => buildFlowPackage({ ...flow, nodes: [n('s', 'start'), n('x', 'script', { script })] }, {}).file.flows[0].nodes[1].data.script;
+  assert.equal(run("pm.request.headers.upsert({ key: 'Authorization', value: 'abc-123-xyz' })"), "pm.request.headers.upsert({ key: 'Authorization', value: '<redacted>' })");
+  assert.equal(run("headers['X-Api-Key'] = 'abc-123-zz'"), "headers['X-Api-Key'] = '<redacted>'");
+  assert.equal(run('const token = `abc-123-zz`'), 'const token = `<redacted>`');
+  assert.equal(run("const pw = 'it\\'s-abc-1';"), "const pw = '<redacted>';");
+  assert.equal(run('const password = "it\'s-abc-1";'), 'const password = "<redacted>";');
+  for (const same of ['html.match(/csrf_token="([^"]+)"/)', "if (token === 'abc-123') go()", 'const token = `${a}-1`', "row({ key: 'color', value: 'red-1' })"]) assert.equal(run(same), same);
+});
+
+test('credentials in a group, in a connection string, or of a folder', () => {
+  assert.equal(bodyOf('{"api_keys":{"stripe":"ak-99-live"},"passwords":{"alice":"hunter"},"secret":{"data":"hunter22"},"token":{"type":"bearer","n2":5}}'), '{"api_keys":{"stripe":"<redacted>"},"passwords":{"alice":"<redacted>"},"secret":{"data":"<redacted>"},"token":{"type":"bearer","n2":5}}');
+  const ws = workspace();
+  ws.collections[0].variable = [{ key: 'conn', value: 'Server=h;User Id=sa;Password=hunter22;' }, { key: 'pg', value: 'host=h user=sa password=hunter22' }];
+  ws.collections[0].item[0].variable = [{ key: 'pw', type: 'secret', value: 'fold-secret-1' }];
+  ws.collections[0].item[0].item[0].request.url = 'https://h/fold-secret-1';
+  const [c] = build({}, ws).file.collections;
+  assert.deepEqual(c.variable.map((v) => v.value), ['Server=h;User Id=sa;Password=<redacted>;', 'host=h user=sa password=<redacted>']);
+  assert.equal(c.item[0].item[0].request.url, 'https://h/<redacted>');
+  const sql = 'update u set password=$1 where password=:old';
+  assert.equal(requestOf({ sql: { query: sql } }).sql.query, sql);
+});
+
 test('what a response is compared with is not a credential', () => {
   const nodes = [n('s', 'start'), n('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'json', path: 'error.code', op: 'equals', value: 'ORDER_404' } }, { on: 'variable', name: 'token_type', op: 'equals', value: 'bearer' }] }), n('w', 'switch', { mode: 'response', pick: 'json', path: 'error.code', cases: [{ id: 'c1', op: 'equals', value: 'E1001' }, { id: 'c2', op: 'equals', value: '1001' }] }), n('x', 'script', { script: "if (r.code === 'ORDER_404') apx.flow.set('kind', 'token');" })];
   assert.deepEqual(buildFlowPackage({ ...flow, nodes }, {}).file.flows[0].nodes, nodes);
@@ -286,8 +309,9 @@ test('long texts are read in a bounded time', () => {
   const ws = workspace();
   ws.collections[0].item[0].item[0].request.body.raw = long + 'name="a"\n'.repeat(30000) + 'password=a\n'.repeat(30000);
   ws.collections[0].item[0].item[0].description = long;
+  ws.collections[0].item[0].event = [js("token='\\\\".repeat(30000) + '.set("a", "'.repeat(20000))];
   ws.collections[0].event = [js(`executeRequest${' '.repeat(100000)}(`.repeat(3))];
-  ws.collections[0].variable = ['a'.repeat(200000), '{'.repeat(200000), 'eyJ'.repeat(70000), 'https://a:'.repeat(30000), '"\\'.repeat(60000), 'executeRequest("\\'.repeat(20000), '-----BEGIN PRIVATE KEY-----'.repeat(20000), 'name="a"\n'.repeat(30000), 'password=a\n'.repeat(30000)].map((value, i) => ({ key: `k${i}`, value }));
+  ws.collections[0].variable = ['a'.repeat(200000), '{'.repeat(200000), 'eyJ'.repeat(70000), 'https://a:'.repeat(30000), '"\\'.repeat(60000), 'executeRequest("\\'.repeat(20000), '-----BEGIN PRIVATE KEY-----'.repeat(20000), 'name="a"\n'.repeat(30000), 'password=a\n'.repeat(30000), 'password= '.repeat(30000), "a='\\\\".repeat(30000)].map((value, i) => ({ key: `k${i}`, value }));
   const at = Date.now();
   build({}, ws);
   assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);
