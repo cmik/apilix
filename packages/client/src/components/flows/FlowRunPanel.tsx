@@ -142,7 +142,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   useEffect(() => { if (at) setChosen(null); }, [at]);
   useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt]);
   // the block the run is paused before shows the pause, not its last turn
-  useEffect(() => { if (at && chosen === null && blockOf(at) === focusNode) return; if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (at && blockOf(at) === focusNode) { setChosen(was => { const open = run.steps.find(s => s.step === was); return open && blockOf(open) === focusNode ? was : null; }); return; } if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
   useEffect(() => { if (active && chosen === null && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [run.steps.length, at, active, chosen]);
   const failed = !active ? run.steps.find(s => s.step === run.failedStep) : undefined;

@@ -5,7 +5,7 @@ import type { ApilixFlow } from '../types';
 import { forgetBreakpoints } from '../utils/breakpoints';
 import { forgetInputs } from '../utils/flowInputs';
 import { duplicateFlow, freeName, newFlow } from '../utils/flowEdit';
-import { flowRunKey, getFlowRun, isActive, subscribeFlowRuns } from '../utils/flowRun';
+import { flowRunKey, getFlowRun, isActive, stopFlowRun, subscribeFlowRuns } from '../utils/flowRun';
 import { listRequests } from '../utils/flowRequests';
 import { flowsUsing, getAskedRequest, searchFlows, showFlowsUsing, subscribeAskedRequest, withCallers } from '../utils/flowUse';
 import { getScheduleSnapshot } from '../utils/scheduleStore';
@@ -87,8 +87,8 @@ export default function FlowsPanel() {
         </ul>
       </div>
       {deleting && (
-        <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' It is running: the run goes on until its end.' : ''}${callers.length > 0 ? ` ${callers.length === 1 ? 'A flow runs it and will not start any more' : `${callers.length} flows run it and will not start any more`}: ${callers.slice(0, 5).map(f => `"${f.name}"`).join(', ')}${callers.length > 5 ? '…' : ''}.` : ''}${scheduled.length > 0 ? ` No longer run by the schedule${scheduled.length === 1 ? '' : 's'} ${scheduled.map(s => `"${s.name}"`).join(', ')}.` : ''}`} confirmLabel="Delete"
-          onConfirm={() => { forgetInputs(workspaceId, deleting.id); forgetBreakpoints(workspaceId, deleting.id); dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
+        <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' Its run is stopped.' : ''}${callers.length > 0 ? ` ${callers.length === 1 ? 'A flow runs it and will not start any more' : `${callers.length} flows run it and will not start any more`}: ${callers.slice(0, 5).map(f => `"${f.name}"`).join(', ')}${callers.length > 5 ? '…' : ''}.` : ''}${scheduled.length > 0 ? ` No longer run by the schedule${scheduled.length === 1 ? '' : 's'} ${scheduled.map(s => `"${s.name}"`).join(', ')}.` : ''}`} confirmLabel="Delete"
+          onConfirm={() => { void stopFlowRun(flowRunKey(workspaceId, deleting.id)); forgetInputs(workspaceId, deleting.id); forgetBreakpoints(workspaceId, deleting.id); dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
       )}
     </div>
   );

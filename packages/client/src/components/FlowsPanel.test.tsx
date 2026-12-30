@@ -8,7 +8,7 @@ import type { ApilixFlow, AppAction, AppState } from '../types';
 const ctx = vi.hoisted(() => ({ current: null as unknown as { state: AppState; dispatch: (a: AppAction) => void } }));
 vi.mock('../store', async (original) => ({ ...(await original<object>()), useApp: () => ctx.current }));
 vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
-const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
+const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void, _signal?: AbortSignal) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
 vi.mock('../api', async (original) => ({ ...(await original<object>()), ...api }));
 import FlowsPanel from './FlowsPanel';
 import { showFlowsUsing } from '../utils/flowUse';
@@ -120,6 +120,19 @@ describe('the list of flows', () => {
     const offered = [...document.querySelectorAll('[data-variable-suggestion]')].map(b => b.textContent);
     expect(offered.some(t => t!.includes('host'))).toBe(true);
     expect(offered.some(t => t!.includes('home'))).toBe(false);
+  });
+
+  it('a flow deleted while it is paused does not leave its run waiting', async () => {
+    let signal!: AbortSignal;
+    api.runFlowStream.mockImplementationOnce((_p: any, on: any, s?: AbortSignal) => new Promise<void>((_, reject) => { signal = s!; signal.addEventListener('abort', () => reject(new Error('cut'))); on('paused', { nodeId: 'd', type: 'delay', label: 'Delay', path: [], reason: 'breakpoint' }); }));
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Flows' }));
+    fireEvent.click(screen.getByLabelText('Delete Checkout'));
+    expect(screen.getByText(/Its run is stopped/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(signal.aborted).toBe(true));
   });
 
   it('a breakpoint: from the menu of a block or its settings, disabled, removed; a run gets those that are on', async () => {

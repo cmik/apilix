@@ -331,6 +331,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** Not when the run was paused since the gate, nor while another lane does its step. */
   const mayGo = ({ family, halt }) => !halt.paused && (!runState.step || (runState.step === 'running' && stepLane === family[family.length - 1]));
 
+  /** Another lane does its step, or is about to: a request that is tried again waits. Not when no other can take the step. */
+  const stepElsewhere = (family) => (runState.step === 'running' && !family.includes(stepLane)) || (runState.step === 'asked' && waiting.size > 0);
+
   /**
    * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
    * `around`, the loops and branches it is in: a link to one of these blocks ends it, as the end of its path does.
@@ -713,7 +716,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           slots.give(); // another request can go meanwhile
           const waited = await awaitDelay(halt, node.data.retryDelay);
           await slots.take();
-          while (waited !== 'stopped' && halt.paused && !halt.stopped) { slots.give(); await waitForResume(halt); await slots.take(); }
+          while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
           if (waited === 'stopped' || halt.stopped || outOfTime()) break;
           attempts++;
           result = await sendRequest(node, request);
