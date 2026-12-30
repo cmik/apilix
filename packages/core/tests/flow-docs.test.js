@@ -181,3 +181,14 @@ test('flow docs: what is not a credential stays, what is one goes, wherever it i
   assert.match(content, /Lists the orders[\s\S]*error\.code equals "NOT&#95;FOUND"|error\.code equals "NOT_FOUND"/);
   assert.match(content, /equals "200"/);
 });
+
+test('flow docs: a variable is one word, a plain word is not masked everywhere, the links are apart from the rules', () => {
+  const { redactSentence } = require('../src/docs/flow-text');
+  for (const t of ['Bearer {{access token}}', 'https://h/x?token={{my token}}&a=1', 'password: {{a b}}', 'token: {{a}}.{{b}}', 'curl -u {{user}}:{{my pass}} x', '--password {{my pass}} x', 'Authorization: Token {{t}}', '{{__v0__}} {{__v7__}}', 'mkdir -p a, --page 2'])
+    assert.equal(redactSentence(t), t);
+  for (const t of ['password: {{x}}hunter2hunter2', 'Authorization: Token hunter2', 'curl -u ada:hunter2hunter2 https://h/x', '--password hunter2hunter2', "-u 'ada:hunter2'"]) assert.doesNotMatch(redactSentence(t), /hunter2/, t);
+  const f = { id: 'd', name: 'D', version: 1, description: 'Lists the customers. Needs a password.', nodes: [n('s', 'start', { inputs: [{ name: 'password', value: 'password' }, { name: 'key', value: 'customers' }] }), n('q', 'condition', { rules: [{ on: 'variable', name: 'password', op: 'exists' }] }), n('z', 'end')], edges: [e('s', 'next', 'q'), e('q', 'true', 'z')] };
+  const { content } = make('markdown', f);
+  assert.match(content, /Lists the customers\. Needs a password\.[\s\S]*exists\n\nThen:\n\n- true → 3\. End/);
+  assert.match(content, /\| password \| &lt;redacted&gt; \|/);
+});

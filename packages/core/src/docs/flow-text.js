@@ -58,6 +58,10 @@ function redactWord(word) {
 }
 
 const AUTH = /\b(?:Bearer|Basic)[ \t]{1,20}[^\s,;"'`<>]+/gi;
+/** `Authorization: Token abc`, `curl -u user:abc`, `--password abc`. */
+const SCHEME = /\b(Authorization["'`*]{0,3} ?[:=] ?["'`*]{0,3}(?:Token|Digest|ApiKey|Api-Key)[ \t]{1,20})([^\s,;"'`<>]+)/gi;
+const USER_OPTION = /((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"'<>]{1,200}:)([^\s"'`<>]+)/g;
+const OPTION = /((?:^|\s)--([a-z][\w-]{0,60})[ \t]["']?)([^\s"'`<>-][^\s"'`<>]*)/gi;
 /** "password": "abc" in a sentence. */
 const JSON_PAIR = /"([^"\\\n]{1,100})"(\s{0,5}:\s{0,5})(?:"((?:[^"\\]|\\.)*)"|(\d{4,}))/g;
 /** `password: abc123`: a word with a digit after such a name is taken for the credential, others can be the rest of a sentence. */
@@ -68,13 +72,24 @@ const NAMED = /(?<![\w-])([a-z][\w-]{0,60})(["'`*]{0,3} ?[:=] ?["'`*]{0,3})([^\s
  * around it: the values that are known to be secret are masked before, wherever they are.
  */
 function redactSentence(text) {
-  if (text === '') return text;
+  // a variable can have a space in its name: each one is a single word while the text is read
+  const refs = [];
+  const kept = text.replace(/\{\{[^{}]{0,200}\}\}/g, (ref) => `{{__v${refs.push(ref) - 1}__}}`);
+  return redactWords(kept).replace(/\{\{__v(\d{1,9})__\}\}/g, (m, n) => refs[n] ?? m);
+}
+
+const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');
+
+function redactWords(text) {
   const whole = isJson(text) || (/^\s*</.test(text) && text.includes('</')) ? redact.redactBodyText(text, false) : text;
   return whole
     .replace(JSON_PAIR, (m, name, sign, value, number) => (isCredential(name, value ?? number) && (value ?? number) !== REDACTED ? `"${name}"${sign}"${REDACTED}"` : m))
+    .replace(SCHEME, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
+    .replace(USER_OPTION, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
+    .replace(OPTION, (m, before, name, value) => (isCredential(name, value) ? before + REDACTED : m))
     .replace(AUTH, (m) => redact.redactUrlsInText(m, false, true))
     .split(/([\s"'`<>]+)/).map((word, i) => (i % 2 ? word : redactWord(word))).join('')
-    .replace(NAMED, (m, name, sign, value) => (/\d/.test(value) && !value.includes('{{') && !value.includes('//') && isCredential(name, value) ? `${name}${sign}${REDACTED}` : m));
+    .replace(NAMED, (m, name, sign, value) => (/\d/.test(literalPart(value)) && !value.includes('//') && isCredential(name, value) ? `${name}${sign}${REDACTED}` : m));
 }
 
 // ─── Markdown ────────────────────────────────────────────────────────────────

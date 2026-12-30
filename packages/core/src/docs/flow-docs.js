@@ -38,13 +38,13 @@ function masker(values) {
   return (text) => sorted.reduce((t, form) => (t.includes(form) ? t.split(form).join(MASK) : t), text);
 }
 
-/** The values the flow itself gives to a name that says it is a credential: hidden wherever it repeats them. */
+/** The values the flow itself gives to a name that says it is a credential: hidden wherever it repeats them, but for plain words. */
 function ownSecrets(flow) {
   const found = [];
   for (const n of isObject(flow) ? list(flow.nodes) : []) {
     const d = isObject(n) && isObject(n.data) ? n.data : {};
     for (const v of [...list(d.inputs), ...list(d.values), ...(n.type === 'variable' && d.mode !== 'response' ? [d] : [])]) {
-      if (isObject(v) && typeof v.name === 'string' && typeof v.value === 'string' && v.value.length >= 6 && v.value.length <= 5000 && !v.value.includes('{{') && isCredential(v.name, v.value)) found.push(v.value);
+      if (isObject(v) && typeof v.name === 'string' && typeof v.value === 'string' && v.value.length >= 6 && v.value.length <= 5000 && /[^A-Za-z _-]/.test(v.value) && !v.value.includes('{{') && isCredential(v.name, v.value)) found.push(v.value);
     }
   }
   return found;
@@ -353,7 +353,7 @@ function renderFlowMarkdown(doc) {
     if (s.rules.length > 0) out.push(s.rules.map((r) => `- ${say(r)}`).join('\n'));
     if (s.values.length > 0) out.push(values(s.values, 'Value'));
     const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...(s.failsAlone ? [`- failure → ${s.failsAlone}`] : [])];
-    if (after.length > 0) out.push(after.join('\n'));
+    if (after.length > 0) out.push(...(s.rules.length > 0 ? ['Then:'] : []), after.join('\n')); // or it would go on with the list of the rules
   }
   if (doc.apart.length > 0) out.push('## Not linked to the start', `These blocks do not run: ${doc.apart.map(inline).join(', ')}.`);
   if (doc.used.requests.length > 0) out.push('## Requests', table(['Request', 'Method and URL', 'Collection', 'Used by'], doc.used.requests.map((r) => [r.name, `${r.method} ${r.url}`.trim(), r.collection, steps(r.steps)])));
