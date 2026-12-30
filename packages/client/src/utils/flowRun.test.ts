@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ApilixFlow, AppCollection } from '../types';
 
-const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn() }));
+const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn(), stepRun: vi.fn(), setRunBreakpoints: vi.fn(async () => {}) }));
 vi.mock('../api', () => api);
-import { applyFlowEvent, blockOf, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, startFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
+import { applyFlowEvent, blockOf, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
+import { breakpointsOf, resetBreakpoints, setBreakpoint } from './breakpoints';
 import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { jsonPaths } from './jsonPaths';
 
@@ -90,6 +92,42 @@ describe('a run', () => {
     await stopFlowRun('k');
     await done;
     expect(getFlowRun('k')!.status).toBe('stopped');
+  });
+
+  it('breakpoints: the run is paused by the server; a click counts once; those changed meanwhile are sent', async () => {
+    localStorage.clear();
+    resetBreakpoints();
+    let on!: (e: string, d: unknown) => void;
+    let end!: () => void;
+    api.runFlowStream.mockImplementation((_p: unknown, cb: typeof on) => new Promise<void>(resolve => { on = cb; end = resolve; }));
+    setBreakpoint('w', 'f', 'a', true);
+    const done = startFlowRun('k', {}, () => {}, { breakpoints: () => breakpointsOf('w', flow, [flow]) });
+    expect(api.runFlowStream.mock.lastCall![0]).toEqual({ breakpoints: { f: ['a'] } });
+    on('run-id', { runId: 'R' });
+    expect(api.setRunBreakpoints).not.toHaveBeenCalled();
+    setBreakpoint('w', 'f', 'a', false);
+    setBreakpoint('w', 'other', 'a', true);
+    expect(api.setRunBreakpoints.mock.calls).toEqual([['R', {}]]);
+    const at = { nodeId: 'a', type: 'request', label: 'A', path: [], reason: 'breakpoint' };
+    on('paused', at);
+    expect(getFlowRun('k')).toMatchObject({ status: 'paused', at });
+    // the next pause comes before the answer of the server
+    api.stepRun.mockImplementationOnce(async () => { await Promise.resolve(); on('paused', { ...at, reason: 'step' }); await Promise.resolve(); });
+    const step1 = stepFlowRun('k');
+    expect(getFlowRun('k')).toMatchObject({ status: 'running', at: undefined });
+    await stepFlowRun('k'); // a double click
+    await step1;
+    expect(api.stepRun).toHaveBeenCalledTimes(1);
+    expect(getFlowRun('k')).toMatchObject({ status: 'paused', at: { reason: 'step' } });
+    api.resumeRun.mockRejectedValueOnce(new Error('down'));
+    await expect(resumeFlowRun('k')).rejects.toThrow('down');
+    expect(getFlowRun('k')).toMatchObject({ status: 'paused', at: { reason: 'step' } });
+    on('flow-end', { status: 'stopped', message: '', durationMs: 1 });
+    expect(getFlowRun('k')!.at).toBeUndefined();
+    end();
+    await done;
+    setBreakpoint('w', 'f', 'a', true);
+    expect(api.setRunBreakpoints).toHaveBeenCalledTimes(1);
   });
 
   it('the oldest bodies are let go of first', () => {

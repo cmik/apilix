@@ -530,6 +530,18 @@ export async function resumeRun(runId: string): Promise<void> {
   await api.post(`/run/${runId}/resume`);
 }
 
+/** One block of a flow, then pause again. */
+export async function stepRun(runId: string): Promise<void> {
+  if (webRuns.has(runId)) return (await import('./light/webRunner')).stepWebRun(runId);
+  await api.post(`/run/${runId}/step`);
+}
+
+/** The blocks a flow that is running pauses before, per flow id. */
+export async function setRunBreakpoints(runId: string, breakpoints: Record<string, string[]>): Promise<void> {
+  if (webRuns.has(runId)) return (await import('./light/webRunner')).setWebBreakpoints(runId, breakpoints);
+  await api.post(`/run/${runId}/breakpoints`, { breakpoints });
+}
+
 export async function stopRun(runId: string): Promise<void> {
   if (webRuns.has(runId)) return (await import('./light/webRunner')).stopWebRun(runId);
   await api.post(`/run/${runId}/stop`);

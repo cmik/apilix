@@ -144,11 +144,23 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 
 ## Run a Flow
 
-**Run** starts the flow; **Pause**, **Resume** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.
+**Run** starts the flow; **Pause**, **Resume**, **Step** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.
 
 When the Start block has inputs, a window asks for their values first: <kbd>Enter</kbd> runs. They are for this run only and do not change the Start block; an empty field keeps its default value, and `{{variables}}` work. The values of the last run are proposed again. They are kept on this device only, and never when they look like a secret (an input named `password` or `token`, a value that holds a secret variable or a credential).
 
 Each step has two tabs: **Result**, and **Variables** with what the step changed (before and after) and the other variables of the flow at that moment. A change of the environment, the globals or a collection is listed too. Secret variables, and values that hold one, show as `••••••`; a secret that a script cuts, encrypts or replaces before it ends is not recognised in what it was copied to. A value is cut after 500 characters, and a very long run stops keeping them.
+
+### Breakpoints
+
+A breakpoint pauses the run **before** a block. Add one with a right click on the block, with **Pause before this block** in its settings, or with <kbd>F9</kbd>: a red dot shows it. Disable it to keep it without pausing.
+
+When the run reaches it, the block is highlighted and the variables of the moment are shown below. **Resume** goes on to the next breakpoint, **Step** runs one block and pauses again, **Stop** ends the run.
+
+- In a loop, the run pauses at every turn.
+- With several branches or turns at once, all of them wait; a request already sent finishes. **Step** follows the branch that was stopped, then goes on with the others.
+- In a flow run by a Flow block, its own breakpoints count too, and **Step** goes into it.
+- Breakpoints can be changed during a run. The time of a pause does not count in the 30 minutes a run may take.
+- They are kept on this device only: not exported, not synced, and ignored by the schedules and the command line.
 
 A run goes on when you look at another page, and stops when the window is closed or reloaded. The last run of each flow is kept until then, in memory only. Its requests also appear in the Console, not in the request history.
 

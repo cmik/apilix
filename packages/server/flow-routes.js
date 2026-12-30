@@ -14,6 +14,7 @@ function flowPayloadProblem(body) {
   if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return 'secretKeys must be an array of names, or one per collection id';
   if (body.hiddenKeys !== undefined && !texts(body.hiddenKeys)) return 'hiddenKeys must be an array of names';
   if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return 'allowedDomains must be an array of domains, or an array or null per collection id';
+  if (body.breakpoints !== undefined && !lists(body.breakpoints, false)) return 'breakpoints must be the ids of blocks per flow id';
   return null;
 }
 
@@ -31,10 +32,29 @@ function prepareFlow(body, databaseFns) {
 
 /**
  * POST /api/flow/run: run a flow, its steps streamed as server-sent events (run-id, step-start, step-end, flow-end, error).
- * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop.
+ * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop. Of a flow only: `step` does one
+ * block then pauses again, `breakpoints` replaces those of the run (`{ [flowId]: [nodeId] }`).
  * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object }} deps
  */
 function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }) {
+  /** The state of a run of a flow (those of the Runner have no steps), or a 404. */
+  const flowState = (req, res) => { const state = runStates.get(req.params.runId); if (state && 'step' in state) return state; res.status(404).json({ error: 'This flow is not running' }); return null; };
+  app.post('/api/run/:runId/step', (req, res) => {
+    const state = flowState(req, res);
+    if (!state) return;
+    state.step = 'asked';
+    state.paused = false;
+    res.json({ ok: true });
+  });
+  app.post('/api/run/:runId/breakpoints', (req, res) => {
+    const breakpoints = req.body && req.body.breakpoints;
+    if (breakpoints === undefined || flowPayloadProblem({ breakpoints })) return res.status(400).json({ error: 'breakpoints must be the ids of blocks per flow id' });
+    const state = flowState(req, res);
+    if (!state) return undefined;
+    state.breakpoints = breakpoints;
+    return res.json({ ok: true });
+  });
+
   app.post('/api/flow/run', async (req, res) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const problem = flowPayloadProblem(body);
@@ -49,7 +69,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     }
 
     const { runId } = prepared;
-    const runState = { paused: false, stopped: false };
+    const runState = { paused: false, stopped: false, step: null, breakpoints: body.breakpoints };
     runStates.set(runId, runState);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     // the page was closed or reloaded: nobody is left to stop the flow

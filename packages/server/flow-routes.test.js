@@ -65,6 +65,25 @@ async function run(f, extra = {}, on = async () => {}) {
 }
 const outcome = (events) => events.at(-1)[1];
 
+test('breakpoints: the run pauses, does one step, takes new breakpoints, goes on', async () => {
+  const f = flow([n('a', 'variable', { name: 'a', value: '1' }), n('b', 'variable', { name: 'b', value: '2' }), n('c', 'variable', { name: 'c', value: '3' }), n('d', 'variable', { name: 'd', value: '4' })], [e('s', 'next', 'a'), e('a', 'next', 'b'), e('b', 'next', 'c'), e('c', 'next', 'd')]);
+  const at = [];
+  let runId;
+  const events = await run(f, { breakpoints: { f: ['a'] } }, async (event, data) => {
+    if (event === 'run-id') runId = data.runId;
+    if (event !== 'paused') return;
+    at.push(`${data.nodeId} ${data.reason} ${data.variables.length}`);
+    if (at.length === 1) { assert.equal((await post(`/run/${runId}/step`)).status, 200); return; }
+    assert.equal((await post(`/run/${runId}/breakpoints`, { breakpoints: { f: 'd' } })).status, 400);
+    assert.equal((await post(`/run/${runId}/breakpoints`, { breakpoints: { f: ['d'] } })).status, 200);
+    assert.equal((await post(`/run/${runId}/resume`)).status, 200);
+  });
+  assert.deepEqual(at, ['a breakpoint 0', 'b step 1', 'd breakpoint 3']);
+  assert.equal(outcome(events).status, 'passed');
+  for (const route of ['step', 'breakpoints']) assert.equal((await post(`/run/${runId}/${route}`, { breakpoints: {} })).status, 404);
+  assert.equal((await post('/flow/run', { flow: f, collections: [], breakpoints: ['a', 1] })).status, 400);
+});
+
 test('a flow is streamed step by step', async () => {
   const events = await run(flow([req('list'), n('l', 'loop', { mode: 'list', from: 'list', path: 'ids' }), n('v', 'variable', { name: 'x', value: '{{item}}' })], [e('s', 'next', 'list'), e('list', 'success', 'l'), e('l', 'each', 'v')]));
   assert.deepEqual([events[0][0], events[1][0], events[2][0], events.at(-1)[0]], ['run-id', 'step-start', 'step-end', 'flow-end']);

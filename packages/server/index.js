@@ -963,7 +963,7 @@ app.post('/api/run/:runId/pause', (req, res) => {
 
 app.post('/api/run/:runId/resume', (req, res) => {
   const state = runStates.get(req.params.runId);
-  if (state) state.paused = false;
+  if (state) { state.paused = false; if (state.step) state.step = null; }
   res.json({ ok: true });
 });
 

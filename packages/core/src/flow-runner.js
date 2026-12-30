@@ -179,6 +179,9 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
+ *   `options.runState`: `paused` and `stopped`, read all along; `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
+ *   these blocks; `step: 'asked'` with `paused: false`: do one block, then pause again. Each of these pauses sends a `paused`
+ *   event with the block that comes next (`{ nodeId, type, label, path, reason: 'breakpoint'|'step', variables? }`).
  */
 async function executePreparedFlowRun(prepared, options = {}) {
   const { payload, flow, subs, byCollection, runId } = prepared;
@@ -192,7 +195,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const nodes = new Map(f.nodes.map((n) => [n.id, n]));
     const links = new Map(f.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
     const outputs = new Set(f.nodes.filter((n) => n.type === 'end').flatMap((n) => n.data.values.map((v) => v.name)));
-    return { name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
+    return { id: f.id, name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
   };
   const graphs = new Map(subs.map((f) => [f.id, graphOf(f)]));
 
@@ -256,9 +259,17 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** Set by what ends the whole flow, from any lane: an End block, a limit. */
   let over = null;
   const finish = (status, message, step) => { if (!over) over = { status, message, ...(status === 'failed' && step ? { failedStep: step } : {}) }; };
-  const root = { get paused() { return runState.paused; }, get stopped() { return !!runState.stopped || over !== null; } };
+  /** How long the run was paused: it does not count in the time it may take. Read by all that waits for the end of a pause. */
+  let pausedMs = 0;
+  let pausedAt = null;
+  const pausedNow = () => {
+    if (runState.paused) pausedAt ??= Date.now();
+    else if (pausedAt !== null) { pausedMs += Date.now() - pausedAt; pausedAt = null; }
+    return runState.paused;
+  };
+  const root = { get paused() { return pausedNow(); }, get stopped() { return !!runState.stopped || over !== null; } };
   /** The flow did all it may do. */
-  const outOfTime = () => { if (Date.now() - startedAt > MAX_RUN_RUNTIME_MS) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
+  const outOfTime = () => { pausedNow(); if (Date.now() - startedAt - pausedMs - (pausedAt === null ? 0 : Date.now() - pausedAt) > (options.maxRuntimeMs || MAX_RUN_RUNTIME_MS)) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
   function atLimit() {
     if (outOfTime()) return true;
     if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
@@ -280,6 +291,49 @@ async function executePreparedFlowRun(prepared, options = {}) {
     send('step-end', step);
   }
 
+  /** Breakpoints and steps. `stepLane`: the lane that does the step, or the one that was stopped last. `waiting`: lanes about to do a block. */
+  let laneCount = 0;
+  let stepLane = 0;
+  const waiting = new Set();
+  /** The lane whose block was told at the pause, and whether it was stopped meanwhile: another one then tells its own. */
+  let announced = 0;
+  let orphan = false;
+  const isBreakpoint = (graph, node) => {
+    const all = runState.breakpoints;
+    return isObject(all) && has(all, graph.id) && Array.isArray(all[graph.id]) && all[graph.id].includes(node.id);
+  };
+  /**
+   * Wait until a lane may do its next block. 'stopped', or 'go'.
+   * A step is 'asked', then 'running' in one lane, until this lane or one it started comes to its next block, or is 'over'
+   * when the lane ended first: the next lane that comes to a block pauses the run. Meanwhile the others wait.
+   * `visit.seen`: the run was already paused before this block, for this turn.
+   */
+  async function gate({ family, halt, graph }, visit, told) {
+    const { node } = visit;
+    const me = family[family.length - 1];
+    const pause = (reason) => { runState.paused = true; runState.step = null; stepLane = me; announced = me; orphan = false; visit.seen = true; send('paused', { ...told(), reason }); };
+    waiting.add(me);
+    try {
+      for (;;) {
+        if (halt.stopped) { if (halt.paused && announced === me) orphan = true; return 'stopped'; }
+        if (halt.paused) { if (orphan) pause('step'); await new Promise((resolve) => setTimeout(resolve, 50)); continue; }
+        orphan = false;
+        if (runState.step === 'asked' && (stepLane === me || !waiting.has(stepLane))) { runState.step = 'running'; stepLane = me; return 'go'; }
+        if (!runState.step) {
+          if (visit.seen || !isBreakpoint(graph, node)) return 'go';
+          pause('breakpoint');
+        } else if (runState.step === 'over' || (runState.step === 'running' && family.includes(stepLane))) pause('step');
+        else await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    } finally { waiting.delete(me); }
+  }
+
+  /** Not when the run was paused since the gate, nor while another lane does its step. */
+  const mayGo = ({ family, halt }) => !halt.paused && (!runState.step || (runState.step === 'running' && stepLane === family[family.length - 1]));
+
+  /** Another lane does its step, or is about to: a request that is tried again waits. Not when no other can take the step. */
+  const stepElsewhere = (family) => (runState.step === 'running' && !family.includes(stepLane)) || (runState.step === 'asked' && waiting.size > 0);
+
   /**
    * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
    * `around`, the loops and branches it is in: a link to one of these blocks ends it, as the end of its path does.
@@ -293,6 +347,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const flowVars = { ...init.flowVars };
     const { halt, graph, call } = init;
     const { nextOf } = graph;
+    const family = [...(init.family || []), ++laneCount]; // the lanes it comes from, and itself
     const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold), written: new Set() }));
     /** The names given a value in this lane, by where they are. */
     const written = { environment: new Set(), globals: new Set(), vars: new Set(), collections: new Map([...collectionVariables.keys()].map((key) => [key, new Set()])) };
@@ -508,7 +563,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     }
 
     /** What a lane that starts here knows. */
-    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), quiet: new Set(quiet), responses: new Map(responses), last, lastCollection, graph, call });
+    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), quiet: new Set(quiet), responses: new Map(responses), last, lastCollection, graph, call, family });
     const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold) }));
     /** What this lane changed since `before`, the snapshot it was made from. */
     const changesSince = (before) => ({
@@ -661,7 +716,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           slots.give(); // another request can go meanwhile
           const waited = await awaitDelay(halt, node.data.retryDelay);
           await slots.take();
-          while (waited !== 'stopped' && halt.paused && !halt.stopped) { slots.give(); await waitForResume(halt); await slots.take(); }
+          while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
           if (waited === 'stopped' || halt.stopped || outOfTime()) break;
           attempts++;
           result = await sendRequest(node, request);
@@ -845,17 +900,25 @@ async function executePreparedFlowRun(prepared, options = {}) {
 
     /** Walk from a block to the end of the path. A failure nothing takes care of ends the lane: the one that made it decides. */
     async function walk(first) {
+      try { return await walkFrom(first); } finally { if (runState.step === 'running' && stepLane === family[family.length - 1]) runState.step = 'over'; }
+    }
+    async function walkFrom(first) {
+      let visit = null; // of the block that comes next
       const inside = new Set(around.map((f) => f.nodeId));
       let node = first;
       while (node && !inside.has(node.id)) {
         if (options.breathe) await options.breathe(); // web version: the page draws and answers between two blocks
-        if ((await waitForResume(halt)) === 'stopped' || atLimit()) return { status: 'stopped' };
+        const at = pathOf(allFrames().filter((f) => f.nodeId !== node.id));
+        visit ??= { node, seen: false };
+        if ((await gate({ family, halt, graph }, visit, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
+        if (halt.stopped || atLimit()) return { status: 'stopped' };
         const sends = node.type === 'request' || node.type === 'script';
         if (sends) {
           await slots.take();
-          if (halt.stopped || halt.paused || atLimit()) { slots.give(); continue; }
-        }
-        const step = begin(node, pathOf(allFrames().filter((f) => f.nodeId !== node.id)), node.type === 'parallel' ? branchesOf(node) : undefined);
+          if (halt.stopped || atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
+        } else if (!mayGo({ family, halt })) continue;
+        visit = null;
+        const step = begin(node, at, node.type === 'parallel' ? branchesOf(node) : undefined);
         const { label } = step.base;
         const changes = watch();
         let done;
