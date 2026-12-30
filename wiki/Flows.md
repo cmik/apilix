@@ -153,7 +153,7 @@ These texts are part of the flow: they are synced and exported with it. Do not w
 
 **Documentation → Export…** makes a file about the flow, to give to someone else: its diagram, each step in a sentence, its inputs and outputs, and the requests, flows and environment it uses. **HTML** is a page of its own, without any script; **Markdown** draws the diagram with Mermaid, which GitHub and GitLab show. The code of the scripts is not in it.
 
-The passwords and keys written in the flow or in the addresses of its requests are replaced by `<redacted>`, unless **Include credentials** is on. The values of secret variables are always masked.
+The passwords and keys written in the flow or in the addresses of its requests are replaced by `<redacted>`, unless **Include credentials** is on. The values of secret variables are always masked; from the command line, not those the desktop app has encrypted: a warning says so.
 
 The same from the [command line](#command-line), with an export of the workspace:
 

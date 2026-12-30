@@ -46,7 +46,7 @@ const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
 const { hasLooseScript, workspaceSecrets } = require('@apilix/core/flow-model');
-const { unreadableDatabase } = require('@apilix/core/stored-secrets');
+const { looksEncrypted, unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
@@ -1222,6 +1222,8 @@ async function runFlowDocs(args, io, format) {
   const result = generateFlowDocs(flow, { collections: workspace.collections, environments: workspace.environments, flows: readFlows(workspace.flows) }, {
     format, theme: d.theme, renderImages: d.renderImages !== false, includeCredentials: d.includeCredentials, secretValues: workspaceSecrets(workspace),
   });
+  const locked = [...workspaceSecrets(workspace)].filter(looksEncrypted).length;
+  if (locked > 0) io.stderr.write(`Warning: ${locked} secret value(s) are encrypted by the desktop app: a copy of one of them in the flow or in a request cannot be recognised, nor masked. Export the documentation from the app instead.\n`);
   for (const warning of result.warnings) io.stderr.write(`Warning: ${warning}\n`);
   if (target) {
     await writeOutputFile(target, result.content);

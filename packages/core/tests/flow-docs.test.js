@@ -80,3 +80,32 @@ test('flow docs: untrusted texts stay texts, and odd flows are drawn', () => {
   assert.match(make('html', { id: 'y', name: 'Empty', version: 1, nodes: [], edges: [] }).content, /<h1>Empty<\/h1>/);
   assert.match(generateFlowDocs(flow, {}, { format: 'markdown' }).content, /a request that is not in this workspace/);
 });
+
+test('flow docs: a description is a text, not a URL; a password goes before a text is cut', () => {
+  const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
+  const prose = '# Login\n\nGets a token. Succeeds when status = 200.\n\n## Then\n\nPays the order?  key = value';
+  assert.match(make('markdown', only({ description: prose })).content, /status = 200\.\n\n## Then\n\nPays the order\?  key = value/);
+  assert.match(make('markdown', only({ description: 'Sign in & get a token = ok, then pay' })).content, /Sign in &amp; get a token = ok, then pay/);
+  assert.doesNotMatch(make('markdown', only({ description: 'user=a&password=hunter2hunter2' })).content, /hunter2/);
+  const url = 'https://ada:hunter2hunter2@api.test/x';
+  const padded = (max) => `${'w '.repeat(Math.ceil(max / 2)).slice(0, max - url.indexOf('@'))}${url}`;
+  const cut = only({}, [n('s', 'start', {}, { note: padded(2000) }), n('p', 'flow', { flowId: 'x' }), n('e', 'end', { message: padded(500) })], [e('s', 'next', 'p'), e('p', 'success', 'e')]);
+  const inner = only({ id: 'x', description: padded(160) });
+  assert.doesNotMatch(generateFlowDocs(cut, { flows: [cut, inner] }, { format: 'markdown' }).content, /hunter2/);
+  assert.doesNotMatch(make('markdown', only({}, [n('s', 'start'), n('e', 'end', { message: '{"password":"hunter2hunter2"}' })], [e('s', 'next', 'e')])).content, /hunter2/);
+  const secret = 'p@ss word/1-x';
+  const doc = generateFlowDocs(only({}, [n('s', 'start'), n('a', 'request', { collectionId: 'c', requestId: 'r' })], [e('s', 'next', 'a')]), { collections: [{ _id: 'c', info: { name: 'C' }, item: [{ id: 'r', name: 'R', request: { method: 'GET', url: `https://api.test/find/${encodeURI(secret)}/a` } }] }] }, { format: 'markdown', secretValues: [secret] });
+  assert.match(doc.content, /find\/••••••\/a/);
+});
+
+test('flow docs: a block that is gone, a branch that fails, a check of a type, an open fence', () => {
+  const rules = [{ on: 'response', from: 'gone', assertion: { type: 'json', path: 'data.token', op: 'type', value: 'string' } }, { on: 'variable', name: 'token', op: 'length-gt', value: '10' }, { on: 'variable', name: 'token', op: 'equals', value: 'abc-123-xyz' }];
+  const f = { id: 'g', name: 'G', version: 1, description: 'Example:\n````\ncurl x\n```', nodes: [n('s', 'start'), n('p', 'parallel', { branches: 2 }), n('a', 'request', { collectionId: 'c', requestId: 'login' }), n('q', 'condition', { rules }), n('z', 'request', { collectionId: 'c', requestId: 'login' })], edges: [e('s', 'next', 'p'), e('p', 'b1', 'a'), e('p', 'done', 'q'), e('q', 'true', 'z')] };
+  const { content } = make('markdown', f);
+  assert.match(content, /JSON data\.token is a string, in the response of a block that is no longer there/);
+  assert.match(content, /has length &gt; 10/);
+  assert.doesNotMatch(content, /undefined|abc-123/);
+  assert.match(content, /### 3\. Request[\s\S]*?failure → the branch fails[\s\S]*### 5\. Request[\s\S]*?failure → the flow fails/);
+  assert.match(content, /```\n````\n\n```mermaid/);
+  assert.match(make('html', f).content, /in the response of a block that is no longer there/);
+});

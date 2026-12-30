@@ -11,6 +11,7 @@
 const { checkFlow, outputsOf, nodeLabel, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
 const { COLUMN, ROW, arrange } = require('../flow-layout');
 const { describeAssertion } = require('../assertions');
+const { encodedForms } = require('../script-secrets');
 const redact = require('./doc-redact');
 const { esc, renderMarkdownSafe, themeCss, BASE_CSS } = require('./doc-html');
 const { inline, span, prose, table } = require('./doc-markdown');
@@ -30,18 +31,24 @@ function masker(values) {
   const forms = new Set();
   for (const v of values || []) {
     if (typeof v !== 'string' || v.length < 4) continue;
-    forms.add(v).add(JSON.stringify(v).slice(1, -1)).add(new URLSearchParams([['', v]]).toString().slice(1));
-    try { forms.add(encodeURIComponent(v)); } catch { /* lone surrogate: the other forms are enough */ }
+    for (const form of encodedForms(v)) forms.add(form);
   }
   const sorted = [...forms].sort((a, b) => b.length - a.length);
   return (text) => sorted.reduce((t, form) => (t.includes(form) ? t.split(form).join(MASK) : t), text);
 }
 
-function maskDeep(v, mask, depth = 0) {
+/** "Sign in & get a token = ..." is not a form: the name of a field has no space. A JSON in the text is still read. */
+const isSentence = (t) => !/^\s*[{[<]/.test(t) && !/"\s*:/.test(t) && t.split('&').some((pair) => /\S\s+\S/.test(pair.split('=', 1)[0]));
+
+/** What the user writes, which is cut when it is too long. */
+const WRITTEN = new Set(['description', 'note', 'message', 'label']);
+
+/** `mask` for every text, `clean` for those that are cut. */
+function maskDeep(v, mask, clean, depth = 0) {
   if (typeof v === 'string') return mask(v);
   if (depth > 20 || !v || typeof v !== 'object') return v;
-  if (Array.isArray(v)) return v.map((x) => maskDeep(x, mask, depth + 1));
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, STRUCTURE.has(k) && typeof x === 'string' ? x : maskDeep(x, mask, depth + 1)]));
+  if (Array.isArray(v)) return v.map((x) => maskDeep(x, mask, clean, depth + 1));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, STRUCTURE.has(k) && typeof x === 'string' ? x : WRITTEN.has(k) && typeof x === 'string' ? clean(x) : maskDeep(x, mask, clean, depth + 1)]));
 }
 
 /** collection id -> request id -> { name, method, url, collection } of the requests that are wanted. */
@@ -90,12 +97,12 @@ const outputLabel = (out) => ({ next: '', each: 'each item', done: 'when done' }
 function buildFlowDoc(raw, context, options) {
   const inc = options.includeCredentials === true;
   const mask = masker(options.secretValues);
-  // masked before anything is cut: the beginning of a secret would not be recognised
-  const { flow, issues } = checkFlow(maskDeep(raw, mask), { collections: context.collections, environments: context.environments, ...(Array.isArray(context.flows) ? { flows: context.flows } : {}) });
+  const text = (v) => redact.redactUrlsInText(mask(String(v ?? '')), inc, true);
+  const long = (v) => { const t = mask(String(v ?? '')); return text(isSentence(t) ? t : redact.redactBodyText(t, inc)); };
+  // before anything is cut: the beginning of a secret, or a URL without the end of its password, would not be recognised
+  const { flow, issues } = checkFlow(maskDeep(raw, mask, long), { collections: context.collections, environments: context.environments, ...(Array.isArray(context.flows) ? { flows: context.flows } : {}) });
   if (!flow) throw new Error(issues[0].message);
 
-  const text = (v) => redact.redactUrlsInText(mask(String(v ?? '')), inc, true);
-  const long = (v) => text(redact.redactBodyText(mask(String(v ?? '')), inc));
   /** A value under a name that can say it is a credential. */
   const named = (names, v) => long(names.filter(Boolean).reduce((x, name) => (x === '' ? x : redact.redactByName(String(name), x, inc)), String(v ?? '')));
   const namesOf = (path) => String(path ?? '').split(/[.[\]'"]+/).filter(Boolean);
@@ -107,20 +114,22 @@ function buildFlowDoc(raw, context, options) {
   const flows = new Map(readFlows(context.flows).map((f) => [f.id, f]));
   const collectionName = (id) => { const c = list(context.collections).find((x) => x._id === id); return c && isObject(c.info) ? text(c.info.name) : ''; };
 
-  const response = (from) => (from ? ['the response of ', { step: from }] : ['the last response']);
+  const response = (from) => (!from ? ['the last response'] : flow.nodes.some((n) => n.id === from) ? ['the response of ', { step: from }] : ['the response of a block that is no longer there']);
   const read = (d) => {
     if (d.pick === 'status') return ['the status of ', ...response(d.from)];
     if (d.pick === 'body') return ['the body of ', ...response(d.from)];
     if (d.pick === 'header') return ['the header ', { code: text(d.header) }, ' of ', ...response(d.from)];
     return [...(d.path === '$' ? [] : [{ code: text(d.path) }, ' in ']), ...response(d.from)];
   };
+  /** Compared as a whole or in part: a type, a length or a format is no credential, whatever it is the one of. */
+  const compared = (op, names, v) => (['equals', 'not-equals', 'contains', 'not-contains', 'starts-with'].includes(op) ? named(names, v) : long(v));
   const rule = (r) => {
     if (r.on === 'variable') {
-      const told = describeAssertion({ type: 'json', path: '$', op: r.op, value: named([r.name, ...namesOf(r.path)], r.value) });
+      const told = describeAssertion({ type: 'json', path: '$', op: r.op, value: compared(r.op, [r.name, ...namesOf(r.path)], r.value) });
       return [variable(r.name), ...(r.path ? [' at ', { code: text(r.path) }] : []), told.slice('JSON $'.length)];
     }
     const a = r.assertion;
-    const value = typeof a.value === 'string' ? named([a.name, ...namesOf(a.path)], a.value) : a.value;
+    const value = typeof a.value === 'string' ? compared(a.op, [a.name, ...namesOf(a.path)], a.value) : a.value;
     return [text(describeAssertion({ ...a, ...(value === undefined ? {} : { value }) })), ', in ', ...response(r.from)];
   };
   const valuesOf = (values) => values.map((v) => ({ name: text(v.name), value: named([v.name], v.value), description: long(v.description) }));
@@ -143,13 +152,16 @@ function buildFlowDoc(raw, context, options) {
     script: (d) => { const where = collectionName(d.collectionId); return [`Runs a script${d.script.trim() ? ` of ${count(d.script.trim().split('\n').length, 'line')}` : ''}${where ? `, with the variables of the collection "${where}"` : ''}.`]; },
     variable: (d) => (d.mode === 'response' ? ['Sets ', variable(d.name), ' to ', ...read(d), '.'] : ['Sets ', variable(d.name), ' to ', ...(d.value === '' ? ['an empty text'] : [{ code: named([d.name], d.value) }]), '.']),
     delay: (d) => [`Waits ${seconds(d.ms)}.`],
-    end: (d) => [`Ends the flow as a ${d.status}${d.message ? `: ${text(d.message)}` : '.'}`],
+    end: (d) => [`Ends the flow as a ${d.status}${d.message ? `: ${long(d.message)}` : '.'}`],
   };
 
   const label = (n) => text(nodeLabel(n));
+  // in a branch of a Parallel block, a failure that is not linked ends the branch: the Parallel block says what comes next
+  const inBranch = new Set(order.filter((n) => n.type === 'parallel').flatMap((n) => [...next.get(n.id)].filter(([out]) => out.startsWith('b')).map(([, to]) => to)));
+  for (const id of inBranch) for (const to of next.get(id).values()) inBranch.add(to); // a Set is walked while it grows
   const steps = order.map((n) => {
     const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(out), to: next.get(n.id).get(out) }));
-    const failsAlone = outputsOf(n).includes('failure') && !next.get(n.id).has('failure');
+    const failsAlone = outputsOf(n).includes('failure') && !next.get(n.id).has('failure') && (inBranch.has(n.id) ? 'the branch fails' : 'the flow fails');
     return {
       id: n.id, number: number.get(n.id), label: label(n), type: n.type, kind: TYPE_LABEL[n.type], ...(n.note ? { note: long(n.note) } : {}),
       sentence: tell[n.type](n.data), rules: n.type === 'condition' ? n.data.rules.map(rule) : [],
@@ -167,7 +179,7 @@ function buildFlowDoc(raw, context, options) {
       const r = requests.get(key);
       used.requests.push({ name: text(r.name), method: text(r.method), url: redact.redactUrl(mask(r.url), inc), collection: text(r.collection), steps: usedBy((x) => x.type === 'request' && JSON.stringify([x.data.collectionId, x.data.requestId]) === key) });
     }
-    if (n.type === 'flow' && flows.has(key)) used.flows.push({ name: text(flows.get(key).name), about: long(firstWords(mask(typeof flows.get(key).description === 'string' ? flows.get(key).description : ''))), steps: usedBy((x) => x.type === 'flow' && x.data.flowId === key) });
+    if (n.type === 'flow' && flows.has(key)) used.flows.push({ name: text(flows.get(key).name), about: firstWords(long(flows.get(key).description)), steps: usedBy((x) => x.type === 'flow' && x.data.flowId === key) });
   }
   const start = order[0];
   const environment = start && start.data.environmentId ? list(context.environments).find((e) => e._id === start.data.environmentId) : undefined;
@@ -243,7 +255,7 @@ function renderFlowHtml(doc, options) {
     part('outputs', 'Outputs', doc.outputs.length > 0 && grid(['Name', 'Value', 'Description', 'Given by'], doc.outputs.map((v) => [`<code>${esc(v.name)}</code>`, esc(v.value), esc(v.description), step(v.step)]))),
     part('steps', 'Steps', doc.steps.map((s) => `<section class="req" id="s${s.number}"><h3>${s.number}. ${esc(s.label)}${s.label === s.kind ? '' : ` <span class="muted">${s.kind}</span>`}</h3>${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}<p>${say(s.sentence)}</p>`
       + (s.rules.length > 0 ? `<ul>${s.rules.map((r) => `<li>${say(r)}</li>`).join('')}</ul>` : '') + (s.values.length > 0 ? values(s.values, 'Value') : '')
-      + (s.links.length > 0 || s.failsAlone ? `<p class="muted">${[...s.links.map((l) => `${l.label ? `${l.label}` : 'then'} → ${step(l.to)}`), ...(s.failsAlone ? ['failure → the flow fails'] : [])].join('<br>')}</p>` : '') + '</section>').join('\n')),
+      + (s.links.length > 0 || s.failsAlone ? `<p class="muted">${[...s.links.map((l) => `${l.label ? `${l.label}` : 'then'} → ${step(l.to)}`), ...(s.failsAlone ? [`failure → ${s.failsAlone}`] : [])].join('<br>')}</p>` : '') + '</section>').join('\n')),
     part('apart', 'Not linked to the start', doc.apart.length > 0 && `<p>These blocks do not run: ${doc.apart.map(esc).join(', ')}.</p>`),
     part('requests', 'Requests', doc.used.requests.length > 0 && grid(['Request', 'Collection', 'Used by'], doc.used.requests.map((r) => [`${esc(r.name)}<br><code>${esc(`${r.method} ${r.url}`.trim())}</code>`, esc(r.collection), steps(r.steps)]))),
     part('flows', 'Flows', doc.used.flows.length > 0 && grid(['Flow', 'About', 'Used by'], doc.used.flows.map((f) => [esc(f.name), esc(f.about), steps(f.steps)]))),
@@ -294,13 +306,25 @@ function mermaid(doc) {
   return ['```mermaid', 'flowchart LR', ...lines, '```'].join('\n');
 }
 
+/** A text whose last code fence is closed: what comes after it is not code. */
+function closed(text) {
+  let open = '';
+  for (const line of text.split('\n')) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (!mark) continue;
+    if (!open) open = mark[1];
+    else if (mark[1][0] === open[0] && mark[1].length >= open.length && line.trim() === mark[1]) open = '';
+  }
+  return open ? `${text}\n${open}` : text;
+}
+
 function renderFlowMarkdown(doc) {
   const step = (id) => `${doc.number.has(id) ? `${doc.number.get(id)}. ` : ''}${doc.labels.get(id)}`;
   const say = (parts) => parts.map((p) => (typeof p === 'string' ? inline(p) : p.code !== undefined ? `\`${span(p.code)}\`` : `**${inline(step(p.step))}**`)).join('');
   const steps = (ids) => ids.map(step).join('\n');
   const values = (rows, what) => (rows.some((v) => v.description) ? table(['Name', what, 'Description'], rows.map((v) => [v.name, v.value, v.description])) : table(['Name', what], rows.map((v) => [v.name, v.value])));
   const out = [`# ${inline(doc.title)}`];
-  if (doc.description) out.push(prose(doc.description));
+  if (doc.description) out.push(closed(prose(doc.description)));
   if (doc.steps.length > 0) out.push(mermaid(doc));
   if (doc.inputs.length > 0) out.push('## Inputs', values(doc.inputs, 'Default value'));
   if (doc.outputs.length > 0) out.push('## Outputs', table(['Name', 'Value', 'Description', 'Given by'], doc.outputs.map((v) => [v.name, v.value, v.description, step(v.step)])));
@@ -311,7 +335,7 @@ function renderFlowMarkdown(doc) {
     out.push(say(s.sentence));
     if (s.rules.length > 0) out.push(s.rules.map((r) => `- ${say(r)}`).join('\n'));
     if (s.values.length > 0) out.push(values(s.values, 'Value'));
-    const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...(s.failsAlone ? ['- failure → the flow fails'] : [])];
+    const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...(s.failsAlone ? [`- failure → ${s.failsAlone}`] : [])];
     if (after.length > 0) out.push(after.join('\n'));
   }
   if (doc.apart.length > 0) out.push('## Not linked to the start', `These blocks do not run: ${doc.apart.map(inline).join(', ')}.`);

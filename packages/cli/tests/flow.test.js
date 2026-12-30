@@ -180,6 +180,10 @@ test('docs --flow: a page about a flow of a workspace', () => setup(async ({ bas
   assert.equal(md.code, 0);
   assert.match(md.out, /^# Checkout\n\nSigns in with ••••••\n\n```mermaid/);
   assert.match(md.out, /in the response of \*\*2\. Login\*\*/);
+  const locked = structuredClone(doc);
+  locked.environments[0].values.push({ key: 'pin', value: `djEw${'A'.repeat(40)}`, secret: true });
+  assert.match((await cli(dir, locked, ['docs', 'w.json', '--flow', 'f1'])).err, /1 secret value\(s\) are encrypted/);
+  assert.doesNotMatch(md.err, /encrypted/);
   const html = await cli(dir, doc, ['docs', 'w.json', '--flow', 'f1', '--out', 'flow.html']);
   assert.equal(html.code, 0);
   assert.match(await fs.readFile(path.join(dir, 'flow.html'), 'utf8'), /^<!DOCTYPE html>[\s\S]*<figure class="flow"/);
