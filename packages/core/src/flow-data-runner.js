@@ -10,6 +10,11 @@ const { executePreparedFlowRun } = require('./flow-runner');
 
 /** For all the rows, without the pauses. */
 const MAX_DATA_MS = 30 * 60 * 1000;
+/** Characters of the bodies kept for all the rows: a report is one text, which cannot be of any length. */
+const MAX_KEPT_BODIES = 100_000_000;
+
+const bodySize = (r) => (r ? (typeof r.body === 'string' ? r.body.length : 0) + [...(r.preChildRequests || []), ...(r.testChildRequests || [])].reduce((n, c) => n + bodySize(c.result), 0) : 0);
+const withoutBody = (step) => (bodySize(step.result) === 0 ? step : { ...step, bodyDropped: true, result: { ...step.result, body: '', preChildRequests: [], testChildRequests: [] } });
 
 /** The values of a row, of the columns to keep. */
 const valuesOf = (columns, row, keep) => Object.fromEntries(columns.map((c, i) => [c, row[i]]).filter(([c, value], i) => value !== null && keep(c, i)));
@@ -19,7 +24,8 @@ const valuesOf = (columns, row, keep) => Object.fromEntries(columns.map((c, i) =
  * @param {object} prepared  Of `prepareFlowRun`.
  * @param {{ columns: string[], rows: Array<Array<string|null>> }} data
  * @param {object} [options]  Those of `executePreparedFlowRun`, and:
- *   `only`: the numbers of the rows to run (from 1); `bail`: stop at the first row that fails.
+ *   `only`: the numbers of the rows to run (from 1); `bail`: stop at the first row that fails; `maxKeptBodies`: characters
+ *   of the bodies kept in `steps`, over which those of a row are left out (`bodyDropped`).
  *   Events: `run-id`, `data-start` (`{ rows, columns }`), then for each row `row-start` (`{ row, index, of }`), the events of the
  *   flow, `row-end` (`{ row, status, message, ... }`, as `flow-end`), and at the end `flow-end` with the whole.
  * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, total, passed, failed, skipped, durationMs, rows: object[] }>}
@@ -38,6 +44,8 @@ async function executeFlowDataRun(prepared, data, options = {}) {
   let left = maxMs;
   const done = [];
   let why = '';
+  let room = options.maxKeptBodies ?? MAX_KEPT_BODIES;
+  runState.byRow = true; // see stopFlow
 
   tell('run-id', { runId });
   tell('data-start', { rows: wanted.length, columns });
@@ -60,7 +68,10 @@ async function executeFlowDataRun(prepared, data, options = {}) {
       maxRuntimeMs: Math.min(left, options.maxRuntimeMs || Infinity),
       onEvent: (event, value) => { if (event !== 'run-id' && event !== 'flow-end') tell(event, value); },
     });
-    done.push({ row, ...outcome });
+    const size = outcome.steps.reduce((n, step) => n + bodySize(step.result), 0);
+    const fits = size <= room;
+    if (fits) room -= size;
+    done.push({ row, ...outcome, ...(fits ? {} : { steps: outcome.steps.map(withoutBody) }) });
     const { steps: _steps, runId: _runId, ...told } = outcome;
     void [_steps, _runId];
     tell('row-end', { row, ...told });

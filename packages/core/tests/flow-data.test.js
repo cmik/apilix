@@ -39,7 +39,12 @@ test('flow data: CSV with commas, semicolons or tabs; JSON with the digits of lo
   assert.deepEqual(readFlowData('a\tb\n1\t2', 'csv').rows, [['1', '2']]);
   assert.deepEqual(readFlowData('[{"id":12345678901234567890,"ok":true},{"tags":["a"],"id":null}]', 'json'), { columns: ['id', 'ok', 'tags'], rows: [['12345678901234567890', 'true', null], ['', null, '["a"]']] });
   const refused = (text, format, why) => assert.throws(() => readFlowData(text, format), (err) => err.name === 'InputError' && why.test(err.message));
-  refused('a,b\n1', 'csv', /Invalid CSV: .*line 2/);
+  refused('a,b\n1', 'csv', /^Invalid CSV: line 2 does not have/);
+  // a spreadsheet leaves lines of separators; a value is never told
+  assert.deepEqual(readFlowData('a;b;\n;;\n1;2;\n"";;\n;;\n', 'csv').rows, [['1', '2']]);
+  for (const [text, format, why] of [['a,b\n1,hunter2"x', 'csv', 'Invalid CSV: a quote is misplaced at line 2'], ['a\n"hunter2', 'csv', 'Invalid CSV: a quote is never closed'], ['[{"a":\nhunter2}]', 'json', 'Invalid JSON: it cannot be read'], ['[\n{"a":"hunter2" 1}]', 'json', 'Invalid JSON: it cannot be read at line 2']]) assert.throws(() => readFlowData(text, format), { message: why });
+  assert.deepEqual(readFlowData(new TextEncoder().encode('\uFEFFa\nZoé'), 'csv').rows, [['Zoé']]);
+  assert.throws(() => readFlowData(Buffer.from('a\nZoé', 'latin1'), 'csv'), /not encoded in UTF-8/);
   refused('a,a\n1,2', 'csv', /two columns named "a"/);
   refused('{{x}}\n1', 'csv', /cannot name a variable/);
   refused('a', 'csv', /no row/);
@@ -88,6 +93,17 @@ test('flow data: a Stop runs the cleanup of the row, then no other; the time is 
   const runState = { paused: false, stopped: false };
   const out = await run('user,plan\nada,1\nbob,2', { runState, onEvent: (event, d) => { if (event === 'step-start' && d.nodeId === 'd') setTimeout(() => stopFlow(runState), 20); } }, f);
   assert.deepEqual([out.status, out.rows.length, out.skipped, hits.at(-1).split(' ')[0]], ['stopped', 1, 2, '/bye/ada/stopped']);
+  // during a cleanup: the first Stop lets it end
+  hits = [];
+  const g = flow([n('k', 'cleanup'), n('d', 'delay', { ms: 100 }), q('bye')], [e('k', 'next', 'd'), e('d', 'next', 'bye')]);
+  const stops = async (times) => { const state = { paused: false, stopped: false }; return run('user,plan\nada,1\nbob,2', { runState: state, onEvent: (event, d) => { if (event === 'step-start' && d.nodeId === 'd') for (let i = 0; i < times; i++) stopFlow(state); } }, g); };
+  const once = await stops(1);
+  assert.deepEqual([once.status, once.passed, once.skipped, hits.length], ['stopped', 1, 1, 2]);
+  const twice = await stops(2);
+  assert.deepEqual([twice.rows[0].status, twice.skipped, hits.length], ['stopped', 2, 3]);
+  // the bodies that do not fit
+  const thin = await run('user,plan\nada,1\nbob,2', { maxKeptBodies: 3 });
+  assert.deepEqual(thin.rows.map((r) => [r.steps[1].result.body, !!r.steps[1].bodyDropped]), [['{}', false], ['', true]]);
   const wait = { ...flow(), nodes: [n('s', 'start'), n('d', 'delay', { ms: 60 })], edges: [e('s', 'next', 'd')] };
   const late = await run('a\n1\n2\n3\n4\n5', { maxDataMs: 100 }, wait);
   assert.equal(late.status, 'failed');

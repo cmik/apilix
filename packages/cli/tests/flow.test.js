@@ -253,7 +253,7 @@ test('flow run: once per row of a CSV or JSON file, with reports per row', () =>
   const json = await cli(dir, doc, ['flow', 'run', 'w.json', '--data', 'd.json', '--reporter', 'junit']);
   assert.equal(json.code, 0);
   assert.match(json.out, /<testsuite name="Rows \(row 1\)" tests="2" failures="0"/);
-  for (const [args, why] of [[['--csv', 'd.csv', '--data', 'd.json'], /not both/], [['--bail'], /data file/], [['--data', 'd.csv'], /Invalid JSON/], [['--csv', 'none.csv'], /Unable to read data file/]]) {
+  for (const [args, why] of [[['--csv', 'd.csv', '--data', 'd.json'], /not both/], [['--bail'], /data file/], [['--data', 'd.csv'], /Invalid JSON/], [['--csv', 'none.csv'], /Unable to read data file/], [['--csv', ''], /--csv needs the path/], [['--data', ''], /--data needs the path/]]) {
     const bad = await cli(dir, doc, ['flow', 'run', 'w.json', ...args]);
     assert.equal(bad.code, 2);
     assert.match(bad.err, why);

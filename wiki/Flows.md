@@ -276,12 +276,14 @@ apilix flow run workspace.json --flow "Checkout" --data users.json --reporter ju
 
 The whole flow runs once per row, one row after the other.
 
-- The first line of a CSV file names its columns. Commas, semicolons and tabs are recognised. A JSON file is a list of objects.
+- The first line of a CSV file names its columns. Commas, semicolons and tabs are recognised, empty lines are left out. The file must be in UTF-8 ("CSV UTF-8" in Excel). A JSON file is a list of objects.
 - A column that has the name of an input of the Start block gives it its value. Any other column is a variable of the flow: `{{column}}`.
 - A column wins over `--var`. When a JSON object does not have the value, the input keeps the one of `--var`, or its default.
 - Each row starts from the same variables, environment and cookies, and runs its own [cleanup](#clean-up-at-the-end). Nothing goes from one row to the next, except what your scripts and requests changed on the servers.
 - A row that fails does not stop the next ones, unless you add `--bail`. The run passes when every row does.
+- **Ctrl+C** ends the current row and its cleanup, and runs no other. A second one stops the cleanup too.
 - The JSON report has a `rows` list, with the values of each row (`data`); the JUnit report has a suite per row. The terminal shows the numbers of the rows, not their values.
+- The JSON report keeps 100 million characters of responses; those of the rows after that are left out, and the command says so.
 
 ## Run a Flow on a Schedule
 

@@ -6,6 +6,6 @@ export interface FlowData {
 export const MAX_ROWS: number;
 export const MAX_COLUMNS: number;
 export const MAX_DATA_CHARS: number;
-export function readFlowData(text: string, format: 'csv' | 'json'): FlowData;
+export function readFlowData(content: string | Uint8Array, format: 'csv' | 'json'): FlowData;
 export function checkFlowData(data: unknown): FlowData;
 export function matchColumns(flow: { nodes: Array<{ type: string; data?: unknown }> }, columns: string[]): Array<{ name: string; input: boolean }>;

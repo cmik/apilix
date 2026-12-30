@@ -31,26 +31,39 @@ function separatorOf(text) {
   return Object.keys(found).reduce((best, char) => (found[char] > found[best] ? char : best), ',');
 }
 
+/** What is wrong, without the value the parser stopped on: it can be a password, and this goes to the log of a build. */
+function csvProblem(e) {
+  if (e.code === 'CSV_RECORD_INCONSISTENT_FIELDS_LENGTH') return `line ${e.lines} does not have as many values as the first one`;
+  if (e.code === 'CSV_QUOTE_NOT_CLOSED') return 'a quote is never closed';
+  return `${/QUOTE/.test(e.code) ? 'a quote is misplaced' : 'it cannot be read'}${Number.isInteger(e.lines) ? ` at line ${e.lines}` : ''}`;
+}
+
+function jsonProblem(e, text) {
+  const at = /at position (\d+)/.exec(e.message);
+  return at ? `it cannot be read at line ${text.slice(0, Number(at[1])).split('\n').length}` : 'it cannot be read';
+}
+
 function fromCsv(text) {
   let lines;
   try {
-    lines = parseCsv(text, { delimiter: separatorOf(text), skip_empty_lines: true, trim: true, bom: true, to: MAX_ROWS + 2 });
+    lines = parseCsv(text, { delimiter: separatorOf(text), skip_empty_lines: true, skip_records_with_empty_values: true, trim: true, bom: true, to: MAX_ROWS + 2 });
   } catch (e) {
-    throw new InputError(`Invalid CSV: ${e.message}`);
+    throw new InputError(`Invalid CSV: ${csvProblem(e)}`);
   }
   const [names = [], ...rows] = lines;
   // a spreadsheet can leave columns without a name at the end
   const kept = names.map((name, i) => [name, i]).filter(([name]) => name !== '');
-  return { columns: kept.map(([name]) => name), rows: rows.map((row) => kept.map(([, i]) => row[i])) };
+  return { columns: kept.map(([name]) => name), rows: rows.map((row) => kept.map(([, i]) => row[i])).filter((row) => row.some((value) => value !== '')) };
 }
 
-function fromJson(text) {
+function fromJson(raw) {
+  const text = raw.replace(/^\uFEFF/, '');
   let list;
   try {
     // an integer too long for a number (an id) keeps all its digits
-    list = JSON.parse(text.replace(/^\uFEFF/, ''), (_key, value, context) => (typeof value === 'number' && !Number.isSafeInteger(value) && context && /^-?\d+$/.test(context.source) ? context.source : value));
+    list = JSON.parse(text, (_key, value, context) => (typeof value === 'number' && !Number.isSafeInteger(value) && context && /^-?\d+$/.test(context.source) ? context.source : value));
   } catch (e) {
-    throw new InputError(`Invalid JSON: ${e.message}`);
+    throw new InputError(`Invalid JSON: ${jsonProblem(e, text)}`);
   }
   if (!Array.isArray(list) || !list.every(isObject)) throw new InputError('The JSON data must be a list of objects, one per row');
   const columns = new Set();
@@ -62,13 +75,16 @@ function fromJson(text) {
 
 /**
  * Read a data file.
- * @param {string} text
+ * @param {string|Uint8Array} content  Its text, or its bytes: refused when they are not UTF-8, instead of damaging the accents.
  * @param {'csv'|'json'} format
  * @returns {{ columns: string[], rows: Array<Array<string|null>> }}  A value per column; null: this row does not have it (JSON only).
  * @throws {InputError}
  */
-function readFlowData(text, format) {
-  if (typeof text !== 'string') throw new InputError('The data must be a text');
+function readFlowData(content, format) {
+  let text = content;
+  if (typeof content !== 'string') {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(content); } catch { throw new InputError('The data file is not encoded in UTF-8: save it again, as "CSV UTF-8" in a spreadsheet'); }
+  }
   if (text.length > MAX_DATA_CHARS) throw new InputError(`The data file is too large: ${MAX_DATA_CHARS / 1_000_000} million characters at most`);
   return checkFlowData(format === 'json' ? fromJson(text) : fromCsv(text));
 }

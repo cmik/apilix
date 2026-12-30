@@ -1530,13 +1530,16 @@ async function runFlowCommand(args, io) {
   if (!['table', 'json', 'junit'].includes(f.reporter)) throw new Error('Reporter must be one of: table, json, junit');
   if (f.out && f.reporter === 'table') throw new Error('The table reporter writes to the terminal only; choose json or junit to write a file');
   if (!['off', 'warn', 'strict'].includes(f.schemaMode)) throw new Error(`Invalid --schema-mode "${f.schemaMode}": expected off, warn or strict`);
-  if (f.csv && f.data) throw new Error('Use either --csv or --data, not both');
-  if (f.bail && !f.csv && !f.data) throw new Error('--bail is for a data file: use it with --csv or --data');
+  // an empty path (a variable of the build that is not set) is a mistake, not a run without data
+  const [dataPath, dataFormat] = f.csv !== undefined ? [f.csv, 'csv'] : [f.data, 'json'];
+  if (f.csv !== undefined && f.data !== undefined) throw new Error('Use either --csv or --data, not both');
+  if (dataPath === '') throw new Error(`--${f.csv === '' ? 'csv' : 'data'} needs the path of a file`);
+  if (f.bail && dataPath === undefined) throw new Error('--bail is for a data file: use it with --csv or --data');
   if (f.env !== undefined && f.environment) throw new Error('Use either --env or --environment, not both');
   if (f.flow === undefined && flows.length !== 1) throw new Error(flows.length === 0 ? 'This workspace has no flow' : `Choose a flow with --flow: ${flows.map((x) => `"${x.name}"`).join(', ')}`);
   const { flow, error } = f.flow === undefined ? { flow: flows[0] } : findFlow(flows, f.flow);
   if (!flow) throw new Error(error);
-  const data = f.csv || f.data ? readFlowData(await readTextFile(io, f.csv || f.data, 'data'), f.csv ? 'csv' : 'json') : null;
+  const data = dataPath === undefined ? null : readFlowData(await fs.readFile(resolvePath(io, dataPath)).catch(() => { throw new Error(`Unable to read data file: ${resolvePath(io, dataPath)}`); }), dataFormat);
   const start = checkFlow(flow).flow?.nodes.find((n) => n.type === 'start');
   const inputs = parseInputs(f.var, start ? start.data.inputs.map((i) => i.name) : []);
   const unknown = (f.allowScriptSecretsOf || []).find((id) => !workspace.collections.some((c) => c && c._id === id));
@@ -1624,7 +1627,7 @@ async function runFlowCommand(args, io) {
       if (event === 'row-start') io.stderr.write(`Row ${told.row} of ${data.rows.length}\n`);
       if (event === 'row-end') io.stderr.write(`${formatOutcome(told, `${prepared.flow.name}, row ${told.row}`, chalk)}\n\n`);
     };
-    const { ranMs: _ranMs, ...run } = data ? await executeFlowDataRun(prepared, data, { runState, onEvent, bail: f.bail === true }) : await executePreparedFlowRun(prepared, { runState, onEvent });
+    const { ranMs: _ranMs, ...run } = data ? await executeFlowDataRun(prepared, data, { runState, onEvent, bail: f.bail === true, ...(f.reporter === 'json' ? {} : { maxKeptBodies: 0 }) }) : await executePreparedFlowRun(prepared, { runState, onEvent });
     void _ranMs;
     const steps = data ? run.rows.flatMap((row) => row.steps) : run.steps;
     const notes = [...new Set(steps.flatMap((s) => [...(s.notes || []), ...((s.result && s.result.warnings) || [])].map((n) => `${s.label}: ${n}`)))];
@@ -1632,6 +1635,7 @@ async function runFlowCommand(args, io) {
     const untrusted = new Map(steps.flatMap((s) => (s.result && s.result.untrustedHosts) || []).map((h) => [h.host, h.reason]));
     if (untrusted.size > 0) io.stderr.write(certificateHint(untrusted));
     io.stderr.write(`${formatOutcome(run, prepared.flow.name, chalk)}\n`);
+    if (f.reporter === 'json' && steps.some((s) => s.bodyDropped)) warn('the responses are too large to be all in the report: those of some rows are left out.');
     // the report says which values each row had
     if (data) for (const row of run.rows) row.data = Object.fromEntries(data.columns.map((name, i) => [name, data.rows[row.row - 1][i]]).filter(([, value]) => value !== null));
 
