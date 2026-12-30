@@ -279,7 +279,7 @@ test('JUnit: a request that went well is not a failure when a limit stops the fl
 // ─── at the same time ────────────────────────────────────────────────────────
 
 /** How long the server takes, by what a request asks for. */
-const WAITS = new Map([5, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
+const WAITS = new Map([5, 6000, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
 const slowServer = () => {
   let now = 0;
   const seen = { most: 0, urls: [] };
@@ -941,6 +941,24 @@ test('wait until: the time is over, a request that cannot be sent, a stop', () =
   setTimeout(() => { runState.stopped = true; }, 200);
   assert.equal((await go(flow([until('w', 'job', never, { timeout: 60000 })], 's>w'), items, {}, { runState })).status, 'stopped');
   assert.equal(seen.urls.length, 1);
+}));
+
+test('wait until: no answer is not ready, a slow answer does not go past the time, a skip and a stop are told', () => withSlow(async ({ one, go }) => {
+  const body = [{ on: 'response', from: '', assertion: { type: 'body', op: 'not-contains', value: 'pending' } }];
+  const gone = { id: 'gone', name: 'gone', request: { method: 'GET', url: { raw: 'http://127.0.0.1:1/' } } };
+  assert.equal((await go(flow([until('w', 'gone', body, { timeout: 500 })], 's>w'), [gone])).steps[1].out, 'failure');
+  assert.equal((await go(flow([until('w', 'job', body, { timeout: 5000 })], 's>w'), [one('job', '/job')], { allowedDomains: { c1: ['example.test'] } })).steps[1].out, 'failure');
+  const before = Date.now();
+  const slow = await go(flow([until('w', 'job', body, { timeout: 500 })], 's>w'), [{ ...one('job', '/job?ms=6000'), request: { ...one('job', '/job?ms=6000').request, requestSettings: { timeout: 0 } } }]);
+  assert.equal(slow.steps[1].out, 'failure');
+  assert.ok(Date.now() - before < 3000);
+  const skip = { ...one('job', '/job'), event: [script('prerequest', 'apx.execution.skipRequest();')] };
+  const skipped = await go(flow([until('w', 'job', [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], { timeout: 5000 })], 's>w'), [skip]);
+  assert.deepEqual([skipped.status, skipped.steps[1].out], ['passed', 'ready']);
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const out = await go(flow([par('p'), r('x', 'bad'), until('w', 'job', never, { timeout: 60000 })], 's>p p.b1>x p.b2>w'), [one('bad', '/bad?ms=150'), one('job', '/job?ms=5')]);
+  const step = out.steps.find((x) => x.nodeId === 'w');
+  assert.deepEqual([out.status, step.out, step.message], ['failed', null, 'the run ended before it was ready']);
 }));
 
 test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {

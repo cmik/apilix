@@ -45,6 +45,12 @@ describe('request engine stand-in for the browser Runner', () => {
     } finally { setRunSignal(undefined); }
   });
 
+  it('a request does not take more than the time left to the block that sends it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url, { signal }) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(new DOMException('x', 'AbortError'))))));
+    const item = { id: 'a', name: 'a', request: { method: 'GET', url: 'https://a.test', requestSettings: { timeout: 0 } } } as never;
+    expect((await executeRequest(item, { maxTimeout: 30 })).error).toBe('Timed out after 30 ms');
+  });
+
   it('flattens folders with their scripts, like the server engine', () => {
     const items = [{ name: 'F', event: [{ listen: 'prerequest', script: { exec: ['a()'] } }], item: [{ id: 'r', name: 'r', request: { method: 'GET', url: 'x' }, event: [{ listen: 'prerequest', script: { exec: ['b()'] } }] }] }];
     const [flat] = flattenItemsWithScripts(items, [{ listen: 'prerequest', script: { exec: ['c()'] } }]);

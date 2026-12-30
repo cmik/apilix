@@ -520,11 +520,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (collectionId) for (const name of sink.collectionVariables) written.collections.get(collectionId).add(name);
     };
 
-    const sendRequest = async (node, request) => {
+    const sendRequest = async (node, request, maxTimeout) => {
       const { context, kept } = contextOf(node.data.collectionId);
       const writtenSink = newSink();
       let result;
-      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '' }); } catch (e) {
+      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '', ...(maxTimeout ? { maxTimeout } : {}) }); } catch (e) {
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
@@ -769,20 +769,26 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const d = node.data;
         const request = byCollection.get(d.collectionId).requests.get(d.requestId);
         const from = ranFor();
+        const leftOf = () => d.timeout - (ranFor() - from);
+        let answered = false;
         for (let sent = 1; ; sent++) {
-          const result = await sendRequest(node, request);
+          // the last one, sent when the time is over, still has a second
+          const result = await sendRequest(node, request, Math.max(1000, leftOf()));
           result._retryAttempts = sent - 1;
           keepResponse(node, result);
-          const { rules, passed } = checkRules(d);
-          const left = d.timeout - (ranFor() - from);
+          const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(result), result: { ...toResultData(request, result, turnNow()), collectionId: d.collectionId }, ...extra });
+          if (result.skipped) return told('ready', 'the script of the request skipped it: nothing to wait for');
+          answered ||= !result.error;
+          const { rules, passed: all } = checkRules(d);
+          const passed = all && !result.error; // "does not contain" is true of an answer that did not come
+          const left = leftOf();
           const blocked = result.domainBlocked || result.certificateRefused; // the same the next time
           if (!passed && !blocked && left > 0 && !halt.stopped && await waitToSendAgain(Math.min(d.interval, left))) continue;
           const times = `${sent} request${sent === 1 ? '' : 's'}`;
-          const out = passed ? 'ready' : result.error ? 'failure' : 'timeout';
-          return {
-            out, ok: passed, rules, notes: jumps(result), message: passed ? `ready after ${times}` : result.error || `not ready after ${d.timeout / 1000} s and ${times}`,
-            result: { ...toResultData(request, result, turnNow()), collectionId: d.collectionId },
-          };
+          if (passed) return told('ready', `ready after ${times}`, { rules });
+          if (halt.stopped && !blocked) return told(null, 'the run ended before it was ready', { rules });
+          // it answered before: it is late, not lost
+          return told(blocked || !answered ? 'failure' : 'timeout', blocked || !answered ? result.error : `not ready after ${d.timeout / 1000} s and ${times}${result.error ? ` (the last one: ${result.error})` : ''}`, { rules });
         }
       },
       condition(node) {

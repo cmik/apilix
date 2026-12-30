@@ -152,7 +152,8 @@ For a job that takes time: an export being made, a deployment, an e-mail that ar
 - **Send again every**: 500 ms or more, 2 seconds at first. **For at most**: up to 20 minutes, 60 seconds at first. The time of a pause does not count.
 - **ready**: the rules are true. The next blocks read that response like the one of a Request block.
 - **timeout**: the time is over and the rules are still not true.
-- **failure**: the request cannot be sent (a domain that is not allowed, a certificate that is refused), or it still got no answer when the time was over.
+- **failure**: the request cannot be sent (a domain that is not allowed, a certificate that is refused), or it got no answer at all in that time.
+- An answer that does not come within the time left counts as none. A request that its script skips (`skipRequest()`) ends the wait by **ready**.
 
 An error status or a failed test does not stop the wait: a 404 can be what is there before the thing is ready. **timeout** and **failure** without a link stop the flow, which fails.
 

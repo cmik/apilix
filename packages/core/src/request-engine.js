@@ -1425,6 +1425,9 @@ async function executeRequestCore(item, context) {
     ...(typeof rawRequestSettings.httpsProxy === 'string' ? { httpsProxy: rawRequestSettings.httpsProxy } : {}),
     ...(typeof rawRequestSettings.noProxy === 'string' ? { noProxy: rawRequestSettings.noProxy } : {}),
   };
+  // the time left to the one who sends it (the Wait until block of a flow); 0 is "no limit"
+  if (context.maxTimeout > 0 && !(effectiveConfig.requestTimeout > 0 && effectiveConfig.requestTimeout < context.maxTimeout)) effectiveConfig.requestTimeout = context.maxTimeout;
+  if (context.maxTimeout > 0) effectiveConfig.maxTimeout = context.maxTimeout;
   const isGrpc = req?.requestType === 'grpc' && !!req.grpc && typeof req.grpc === 'object';
   const method = isGrpc ? 'GRPC' : (req.method || 'GET').toUpperCase();
   const isMongo = !isGrpc && (req?.requestType === 'mongodb' || !!req?.mongodb || method === 'MONGO');
@@ -2096,6 +2099,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
     metadata.set(String(resolve(m.key)).toLowerCase(), { key: resolve(m.key), value: resolve(m.value) });
   }
   const timeoutMs = Number(resolve(grpcCfg.timeoutMs)) > 0 ? Number(resolve(grpcCfg.timeoutMs)) : (cfg.requestTimeout > 0 ? cfg.requestTimeout : undefined);
+  const limit = cfg.maxTimeout > 0 ? Math.min(timeoutMs || Infinity, cfg.maxTimeout) : timeoutMs;
   const result = await callGrpc({
     target,
     tls,
@@ -2104,7 +2108,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
     method: resolve(grpcCfg.method).trim(),
     message,
     metadata: [...metadata.values()],
-    timeoutMs,
+    timeoutMs: limit,
   });
   if (!result.connected) throw new Error(`gRPC ${result.grpcStatus}: ${result.grpcMessage || 'the server could not be reached'}`);
   for (const w of result.warnings) warnings.push(w);
