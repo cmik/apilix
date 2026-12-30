@@ -66,6 +66,15 @@
       "require": "./src/flow-model.js",
       "default": "./src/flow-model.js"
     },
+    "./flow-data": {
+      "types": "./src/flow-data.d.ts",
+      "require": "./src/flow-data.js",
+      "default": "./src/flow-data.js"
+    },
+    "./flow-data-runner": {
+      "require": "./src/flow-data-runner.js",
+      "default": "./src/flow-data-runner.js"
+    },
     "./flow-layout": {
       "types": "./src/flow-layout.d.ts",
       "require": "./src/flow-layout.js",

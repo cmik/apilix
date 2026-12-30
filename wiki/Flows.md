@@ -23,6 +23,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
+- [Run a Flow for Each Row of a File](#run-a-flow-for-each-row-of-a-file)
 - [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
 - [Find the Flows That Use a Request](#find-the-flows-that-use-a-request)
 - [Security](#security)
@@ -254,6 +255,8 @@ apilix flow run workspace.json --flow "Checkout" --reporter junit --out flow.xml
 |---|---|
 | `--flow <name or id>` | Not needed when the workspace has only one |
 | `--var name=value` | Gives an input of the Start block its value (repeatable) |
+| `--csv <file>` or `--data <file>` | Runs the flow [once per row](#run-a-flow-for-each-row-of-a-file) of a CSV or JSON file |
+| `--bail` | With a data file, stops at the first row that fails |
 | `--env <name>` or `--environment <file>` | Another environment than the one of the flow |
 | `--globals <file>` | Globals, over those of the workspace |
 | `--reporter table`, `json` or `junit`, `--out <file>` | |
@@ -263,6 +266,24 @@ The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` 
 - Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
 - Of the database requests, the command line runs those of MySQL, PostgreSQL and MongoDB only, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
+
+## Run a Flow for Each Row of a File
+
+```bash
+apilix flow run workspace.json --flow "Checkout" --csv users.csv
+apilix flow run workspace.json --flow "Checkout" --data users.json --reporter junit --out flow.xml
+```
+
+The whole flow runs once per row, one row after the other.
+
+- The first line of a CSV file names its columns. Commas, semicolons and tabs are recognised, empty lines are left out. The file must be in UTF-8 ("CSV UTF-8" in Excel). A JSON file is a list of objects.
+- A column that has the name of an input of the Start block gives it its value. Any other column is a variable of the flow: `{{column}}`.
+- A column wins over `--var`. When a JSON object does not have the value, the input keeps the one of `--var`, or its default.
+- Each row starts from the same variables, environment and cookies, and runs its own [cleanup](#clean-up-at-the-end). Nothing goes from one row to the next, except what your scripts and requests changed on the servers.
+- A row that fails does not stop the next ones, unless you add `--bail`. The run passes when every row does.
+- **Ctrl+C** ends the current row and its cleanup, and runs no other. A second one stops the cleanup too.
+- The JSON report has a `rows` list, with the values of each row (`data`); the JUnit report has a suite per row. The terminal shows the numbers of the rows, not their values.
+- The JSON report keeps 100 million characters of responses; those of the rows after that are left out, and the command says so.
 
 ## Run a Flow on a Schedule
 
@@ -306,6 +327,7 @@ A workspace export holds its flows; the export of a single collection does not.
 | Requests sent and scripts run at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
+| Data file | 500 rows, 100 columns, 5 million characters; 30 minutes for all the rows |
 | Cleanup | 2 minutes, 100 steps (500 with the turns of its loops) |
 | Cleanups of the flows a flow runs, all together | 5,000 steps |
 | Delay | 5 minutes |

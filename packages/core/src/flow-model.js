@@ -541,7 +541,8 @@ function findFlow(flows, wanted) {
  * @param {object} runState  `options.runState` of the run.
  */
 function stopFlow(runState) {
-  if (runState.stopped || runState.cleaning) runState.cut = true;
+  // with a data file, the first one means the rows that are left: the cleanup of this one goes on
+  if (runState.stopped || (runState.cleaning && !runState.byRow)) runState.cut = true;
   runState.stopped = true;
   runState.paused = false;
   runState.step = null; // no more one block at a time
