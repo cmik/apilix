@@ -444,6 +444,37 @@ html.light .bg-emerald-900\/40 { background-color: #d1fae5; }
 html.light .bg-sky-900\/40     { background-color: #e0f2fe; }
 html.light .bg-violet-900\/40  { background-color: #ede9fe; }
 html.light .bg-amber-900\/40   { background-color: #fef3c7; }
+html.light .bg-emerald-900\/50 { background-color: #d1fae5; }
+html.light .bg-sky-900\/50     { background-color: #e0f2fe; }
+html.light .bg-amber-900\/50   { background-color: #fef3c7; }
+html.light .bg-red-900\/50,
+html.light .bg-red-900\/60,
+html.light .bg-red-900\/40     { background-color: #fee2e2; }
+html.light .hover\:bg-red-800\/60:hover,
+html.light .hover\:bg-red-800\/70:hover { background-color: #fecaca; }
+html.light .bg-green-900\/40   { background-color: #dcfce7; }
+html.light .bg-yellow-950\/40,
+html.light .bg-yellow-950\/30  { background-color: #fefce8; }
+html.light .bg-amber-950\/30   { background-color: #fffbeb; }
+html.light .hover\:bg-amber-900\/60:hover { background-color: #fde68a; }
+
+/* ─── Translucent slate surfaces (the rest of the family above) ───────────── */
+html.light .bg-slate-900\/95 { background-color: rgb(248 250 252 / 0.95); }
+html.light .bg-slate-900\/90 { background-color: rgb(248 250 252 / 0.9); }
+html.light .bg-slate-900\/60 { background-color: rgb(248 250 252 / 0.8); }
+html.light .bg-slate-900\/20 { background-color: rgb(248 250 252 / 0.6); }
+html.light .bg-slate-950\/60 { background-color: rgb(255 255 255 / 0.8); }
+html.light .bg-slate-950\/50 { background-color: rgb(255 255 255 / 0.7); }
+html.light .bg-slate-950\/40 { background-color: rgb(255 255 255 / 0.6); }
+html.light .bg-slate-700\/30 { background-color: rgb(226 232 240 / 0.5); }
+html.light .hover\:bg-slate-800\/70:hover { background-color: rgb(226 232 240 / 0.7); }
+html.light .hover\:bg-slate-800\/30:hover { background-color: rgb(226 232 240 / 0.4); }
+html.light .hover\:bg-slate-700\/40:hover { background-color: rgb(226 232 240 / 0.5); }
+html.light .hover\:bg-slate-700\/20:hover { background-color: rgb(226 232 240 / 0.4); }
+html.light .focus\:bg-slate-700:focus { background-color: #e2e8f0; }
+html.light .disabled\:bg-slate-700:disabled { background-color: #e2e8f0; }
+html.light button.disabled\:bg-slate-700:disabled { color: #64748b; } /* not the white of the orange buttons */
+
 /* Text colors of those badges (and of the translucent …-900/40 ones) */
 html.light .text-purple-300   { color: #7e22ce; } /* purple-700 */
 html.light .text-emerald-300  { color: #047857; } /* emerald-700 */
