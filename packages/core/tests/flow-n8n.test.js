@@ -151,6 +151,21 @@ test('a masked value in an address is still counted as one', () => {
   assert.match(todo(r), /1 masked value/);
 });
 
+test('names that n8n or JavaScript keep for themselves', () => {
+  const r = convert([n('v', 'variable', { name: 'x', mode: 'value', value: '1' }, { label: '__proto__' }), { ...R('a'), label: 'About this export' }], [e('s', 'next', 'v'), e('v', 'next', 'a')], [req('a')]);
+  const names = r.workflow.nodes.map((x) => x.name);
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(Object.keys(r.workflow.connections).length, 3);
+});
+
+test('after a folder script that is not understood, that of the request is not converted', () => {
+  const event = (exec) => [{ listen: 'test', script: { exec: [exec] } }];
+  const folder = { id: 'dir', name: 'dir', event: event('if (pm.response.code !== 200) { return; }'), item: [req('a', {}, { event: event("pm.environment.set('v', pm.response.json().id)") })] };
+  const r = convert([R('a')], [e('s', 'next', 'a')], [folder]);
+  assert.equal(byName(r.workflow, 'a: variables'), undefined);
+  assert.match(todo(r), /a: Its scripts/);
+});
+
 test('a name is never an expression', () => {
   const nodes = [R('a', { }), n('w', 'wait', { collectionId: 'c', requestId: 'a', name: 'a', rules: [{ on: 'response', assertion: { type: 'status', op: 'equals', value: '200' } }] }, { label: '={{ $env.B }}' }), n('v', 'variable', { name: '=v', mode: 'value', value: '1' }, { label: '=1+1' })];
   nodes[0].label = '={{ $env.SECRET }}';

@@ -131,6 +131,8 @@ function withoutParameter(address, name) {
 /** A variable in the item of a node; `from` is empty for the item that arrives. */
 const field = (from, name) => `${from ? `${from}.json` : '$json'}${/^[A-Za-z_]\w{0,99}$/.test(name) ? `.${name}` : `[${literal(name)}]`}`;
 
+const NOTE_NAME = 'About this export';
+
 // ─── One flow ────────────────────────────────────────────────────────────────
 
 /**
@@ -147,7 +149,7 @@ function convertFlow(raw, all, isMain) {
   const links = new Map(flow.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
   const next = (block, out) => blocks.get(links.get(`${out} ${block.id}`));
   const nodes = [];
-  const names = new Set();
+  const names = new Set([NOTE_NAME.toLowerCase(), '__proto__']);
   const wires = []; // { from, out, to, in }
   const prefix = isMain ? '' : `${flow.name}: `;
   const note = (block, text, kind = 'todo') => all.note(block ? prefix + nodeLabel(block) : prefix.slice(0, -2), text, kind);
@@ -238,10 +240,15 @@ function convertFlow(raw, all, isMain) {
     // a variable of the flow wins over one that a script keeps in the environment, whatever the order
     const own = givers(node, gives);
     oneOf(name, own);
-    return latest(own, gives, own.found.length > 0 && !own.open ? undefined : (() => {
-      const from = collectionId || collectionBefore(node, name);
-      return readScopes(node, name, scopesOf(name, from), () => valueFor(name, from, { orNothing }));
-    })());
+    const from = collectionId || collectionBefore(node, name);
+    const wider = () => {
+      const scopes = scopesOf(name, from);
+      if (!scopes.includes('globals') && givers(node, inScope(name, 'globals')).found.length > 0) note(null, `"${name}" is kept in the globals by a script, but the value of the collection is used`, 'check');
+      return readScopes(node, name, scopes, () => valueFor(name, from, { orNothing }));
+    };
+    // what a flow gives back can be missing: another End block, or a failure
+    const unsure = own.found.some((n) => n.returns) && fromCollections(name, from).value !== undefined ? wider() : null;
+    return latest(own, (n) => (unsure && n.returns ? `(${gives(n)} ?? ${unsure})` : gives(n)), own.found.length > 0 && !own.open ? undefined : unsure || wider());
   };
   const oneOf = (name, { found }) => { if (found.length > 1 && !several.has(name)) { several.add(name); severalOf(found, `The variable "${name}" is given a value`); } };
   /** Where a script can keep a variable for the requests of this collection, the one that wins first. */
@@ -537,8 +544,10 @@ function convertFlow(raw, all, isMain) {
   function storedBy(entry) {
     const writes = {};
     const scopes = new Map();
+    // they run as one script: after a line that is not understood, nothing is
     let rest = false;
-    for (const codeText of entry.approved) {
+    for (const codeText of entry.tests) {
+      if (rest) break;
       const bodies = new Set();
       // a comment goes to the end of its line, whatever it holds
       const pieces = codeText.slice(0, 100000).split(/[\r\n\u2028\u2029]/).flatMap((row) => { const all = row.split(';').map((x) => x.trim()); const end = all.findIndex((x) => x.startsWith('//')); return end < 0 ? all : all.slice(0, end); });
@@ -556,7 +565,7 @@ function convertFlow(raw, all, isMain) {
         scopes.set(name, scope);
       }
     }
-    return { writes, scopes, rest };
+    return { writes, scopes, rest: rest || entry.approved.filter((c) => c.trim()).length > entry.tests.filter((c) => c.trim()).length };
   }
   function scriptNotes(block, entry) {
     if (storedBy(entry).rest) note(block, 'Its scripts (or those of its folders) are not converted, or only their beginning: what they do has to be made again');
@@ -570,12 +579,12 @@ function convertFlow(raw, all, isMain) {
     for (const a of asked) if (!checks.includes(a)) note(block, `This check has no equivalent and is left out: ${describeAssertion(a)}`);
     // without a check, an error status is a failure: n8n says so itself, but then the failure path cannot read the response
     const direct = entry && isObject(entry.item.request) && ({ ...all.settings, ...(isObject(entry.item.request.requestSettings) ? entry.item.request.requestSettings : {}) }).followRedirects === false; // to n8n, a redirect is then an error
-    const needsIf = checks.length > 0 || direct || (!!failed && !block.data.retries);
+    const needsIf = asked.length > 0 || direct || (!!failed && !block.data.retries);
     if (failed && !needsIf) note(block, 'After a failure, nothing can be read in its response (status, body)');
     const node = requestNode(block, needsIf, !failed);
     if (onward && !failed) node.settings.onError = 'continueRegularOutput'; // in a cleanup, a failure does not keep the rest from running
     let last = keep(block, entry, node);
-    if (node.type.endsWith('.httpRequest') && needsIf) {
+    if (node.type.endsWith('.httpRequest') && needsIf && (checks.length > 0 || asked.length === 0)) { // with checks, also those left out, an error status is not a failure by itself
       const response = responseIn(node);
       const test = add(`${nodeLabel(block)}: OK?`, 'if', 2.2, () => looseIf(checks.length > 0 ? checks.flatMap((a) => checkOf(a, response, reader(test, block, block.data.collectionId)) || []) : [isTrue(`${response}?.statusCode < 400`)]));
       wire(last, 0, at(test));
@@ -757,6 +766,7 @@ function convertFlow(raw, all, isMain) {
       const text = JSON.stringify(inner.workflow);
       if (text.length > MAX_N8N_CHARS) throw new Error('This flow is too large for one n8n workflow');
       const node = add(label, 'executeWorkflow', 1.2, { source: 'parameter', workflowJson: text, mode: 'once', options: { waitForSubWorkflow: true } }, failed ? { onError: 'continueErrorOutput' } : after && after.last ? { onError: 'continueRegularOutput' } : {});
+      node.returns = true;
       for (const name of inner.outputs) node.writes[name] = field(`$(${literal(node.name)}).last()`, name);
       wire(passed, 0, at(node));
       const lost = [...inner.kept].filter((name) => !inner.outputs.has(name));
@@ -906,7 +916,7 @@ function flowToN8n(file, { otherVariables = [], settings = {} } = {}) {
   const lines = (kind) => notes.filter((n) => n.kind === kind).slice(0, 40).map((n) => `- ${n.block ? `**${plain(n.block)}**: ` : ''}${plain(n.text)}`);
   const content = [`## Exported from Apilix`, ...(lines('todo').length > 0 ? ['### To do', ...lines('todo')] : []), ...(lines('check').length > 0 ? ['### Not quite the same', ...lines('check')] : [])].join('\n');
   const height = Math.min(1200, 120 + 44 * notes.length);
-  workflow.nodes.push({ id: 'node-note', name: 'About this export', type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position: [0, -height - 60], parameters: { content, width: 620, height } });
+  workflow.nodes.push({ id: 'node-note', name: NOTE_NAME, type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position: [0, -height - 60], parameters: { content, width: 620, height } });
   if (JSON.stringify(workflow).length > MAX_N8N_CHARS) throw new Error('This flow is too large for one n8n workflow');
   return { workflow, notes };
 }
