@@ -1517,6 +1517,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!state.storageReady || !state.activeWorkspaceId || cleaned.current === state.activeWorkspaceId) return;
     if (flowsSeen.current?.id !== state.activeWorkspaceId && flowsSeen.current?.flows === state.flows) return; // those of the workspace that was left
     cleaned.current = state.activeWorkspaceId;
+    if (state.flows.length === 0) return; // it may be that the workspace could not be read
     forgetLostRuns(state.activeWorkspaceId, new Set(state.flows.map(f => f.id))).catch(() => { /* the next time */ });
   }, [state.flows, state.activeWorkspaceId, state.storageReady]);
   useEffect(() => { flowsSeen.current = { id: state.activeWorkspaceId, flows: state.flows }; }); // after the one above

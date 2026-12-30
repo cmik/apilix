@@ -301,7 +301,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     return buildAllVariableSuggestions(vars);
   };
   const suggestions = useMemo(() => suggest('blocks'), [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(run?.steps ?? [])].reverse().find(s => s.result && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
+  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...((run?.live ?? run)?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
 
   function resizeRun(e: ReactMouseEvent) {
     e.preventDefault();

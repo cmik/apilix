@@ -125,6 +125,33 @@ describe('past runs of the flows', () => {
     }
   });
 
+  it('a secret is found in HTML, in a JSON that escapes more, in an address, and in base64 that follows a path', async () => {
+    const secret = `p@ss&<w'o"r/d1`;
+    const html = secret.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+    const go = JSON.stringify(secret).replace(/&/g, '\\u0026').replace(/</g, '\\u003c');
+    const php = JSON.stringify(secret).replace(/\//g, '\\/');
+    const b64 = btoa(`user:${secret}`);
+    for (const body of [`<input value="${html}">`, go, php, `/x/${b64}`, `id_${b64}`, `a-b/${b64}?x`]) {
+      const [kept] = await compactSteps([step({ result: result(body, { url: `http://localhost:8080/login/ada:${secret}/x`, headers: { 'x-user': `ada:${secret}` } }) })], [secret]);
+      expect(kept.result!.body, body).toContain('•');
+      expect(JSON.stringify(kept), body).not.toMatch(/p@ss|r\/d1|r\\\\\/d1|&lt;w|u003cw|dXNlcj/);
+      expect(JSON.stringify([kept.result!.url, kept.result!.headers])).not.toContain('ss&');
+    }
+  });
+
+  it('a secret with an accent, as PHP and Python write it', async () => {
+    const [kept] = await compactSteps([step({ result: result('{"k":"cl\\u00e9-secr\\u00e8te"}') })], ['clé-secrète']);
+    expect(kept.result!.body).toBe('{"k":"••••••••"}');
+  });
+
+  it('a request without a name is kept, and a run whose tests quote whole responses stays within bounds', async () => {
+    const test = { name: 'eql', passed: false, error: 'expected '.padEnd(30_000, 'y') };
+    const turn = (i: number) => step({ step: i, message: 'm'.repeat(5000), result: result('z'.repeat(30_000), { name: undefined, testResults: [test, test] }) });
+    const kept = await compactSteps(Array.from({ length: 1000 }, (_, i) => turn(i)), []);
+    expect([kept.length, kept[999].result!.testResults.length, kept[0].result!.testResults[0].error!.length]).toEqual([1000, 2, 200]);
+    expect(JSON.stringify(kept).length).toBeLessThan(MAX_RUN_KEPT * 1.5);
+  });
+
   it('a huge log does not take the place of the other steps', async () => {
     const kept = await compactSteps([step({ result: result('small', { headers: { a: 'b' } }) }), step({ type: 'script', result: result('', { scriptLogs: [{ level: 'log', args: ['x'.repeat(2_100_000)] }] }) })], []);
     expect([kept[0].result!.body, kept[0].result!.headers, kept[0].bodyDropped]).toEqual(['small', { a: 'b' }, undefined]);

@@ -95,8 +95,23 @@ if (typeof window !== 'undefined') window.addEventListener('storage', e => {
 
 export const loadPastRuns = (workspaceId: string): Promise<readonly PastRun[]> => inTurn(() => read(workspaceId));
 
+/** As a value is written in HTML or XML, and in a JSON that escapes more than it has to. */
+function otherForms(value: string): string[] {
+  const forms = encodedForms(value);
+  if (/[&<>"']/.test(value)) {
+    const html = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    for (const two of ['"', '&quot;', '&#34;']) for (const one of ["'", '&#39;', '&#039;', '&#x27;', '&apos;']) forms.push(html.replace(/"/g, two).replace(/'/g, one));
+  }
+  const json = JSON.stringify(value).slice(1, -1);
+  const code = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  for (const more of [json, ...[/[^ -~]/g, /[<>&]/g, /[<>&']/g, /[<>&]|[^ -~]/g].map(set => json.replace(set, code))]) forms.push(more, more.replace(/\\u00[0-9a-f]{2}/g, c => `\\u${c.slice(2).toUpperCase()}`), more.replace(/\//g, '\\/'));
+  return forms;
+}
+
 const BASE64 = /[A-Za-z0-9+/_-]{8,}={0,2}/g;
-function decoded(run: string): string {
+/** What base64 holds, from each place it can begin at: the characters before it can be of the same alphabet ("/files/…"). */
+const decoded = (run: string): string => [0, 1, 2, 3].map(from => decodedFrom(run.slice(from))).join('\n');
+function decodedFrom(run: string): string {
   const bare = run.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
   try { return new TextDecoder().decode(Uint8Array.from(atob(bare.length % 4 === 1 ? bare.slice(0, -1) : bare), c => c.charCodeAt(0))); } catch { return ''; }
 }
@@ -104,7 +119,7 @@ function decoded(run: string): string {
 /** Hides the secret values of a run in its texts, also in what base64 holds ("Basic …"), and cuts these texts. */
 export function hiding(secrets: Iterable<string>) {
   const plain = [...new Set(secrets)].filter(Boolean);
-  const forms = [...new Set(plain.flatMap(encodedForms))].sort((a, b) => b.length - a.length); // the longest first: it can hold a shorter one
+  const forms = [...new Set(plain.flatMap(otherForms))].sort((a, b) => b.length - a.length); // the longest first: it can hold a shorter one
   const inBase64 = plain.filter(v => v.length >= 4);
   const margin = 2 * (forms[0]?.length ?? 0);
   const known = new Map<string, string>(); // the variables are the same from one step to the next
@@ -114,6 +129,7 @@ export function hiding(secrets: Iterable<string>) {
     return inBase64.length === 0 ? out : out.replace(BASE64, run => { const held = decoded(run); return inBase64.some(v => held.includes(v)) ? SECRET_MASK : run; });
   };
   const text = (full: string): string => {
+    if (typeof full !== 'string') return full; // the name an imported request does not have
     const short = full.length <= 500;
     const was = short ? known.get(full) : undefined;
     if (was !== undefined) return was;
@@ -139,13 +155,17 @@ export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable
   const { text, deep } = hiding(secrets);
   let left = MAX_RUN_KEPT;
   const size = (v: unknown) => (v === undefined ? 0 : JSON.stringify(v).length);
-  const address = (url: string) => text(redactUrlsInText(url, false, true));
+  const address = (url: string) => redactUrlsInText(text(url), false, true); // the secrets first: the other can cut one in two
+  /** Once there is no room left, only the beginning of each text. */
+  const brief = <T>(v: T): T => (left > 0 ? v : shorten(v));
+  const shorten = <T>(v: T): T => (typeof v === 'string' ? v.slice(0, 200) as T : Array.isArray(v) ? v.map(shorten) as T : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorten(x)])) as T : v);
   const compact = (full: FlowStep): FlowStep => {
     const { result: r, variables, label, message, value, returned, rules, notes, path, ...rest } = full;
     const step: FlowStep = {
       ...rest, label: text(label), path: path.map(p => (p.flow === undefined ? p : { ...p, flow: text(p.flow) })),
-      ...(message === undefined ? {} : { message: text(message) }), ...(value && { value: deep(value) }), ...(returned && { returned: deep(returned) }), ...(rules && { rules: deep(rules) }), ...(notes && { notes: deep(notes) }),
+      ...brief({ ...(message === undefined ? {} : { message: text(message) }), ...(value && { value: deep(value) }), ...(returned && { returned: deep(returned) }), ...(rules && { rules: deep(rules) }), ...(notes && { notes: deep(notes) }) }),
     };
+    left -= size(step);
     if (r) {
       // the values of the response a session or a token can be in
       const headers = Object.fromEntries(Object.entries(r.headers ?? {}).map(([k, v]) => [text(k), isSensitiveName(k) || /^set-cookie2?$/i.test(k) ? SECRET_MASK : address(String(v))]));
@@ -156,7 +176,7 @@ export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable
         ...(full.type === 'script' ? { scriptLogs: r.scriptLogs?.slice(0, 100).map(l => ({ ...l, args: deep(l.args) })), testChildRequests: children } : {}),
       } as unknown as NonNullable<FlowStep['result']>;
       step.result = result;
-      if (size(result) > left) { result.headers = {}; delete result.scriptLogs; delete result.testChildRequests; result.testResults = result.testResults.filter(t => !t.passed).slice(0, 20); }
+      if (size(result) > left) { result.headers = {}; delete result.scriptLogs; delete result.testChildRequests; result.testResults = shorten(result.testResults.filter(t => !t.passed).slice(0, left > 0 ? 20 : 1)); }
       left -= size(result);
       const body = r.body ?? '';
       const kept = text(body).slice(0, Math.max(0, left));
@@ -199,9 +219,10 @@ export function keepRun(workspaceId: string, flowId: string, run: FlowRun, secre
     message: hiding(values).text(run.message).slice(0, 500),
   };
   return inTurn(async () => {
+    const steps = keepsSteps() ? await compactSteps(run.steps, values) : []; // before the list is read: another tab can change it meanwhile
     const was = await read(workspaceId);
     if ((forgotten.get(`${workspaceId} ${flowId}`) ?? 0) >= run.startedAt) return;
-    const stored: StoredRun = { steps: await compactSteps(run.steps, values), failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
+    const stored: StoredRun = { steps, failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
     if (keepsSteps()) await StorageDriver.writeFlowRun(workspaceId, past.id, stored);
     try { await write(workspaceId, withinLimits([past, ...was]), was); } catch (e) {
       await StorageDriver.deleteFlowRun(workspaceId, past.id).catch(() => {}); // it is in no list

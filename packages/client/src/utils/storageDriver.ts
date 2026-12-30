@@ -68,11 +68,13 @@ function lsRead<T>(key: string): T | null {
   }
 }
 
-function lsWrite(key: string, data: unknown): void {
+/** False when it could not be written (quota exceeded). */
+function lsWrite(key: string, data: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(data));
+    return true;
   } catch {
-    // quota exceeded — fail silently
+    return false;
   }
 }
 
@@ -800,7 +802,7 @@ export async function readFlowRuns(workspaceId: string): Promise<unknown> {
 export async function writeFlowRuns(workspaceId: string, runs: unknown[]): Promise<void> {
   if (deletedWorkspaces.has(workspaceId)) return;
   const api = eAPI();
-  if (!api) localStorage.setItem(LS_FLOW_RUNS(workspaceId), JSON.stringify(runs)); // a refusal is told
+  if (!api) { if (!lsWrite(LS_FLOW_RUNS(workspaceId), runs)) throw new Error('The browser has no room left'); }
   else await api.writeJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`, runs);
 }
 
