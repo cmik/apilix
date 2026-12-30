@@ -20,6 +20,42 @@ export interface WhatsNewRelease {
 
 export const RELEASES: WhatsNewRelease[] = [
   {
+    version: '1.0.0-beta.42',
+    items: [
+      {
+        title: 'Flows: wait, switch, clean up',
+        text: 'Three new blocks: wait until a request gives what you expect, choose between several paths, and clean up at the end, also after a failure. Version 1.0.0-beta.41 cannot run a flow that uses them, and older versions remove flows from a shared workspace: update every device.',
+        wiki: 'Flows#the-blocks',
+      },
+      {
+        title: 'Flows: see what happens in a run',
+        text: 'Pause on a block, look at the variables at each step, and open the last runs again. The values of the inputs are asked before a run, and a CSV or JSON file can give those of many runs.',
+        wiki: 'Flows#run-a-flow',
+      },
+      {
+        title: 'Flows: in the browser, on a phone, in a file',
+        text: 'Flows now run in the web version without the local agent and can be edited on a phone. Give one to someone as a file, or export it to n8n.',
+        wiki: 'Flows#give-a-flow-to-someone-else',
+      },
+      {
+        title: 'Schedule a flow or a run in one click',
+        text: 'Schedule… on a flow, or on a run of the Runner, opens the form already filled in. What is left is how often, and who to alert.',
+        wiki: 'Flows#run-a-flow-on-a-schedule',
+      },
+      {
+        title: 'Import your WSDL files again',
+        text: 'Requests made from a WSDL could be wrong without any error: with some services the parameters were ignored. New imports are right; those you already have are not corrected.',
+        wiki: 'Import-and-Export',
+        behaviorChange: true,
+      },
+      {
+        title: 'Renewed OAuth 2.0 tokens are kept',
+        text: 'A token renewed while a request is sent is now saved, so providers that accept each refresh token only once no longer refuse the next renewal.',
+        wiki: 'Authentication',
+      },
+    ],
+  },
+  {
     version: '1.0.0-beta.41',
     items: [
       {
