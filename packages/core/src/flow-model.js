@@ -18,6 +18,10 @@ const MAX_EDGES = 600;
 const MAX_NAME = 120;
 const MAX_TEXT = 2000;
 const MAX_VALUE = 20000;
+// what the user writes to explain a flow, a block, an input or an output
+const MAX_DESCRIPTION = 10000;
+const MAX_NOTE = 2000;
+const MAX_VALUE_NOTE = 500;
 const MAX_INPUTS = 50;
 const MAX_RULES = 20;
 const MAX_RETRIES = 10;
@@ -171,7 +175,8 @@ function cleanValues(list, say, what) {
     const name = raw.name.trim();
     if (names.has(name)) { say(`the ${what} "${name}" is there twice`); continue; }
     names.add(name);
-    out.push({ name, value: value(raw.value, MAX_VALUE, say, `has an ${what} "${name}"`) });
+    const description = typeof raw.description === 'string' ? raw.description.slice(0, MAX_VALUE_NOTE) : '';
+    out.push({ name, value: value(raw.value, MAX_VALUE, say, `has an ${what} "${name}"`), ...(description.trim() ? { description } : {}) });
   }
   return out;
 }
@@ -338,6 +343,7 @@ function checkFlow(raw, context = {}) {
     if (!NODE_TYPES.includes(n.type)) { problem('A block is of an unknown kind', n.id); continue; }
     const node = { id: n.id, type: n.type, x: coordinate(n.x), y: coordinate(n.y) };
     if (typeof n.label === 'string' && n.label.trim()) node.label = n.label.trim().slice(0, MAX_NAME);
+    if (typeof n.note === 'string' && n.note.trim()) node.note = n.note.slice(0, MAX_NOTE);
     const found = [];
     node.data = CLEAN[n.type](isObject(n.data) ? n.data : {}, (m) => found.push(m), ctx);
     byId.set(node.id, node);
@@ -408,7 +414,7 @@ function checkFlow(raw, context = {}) {
   }
 
   const flow = { id: raw.id, name: text(raw.name, MAX_NAME).trim() || 'Untitled flow', version: FLOW_VERSION, nodes, edges };
-  if (typeof raw.description === 'string' && raw.description.trim()) flow.description = raw.description.slice(0, MAX_TEXT);
+  if (typeof raw.description === 'string' && raw.description.trim()) flow.description = raw.description.slice(0, MAX_DESCRIPTION);
   return { flow, issues };
 }
 
@@ -432,7 +438,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
   NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
   readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
 };

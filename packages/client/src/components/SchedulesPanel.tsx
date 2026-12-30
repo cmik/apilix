@@ -169,6 +169,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
               <div key={i.name}>
                 <label className="block text-[11px] text-slate-400 mb-0.5 truncate" htmlFor={`sch-input-${n}`}>{i.name}</label>
                 <input id={`sch-input-${n}`} className={input} value={s.inputs?.[i.name] ?? ''} placeholder={i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
+                {i.description && <p className="mt-0.5 break-words text-[11px] text-slate-500">{i.description}</p>}
               </div>
             ))}
           </div>

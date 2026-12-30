@@ -30,7 +30,7 @@ const envKey = (e: any): string | undefined => e?._id ?? e?.id;
 const sameEnv = (a: any, b: any): boolean => envKey(a) !== undefined && envKey(a) === envKey(b);
 
 /** What the user writes in a flow; the rest is ids and choices, which must stay as they are. */
-const FLOW_TEXTS = new Set(['name', 'label', 'description', 'message', 'value', 'count', 'path', 'header', 'script', 'apilixPendingScript', 'apilixPendingImport']);
+const FLOW_TEXTS = new Set(['name', 'label', 'note', 'description', 'message', 'value', 'count', 'path', 'header', 'script', 'apilixPendingScript', 'apilixPendingImport']);
 /** The forms a secret can be written in: as it is, in JSON, in a URL, in base64 (those the MCP server looks for in a file). */
 function formsOf(secret: string): string[] {
   const base64 = btoa(new TextEncoder().encode(secret).reduce((s, b) => s + String.fromCharCode(b), ''));

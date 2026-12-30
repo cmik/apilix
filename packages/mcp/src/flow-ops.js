@@ -68,7 +68,7 @@ function publicFlow(doc, file, wanted) {
       start: () => orGone('environment', environmentId, environmentOf(doc, file, environmentId)),
     }[n.type];
     const outputs = Object.fromEntries(flow.edges.filter((e) => e.from === n.id).map((e) => [e.out, e.to]));
-    return { id: n.id, type: n.type, label: nodeLabel(n), ...(refs ? refs() : {}), settings, outputs };
+    return { id: n.id, type: n.type, label: nodeLabel(n), ...(n.note ? { note: n.note } : {}), ...(refs ? refs() : {}), settings, outputs };
   });
   // as it is stored: a longer one is cut where it is seen (cleanTexts)
   return { id: flow.id, name: flow.name, ...(flow.description ? { description: raw.description } : {}), blocks, problems };

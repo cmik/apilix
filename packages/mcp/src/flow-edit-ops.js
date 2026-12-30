@@ -21,8 +21,8 @@ const { begin, fail, isPlain, cleanName, newId, PLACEHOLDER } = internals;
 const { checkFlow, readFlows, findFlow, subFlows, flowContent, outputsOf, nodeLabel } = model;
 
 const TRUNCATED = '...[truncated ';
-/** What the app reads of a description. */
-const MAX_DESCRIPTION = 2000;
+/** What get_flow shows of a description: the app takes longer ones. */
+const MAX_DESCRIPTION = 4000;
 const BLOCK_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PENDING = ['apilixPendingScript', 'apilixPendingSync', 'apilixPendingImport'];
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -130,6 +130,7 @@ function noCredential(data, known, redactor, where) {
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
     if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name).slice(0, 80)}"`);
   }
+  for (const { name, description } of [...fresh('inputs'), ...fresh('values')]) if (holdsCredential(description, redactor)) refuse(`the description of "${String(name).slice(0, 80)}"`);
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
@@ -236,6 +237,16 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   }
   if (label && label !== nodeLabel({ type, data: node.data })) node.label = label;
 
+  const ownNote = old && typeof old.note === 'string' ? old.note : undefined;
+  let note = ownNote;
+  if (block.note !== undefined && !(old && block.note === shown.note)) {
+    if (block.note !== null && (typeof block.note !== 'string' || hidden(block.note))) fail(`${where}: "note" must be a text, not a masked one`);
+    if (holdsCredential(block.note, redactor)) fail(`${where}: "note" would hold a literal credential`);
+    if (block.note && block.note.length > model.MAX_NOTE) fail(`${where}: "note": ${model.MAX_NOTE} characters at most`);
+    note = block.note || undefined;
+  } else if (block.note === undefined && !merge) note = undefined;
+  if (note !== undefined) node.note = note;
+
   const raw = old && isPlain(old.data) ? old.data : {};
   /** What the agent did not touch stays as it is stored, even when it cannot be read: a rule must not go away without a word. */
   const touched = (key) => !old || (has(given, key) ? !same(given[key], shown.settings[key]) : !merge && has(shown.settings, key));
@@ -259,10 +270,10 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
     if (gone > 0) ignored.push(`${block.id}.${key}: ${gone} that could not be read before ${gone === 1 ? 'is' : 'are'} gone`);
   }
   noCredential(data, old ? [raw, cleaned] : [], redactor, where);
-  if (old && node.label === own && same(data, Object.fromEntries(Object.keys(data).map((k) => [k, has(raw, k) ? raw[k] : cleaned[k]])))) return old;
+  if (old && node.label === own && note === ownNote && same(data, Object.fromEntries(Object.keys(data).map((k) => [k, has(raw, k) ? raw[k] : cleaned[k]])))) return old;
   // what this version does not know, the user's app may
   const unknown = Object.fromEntries(Object.entries(raw).filter(([key]) => !has(data, key) && !has(given, key) && !PENDING.includes(key) && !has(cleaned || {}, key)));
-  const { label: _label, ...around } = old || {};
+  const { label: _label, note: _note, ...around } = old || {};
   return { ...around, ...node, data: { ...unknown, ...data } };
 }
 
@@ -371,6 +382,7 @@ function texts(next, args, old, shown, changes, redactor, flows) {
   }
   if (args.description !== undefined && !(old && args.description === (shown.description || ''))) {
     if (hidden(args.description)) fail('description: a masked text cannot be written');
+    if (old && String(old.description || '').length > MAX_DESCRIPTION) fail(`description: the present one is longer than the ${MAX_DESCRIPTION} characters get_flow shows, so the user changes it in the app`);
     if (args.description.length > MAX_DESCRIPTION) fail(`description: ${MAX_DESCRIPTION} characters at most`);
     if (args.description) next.description = args.description; else delete next.description;
     changes.push('description');

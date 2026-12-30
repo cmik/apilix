@@ -17,6 +17,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [A Flow in a Flow](#a-flow-in-a-flow)
 - [Scripts](#scripts)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
+- [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
 - [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
@@ -141,6 +142,14 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 **Try again on failure** sends the request again, after a delay, before the failure output is followed.
 
 `setNextRequest()` has no effect in a flow: the links decide. `apx.execution.skipRequest()` works.
+
+## Document a Flow
+
+- **Documentation**, at the top of the editor: what the flow is for, in Markdown. The list of flows shows its beginning.
+- **Description** of an input (Start block) or an output (End block): shown where a value is asked, so in the window before a run, in a **Flow** block that runs this flow and in a schedule.
+- **Note** of a block, in its settings: an icon on the block shows it.
+
+These texts are part of the flow: they are synced and exported with it. Do not write a password in them.
 
 ## Run a Flow
 

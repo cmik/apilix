@@ -23,6 +23,7 @@ const FLOW_BLOCKS = {
       id: { type: 'string', minLength: 1, maxLength: 200, description: 'Yours to choose for a new block: letters, digits, "-", "_".' },
       type: { type: 'string', enum: ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'] },
       label: { type: 'string', maxLength: 200 },
+      note: { type: 'string', maxLength: 5000, description: 'What the user should know about this block, 2000 characters at most. Shown by an icon on it. "" takes it away.' },
       name: { type: 'string', maxLength: 200, description: 'From get_flow, ignored: a block takes the name of its request or flow.' },
       collection: { description: 'request, script: collection id from list_collections. null for a script without one (no network, no secret).' },
       request: { type: 'string', minLength: 1, maxLength: 600, description: 'request: its ref from list_requests.' },
@@ -35,10 +36,10 @@ const FLOW_BLOCKS = {
 };
 /** What the agent needs to know to write blocks. */
 const FLOW_HELP = 'Exactly one start block. Outputs: start, variable, delay: next; request, flow, script: success, failure; condition: true, false; loop: each, done (the path of `each` comes back by itself: do not link its last block); parallel: b1 to b8, done (do not join the branches); end: none. Settings: '
-  + 'start { inputs: [{ name, value }] }; request { retries, retryDelay }; variable { name, mode: "value", value } or { name, mode: "response", from, pick: "json"|"header"|"status"|"body", path, header }; '
+  + 'start { inputs: [{ name, value, description }] }; request { retries, retryDelay }; variable { name, mode: "value", value } or { name, mode: "response", from, pick: "json"|"header"|"status"|"body", path, header }; '
   + 'condition { match: "all"|"any", rules: [{ on: "response", from, assertion: { type: "status"|"time"|"header"|"json"|"body", op, name, path, value } } or { on: "variable", name, path, op, value }] }; '
   + 'loop { mode: "list", from, path } or { mode: "variable", variable } or { mode: "count", count }, with max, together, itemVar, indexVar; parallel { branches, onFailure: "stop"|"wait" }; flow { inputs: [{ name, value }] }; '
-  + 'script { script } (JavaScript with apx, apx.flow.get/set and apx.flow.response("block label")); delay { ms }; end { status: "success"|"failure", message, values: [{ name, value }] }. '
+  + 'script { script } (JavaScript with apx, apx.flow.get/set and apx.flow.response("block label")); delay { ms }; end { status: "success"|"failure", message, values: [{ name, value, description }] }. '
   + '`from` is the id of a request block, "" for the last response. Values can use {{variables}}.';
 const FLOW_NOTE = ' A value shown as "<redacted>" can be sent back unchanged and keeps the real one; never write a credential. A change that would keep the flow from running is refused, with the reasons. Creating or changing a flow needs approval: with --app, just make the call, the app asks the user. On files it is refused unless the operator turned approval off (--no-approval). dryRun:true checks it without writing. The flow is not run.';
 
@@ -176,7 +177,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       description: `Create a flow (name and blocks, no \`flow\`), or give one (\`flow\`: id or name) a new name, description or whole set of blocks. ${FLOW_HELP} With \`blocks\` on an existing flow, blocks that are not listed are removed: use patch_flow to change a few.${FLOW_NOTE}`,
       inputSchema: {
         type: 'object', additionalProperties: false, required: ['workspace', 'revision'],
-        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, arrange: ARRANGE, dryRun: DRY_RUN },
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: 'What the flow is for, in Markdown, 4000 characters at most.' }, blocks: FLOW_BLOCKS, arrange: ARRANGE, dryRun: DRY_RUN },
       },
       annotations: WRITE,
       async handler(args, ctx) { return changeFlow(ctx, args, 'upsert_flow', flowEdit.upsertFlow); },
@@ -187,7 +188,7 @@ module.exports = function contentTools({ mutate, entity, WRITE, DELETE, WORKSPAC
       description: `Add, change or remove some blocks of a flow; the others stay. In \`blocks\`, an id that exists changes that block (only the settings and outputs given; an output set to null is unlinked), another id adds one. \`remove\` takes blocks away with their links. ${FLOW_HELP}${FLOW_NOTE}`,
       inputSchema: {
         type: 'object', additionalProperties: false, required: ['workspace', 'revision', 'flow'],
-        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: '2000 characters at most.' }, blocks: FLOW_BLOCKS, remove: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 200 } }, arrange: ARRANGE, dryRun: DRY_RUN },
+        properties: { workspace: WORKSPACE_ID, revision: REVISION, flow: FLOW_REF, name: FLOW_NAME, description: { type: 'string', maxLength: 5000, description: 'What the flow is for, in Markdown, 4000 characters at most.' }, blocks: FLOW_BLOCKS, remove: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 200 } }, arrange: ARRANGE, dryRun: DRY_RUN },
       },
       annotations: WRITE,
       async handler(args, ctx) { return changeFlow(ctx, args, 'patch_flow', flowEdit.patchFlow); },

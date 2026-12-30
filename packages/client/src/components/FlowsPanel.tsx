@@ -3,6 +3,7 @@ import { MAX_FLOWS } from '@apilix/core/flow-model';
 import { useApp } from '../store';
 import type { ApilixFlow } from '../types';
 import { forgetBreakpoints } from '../utils/breakpoints';
+import { firstWords } from '../utils/flowDocs';
 import { forgetInputs } from '../utils/flowInputs';
 import { duplicateFlow, freeName, newFlow } from '../utils/flowEdit';
 import { flowRunKey, getFlowRun, isActive, subscribeFlowRuns } from '../utils/flowRun';
@@ -76,6 +77,7 @@ export default function FlowsPanel() {
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => open(f.id)}>
                   <span className="block truncate text-xs font-medium text-slate-100">{f.name}</span>
                   <span className="block text-[11px] text-slate-500">{f.nodes.length} block{f.nodes.length === 1 ? '' : 's'}</span>
+                  {firstWords(f.description) && <span className="mt-0.5 line-clamp-2 block text-[11px] text-slate-400">{firstWords(f.description)}</span>}
                 </button>
               )}
               <RunState runKey={flowRunKey(workspaceId, f.id)} />

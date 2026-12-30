@@ -122,6 +122,29 @@ describe('the list of flows', () => {
     expect(offered.some(t => t!.includes('home'))).toBe(false);
   });
 
+  it('documentation: of the flow, of an input, of a block', async () => {
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'user', value: '' }] } }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Documentation' }, { timeout: 5000 }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Documentation'), { target: { value: '# Orders\n\nPays **one**.<img src=x onerror=alert(1)>' } });
+    fireEvent.keyDown(dialog.getByLabelText('Documentation'), { key: 'Escape' }); // nothing is lost
+    fireEvent.click(dialog.getByRole('tab', { name: 'Read' }));
+    expect(dialog.getByRole('heading', { name: 'Orders' })).toBeInTheDocument();
+    expect(document.querySelector('[onerror]')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.contextMenu(document.querySelector('[data-block="start"]')!);
+    fireEvent.change(screen.getByLabelText('Input description'), { target: { value: 'Who signs in' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Starts here' } });
+    expect(screen.getByLabelText('Note: Starts here')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect(within(screen.getByRole('dialog')).getByText('Who signs in')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Flows' }));
+    expect(screen.getByText(/^Orders Pays one/)).toBeInTheDocument();
+  });
+
   it('a breakpoint: from the menu of a block or its settings, disabled, removed; a run gets those that are on', async () => {
     render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
     fireEvent.click(screen.getByText('Checkout'));
@@ -225,7 +248,7 @@ describe('the settings of a block', () => {
   function Form({ type, data }: { type: 'condition' | 'delay' | 'loop'; data: Record<string, unknown> }) {
     const [d, setD] = useState(data);
     seen = d;
-    return <BlockSettings onBreakpoint={() => {}} node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
+    return <BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
   }
   let seen: Record<string, any> = {};
 
@@ -246,7 +269,7 @@ describe('the settings of a block', () => {
   it('an input has its name and its value on two lines, and can be removed', () => {
     const onPatch = vi.fn();
     const node = { id: 's', type: 'start' as const, x: 0, y: 0, data: { inputs: [{ name: 'id', value: '42' }, { name: 'url', value: 'https://example.com' }] } };
-    render(<BlockSettings onBreakpoint={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    render(<BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
     const row = within(screen.getByRole('group', { name: 'Input 2' }));
     expect(row.getByText('Default value')).toBeInTheDocument();
     // side by side in this narrow panel, the name left no room for the value and the cross
