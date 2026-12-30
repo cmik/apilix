@@ -758,6 +758,20 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { rules, passed: match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed) };
     }
 
+    /** A case of a Switch block, with the comparisons of a Condition: on a part of a response, on the whole body, or on a text. */
+    function isCase(d, { op, value: against }, text, found) {
+      const passes = (assertion, res) => evaluateAssertions([{ ...assertion, value: against }], res, { resolve })[0].passed;
+      const response = d.mode === 'response';
+      if (response && d.pick === 'body' && (op === 'equals' || op === 'not-equals')) return passes({ type: 'body', op: 'equals' }, { body: text }) === (op === 'equals');
+      let asList = Array.isArray(found);
+      if (!response) { try { asList = Array.isArray(JSON.parse(text)); } catch { /* a plain text */ } }
+      // what a list has is looked for as an item, the rest in its text
+      if (op === 'contains' && !asList) return passes({ type: 'body', op }, { body: text });
+      // a number, an object...: not by the way it is written. A text stays one, a long id too
+      if (response && typeof found !== 'string') return passes({ type: 'json', path: '$', op }, { body: asText(found) });
+      return checkVariable({ name: 'value', op, value: against }, { value: text }, resolve).passed;
+    }
+
     const run = {
       start(node) {
         for (const input of node.data.inputs) {
@@ -956,9 +970,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const d = node.data;
         const template = d.mode === 'response' ? '' : d.value;
         let value;
+        let found; // before it is made a text
         let missing = null;
         if (d.mode === 'response') {
-          try { value = asText(pickValue(d, responseOf(d.from))); } catch (e) {
+          try { found = pickValue(d, responseOf(d.from)); value = asText(found); } catch (e) {
             if (!(e instanceof BlockError)) throw e;
             missing = withoutSecret(e.message, '', 'the response has no such value');
           }
@@ -967,7 +982,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           if (value === template && /^\s*\{\{[^{}]*\}\}\s*$/.test(template)) missing = `${template.trim()} is not set`;
         }
         const untold = missing === null && (holdsSecret(template, value) || isQuiet(template, value));
-        const chosen = missing === null ? d.cases.find((c) => checkVariable({ name: 'value', op: c.op, value: c.value }, { value }, resolve).passed) : undefined;
+        const chosen = missing === null ? d.cases.find((c) => isCase(d, c, value, found)) : undefined;
         // without a name, a case says what the value is
         const way = !chosen ? 'other' : untold && !chosen.name ? `case ${d.cases.indexOf(chosen) + 1}` : withoutSecret(caseLabel(chosen), '', `case ${d.cases.indexOf(chosen) + 1}`);
         return { out: chosen ? chosen.id : 'other', message: `${missing ?? (untold ? DOTS : value === '' ? '(empty)' : shown(value))} → ${way}` };

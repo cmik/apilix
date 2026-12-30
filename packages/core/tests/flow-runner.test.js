@@ -1090,6 +1090,14 @@ test('switch: the first case that is true wins, on a text, a variable or a part 
   assert.equal((await read({ path: 'id' }, c('c1', 'equals', '12345678901234567890')))[0], 'c1');
   assert.equal((await read({ pick: 'status' }, c('c1', 'gte', '400'), c('c2', 'lt', '300')))[0], 'c2');
   assert.equal((await read({ pick: 'header', header: 'X-Next' }, c('c1', 'equals', 'page2')))[0], 'c1');
+  // as in a Condition: a number whatever the spaces around it, an object however it is written, the text of a body
+  assert.equal((await read({ path: 'items[0].id' }, c('c1', 'equals', '7 ')))[0], 'c1');
+  assert.equal((await read({ path: 'items[0]' }, c('c1', 'equals', '{"name": "a", "id": 7}')))[0], 'c1');
+  assert.equal((await read({ path: 'items[0]' }, c('c1', 'contains', '"name":"a"')))[0], 'c1');
+  assert.equal((await read({ pick: 'body' }, c('c2', 'equals', 'x'), c('c1', 'contains', 't0k')))[0], 'c1');
+  assert.equal((await read({ pick: 'body' }, c('c1', 'not-equals', 'x')))[0], 'c1');
+  assert.deepEqual(await go({ value: '{"a":"b"}', cases: [c('c1', 'contains', '"b"')] }), ['c1', '{"a":"b"} → contains "b"']);
+  assert.equal((await go({ value: '["ab"]', cases: [c('c1', 'contains', 'a'), c('c2', 'contains', 'ab')] }))[0], 'c2');
   assert.deepEqual(await read({ path: 'nope' }, c('c1', 'not-equals', 'x')), ['other', '"nope" is not in the response → other']);
 });
 

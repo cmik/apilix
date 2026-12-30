@@ -81,8 +81,14 @@ function restore(given, shown, real, where, merge) {
       return row;
     });
   }
+  // a case is masked for what the block compares: something else there would show it
+  if (hidden(list(isPlain(shown) ? shown.cases : undefined)) && (has(given, 'cases') ? hidden(given.cases) : merge)
+    && COMPARED.some((key) => (has(given, key) || !merge) && !same(given[key], shown[key]))) refuse();
   return out;
 }
+
+/** What the cases of a Switch block are compared with. */
+const COMPARED = ['mode', 'value', 'pick', 'path', 'header'];
 
 /** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
 const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|access[-_ ]?key|(client|sign(ing)?|encryption)[-_ ]?key|credential|cookie|private[-_]?key/i;
@@ -136,7 +142,8 @@ function noCredential(data, known, redactor, where) {
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
     if ((!ORDER.test(check.op) && !isKind(check) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
   }
-  for (const c of fresh('cases')) {
+  // the same case can be a credential once the block compares something else
+  for (const c of kept(...COMPARED) ? fresh('cases') : list(data.cases)) {
     if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);

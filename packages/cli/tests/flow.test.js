@@ -216,3 +216,9 @@ test('flow run: a query that never ends does not keep the command from ending', 
     assert.ok(Date.now() - before < 15000);
   } finally { sockets.forEach((s) => s.destroy()); db.close(); }
 }));
+
+test('flow run: the way a switch took is printed, not the value it compared', () => {
+  const { formatStep } = require('../src/flow');
+  const line = formatStep({ type: 'switch', label: 'Which', path: [], ok: true, out: 'c1', message: 's3cret-t0ken → = {{wanted}}' }, { red: (x) => x });
+  assert.equal(line, '✓ Which → = {{wanted}}');
+});

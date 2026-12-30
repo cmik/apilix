@@ -388,4 +388,9 @@ test('a switch: its cases are outputs; a masked case comes back whole, a literal
   const moved = patch(kept, { flow: held.id, blocks: [{ id: 'w', settings: { cases: [shown.settings.cases[1], shown.settings.cases[0]] } }] });
   assert.deepEqual(moved.doc.flows[0].nodes[1].data.cases.map((c) => c.value), ['5', 'hunter2-hunter2']);
   refused(() => patch(kept, { flow: held.id, blocks: [{ id: 'w', settings: { cases: [{ ...shown.settings.cases[0], op: 'contains' }] } }] }), /can only be sent back unchanged/);
+  // what is compared decides what is masked: it cannot change under a masked case, nor make a credential of one that was there
+  for (const settings of [{ path: 'user.state' }, { mode: 'value', value: '{{state}}' }, { path: 'user.state', cases: shown.settings.cases }]) refused(() => patch(kept, { flow: held.id, blocks: [{ id: 'w', settings }] }), /can only be sent back unchanged/);
+  refused(() => upsertFlow(kept, { flow: held.id, blocks: show(kept, held.id).blocks.map((b) => (b.id === 'w' ? { ...b, settings: { ...b.settings, path: 'user.state' } } : b)) }, ctxOf(kept)), /can only be sent back unchanged/);
+  const plain = create(doc, { name: 'P', blocks: blocks({ value: '{{state}}', cases: [{ ...cases[0], value: 'hunter2-hunter2' }] }, {}) }).doc;
+  refused(() => patch(plain, { flow: 'P', blocks: [{ id: 'w', settings: { value: '{{password}}' } }] }), /a case would hold a literal credential/);
 });
