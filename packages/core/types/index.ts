@@ -751,6 +751,8 @@ export interface AppSettings {
   // Workspace Behavior
   /** When true, open tabs are saved per workspace and restored on switch / restart. */
   restoreTabsOnSwitch?: boolean;
+  /** Keep the last runs of each flow on this device. On by default. */
+  flowRunHistory?: boolean;
   // Security
   /** When true (default), redact known secret variable values in console, logs, and history. */
   maskSecrets?: boolean;

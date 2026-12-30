@@ -103,8 +103,8 @@ function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep;
               {headers && <dl className="mt-1 space-y-0.5 font-mono text-[11px]">{Object.entries(r.headers ?? {}).map(([k, v]) => <div key={k} className="break-all"><dt className="inline text-slate-400">{k}: </dt><dd className="inline text-slate-200">{mask(String(v))}</dd></div>)}</dl>}
             </div>
           )}
-          {step.bodyDropped ? <p className="text-slate-500">The body is no longer kept: this run received too much data.</p> : text && (
-            <Section title="Body"><pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{text}</pre>{cut && <p className="text-[11px] text-slate-500">Cut: open the request to see it all.</p>}</Section>
+          {step.bodyDropped ? <p className="text-slate-500">The body is not kept: this run received too much data.</p> : text && (
+            <Section title="Body"><pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">{text}</pre>{(cut || step.bodyCut) && <p className="text-[11px] text-slate-500">{step.bodyCut ? 'Cut: the history only keeps the beginning.' : 'Cut: open the request to see it all.'}</p>}</Section>
           )}
         </>
       )}
@@ -140,7 +140,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   const { at } = run;
   // a new pause is what the user waits for
   useEffect(() => { if (at) setChosen(null); }, [at]);
-  useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt]);
+  useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt, run.past]);
   // the block the run is paused before shows the pause, not its last turn
   useEffect(() => { if (at && blockOf(at) === focusNode) { setChosen(was => { const open = run.steps.find(s => s.step === was); return open && blockOf(open) === focusNode ? was : null; }); return; } if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
@@ -167,6 +167,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
     <div className="flex shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-900" style={{ height }} data-testid="flow-run">
       <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5 text-xs">
         <span role="status" className={`font-semibold capitalize ${TONE[run.status]}`} data-testid="flow-status">{run.status}</span>
+        {run.past && <span className="shrink-0 text-slate-300" data-testid="flow-past">Run of {new Date(run.startedAt).toLocaleString()}</span>}
         <span className="min-w-0 truncate text-slate-400" title={mask(run.message)}>{run.steps.length} step{run.steps.length === 1 ? '' : 's'} · {run.durationMs} ms{run.message ? ` · ${mask(run.message)}` : ''}</span>
         <button type="button" aria-label="Close the results" disabled={active} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
       </div>

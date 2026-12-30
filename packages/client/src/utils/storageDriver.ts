@@ -56,6 +56,9 @@ const LS_SYNC_CONFIG = 'apilix_sync_config';
 const LS_SYNC_ACTIVITY = 'apilix_sync_activity';
 const LS_AI_CONFIG = 'apilix_ai_config';
 
+/** Deleted since the app started: a flow that was running does not write its run back. */
+const deletedWorkspaces = new Set<string>();
+
 function lsRead<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
@@ -144,6 +147,8 @@ export async function deleteWorkspace(id: string): Promise<void> {
   lsDelete(LS_WORKSPACE(id));
   lsDelete(LS_FLOW_INPUTS(id));
   lsDelete(LS_FLOW_BREAKPOINTS(id));
+  lsDelete(LS_FLOW_RUNS(id));
+  deletedWorkspaces.add(id);
   lsDelete(LS_REQUEST_HISTORY(id));
   lsDelete(LS_RUNNER_RECENT(id));
   lsDelete(LS_RUNNER_SAVED(id));
@@ -771,6 +776,42 @@ export async function writeRunHistory(workspaceId: string, history: RunHistoryEn
     const dir = await api.getDataDir();
     await api.writeJsonFile(`${dir}/workspaces/${workspaceId}/runner-history.json`, history);
   }
+}
+
+// ─── Past runs of the flows (see flowRunHistory.ts) ───────────────────────────
+
+const LS_FLOW_RUNS = (id: string) => `apilix_flow_runs_${id}`;
+
+export const isDesktop = (): boolean => eAPI() !== null;
+
+export async function readFlowRuns(workspaceId: string): Promise<unknown> {
+  const api = eAPI();
+  if (!api) return lsRead(LS_FLOW_RUNS(workspaceId));
+  try { return await api.readJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`); } catch { return null; }
+}
+
+export async function writeFlowRuns(workspaceId: string, runs: unknown[]): Promise<void> {
+  if (deletedWorkspaces.has(workspaceId)) return;
+  const api = eAPI();
+  if (!api) lsWrite(LS_FLOW_RUNS(workspaceId), runs);
+  else await api.writeJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`, runs);
+}
+
+/** The steps of one run: desktop app only. */
+export async function readFlowRun(workspaceId: string, runId: string): Promise<unknown> {
+  const api = eAPI();
+  if (!api) return null;
+  try { return await api.readJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-run-${runId}.json`); } catch { return null; }
+}
+
+export async function writeFlowRun(workspaceId: string, runId: string, run: unknown): Promise<void> {
+  const api = eAPI();
+  if (api && !deletedWorkspaces.has(workspaceId)) await api.writeJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-run-${runId}.json`, run);
+}
+
+export async function deleteFlowRun(workspaceId: string, runId: string): Promise<void> {
+  const api = eAPI();
+  if (api) await api.deleteFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-run-${runId}.json`).catch(() => {});
 }
 
 // ─── Tab session (open tabs per workspace) ────────────────────────────────────

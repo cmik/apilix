@@ -83,6 +83,13 @@ function AppearanceTab({ s, u }: { s: AppSettings; u: (p: Partial<AppSettings>) 
         </Row>
       </Section>
 
+      <Section title="Flows">
+        <Row label="Keep the last runs of each flow">
+          <Toggle checked={s.flowRunHistory !== false} onChange={v => u({ flowRunHistory: v })} />
+        </Row>
+        <p className="text-xs text-slate-500">The last 20 runs, on this device only, with the values of secret variables masked{isDesktopApp() ? '' : ' (in the browser: only the result of each run)'}. Turning this off keeps those already there: delete them in the History of a flow.</p>
+      </Section>
+
       <Section title="Runner history">
         <Row label="Runs used to find unstable requests">
           <select

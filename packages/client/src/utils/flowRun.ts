@@ -28,6 +28,8 @@ export interface FlowStep {
   variables?: StepVariable[];
   /** Some variables, or all, are not told: there are too many. */
   variablesCut?: boolean;
+  /** Only the beginning of the body was kept in the history. */
+  bodyCut?: boolean;
   /** The body was let go of to spare the memory (see MAX_KEPT_BODIES). */
   bodyDropped?: boolean;
 }
@@ -54,6 +56,8 @@ export interface FlowRun {
   nodes: ReadonlyMap<string, NodeRun>;
   /** The outputs the run went through: "success b1". */
   taken: ReadonlySet<string>;
+  /** A run of the history, opened again: its id. */
+  past?: string;
   /** Values typed for this run that its results do not show. */
   secrets?: string[];
 }
@@ -82,6 +86,16 @@ export function clearFlowRun(key: string): void {
 
 /** With those of the requests its scripts sent. */
 const bodySize = (step: FlowStep) => (step.result?.body?.length ?? 0) + allDescendants(step.result).reduce((n, c) => n + (c.result.body?.length ?? 0), 0);
+
+/** Show a run of the history in place of the last one; false while one is going on. */
+export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'startedAt' | 'durationMs' | 'message'> & { id: string; status: 'passed' | 'failed' | 'stopped' }, kept: Pick<FlowRun, 'steps' | 'failedStep'>): boolean {
+  if (isActive(runs.get(key))) return false;
+  // what the blocks and the links show is found again from the steps
+  let run: FlowRun = { status: 'running', message: '', runId: null, startedAt: about.startedAt, durationMs: 0, steps: [], nodes: new Map(), taken: new Set() };
+  for (const step of kept.steps) run = { ...applyFlowEvent(run, 'step-end', step), steps: [] };
+  put(key, { ...run, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
+  return true;
+}
 
 /** Let go of the oldest bodies when the run holds too many. */
 export function trimBodies(steps: FlowStep[], max = MAX_KEPT_BODIES): FlowStep[] {
@@ -151,7 +165,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
  * Run a flow; the promise ends with the run. Nothing is started when it is already running.
  * `breakpoints`: the blocks it pauses before, read again when the user changes them.
  */
-export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints }: { secrets?: string[]; breakpoints?: () => Record<string, string[]> } = {}): Promise<void> {
+export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints, onEnd }: { secrets?: string[]; breakpoints?: () => Record<string, string[]>; onEnd?: (run: FlowRun) => void } = {}): Promise<void> {
   if (isActive(runs.get(key))) return;
   let sent = JSON.stringify(breakpoints?.() ?? {});
   const tellBreakpoints = () => {
@@ -183,6 +197,7 @@ export async function startFlowRun(key: string, payload: Record<string, unknown>
   } finally {
     forget();
     running.delete(key);
+    onEnd?.(runs.get(key)!);
   }
 }
 
