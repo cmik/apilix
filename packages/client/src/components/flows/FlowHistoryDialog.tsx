@@ -42,7 +42,7 @@ export default function FlowHistoryDialog({ workspaceId, flowId, name, on, busy,
             {runs.map(r => {
               const about = (
                 <>
-                  <span className="flex flex-wrap items-baseline gap-x-2"><span className={`font-semibold capitalize ${TONE[r.status]}`}>{r.status}</span><span className="text-slate-200">{new Date(r.startedAt).toLocaleString()}</span><span className="text-slate-500">{r.steps} step{r.steps === 1 ? '' : 's'} · {lasted(r.durationMs)}</span></span>
+                  <span className="flex flex-wrap items-baseline gap-x-2"><span className={`font-semibold capitalize ${TONE[r.status]}`}>{r.status}</span><span className="text-slate-200">{new Date(r.startedAt).toLocaleString()}</span><span className="text-slate-500">{r.rows ? `${r.rows.total} row${r.rows.total === 1 ? '' : 's'}${r.rows.failed > 0 ? `, ${r.rows.failed} failed` : ''} · ` : ''}{r.steps} step{r.steps === 1 ? '' : 's'} · {lasted(r.durationMs)}</span></span>
                   {r.message && <span className="mt-0.5 line-clamp-2 block break-words text-[11px] text-slate-400">{mask(r.message)}</span>}
                 </>
               );

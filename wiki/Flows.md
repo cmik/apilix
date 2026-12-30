@@ -269,6 +269,8 @@ The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` 
 
 ## Run a Flow for Each Row of a File
 
+Click **Data**, next to **Run**, and choose a CSV or JSON file. Its first rows are shown, with what each column is for. In a terminal:
+
 ```bash
 apilix flow run workspace.json --flow "Checkout" --csv users.csv
 apilix flow run workspace.json --flow "Checkout" --data users.json --reporter junit --out flow.xml
@@ -278,10 +280,13 @@ The whole flow runs once per row, one row after the other.
 
 - The first line of a CSV file names its columns. Commas, semicolons and tabs are recognised, empty lines are left out. The file must be in UTF-8 ("CSV UTF-8" in Excel). A JSON file is a list of objects.
 - A column that has the name of an input of the Start block gives it its value. Any other column is a variable of the flow: `{{column}}`.
-- A column wins over `--var`. When a JSON object does not have the value, the input keeps the one of `--var`, or its default.
+- A column wins over the value typed for the run, or given with `--var`. When a JSON object does not have the value, that one or the default is used.
 - Each row starts from the same variables, environment and cookies, and runs its own [cleanup](#clean-up-at-the-end). Nothing goes from one row to the next, except what your scripts and requests changed on the servers.
-- A row that fails does not stop the next ones, unless you add `--bail`. The run passes when every row does.
-- **Ctrl+C** ends the current row and its cleanup, and runs no other. A second one stops the cleanup too.
+- A row that fails does not stop the next ones, unless you ask to stop at the first one (`--bail`). The run passes when every row does.
+- **Stop**, or Ctrl+C, ends the current row, runs its cleanup, and runs no other row. A second one stops the cleanup too.
+- In the app, the results have a table of the rows: choose one to see its steps, on the canvas too, show only those that failed, or run these again.
+- The app keeps the file in memory until it is closed. It is not in the workspace, so it is neither synced nor exported. Choose it again when its content changed. A [schedule](#run-a-flow-on-a-schedule) cannot use one.
+- The values of columns that look like a secret (`password`, `token`…) are hidden in the results. The history has one entry per run; the desktop app keeps the rows with it, their values included, except those.
 - The JSON report has a `rows` list, with the values of each row (`data`); the JUnit report has a suite per row. The terminal shows the numbers of the rows, not their values.
 - The JSON report keeps 100 million characters of responses; those of the rows after that are left out, and the command says so.
 

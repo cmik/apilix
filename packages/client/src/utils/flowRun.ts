@@ -3,6 +3,7 @@ import type { ConsoleEntry, FlowNodeType, RunnerIterationResult } from '../types
 import { subscribeBreakpoints } from './breakpoints';
 import { allDescendants } from './childRequests';
 import { consoleEntries } from './consoleEntries';
+import type { DataFile } from './flowData';
 
 // The last run of each flow, outside of the components: it goes on when the user looks at another page, and is still there
 // when they come back. Kept in memory only (the responses may hold anything).
@@ -41,6 +42,28 @@ export interface PausedAt extends Pick<FlowStep, 'nodeId' | 'type' | 'label' | '
 
 export interface NodeRun { state: 'running' | 'ok' | 'failed'; count: number; ms: number; status?: number; /** How many times it is being run now. */ active?: number; /** One of those that ran at the same time failed. */ failed?: boolean }
 
+/** A row of a data file that ran. */
+export interface RowRun extends Pick<FlowRun, 'steps' | 'failedStep' | 'nodes' | 'taken' | 'message' | 'durationMs'> {
+  row: number;
+  status: 'passed' | 'failed' | 'stopped';
+  values: Array<string | null>;
+  /** How many steps it had: they are let go of when the run holds too much (`cut`). */
+  count: number;
+  cut?: boolean;
+}
+
+/** A run with a data file. */
+export interface FlowRunData {
+  file: string;
+  columns: string[];
+  /** How many rows it runs. */
+  total: number;
+  /** Those that ended. */
+  rows: RowRun[];
+  /** Those of the file; not in the history. */
+  source?: DataFile['rows'];
+}
+
 export interface FlowRun {
   status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
   message: string;
@@ -60,6 +83,11 @@ export interface FlowRun {
   nodes: ReadonlyMap<string, NodeRun>;
   /** The outputs the run went through: "success b1". */
   taken: ReadonlySet<string>;
+  /** With a data file: `steps`, `nodes`... are those of the row that runs, or that ran last (`row`). See `shownFlowRun`. */
+  data?: FlowRunData;
+  row?: number;
+  /** The row the user looks at. */
+  chosenRow?: number;
   /** A run of the history, opened again: its id. */
   past?: string;
   /** The last run, which this one of the history hides: shown again once it is closed. */
@@ -82,6 +110,30 @@ export function subscribeFlowRuns(cb: () => void): () => void { listeners.add(cb
 export const getFlowRun = (key: string): FlowRun | undefined => runs.get(key);
 export const isActive = (run: FlowRun | undefined): boolean => run?.status === 'running' || run?.status === 'paused';
 
+const shownRuns = new WeakMap<FlowRun, FlowRun>();
+/**
+ * What the canvas and the steps show: of a run with a data file, the row the user chose, else the one that runs and, once it is
+ * over, the first that failed or the last.
+ */
+export function shownFlowRun<T extends FlowRun | undefined>(run: T): T | FlowRun {
+  if (!run?.data) return run;
+  const was = shownRuns.get(run);
+  if (was) return was;
+  const { rows } = run.data;
+  const row = run.chosenRow !== undefined ? rows.find(r => r.row === run.chosenRow) : isActive(run) ? undefined : rows.find(r => r.status === 'failed') ?? rows[rows.length - 1];
+  const { chosenRow: _chosen, ...whole } = run;
+  void _chosen;
+  const view: FlowRun = row ? { ...whole, at: undefined, cleaning: undefined, row: row.row, status: row.status, message: row.message, durationMs: row.durationMs, steps: row.steps, failedStep: row.failedStep, nodes: row.nodes, taken: row.taken } : whole;
+  shownRuns.set(run, view);
+  return view;
+}
+
+/** Look at a row that ended; undefined: at the one that runs. */
+export function chooseRow(key: string, row: number | undefined): void {
+  const run = runs.get(key);
+  if (run?.data && run.chosenRow !== row) put(key, { ...run, chosenRow: row });
+}
+
 function put(key: string, run: FlowRun) {
   runs.set(key, run);
   for (const l of [...listeners]) l();
@@ -98,14 +150,32 @@ export function clearFlowRun(key: string): void {
 /** With those of the requests its scripts sent. */
 const bodySize = (step: FlowStep) => (step.result?.body?.length ?? 0) + allDescendants(step.result).reduce((n, c) => n + (c.result.body?.length ?? 0), 0);
 
+/** Characters kept for all the rows of a run: over them the steps of a row go, first those of the oldest that passed. */
+export const MAX_KEPT_ROWS = 60_000_000;
+const stepSize = (step: FlowStep) => 500 + bodySize(step) + (step.variables ?? []).reduce((n, v) => n + v.name.length + (v.text?.length ?? 0) + (v.was?.length ?? 0), 0);
+const rowSizes = new WeakMap<FlowStep[], number>();
+export function trimRows(rows: RowRun[], max = MAX_KEPT_ROWS): RowRun[] {
+  const sizeOf = ({ steps }: RowRun) => { let size = rowSizes.get(steps); if (size === undefined) rowSizes.set(steps, size = steps.reduce((n, s) => n + stepSize(s), 0)); return size; };
+  let total = rows.reduce((n, r) => n + sizeOf(r), 0);
+  if (total <= max) return rows;
+  const gone = new Set<number>();
+  for (const r of [...rows.filter(x => x.status === 'passed'), ...rows.filter(x => x.status !== 'passed')]) {
+    if (total <= max) break;
+    if (r === rows[rows.length - 1]) continue;
+    total -= sizeOf(r);
+    gone.add(r.row);
+  }
+  return rows.map(r => (gone.has(r.row) && !r.cut ? { ...r, steps: [], cut: true } : r));
+}
+
 /** Show a run of the history in place of the last one; false while one is going on. */
-export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'startedAt' | 'durationMs' | 'message'> & { id: string; status: 'passed' | 'failed' | 'stopped' }, kept: Pick<FlowRun, 'steps' | 'failedStep'> & Partial<Pick<FlowRun, 'nodes' | 'taken'>>): boolean {
+export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'startedAt' | 'durationMs' | 'message'> & { id: string; status: 'passed' | 'failed' | 'stopped' }, kept: Pick<FlowRun, 'steps' | 'failedStep'> & Partial<Pick<FlowRun, 'nodes' | 'taken' | 'data'>>): boolean {
   const was = runs.get(key);
   if (isActive(was)) return false;
   // what the blocks and the links show, found again from the steps when it was not kept
   let run: FlowRun = { status: 'running', message: '', runId: null, startedAt: about.startedAt, durationMs: 0, steps: [], nodes: new Map(), taken: new Set() };
   for (const step of kept.steps) run = { ...applyFlowEvent(run, 'step-end', step), steps: [] };
-  put(key, { ...run, ...(kept.nodes ? { nodes: kept.nodes } : {}), ...(kept.taken ? { taken: kept.taken } : {}), live: was?.past ? was.live : was, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
+  put(key, { ...run, ...(kept.nodes ? { nodes: kept.nodes } : {}), ...(kept.taken ? { taken: kept.taken } : {}), live: was?.past ? was.live : was, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id, ...(kept.data ? { data: kept.data } : {}) });
   return true;
 }
 
@@ -139,6 +209,14 @@ export const isInner = (step: Pick<FlowStep, 'path'>): boolean => (step.path ?? 
 /** "2", "1.3": the branches a step ran in, in its own flow; '' outside of any. */
 export const branchOf = (step: FlowStep): string => step.path.slice(step.path.map(p => p.flow !== undefined).lastIndexOf(true) + 1).filter(p => p.branch).map(p => p.branch).join('.');
 
+interface FlowEnd { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number; cleanup?: { message?: string } }
+/** What the flow failed for comes first. */
+const endMessage = (end: FlowEnd): string => (end.cleanup?.message && end.cleanup.message !== end.message ? [end.message, end.cleanup.message].filter(Boolean).join('. ') : end.message);
+/** The row that runs, over. */
+const endedRow = (run: FlowRun, status: RowRun['status'], message: string, durationMs: number, failedStep?: number): RowRun => ({
+  row: run.row!, status, message, durationMs, failedStep, steps: run.steps, count: run.steps.length, nodes: run.nodes, taken: run.taken, values: run.data!.source?.[run.row! - 1] ?? [],
+});
+
 /** A run with one more event of the server. */
 export function applyFlowEvent(run: FlowRun, event: string, data: unknown): FlowRun {
   const now = { ...run, durationMs: Date.now() - run.startedAt };
@@ -165,12 +243,16 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }
+  if (event === 'row-start') return { ...now, row: (data as { row: number }).row, steps: [], nodes: new Map(), taken: new Set(), failedStep: undefined, cleaning: undefined };
+  if (event === 'row-end') {
+    const end = data as FlowEnd & { row: number };
+    return run.data ? { ...now, at: undefined, cleaning: undefined, data: { ...run.data, rows: trimRows([...run.data.rows, endedRow(run, end.status, endMessage(end), end.durationMs, end.failedStep)]) } } : now;
+  }
   if (event === 'secrets') return { ...now, seen: [...(run.seen ?? []), ...(data as { values: string[] }).values] };
-  if (event === 'paused') return { ...now, status: 'paused', at: data as PausedAt };
+  if (event === 'paused') return { ...now, chosenRow: undefined, status: 'paused', at: data as PausedAt };
   if (event === 'flow-end') {
-    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number; cleanup?: { message?: string } };
-    // what the flow failed for comes first
-    const message = end.cleanup?.message && end.cleanup.message !== end.message ? [end.message, end.cleanup.message].filter(Boolean).join('. ') : end.message;
+    const end = data as FlowEnd;
+    const message = endMessage(end);
     return { ...now, at: undefined, cleaning: undefined, stoppedAt: undefined, failedStep: end.failedStep, status: end.status, message, durationMs: end.durationMs };
   }
   if (event === 'error') return { ...now, at: undefined, status: 'failed', message: (data as { error: string }).error };
@@ -181,7 +263,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
  * Run a flow; the promise ends with the run. Nothing is started when it is already running.
  * `breakpoints`: the blocks it pauses before, read again when the user changes them.
  */
-export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints, onEnd }: { secrets?: string[]; breakpoints?: () => Record<string, string[]>; onEnd?: (run: FlowRun) => void } = {}): Promise<void> {
+export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints, data, onEnd }: { secrets?: string[]; /** The rows the payload asks to run. */ data?: Pick<FlowRunData, 'file' | 'columns' | 'total' | 'source'>; breakpoints?: () => Record<string, string[]>; onEnd?: (run: FlowRun) => void } = {}): Promise<void> {
   if (isActive(runs.get(key))) return;
   let sent = JSON.stringify(breakpoints?.() ?? {});
   /** This run once it is over: the user can then close it, or start another one, before the connection is closed. */
@@ -197,11 +279,14 @@ export async function startFlowRun(key: string, payload: Record<string, unknown>
   const mine = { stop: new AbortController() };
   const { stop } = mine;
   running.set(key, mine);
-  put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets });
+  put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets, ...(data ? { data: { ...data, rows: [] } } : {}) });
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
     if (ended) return;
-    const run = runs.get(key)!;
-    put(key, { ...run, at: undefined, cleaning: undefined, stoppedAt: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
+    let run = runs.get(key)!;
+    const nodes = new Map([...run.nodes].filter(([, n]) => n.state !== 'running'));
+    // the row it was at is not forgotten
+    if (run.data && run.row !== undefined && !run.data.rows.some(r => r.row === run.row)) run = { ...run, data: { ...run.data, rows: [...run.data.rows, endedRow({ ...run, nodes }, 'stopped', message, 0)] } };
+    put(key, { ...run, at: undefined, cleaning: undefined, stoppedAt: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes });
     ended = runs.get(key);
   };
   try {

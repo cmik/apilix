@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useSyncExternalStore } from
 import { Handle, Position, type Node, type NodeProps, useUpdateNodeInternals } from '@xyflow/react';
 import { isEntry, nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
-import { blockOf, getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
+import { blockOf, getFlowRun, shownFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
 import { BLOCKS, BlockIcon, blockSummary, ICON, outputLabel, Svg } from './flowUi';
 
 export type BlockNode = Node<{ node: FlowNode; runKey: string; /** Method and collection of a request block. */ detail?: string; problems: string[]; warning: boolean; /** false: kept, but the runs do not pause there. */ breakpoint?: boolean }, 'block'>;
@@ -19,7 +19,7 @@ const HANDLE = '!h-3 !w-3 !rounded-full !border-2 !border-slate-900 !bg-slate-40
 /** A block on the canvas. It reads its own state in the run, so that a step redraws one block and not the canvas. */
 function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) {
   const { node, runKey, detail, problems, warning, breakpoint } = data;
-  const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey)?.nodes.get(id));
+  const run = useSyncExternalStore(subscribeFlowRuns, () => shownFlowRun(getFlowRun(runKey))?.nodes.get(id));
   const pausedHere = useSyncExternalStore(subscribeFlowRuns, () => { const at = getFlowRun(runKey)?.at; return !!at && blockOf(at) === id; });
   const touch = useContext(TouchContext);
   const outs = outputsOf(node);

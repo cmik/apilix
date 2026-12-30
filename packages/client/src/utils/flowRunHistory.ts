@@ -1,7 +1,9 @@
+import { isSecretInput } from './flowInputs';
 import { isSensitiveName, redactUrlsInText } from '@apilix/core/redact';
 import type { AppSettings } from '../types';
 import { allDescendants } from './childRequests';
-import type { FlowRun, FlowStep, NodeRun } from './flowRun';
+import type { FlowRun, FlowRunData, FlowStep, NodeRun, RowRun } from './flowRun';
+import { rowSecrets } from './flowData';
 import { randomUUID } from './randomId';
 import { encodedForms, SECRET_MASK } from './secretMask';
 import * as StorageDriver from './storageDriver';
@@ -25,10 +27,14 @@ export interface PastRun {
   status: 'passed' | 'failed' | 'stopped';
   message: string;
   steps: number;
+  /** Of a run with a data file. */
+  rows?: { total: number; failed: number };
 }
-export type KeptRun = Pick<FlowRun, 'steps' | 'failedStep'> & Partial<Pick<FlowRun, 'nodes' | 'taken'>>;
+export type KeptRun = Pick<FlowRun, 'steps' | 'failedStep'> & Partial<Pick<FlowRun, 'nodes' | 'taken' | 'data'>>;
 /** As it is written. */
-type StoredRun = Pick<FlowRun, 'steps' | 'failedStep'> & { nodes?: Array<[string, NodeRun]>; taken?: string[] };
+type Stored = Pick<FlowRun, 'steps' | 'failedStep'> & { nodes?: Array<[string, NodeRun]>; taken?: string[] };
+type StoredRow = Stored & Pick<RowRun, 'row' | 'status' | 'message' | 'durationMs' | 'values' | 'count' | 'cut'>;
+type StoredRun = Stored & { data?: Pick<FlowRunData, 'file' | 'columns' | 'total'> & { rows: StoredRow[] } };
 
 export const noRuns: readonly PastRun[] = [];
 const listeners = new Set<() => void>();
@@ -49,7 +55,8 @@ export const getPastRuns = (workspaceId: string): readonly PastRun[] | undefined
 const isPast = (v: unknown): v is PastRun => {
   const r = v as PastRun | null;
   return !!r && typeof r === 'object' && typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) && typeof r.flowId === 'string' && typeof r.message === 'string'
-    && ['passed', 'failed', 'stopped'].includes(r.status) && [r.startedAt, r.durationMs, r.steps].every(Number.isFinite);
+    && ['passed', 'failed', 'stopped'].includes(r.status) && [r.startedAt, r.durationMs, r.steps].every(Number.isFinite)
+    && (r.rows === undefined || (!!r.rows && [r.rows.total, r.rows.failed].every(Number.isFinite)));
 };
 
 function inTurn<T>(act: () => Promise<T>): Promise<T> {
@@ -151,9 +158,9 @@ export function hiding(secrets: Iterable<string>) {
 }
 
 /** The steps with what is needed to show them again, their long texts cut, without the values that are secret. The ids stay as they are. */
-export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable<string>): Promise<FlowStep[]> {
+export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable<string>, room = MAX_RUN_KEPT): Promise<FlowStep[]> {
   const { text, deep } = hiding(secrets);
-  let left = MAX_RUN_KEPT;
+  let left = room;
   const size = (v: unknown) => (v === undefined ? 0 : JSON.stringify(v).length);
   const address = (url: string) => redactUrlsInText(text(url), false, true); // the secrets first: the other can cut one in two
   /** Once there is no room left, only the beginning of each text. */
@@ -200,6 +207,33 @@ export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable
   return out.reverse();
 }
 
+/** Characters of all the rows of a run: over them, the steps of the rows that are left are not kept. */
+export const MAX_ROWS_KEPT = 6_000_000;
+const MAX_CELL_KEPT = 200;
+
+/** The rows of a run, as they are written: each without its own secret values. Those that failed get the room first. */
+async function compactRows(data: FlowRunData, secrets: readonly string[]): Promise<StoredRun['data']> {
+  const kept = new Map<number, StoredRow>();
+  let used = 0;
+  const failed = data.rows.filter(r => r.status !== 'passed');
+  for (const [i, r] of [...failed, ...data.rows.filter(x => x.status === 'passed')].entries()) {
+    const own = [...secrets, ...rowSecrets(data.columns, r.values)];
+    const { text } = hiding(own);
+    // half of the room for those that failed
+    const share = Math.floor(MAX_RUN_KEPT / 2 / Math.max(1, i < failed.length ? failed.length : data.rows.length - failed.length));
+    const steps = used < MAX_ROWS_KEPT && !r.cut ? await compactSteps(r.steps, own, share) : [];
+    used += JSON.stringify(steps).length;
+    kept.set(r.row, {
+      row: r.row, status: r.status, message: text(r.message).slice(0, 500), durationMs: r.durationMs, failedStep: r.failedStep, count: r.count, steps, ...(steps.length < r.steps.length || r.cut ? { cut: true } : {}),
+      values: r.values.map((v, c) => (v === null ? null : isSecretInput(data.columns[c] ?? '') ? (v && SECRET_MASK) : text(v).slice(0, MAX_CELL_KEPT))),
+      ...(r.nodes.size > 0 ? { nodes: [...r.nodes], taken: [...r.taken] } : {}),
+    });
+    if (i % 25 === 24) await new Promise(resolve => setTimeout(resolve));
+  }
+  const { text } = hiding(secrets);
+  return { file: text(data.file), columns: data.columns.map(text), total: data.total, rows: data.rows.map(r => kept.get(r.row)!) };
+}
+
 /** The runs that are kept: the last ones of each flow and, when there are too many in all, fewer of the flows that have the most. */
 function withinLimits(runs: readonly PastRun[]): PastRun[] {
   const byFlow = new Map<string, PastRun[]>();
@@ -215,14 +249,16 @@ export function keepRun(workspaceId: string, flowId: string, run: FlowRun, secre
   if (run.past || (run.status !== 'passed' && run.status !== 'failed' && run.status !== 'stopped')) return Promise.resolve();
   const values = [...secrets, ...(run.seen ?? [])];
   const past: PastRun = {
-    id: randomUUID(), flowId, startedAt: run.startedAt, durationMs: run.durationMs, status: run.status, steps: run.steps.length,
+    id: randomUUID(), flowId, startedAt: run.startedAt, durationMs: run.durationMs, status: run.status, steps: run.data ? run.data.rows.reduce((n, r) => n + r.count, 0) : run.steps.length,
+    ...(run.data ? { rows: { total: run.data.total, failed: run.data.rows.filter(r => r.status === 'failed').length } } : {}),
     message: hiding(values).text(run.message).slice(0, 500),
   };
   return inTurn(async () => {
-    const steps = keepsSteps() ? await compactSteps(run.steps, values) : []; // before the list is read: another tab can change it meanwhile
+    const data = run.data && keepsSteps() ? await compactRows(run.data, values) : undefined;
+    const steps = keepsSteps() && !data ? await compactSteps(run.steps, values) : []; // before the list is read: another tab can change it meanwhile
     const was = await read(workspaceId);
     if ((forgotten.get(`${workspaceId} ${flowId}`) ?? 0) >= run.startedAt) return;
-    const stored: StoredRun = { steps, failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
+    const stored: StoredRun = data ? { steps, data } : { steps, failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
     if (keepsSteps()) await StorageDriver.writeFlowRun(workspaceId, past.id, stored);
     try { await write(workspaceId, withinLimits([past, ...was]), was); } catch (e) {
       await StorageDriver.deleteFlowRun(workspaceId, past.id).catch(() => {}); // it is in no list
@@ -235,6 +271,19 @@ export function keepRun(workspaceId: string, flowId: string, run: FlowRun, secre
 export async function readPastRun(workspaceId: string, id: string): Promise<KeptRun | null> {
   const kept = await StorageDriver.readFlowRun(workspaceId, id) as StoredRun | null;
   if (!kept || typeof kept !== 'object' || !Array.isArray(kept.steps)) return null;
+  const { data } = kept;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.rows) || !Array.isArray(data.columns)) return readSteps(kept);
+  const rows = data.rows.filter(r => r && typeof r === 'object' && Number.isInteger(r.row) && ['passed', 'failed', 'stopped'].includes(r.status) && typeof r.message === 'string' && Number.isFinite(r.durationMs) && Array.isArray(r.values) && Array.isArray(r.steps));
+  return {
+    steps: [],
+    data: {
+      file: String(data.file), columns: data.columns.map(String), total: Number.isFinite(data.total) ? data.total : rows.length,
+      rows: rows.map(r => { const s = readSteps(r); return { ...s, row: r.row, status: r.status, message: r.message, durationMs: r.durationMs, count: Number.isFinite(r.count) ? r.count : s.steps.length, ...(r.cut ? { cut: true } : {}), values: r.values.map(v => (typeof v === 'string' ? v : null)), nodes: s.nodes ?? new Map(), taken: s.taken ?? new Set() }; }),
+    },
+  };
+}
+
+function readSteps(kept: Stored): KeptRun {
   const steps = kept.steps.filter(s => s && typeof s === 'object' && Number.isFinite(s.step) && typeof s.nodeId === 'string' && typeof s.type === 'string' && typeof s.label === 'string' && Array.isArray(s.path));
   const nodes = Array.isArray(kept.nodes) && kept.nodes.filter(n => Array.isArray(n) && typeof n[0] === 'string' && (n[1]?.state === 'ok' || n[1]?.state === 'failed') && Number.isFinite(n[1].count) && Number.isFinite(n[1].ms));
   return {
