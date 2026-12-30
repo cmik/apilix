@@ -1,4 +1,4 @@
-import { subFlows } from '@apilix/core/flow-model';
+import { subFlows, workspaceSecrets } from '@apilix/core/flow-model';
 import { isSensitiveName, isVarRefOnly, redactBodyText, redactUrlsInText } from '@apilix/core/redact';
 import type { ApilixFlow, AppState } from '../types';
 import { drawable } from './flowEdit';
@@ -66,17 +66,7 @@ export function secretInputValues(flow: ApilixFlow, flows: readonly ApilixFlow[]
 }
 
 /** Every secret value a typed one can hold, wherever it is in the workspace. */
-export function knownSecrets(state: Pick<AppState, 'environments' | 'globalVariables' | 'globalVariableMeta' | 'collections' | 'collectionVariables'>): Set<string> {
-  const secrets = new Set<string>();
-  for (const v of state.environments.flatMap(e => e.values)) if (v.secret && v.value.length >= 4) secrets.add(v.value);
-  for (const [name, meta] of Object.entries(state.globalVariableMeta ?? {})) if (meta?.secret && (state.globalVariables[name] ?? '').length >= 4) secrets.add(state.globalVariables[name]);
-  for (const c of state.collections) {
-    for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) {
-      if (v.secret || v.type === 'secret') for (const value of [v.value, state.collectionVariables[c._id]?.[v.key]]) if (typeof value === 'string' && value.length >= 4) secrets.add(value);
-    }
-  }
-  return secrets;
-}
+export const knownSecrets = (state: Pick<AppState, 'environments' | 'globalVariables' | 'globalVariableMeta' | 'collections' | 'collectionVariables'>): Set<string> => workspaceSecrets(state);
 
 export function forgetInputs(workspaceId: string, flowId: string): void { rememberInputs(workspaceId, flowId, {}, new Set()); }
 

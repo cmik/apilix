@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
 import type { AppCollection, DocsExportOptions, DocsFormat, DocsResult, DocsTheme } from '../types';
 import { DOC_SNIPPET_LANGUAGES } from '../utils/docsCodeGenAdapter';
-import { docsFilename, exportCollectionDocs, maskCollectionForAi } from '../utils/docsExport';
+import { docsFilename, exportCollectionDocs, maskCollectionForAi, previewHtml } from '../utils/docsExport';
 import { buildAiRows, rowsToDescriptions, type AiDescriptionRow } from '../utils/docsAiRows';
 import { AI_PROVIDER_DEFAULT_BASE } from '../utils/aiDefaults';
 import { aiDescribeDocs, toAiApiError } from '../api';
@@ -348,7 +348,7 @@ export default function ExportDocsModal({ collection, folder, onClose }: ExportD
               <iframe
                 title="Documentation preview"
                 sandbox=""
-                srcDoc={result.content}
+                srcDoc={previewHtml(result.content)}
                 className="flex-1 min-h-[320px] w-full rounded border border-slate-700 bg-white"
               />
             ) : result ? (

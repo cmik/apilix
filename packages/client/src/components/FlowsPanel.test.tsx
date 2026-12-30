@@ -125,7 +125,7 @@ describe('the list of flows', () => {
 
   it('documentation that changes elsewhere while it is open', () => {
     const save = vi.fn();
-    const dialog = (text: string) => <FlowDocsDialog name="F" text={text} onSave={save} onClose={() => {}} />;
+    const dialog = (text: string) => <FlowDocsDialog name="F" text={text} onSave={save} onExport={() => {}} onClose={() => {}} />;
     const { rerender } = render(dialog('first'));
     rerender(dialog('second'));
     expect(screen.getByText('second')).toBeInTheDocument();
@@ -137,6 +137,24 @@ describe('the list of flows', () => {
     expect(screen.getByText(/changed elsewhere/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Take that text' }));
     expect(screen.getByLabelText('Documentation')).toHaveValue('third');
+  });
+
+  it('documentation: exported as a page or as Markdown', async () => {
+    render(<App flows={[flowOf({ description: 'Pays', nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'password', value: 'hunter2hunter2' }] } }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Documentation' }, { timeout: 5000 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export…' }));
+    const page = await screen.findByTitle('Documentation preview', {}, { timeout: 5000 });
+    expect(page.getAttribute('sandbox')).toBe('');
+    expect(page.getAttribute('srcdoc')).toContain('Waits 0.001 s.');
+    expect(page.getAttribute('srcdoc')).not.toContain('hunter2');
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }));
+    expect(screen.getByText(/flowchart LR/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Include credentials'));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText(/hunter2hunter2/)).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('a note that is not a text does not break the editor', async () => {

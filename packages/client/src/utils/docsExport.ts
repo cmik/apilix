@@ -111,3 +111,6 @@ export function maskCollectionForAi(collection: AppCollection, secretValues?: Se
   if (!secretValues || secretValues.size === 0) return collection;
   return maskDeep(collection, expandSecretSet(secretValues));
 }
+
+/** The page as it is shown in a frame (`srcDoc`), where "#s2" alone would lead to a page of the app. */
+export const previewHtml = (html: string): string => html.replaceAll('href="#', 'href="about:srcdoc#');

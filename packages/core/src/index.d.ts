@@ -24,7 +24,7 @@ export { buildAgentExtra } from './request-engine';
 export { summarizeRun, buildJsonReport, buildJUnitReport } from './runner-reporters';
 export { buildHtmlReport, redactReport } from './run-report-html';
 // API documentation export (HTML / Markdown / OpenAPI); see ./docs/index.d.ts for the full signatures.
-export { generateDocs, buildDocModel } from './docs';
+export { generateDocs, generateFlowDocs, buildDocModel } from './docs';
 // Response schema inference / validation
 export { inferSchema, inferFromSamples, mergeSchemas, detectFormat, isVolatileKey, isSecretKey } from './schema-inference';
 export { validateAgainstSchema, createSchemaValidator, SchemaValidator } from './schema-validator';

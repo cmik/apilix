@@ -207,4 +207,4 @@ function renderMarkdown(model, options, deps) {
   return { content: `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`, warnings };
 }
 
-module.exports = { renderMarkdown, fence };
+module.exports = { escHtml, escapeKeepingImages, inline, span, table, renderMarkdown, fence };

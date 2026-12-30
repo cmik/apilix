@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { checkFlow, MAX_NODES, nodeLabel, outputsOf, subFlows } from '@apilix/core/flow-model';
@@ -30,6 +30,7 @@ import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg } from './flowUi';
 
+const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
 const NODE_TYPES = { block: FlowBlock };
 const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 const SET_BY_FLOW = '(set by the flow)';
@@ -65,6 +66,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [showProblems, setShowProblems] = useState(false);
   /** The values of the inputs are asked, before a run. */
   const [asking, setAsking] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [writing, setWriting] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
@@ -512,7 +514,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
-      {writing && <FlowDocsDialog name={flow.name} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}
+      {exporting && <Suspense fallback={null}><FlowDocsExport flow={flow} onClose={() => setExporting(false)} /></Suspense>}
+      {writing && <FlowDocsDialog name={flow.name} onExport={() => { setWriting(false); setExporting(true); }} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}
         onSave={text => { dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { description: text || undefined, updatedAt: new Date().toISOString() } } }); setWriting(false); }} />}
       {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
       {run && !phone && (

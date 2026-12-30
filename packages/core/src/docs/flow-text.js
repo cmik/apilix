@@ -1,0 +1,160 @@
+'use strict';
+
+/**
+ * The texts of the documentation of a flow: what is a credential in them, and how they are written in Markdown.
+ * They are short sentences and descriptions, not the URLs and bodies that doc-redact.js and doc-markdown.js are made for.
+ */
+const redact = require('./doc-redact');
+const { escHtml, escapeKeepingImages } = require('./doc-markdown');
+
+const { REDACTED } = redact;
+
+// ─── Credentials ─────────────────────────────────────────────────────────────
+
+/** Names of a code or a key that is no secret: `postal_code`, `primaryKey`. */
+const PLAIN_NAME = /^(?:[a-z]{1,40}[\W_]{0,5})?(?:country|postal|post|zip|status|area|lang|language|locale|currency|product|item|promo|coupon|discount|error|state|region|city|color|colour|primary|foreign|sort|cache|object|row|partition|idempotency)[\W_]{0,5}(?:code|key)$/i;
+/** A `code` or a `key` is often one of a list: NOT_FOUND, FR, 200. */
+const PLAIN_VALUE = /^(?:[A-Z][A-Z_]{0,40}|[a-z]{1,7}|\d{1,3})$/;
+
+/** Does this value, under this name, look like a credential? */
+function isCredential(name, value) {
+  const n = String(name).slice(0, 200).trim();
+  return redact.isSensitiveName(n) && !PLAIN_NAME.test(n) && !(/^(?:code|key)$/i.test(n) && PLAIN_VALUE.test(value)) && !redact.isVarRefOnly(value);
+}
+
+/** Does the text hold a whole JSON? Its `{{variables}}` can stand for anything. */
+function isJson(text) {
+  const t = text.trim();
+  if (!/^(?:\{(?!\{)|\[)/.test(t)) return false;
+  try { JSON.parse(t.replace(/\{\{[^{}]{0,200}\}\}/g, '0')); return true; } catch { return false; }
+}
+
+/** `text` without quotes nor spaces. */
+function redactWord(word) {
+  // the Markdown and the punctuation around it stay
+  let from = 0;
+  let to = word.length;
+  while (from < to && '*_(['.includes(word[from])) from++;
+  while (to > from && '*_)].,;:'.includes(word[to - 1])) to--;
+  let start = word.slice(0, from);
+  let core = word.slice(from, to);
+  const end = word.slice(to);
+  const pair = /^([\w.-]{1,60})=([^&]*)$/.exec(core);
+  if (pair) {
+    if (pair[2] && isCredential(pair[1], pair[2])) return `${start}${pair[1]}=${REDACTED}${end}`;
+    start += `${pair[1]}=`;
+    core = pair[2];
+  }
+  const slashes = core.indexOf('//');
+  if (slashes >= 0) {
+    // "jdbc:postgresql://", "URL:https://", "[here](https://": the address starts at its last scheme
+    const scheme = /[a-z][a-z0-9+.-]{0,30}:$/i.exec(core.slice(Math.max(0, slashes - 32), slashes));
+    const at = scheme ? slashes - scheme[0].length : slashes;
+    const url = core.slice(at);
+    return start + core.slice(0, at) + (url.indexOf('//', 2 + slashes - at) >= 0 ? redact.redactUrlsInText(url, false, true) : redact.redactUrl(url, false, 'prose')) + end;
+  }
+  if (/[?#@]/.test(core)) return start + redact.redactUrl(core, false, 'prose') + end;
+  return start + (core.includes('&') ? redact.redactBodyText(core, false) : core) + end;
+}
+
+const AUTH = /\b(?:Bearer|Basic)[ \t]{1,20}[^\s,;"'`<>]+/gi;
+/** `Authorization: Token abc`, `curl -u user:abc`, `--password abc`. */
+const SCHEME = /\b(Authorization["'`*]{0,3} ?[:=] ?["'`*]{0,3}(?:Token|Digest|ApiKey|Api-Key)[ \t]{1,20})([^\s,;"'`<>]+)/gi;
+const USER_OPTION = /((?:^|\s)(?:-u|--user)[ =]["']?[^\s:"'<>]{1,200}:)([^\s"'`<>]+)/g;
+const OPTION = /((?:^|\s)--([a-z][\w-]{0,60})[ \t]["']?)([^\s"'`<>-][^\s"'`<>]*)/gi;
+/** "password": "abc" in a sentence. */
+const JSON_PAIR = /"([^"\\\n]{1,100})"(\s{0,5}:\s{0,5})(?:"((?:[^"\\]|\\.)*)"|(\d{4,}))/g;
+/** `password: abc123`: a word with a digit after such a name is taken for the credential, others can be the rest of a sentence. */
+const NAMED = /(?<![\w-])([a-z][\w-]{0,60})(["'`*]{0,3} ?[:=] ?["'`*]{0,3})([^\s"'`<>,;]{6,})/gi;
+
+/**
+ * A text without what looks like a credential. A password in the middle of a sentence cannot always be told from the words
+ * around it: the values that are known to be secret are masked before, wherever they are.
+ */
+function redactSentence(text) {
+  // a variable can have a space in its name: each one is a single word while the text is read
+  const refs = [];
+  const kept = text.replace(/\{\{[^{}]{0,200}\}\}/g, (ref) => `{{__v${refs.push(ref) - 1}__}}`);
+  return redactWords(kept).replace(/\{\{__v(\d{1,9})__\}\}/g, (m, n) => refs[n] ?? m);
+}
+
+const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');
+
+function redactWords(text) {
+  const whole = isJson(text) || (/^\s*</.test(text) && text.includes('</')) ? redact.redactBodyText(text, false) : text;
+  return whole
+    .replace(JSON_PAIR, (m, name, sign, value, number) => (isCredential(name, value ?? number) && (value ?? number) !== REDACTED ? `"${name}"${sign}"${REDACTED}"` : m))
+    .replace(SCHEME, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
+    .replace(USER_OPTION, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
+    .replace(OPTION, (m, before, name, value) => (isCredential(name, value) ? before + REDACTED : m))
+    .replace(AUTH, (m) => redact.redactUrlsInText(m, false, true))
+    .split(/([\s"'`<>]+)/).map((word, i) => (i % 2 ? word : redactWord(word))).join('')
+    .replace(NAMED, (m, name, sign, value) => (/\d/.test(literalPart(value)) && !value.includes('//') && isCredential(name, value) ? `${name}${sign}${REDACTED}` : m));
+}
+
+// ─── Markdown ────────────────────────────────────────────────────────────────
+
+const LINE_END = /\r\n?|\n/;
+
+/**
+ * Reads a Markdown text line by line: is this line in a code fence?
+ * Not sure for a fence that is indented or in a list or a quote (see `prose`).
+ */
+function fenceReader() {
+  let open = null;
+  let before = ''; // the line before this one
+  const read = (line) => {
+    const paragraph = before.trim() !== '';
+    before = open || /^ {0,3}(?:#|[-*+] |\d{1,9}[.)] )/.test(line) ? '' : line; // what goes on in the next line is a paragraph
+    const indent = /^ */.exec(line)[0].length;
+    let body = line.slice(indent);
+    if (open) {
+      if (open.item && body.trim() !== '' && indent < open.at) open = null; // the end of the list item ends its fence
+      else {
+        const end = /^(`{3,}|~{3,})[ \t]*$/.exec(body);
+        if (end && end[1][0] === open.mark[0] && end[1].length >= open.mark.length && indent <= open.at + 3) open = null;
+        return true;
+      }
+    }
+    if (indent > 3) return false;
+    const item = /^(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[^ ])/.exec(body);
+    if (item && paragraph && /^\d/.test(body) && !/^0*1[.)]/.test(body)) return false; // only a list that starts at 1 cuts a paragraph
+    if (item) body = body.slice(item[0].length);
+    const start = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(body);
+    if (start) { open = { mark: start[1] || start[2], item: !!item, at: item ? indent + item[0].length : 0, indent: item ? indent + item[0].length : indent }; before = ''; }
+    return !!start;
+  };
+  return { read, open: () => open };
+}
+
+/** Is there a fence that readers do not all see in the same place? Those at the start of a line, with nothing odd on it, are sure. */
+const doubtfulFences = (lines) => lines.some((line) => /`{3}|~{3}/.test(line) && !/^(?:`{3,}|~{3,})[^`~]*$/.test(line));
+
+/** Where the spans of a text are not sure, one with a tag in it is written as HTML: read as code or not, the tag stays a text. */
+const codeSpan = (span) => (/<[a-z/!?]/i.test(span) ? `<code>${escHtml(span.slice(1, -1)).replace(/[*_[\]\\]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>` : span);
+
+/**
+ * Escape the HTML of a Markdown text. A code keeps its text as it is when every reader sees it as code. In doubt (a fence
+ * in a list, for instance) its tags are escaped, which shows in the code but cannot run.
+ */
+function flowProse(text) {
+  const raw = String(text == null ? '' : text).split(LINE_END);
+  if (doubtfulFences(raw)) return raw.join('\n').replace(/<(?=[a-z/!?])/gi, '&lt;');
+  const fences = fenceReader();
+  const lines = raw.map((line) => { const inside = !!fences.open(); const code = fences.read(line); return { line, starts: code && !inside, code: code && (inside || !line.includes('<')) }; });
+  // spans that all end on their line cannot be read in another way, but in a table: they stay as they are written
+  const plain = lines.every(({ line, code }) => code || (!/``|\\`/.test(line) && !(line.includes('|') && line.includes('<')) && line.split('`').length % 2 === 1));
+  return lines
+    // a blank line before a fence: some readers take it for the text of a title when a "-" comes after
+    .map(({ line, starts, code }, at) => (starts && at > 0 && lines[at - 1].line !== '' ? '\n' : '') + (code ? line : line.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? (plain ? part : codeSpan(part)) : escapeKeepingImages(part))).join('')))
+    .join('\n');
+}
+
+/** A text whose last code fence is closed: what comes after it is not code. */
+function closed(text) {
+  const fences = fenceReader();
+  for (const line of text.split(LINE_END)) fences.read(line);
+  return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
+}
+
+module.exports = { isCredential, redactSentence, flowProse, closed };

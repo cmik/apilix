@@ -25,6 +25,7 @@ const {
   checkFlow,
   readFlows,
   generateDocs,
+  generateFlowDocs,
   buildDocModel,
   setSchemaValidationTimeoutMs,
   getSchemaTimeoutWarning,
@@ -44,8 +45,8 @@ const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
-const { hasLooseScript } = require('@apilix/core/flow-model');
-const { unreadableDatabase } = require('@apilix/core/stored-secrets');
+const { hasLooseScript, workspaceSecrets } = require('@apilix/core/flow-model');
+const { looksEncrypted, unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
 /** commander parser for a repeatable option: collect every value. */
@@ -74,6 +75,7 @@ function usage() {
     '  apilix run <collection-file> [options]',
     '  apilix run --collection <collection-file> [options]',
     '  apilix docs <collection-file> [docs options]',
+    '  apilix docs <workspace-file> --flow <name> [--format html|md] [--theme <theme>] [--no-images] [--out <file>]',
     '  apilix load <collection> [--users <n>] [--duration <time>] [--ramp <time>] [--steps <u:d,...>] [--budget-p95-ms <ms>] [--reporter table|json|html|all]   Load test with virtual users (50 users / 60 s by default; see: apilix load --help)',
     '  apilix flow run <workspace-file> --flow <name|id> [--var <name=value>] [--env <name>] [--reporter table|json|junit] [--out <file>]   Run a flow of a workspace (exit 1 when it fails; see: apilix flow run --help)',
     '  apilix flow list <workspace-file>   The flows of a workspace',
@@ -155,6 +157,7 @@ function usage() {
     '  --ai-shape-only              Send only the structure: URLs without query values, bodies and saved responses as types, no example values',
     '  --no-ai-mark                 Do not mark AI-written descriptions in the output',
     '  --ai-strict                  Exit with code 1 when the AI step fails or is incomplete (docs are still written)',
+    '  --flow <name|id>             Document a flow of a workspace file (html or md) instead of a collection',
     '  --out <file>                 Write to a file instead of stdout',
   ].join('\n');
 }
@@ -764,6 +767,7 @@ function createProgram(io) {
     .option('--folder <folder>', 'Document only this folder (id, name or A/B path)')
     .option('-e, --environment <file>', 'Environment JSON file (used with --resolve-variables)')
     .option('--resolve-variables', 'Substitute non-secret environment values')
+    .option('--flow <name>', 'Document this flow (id or name) of a workspace file instead of a collection')
     .option('--include-credentials', 'Keep literal credentials in the output')
     .option('--snippets <list>', 'Comma-separated snippet languages (curl)')
     .option('--theme <dark|light|auto>', 'HTML theme', 'dark')
@@ -783,6 +787,7 @@ function createProgram(io) {
         openapiFormat: opts.openapiFormat,
         openapiVersion: opts.openapiVersion,
         folder: opts.folder,
+        flow: opts.flow,
         environmentPath: opts.environment,
         resolveVariables: opts.resolveVariables === true,
         includeCredentials: opts.includeCredentials === true,
@@ -1203,12 +1208,37 @@ async function describeWithAi({ collection, folder, includeExamples, language, s
   }
 }
 
+/** `apilix docs <workspace> --flow <name>`. */
+async function runFlowDocs(args, io, format) {
+  const d = args.docs;
+  if (format === 'openapi') throw new Error('A flow is documented as html or md, not openapi');
+  for (const [flag, given] of [['--folder', d.folder], ['--environment', d.environmentPath], ['--resolve-variables', d.resolveVariables], ['--snippets', d.snippets], ['--ai-describe', d.aiDescribe]]) if (given) throw new Error(`${flag} cannot be used with --flow`);
+  if (!['dark', 'light', 'auto'].includes(d.theme)) throw new Error(`Unsupported --theme "${d.theme}". Use dark, light or auto`);
+  const target = d.outPath ? resolvePath(io, d.outPath) : null;
+  if (target && await isSameFile(target, resolvePath(io, args.collectionPath))) throw new Error(`--out ${d.outPath} is the workspace file; refusing to overwrite the input. Choose a different output path`);
+  const workspace = readWorkspace(await readJsonFile(io, args.collectionPath, 'workspace'));
+  const { flow, error } = findFlow(workspace.flows, d.flow);
+  if (!flow) throw new Error(error);
+  const result = generateFlowDocs(flow, { collections: workspace.collections, environments: workspace.environments, flows: readFlows(workspace.flows) }, {
+    format, theme: d.theme, renderImages: d.renderImages !== false, includeCredentials: d.includeCredentials, secretValues: workspaceSecrets(workspace),
+  });
+  const locked = [...workspaceSecrets(workspace)].filter(looksEncrypted).length;
+  if (locked > 0) io.stderr.write(`Warning: ${locked} secret value(s) are encrypted by the desktop app: a copy of one of them in the flow or in a request cannot be recognised, nor masked. Export the documentation from the app instead.\n`);
+  for (const warning of result.warnings) io.stderr.write(`Warning: ${warning}\n`);
+  if (target) {
+    await writeOutputFile(target, result.content);
+    io.stderr.write(`Documentation written to ${target}\n`);
+  } else io.stdout.write(result.content);
+  return 0;
+}
+
 async function runDocs(args, io) {
   const d = args.docs;
-  if (!args.collectionPath) throw new Error('The collection path is required');
+  if (!args.collectionPath) throw new Error(d.flow === undefined ? 'The collection path is required' : 'The workspace path is required');
 
   const format = DOCS_FORMATS[String(d.format).toLowerCase()];
   if (!format) throw new Error(`Unsupported --format "${d.format}". Use html, md or openapi`);
+  if (d.flow !== undefined) return runFlowDocs(args, io, format);
   const openapiFormat = String(d.openapiFormat).toLowerCase();
   if (!['json', 'yaml'].includes(openapiFormat)) throw new Error(`Unsupported --openapi-format "${d.openapiFormat}". Use json or yaml`);
   if (!['3.0.3', '3.1.0'].includes(d.openapiVersion)) throw new Error(`Unsupported --openapi-version "${d.openapiVersion}". Use 3.0.3 or 3.1.0`);
