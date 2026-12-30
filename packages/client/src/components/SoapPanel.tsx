@@ -90,7 +90,10 @@ export default function SoapPanel({
     const op = operations.find(o => o.name === name);
     if (!op) return;
     onActionChange(op.soapAction);
-    onEnvelopeChange(buildEnvelope(op, version));
+    // Keep the version chosen here, unless the service does not offer it for this operation
+    const v = op.versions?.length && !op.versions.includes(version) ? op.versions[0] : version;
+    if (v !== version) onVersionChange(v);
+    onEnvelopeChange(buildEnvelope(op, v));
   }
 
   function handleVersionChange(v: '1.1' | '1.2') {

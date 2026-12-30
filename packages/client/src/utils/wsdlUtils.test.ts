@@ -74,11 +74,93 @@ describe('WSDL import', () => {
 
   it('bounds the envelope when types multiply', () => {
     const complexTypes = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
-      [`T${i}`, [{ name: 'a', type: `T${i + 1}` }, { name: 'b', type: `T${i + 1}` }]]));
-    const op = operation({ complexTypes, inputParts: [{ name: 'r', type: 'T0' }] });
+      [`T${i}`, ['a', 'b'].map(name => ({ name, type: `T${i + 1}`, typeKey: `T${i + 1}` }))]));
+    const op = operation({ complexTypes, inputParts: [{ name: 'r', type: 'T0', typeKey: 'T0' }] });
     const text = buildEnvelope(op, '1.1');
     expect(text.split('\n').length).toBeLessThan(5000);
     expect(text).toContain('not expanded, the envelope is too large');
     expect(isXml(text)).toBe(true);
+  });
+});
+
+describe('WSDL import: ports, namespaces and references', () => {
+  const NS = `xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="${SOAP11}" xmlns:soap12="${SOAP12}" xmlns:http="http://schemas.xmlsoap.org/wsdl/http/" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:svc" xmlns:t="urn:types" xmlns:o="urn:other"`;
+  const service = (ports: string) => `<service name="S">${ports}</service>`;
+  const binding = (name: string, prefix: string, action: string, type = 'P') =>
+    `<binding name="${name}" type="tns:${type}"><${prefix}:binding/><operation name="Get"><${prefix}:operation ${prefix === 'http' ? 'location="/Get"' : `soapAction="${action}"`}/></operation></binding>`;
+  const file = (schemas: string, rest: string) => `<definitions ${NS} targetNamespace="urn:svc"><types>${schemas}</types>
+    <message name="In"><part name="p" element="t:Get"/></message>
+    <portType name="P"><operation name="Get"><input message="tns:In"/></operation></portType>${rest}</definitions>`;
+  const port = (b: string, prefix: string, url: string) => `<port name="${b}" binding="tns:${b}"><${prefix}:address location="${url}"/></port>`;
+  const schema = (body: string, attrs = 'targetNamespace="urn:types"') => `<xs:schema ${attrs}>${body}</xs:schema>`;
+  const get = (fields: string) => `<xs:element name="Get"><xs:complexType><xs:sequence>${fields}</xs:sequence></xs:complexType></xs:element>`;
+  const envelope = (schemas: string) => buildEnvelope(parseWsdl(file(schemas, binding('B', 'soap', 'a')))[0], '1.1');
+  const ID = '<xs:element name="id" type="xs:int"/>';
+
+  it('takes version, address and action from the same port', () => {
+    const bindings = binding('B12', 'soap12', 'a12') + binding('B11', 'soap', 'a11');
+    const first11 = parseWsdlToCollection(file(schema(get(ID)), bindings + service(port('B11', 'soap', 'https://x.test/basic') + port('B12', 'soap12', 'https://x.test/ws'))));
+    expect(first11.items).toHaveLength(1);
+    expect(first11.items[0].request?.url).toEqual({ raw: 'https://x.test/basic' });
+    expect(first11.items[0].request?.body?.soap).toMatchObject({ version: '1.1', action: 'a11' });
+    const first12 = parseWsdlToCollection(file(schema(get(ID)), bindings + service(port('B12', 'soap12', 'https://x.test/ws') + port('B11', 'soap', 'https://x.test/basic'))));
+    expect(first12.items[0].request?.url).toEqual({ raw: 'https://x.test/ws' });
+    expect(first12.items[0].request?.body?.soap).toMatchObject({ version: '1.2', action: 'a12' });
+  });
+
+  it('ignores the HTTP bindings of a SOAP service', () => {
+    const xml = file(schema(get(ID)), '<portType name="H"><operation name="Get"/></portType>' + binding('BH', 'http', '', 'H') + binding('B', 'soap', 'a')
+      + service(port('BH', 'http', 'https://x.test/http') + port('B', 'soap', 'https://x.test/soap')));
+    expect(parseWsdlToCollection(xml).items[0].request?.url).toEqual({ raw: 'https://x.test/soap' });
+    expect(parseWsdl(xml)).toMatchObject([{ bodyElement: 'Get', versions: ['1.1'] }]);
+  });
+
+  it('uses the namespace of the schema that declares the body element', () => {
+    const text = envelope(schema(get(ID)));
+    expect(text).toContain('xmlns:tns="urn:types"');
+    expect(text).toContain('<tns:Get>\n      <id>int</id>');
+  });
+
+  it('takes the namespace from the reference when the schema is in another file', () => {
+    expect(envelope('')).toContain('xmlns:tns="urn:types"');
+  });
+
+  it('prefixes the fields when the schema or the element is qualified', () => {
+    const qualified = 'targetNamespace="urn:types" elementFormDefault="qualified"';
+    expect(envelope(schema(get(ID + '<xs:element name="raw" form="unqualified"/>'), qualified))).toMatch(/<tns:id>int<\/tns:id>\s+<raw>string<\/raw>/);
+    expect(envelope(schema(get(ID + '<xs:element name="q" form="qualified"/>')))).toMatch(/<id>int<\/id>\s+<tns:q>string<\/tns:q>/);
+  });
+
+  it('writes no prefix without a namespace', () => {
+    const text = buildEnvelope(operation({ namespace: '', inputParts: [{ name: 'id', type: 'int' }] }), '1.1');
+    expect(text).toContain('<GetUser>\n      <id>int</id>');
+    expect(isXml(text)).toBe(true);
+  });
+
+  it('expands references, types of other schemas and inline types', () => {
+    const other = schema('<xs:complexType name="Address"><xs:sequence><xs:element name="city" type="xs:string"/></xs:sequence></xs:complexType><xs:element name="Address" type="o:Address"/>', 'targetNamespace="urn:other" elementFormDefault="qualified"');
+    const text = envelope(schema(get('<xs:element ref="o:Address"/><xs:element ref="o:Missing"/><xs:element name="box"><xs:complexType><xs:sequence><xs:element name="w" type="xs:int"/></xs:sequence></xs:complexType></xs:element>')) + other);
+    expect(text).toContain('xmlns:ns1="urn:other"');
+    expect(text.replace(/\s+/g, '')).toContain('<ns1:Address><ns1:city>string</ns1:city></ns1:Address><ns1:Missing>string</ns1:Missing><box><w>int</w></box>');
+  });
+
+  it('does not mix two types with the same name', () => {
+    const type = (field: string) => `<xs:complexType name="T"><xs:sequence><xs:element name="${field}" type="xs:int"/></xs:sequence></xs:complexType>`;
+    const text = envelope(schema(type('mine') + get('<xs:element name="a" type="t:T"/><xs:element name="b" type="o:T"/>')) + schema(type('theirs'), 'targetNamespace="urn:other"'));
+    expect(text.replace(/\s+/g, '')).toContain('<a><mine>int</mine></a><b><theirs>int</theirs></b>');
+  });
+
+  it('stops on a reference that contains itself', () => {
+    const text = envelope(schema(get('<xs:element ref="t:Node"/>') + '<xs:element name="Node"><xs:complexType><xs:sequence><xs:element ref="t:Node"/></xs:sequence></xs:complexType></xs:element>'));
+    expect(text.replace(/\s+/g, '')).toContain('<tns:Node><tns:Node>string</tns:Node></tns:Node>');
+  });
+
+  it('writes the parts of an RPC operation without a namespace', () => {
+    const xml = `<definitions ${NS} targetNamespace="urn:svc"><message name="In"><part name="id" type="xs:int"/></message>
+      <portType name="P"><operation name="Get"><input message="tns:In"/></operation></portType>
+      <binding name="B" type="tns:P"><soap:binding style="rpc"/><operation name="Get"><soap:operation soapAction=""/><input><soap:body use="literal" namespace="urn:rpc"/></input></operation></binding></definitions>`;
+    const text = buildEnvelope(parseWsdl(xml)[0], '1.1');
+    expect(text).toContain('xmlns:tns="urn:rpc"');
+    expect(text).toContain('<tns:Get>\n      <id/>');
   });
 });
