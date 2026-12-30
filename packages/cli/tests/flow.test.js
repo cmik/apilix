@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { runCli } = require('../src/index');
@@ -192,4 +193,26 @@ test('docs --flow: a page about a flow of a workspace', () => setup(async ({ bas
     assert.equal(out.code, 2);
     assert.match(out.err, wrong);
   }
+}));
+
+test('flow run: a query that never ends does not keep the command from ending', () => setup(async ({ base, dir }) => {
+  // enough of a PostgreSQL server to sign in; the query gets no answer
+  const sockets = [];
+  const db = net.createServer((s) => {
+    sockets.push(s); s.on('error', () => {});
+    s.once('data', () => s.write(Buffer.from([82, 0, 0, 0, 8, 0, 0, 0, 0, 90, 0, 0, 0, 5, 73])));
+  });
+  await new Promise((r) => db.listen(0, '127.0.0.1', r));
+  try {
+    const doc = workspace(base, {
+      databases: [{ _id: 'd', name: 'D', type: 'postgres', host: '127.0.0.1', port: db.address().port, username: 'u', password: 'p', database: 'x' }],
+      flows: [{ id: 'w', name: 'Wait', version: 1, nodes: [n('s', 'start'), n('q', 'wait', { collectionId: 'c', requestId: 'sql', name: 'Sql', rules: [{ on: 'variable', name: 'done', op: 'exists' }], interval: 500, timeout: 1000 })], edges: [e('s', 'next', 'q')] }],
+    });
+    doc.collections[0].item.push({ id: 'sql', name: 'Sql', request: { method: 'POSTGRESQL', requestType: 'sql', url: { raw: '' }, sql: { connectionId: 'd', query: 'select 1' } } });
+    const before = Date.now();
+    const r = await cli(dir, doc, ['flow', 'run', 'w.json', '--flow', 'Wait']);
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.out + r.err, /No answer within/);
+    assert.ok(Date.now() - before < 15000);
+  } finally { sockets.forEach((s) => s.destroy()); db.close(); }
 }));

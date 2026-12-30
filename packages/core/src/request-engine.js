@@ -1438,7 +1438,7 @@ async function executeRequestCore(item, context) {
   };
   // the time left to the one who sends it (the Wait until block of a flow); 0 is "no limit"
   if (context.maxTimeout > 0 && !(effectiveConfig.requestTimeout > 0 && effectiveConfig.requestTimeout < context.maxTimeout)) effectiveConfig.requestTimeout = context.maxTimeout;
-  if (context.maxTimeout > 0) effectiveConfig.maxTimeout = context.maxTimeout;
+  if (context.maxTimeout > 0) effectiveConfig.until = context.until;
   const isGrpc = req?.requestType === 'grpc' && !!req.grpc && typeof req.grpc === 'object';
   const method = isGrpc ? 'GRPC' : (req.method || 'GET').toUpperCase();
   const isMongo = !isGrpc && (req?.requestType === 'mongodb' || !!req?.mongodb || method === 'MONGO');
@@ -1538,7 +1538,7 @@ async function executeRequestCore(item, context) {
   let certUrl = ''; // the server whose certificate is checked: the one of the call, or its https proxy for an http URL
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
-  let deadline = null;
+  const deadline = context.deadline;
   try {
     if (authError) throw authError;
     if (isDatabase) {
@@ -1788,8 +1788,6 @@ async function executeRequestCore(item, context) {
     const extraFor = (target) => buildAgentExtra(target, effectiveConfig, vars);
     let leftSite = false; // from then on the cookies are those of the jar for each address
 
-    // for all the hops and the body together: `timeout` starts again at each of them, and at each byte
-    deadline = context.maxTimeout > 0 ? AbortSignal.timeout(context.maxTimeout) : null;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const _isHopHttps = isHttps(curUrl);
       const proxy = effectiveConfig.proxyEnabled && !isGrpc
@@ -2115,7 +2113,7 @@ async function runGrpcAsResponse(grpcCfg, vars, metadataHeaders, cfg, messageTex
     metadata.set(String(resolve(m.key)).toLowerCase(), { key: resolve(m.key), value: resolve(m.value) });
   }
   const timeoutMs = Number(resolve(grpcCfg.timeoutMs)) > 0 ? Number(resolve(grpcCfg.timeoutMs)) : (cfg.requestTimeout > 0 ? cfg.requestTimeout : undefined);
-  const limit = cfg.maxTimeout > 0 ? Math.min(timeoutMs || Infinity, cfg.maxTimeout) : timeoutMs;
+  const limit = cfg.until ? Math.min(timeoutMs || Infinity, Math.max(1, cfg.until - Date.now())) : timeoutMs;
   const result = await callGrpc({
     target,
     tls,
@@ -2168,7 +2166,9 @@ function withWireText(result, text) {
 async function executeRequest(item, context) {
   const blocked = new Set();
   const untrusted = new Map();
-  const result = await executeRequestCore(item, { ...context, blockedSink: blocked, untrustedSink: untrusted });
+  // for the whole of it, its pre-request script, all the hops and the body: `timeout` starts again at each hop and each byte
+  const limit = context.maxTimeout > 0 ? { deadline: AbortSignal.timeout(context.maxTimeout), until: Date.now() + context.maxTimeout } : {};
+  const result = await executeRequestCore(item, { ...context, ...limit, blockedSink: blocked, untrustedSink: untrusted });
   if (result && blocked.size) result.blockedHosts = [...blocked];
   if (result && untrusted.size) result.untrustedHosts = untrustedList(untrusted);
   const assertions = readAssertions(item);

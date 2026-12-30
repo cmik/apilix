@@ -981,8 +981,12 @@ test('wait until: the limit counts for redirects, a slow body and a slow script;
       const out = await go(...args);
       assert.equal(out.steps[1].out, 'failure', args[0]);
       assert.match(out.steps[1].message, /No answer within/);
-      assert.ok(Date.now() - before < 2500, `${args[0]} ${Date.now() - before}`);
+      assert.ok(Date.now() - before < 4500, `${args[0]} ${Date.now() - before}`);
     }
+    // a request that is given up does not undo what another branch wrote
+    const both = flow([par('p', { onFailure: 'wait' }), n('d', 'script', { collectionId: 'c1', script: 'apx.environment.set("jobId", "7");' }), until('w', 'job', never, { timeout: 500 }), n('e', 'end', { message: '[{{jobId}}]' })], 's>p p.b1>d p.b2>w p.failure>e');
+    const kept = await executePreparedFlowRun(prepareFlowRun({ flow: both, collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: `${url}/x` } }, event: [script('prerequest', `apx.environment.set("jobId", "8"); apx.sendRequest('${url}/drip', () => {});`)] }] }] }));
+    assert.equal(kept.message, '[7]');
     sent = 0;
     await go('/x', 1200, { auth: { type: 'oauth2', oauth2: { grantType: 'client_credentials', tokenUrl: `${url}/token`, clientId: 'a', clientSecret: 'b' } } });
     assert.deepEqual([tokens, sent > 2], [1, true]);
@@ -998,6 +1002,17 @@ test('wait until: the time another branch takes for its step does not count', ()
   const out = await going;
   assert.equal(out.steps.find((x) => x.nodeId === 'w').out, 'ready', out.message);
 }));
+
+test('wait until: a gRPC stream that stays open is read when it sent something, and is no answer otherwise', async () => {
+  const { startServer, PROTO } = require('./grpc-helpers');
+  const srv = await startServer();
+  const rules = [{ on: 'response', from: '', assertion: { type: 'body', op: 'not-contains', value: 'pending' } }];
+  const go = (from) => executePreparedFlowRun(prepareFlowRun({ flow: flow([until('w', 'job', rules, { timeout: 700 })], 's>w'), collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GRPC', requestType: 'grpc', url: '', grpc: { target: `127.0.0.1:${srv.port}`, tls: { mode: 'none' }, proto: { source: PROTO }, service: 'demo.Greeter', method: 'Countdown', message: `{ "from": ${from} }`, metadata: [] } } }] }] }));
+  try {
+    assert.equal((await go(-2)).steps[1].out, 'ready');
+    assert.equal((await go(-1)).steps[1].out, 'failure');
+  } finally { srv.forceStop(); }
+});
 
 test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
   const runState = { paused: false, stopped: false };

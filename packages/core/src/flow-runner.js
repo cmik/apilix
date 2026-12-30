@@ -33,6 +33,8 @@ const MAX_STEPS = 1000;
 const MAX_ALL_STEPS = 5000;
 /** Requests of a flow being sent at the same time, whatever its branches and loops. */
 const MAX_AT_ONCE = 10;
+/** What a request has left to end its scripts once its time is over, before it is no longer waited for. */
+const GIVE_UP_MS = 2000;
 const MAX_ITEM_FIELDS = 100;
 const MAX_SHOWN = 200;
 /** Variables told with each step: characters of a value, names in a step, characters in the whole run. */
@@ -523,14 +525,16 @@ async function executePreparedFlowRun(prepared, options = {}) {
     /** `limit`: what the block that waits sets, the time left (`maxTimeout`) and the tokens it keeps. */
     const sendRequest = async (node, request, limit) => {
       const { context, kept } = contextOf(node.data.collectionId);
-      const writtenSink = newSink();
+      let writtenSink = newSink();
       let result;
       let late;
+      let gaveUp;
       try {
         const sending = executeRequest(request, { ...context, writtenSink, requestId: request.id || '', ...limit });
         // a database, or a script of the request, does not know the limit: its answer is no longer waited for
-        result = limit ? await Promise.race([sending, new Promise((_, no) => { late = setTimeout(() => no(new Error(`No answer within ${limit.maxTimeout} ms`)), limit.maxTimeout + 300); })]) : await sending;
+        result = limit ? await Promise.race([sending, new Promise((_, no) => { late = setTimeout(() => no(gaveUp = new Error(`No answer within ${limit.maxTimeout} ms`)), limit.maxTimeout + GIVE_UP_MS); })]) : await sending;
       } catch (e) {
+        if (e === gaveUp) writtenSink = newSink(); // what its scripts wrote is not taken: it must not count as a change
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
@@ -786,7 +790,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           // the last one, sent when the time is over, still has a second
           const result = await sendRequest(node, request, { maxTimeout: Math.max(1000, leftOf()), tokens });
           if (result.status === 401) tokens.clear();
-          if (result.grpcCode === 4 && !result.error) result.error = 'No answer in the time left'; // its body only says so
+          if (result.grpcCode === 4 && !result.error && !(result.grpcMessageCount > 0)) result.error = 'No answer in the time left'; // its body only says so
           result._retryAttempts = sent - 1;
           keepResponse(node, result);
           const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(result), result: { ...toResultData(request, result, turnNow()), collectionId: d.collectionId }, ...extra });
