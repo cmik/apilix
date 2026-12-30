@@ -5,7 +5,7 @@ import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, C
 import { freeName, newId } from './flowEdit';
 import { knownSecrets } from './flowInputs';
 import { mergeImportedSchemas, readImportedSchemas, schemasUsedByItems } from './responseSchemas';
-import { approveCollection, approveFlow, countScripts, pendingFlowScripts, quarantineCollection, quarantineFlow } from './scriptQuarantine';
+import { approveCollection, countScripts, pendingFlowScripts, quarantineCollection, quarantineFlow } from './scriptQuarantine';
 
 /** Of a file to import. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -15,12 +15,11 @@ type Workspace = Pick<AppState, 'flows' | 'collections' | 'environments' | 'data
 export interface FlowExportOptions { includeRequests: boolean; includeCredentials: boolean }
 
 export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExportOptions) {
-  // the file holds the scripts as they are; whoever imports it reviews them again
-  const flows = state.flows.map(approveFlow);
-  const { file, ...told } = buildFlowPackage(approveFlow(flow), { flows, collections: state.collections.map(c => approveCollection(withCurrentValues(c, state.collectionVariables))), environments: state.environments, databases: state.databases ?? [] }, {
+  // a script that waits for a review still does in the file, also for the command line
+  const { file, ...told } = buildFlowPackage(flow, { flows: state.flows, collections: state.collections.map(c => withCurrentValues(c, state.collectionVariables)), environments: state.environments, databases: state.databases ?? [] }, {
     ...options,
     secretValues: knownSecrets(state),
-    schemasOf: (collections, scripts) => [...new Map([...collections.flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)), ...schemasUsedByItems([], state.responseSchemas, asEvents(scripts))].map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
+    schemasOf: (collections, scripts) => [...new Map([...collections.map(approveCollection).flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)), ...schemasUsedByItems([], state.responseSchemas, asEvents(scripts))].map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
   });
   return { ...told, content: JSON.stringify(file, null, 2) };
 }
@@ -29,8 +28,17 @@ export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExpo
 function withCurrentValues(c: AppCollection, values: AppState['collectionVariables']): AppCollection {
   const now = new Map(Object.entries((Object.hasOwn(values, c._id) && values[c._id]) || {}));
   if (now.size === 0) return c;
-  const rows = (c.variable ?? []).map(v => { const value = now.get(v.key); now.delete(v.key); return value === undefined ? v : { ...v, value }; });
-  return { ...c, variable: [...rows, ...[...now].map(([key, value]) => ({ key, value }))] };
+  const done = new Set<string>();
+  const rows = (c.variable ?? []).flatMap(v => {
+    const value = now.get(v.key);
+    if (value === undefined) return [v];
+    if (done.has(v.key)) return [];
+    done.add(v.key);
+    const { disabled: _off, ...row } = v; // a run uses the value it has now, whatever the row says
+    void _off;
+    return [{ ...row, value }];
+  });
+  return { ...c, variable: [...rows, ...[...now].filter(([key]) => !done.has(key)).map(([key, value]) => ({ key, value }))] };
 }
 
 const asEvents = (scripts: string[]): CollectionEvent[] => scripts.map(exec => ({ listen: 'test', script: { type: 'text/javascript', exec } }));
@@ -98,7 +106,8 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
     const wanted = used.get(c._id);
     if (!wanted) continue;
     const present = new Set([...wanted].filter(id => requestsOf(c).some(r => r.id === id)));
-    const here = reuse ? having(c._id, nameOf(c), present) : undefined;
+    // with those that the scripts run
+    const here = reuse ? having(c._id, nameOf(c), new Set(requestsOf(c).flatMap(r => r.id ?? []))) : undefined;
     if (here) {
       moved.set(c._id, { to: here.c._id, requests: new Map([...present].map(id => [id, id])) });
       reused.push(nameOf(here.c));
@@ -125,6 +134,8 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
     const found = link.requests.flatMap(r => { const x = here.requests.find(y => y.id === r.id) ?? only(here.requests.filter(y => y.name === r.name && (y.item.request?.method ?? '') === r.method)); return x?.id ? [[r.id, x.id] as const] : []; });
     moved.set(link._id, { to: here.c._id, requests: new Map(found) });
     reused.push(nameOf(here.c));
+    const missing = link.requests.filter(r => !used.get(link._id)!.has(r.id) && !found.some(([id]) => id === r.id));
+    if (missing.length > 0) notes.push(`Not in "${nameOf(here.c)}", but run by a script: ${missing.map(r => `"${r.name}"`).join(', ')}.`);
   }
 
   const databases = state.databases ?? [];
@@ -178,7 +189,7 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   const collections = added.map(c => quarantineCollection({ ...c, item: connected(c.item) }));
   const incoming = readImportedSchemas({ schemas: file.responseSchemas });
   // the requests that are already here have their schemas; the Script blocks may not
-  const needed = collections.length > 0 ? incoming : schemasUsedByItems([], incoming, asEvents(file.flows.flatMap(f => f.nodes).map(n => n?.data?.script).filter((s): s is string => typeof s === 'string')));
+  const needed = collections.length > 0 ? incoming : schemasUsedByItems([], incoming, asEvents(file.flows.flatMap(f => f.nodes).flatMap(n => [n?.data?.script, n?.data?.apilixPendingScript]).filter((s): s is string => typeof s === 'string')));
   const merged = needed.length > 0 ? mergeImportedSchemas(state.responseSchemas, needed) : null;
   for (const s of merged ? needed : []) {
     const before = state.responseSchemas.find(x => x.id === s.id);

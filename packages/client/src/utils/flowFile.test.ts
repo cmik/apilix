@@ -93,8 +93,16 @@ describe('the file of a flow', () => {
     expect(plan.notes[0]).toMatch(/^1 block/);
   });
 
+  it('needs the requests that its scripts run too', () => {
+    const from = source();
+    from.flows = [{ ...flow, nodes: [node('s', 'start'), node('a', 'request', { collectionId: 'c', requestId: 'r1' }), node('x', 'script', { collectionId: 'c', script: "apx.executeRequest('Rows')" })] }];
+    const into = state({ collections: [collection({ item: [collection().item[0]] })] });
+    expect(planFlowImport(fileOf({}, from), into).collections[0].item).toHaveLength(2);
+    expect(planFlowImport(fileOf({ includeRequests: false }, from), into).notes[0]).toMatch(/run by a script: "Rows"/);
+  });
+
   it('has the values the variables of a collection have now', () => {
-    const from = { ...source(), collections: [collection({ variable: [{ key: 'base', value: 'old' }, { key: 'pwd', value: '', type: 'secret' }] })], collectionVariables: { c: { base: 'new', extra: 'v2', pwd: 'S3cret-1' } } };
+    const from = { ...source(), collections: [collection({ variable: [{ key: 'base', value: 'old', disabled: true }, { key: 'base', value: 'older' }, { key: 'pwd', value: '', type: 'secret' }] })], collectionVariables: { c: { base: 'new', extra: 'v2', pwd: 'S3cret-1' } } };
     expect(fileOf({}, from as AppState).collections[0].variable).toEqual([{ key: 'base', value: 'new' }, { key: 'pwd', value: '', type: 'secret' }, { key: 'extra', value: 'v2' }]);
   });
 
@@ -112,7 +120,8 @@ describe('the file of a flow', () => {
 
   it('exports a script that waits for a review as it was received', () => {
     const waiting = { ...flow, nodes: [node('s', 'start'), node('x', 'script', { collectionId: '', apilixPendingScript: 'let a = 1' })] };
-    expect(fileOf({}, state({ flows: [waiting] })).flow.nodes[1].data).toEqual({ collectionId: '', script: 'let a = 1' });
+    expect(fileOf({}, state({ flows: [waiting] })).flow.nodes[1].data).toEqual({ collectionId: '', apilixPendingScript: 'let a = 1' });
+    expect(planFlowImport(fileOf({}, state({ flows: [waiting] })), state()).scripts).toBe(1);
   });
 
   it('is refused when it is not one, or when there is no room', () => {

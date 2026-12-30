@@ -38,7 +38,7 @@ export default function FlowExportDialog({ flow, onClose }: { flow: ApilixFlow; 
       <button type="button" className={primaryClass} disabled={!result || saving} onClick={() => void save()}>Save…</button>
     </>}>
       {box('Include the requests', 'With the authentication, scripts and variables they inherit. Without them, the flow only works where the same collections are.', includeRequests, setIncludeRequests)}
-      {box('Include credentials', 'The passwords and keys written in the flow and in its requests. Secret variables are never in the file.', includeCredentials, setIncludeCredentials)}
+      {box('Include credentials', 'The passwords and keys written in the flow and in its requests. Secret variables are always emptied.', includeCredentials, setIncludeCredentials)}
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       {result && (
         <div className="space-y-1 rounded border border-slate-700 bg-slate-800 p-3 text-xs text-slate-300">

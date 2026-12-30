@@ -94,7 +94,7 @@ test('without the requests: what they are called, to find them again', () => {
   const { file, requests } = build({ includeRequests: false });
   assert.equal(requests, 0);
   assert.deepEqual(file.collections, []);
-  assert.deepEqual(file.links, [{ _id: 'c', name: 'Shop', requests: [{ id: 'list', name: 'List', method: 'GET' }, { id: 'sql', name: 'Rows', method: 'GET' }] }]);
+  assert.deepEqual(file.links, [{ _id: 'c', name: 'Shop', requests: [{ id: 'list', name: 'List', method: 'GET' }, { id: 'refresh', name: 'Refresh', method: 'GET' }, { id: 'sql', name: 'Rows', method: 'GET' }] }]);
 });
 
 test('what cannot be in the file is said', () => {
@@ -106,6 +106,12 @@ test('what cannot be in the file is said', () => {
   assert.match(warnings[1], /1 request of "Shop" no longer exists/);
   assert.match(warnings[2], /chooses the request it runs/);
   assert.match(warnings[3], /1 collection used by the flow no longer exists/);
+});
+
+test('a file exported again does not change', () => {
+  const { file } = build();
+  const again = buildFlowPackage(file.flows[0], file);
+  assert.deepEqual({ ...again.file, exportedAt: '' }, { ...file, exportedAt: '' });
 });
 
 test('a file read again is the one that was written', () => {
@@ -207,6 +213,41 @@ test('names, hosts and numbers that only look like a credential stay', () => {
   assert.equal(requestOf({ sql: { query: 'select pk_orders_2024 from t' } }).sql.query, 'select pk_orders_2024 from t');
   const r = requestOf({ url: { raw: 'https://staging-2.api.test/{{sk_live_base_url1}}/v1' }, header: [{ key: 'X-Session-Env', value: 'staging-2' }] });
   assert.equal(r.url.raw, 'https://staging-2.api.test/{{sk_live_base_url1}}/v1');
+});
+
+test('a script is read as a whole, whatever its lines', () => {
+  const run = (lines) => { const ws = workspace(); ws.collections[0].event = [{ listen: 'test', script: { exec: lines } }]; return build({}, ws).file.collections[0].event[0].script.exec; };
+  assert.deepEqual(run(['const k = `-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBg', '-----END PRIVATE KEY-----`;', 'done()']), ['const k = `<redacted>`;', 'done()']);
+  assert.deepEqual(run(["pm.environment.set('token','abc123def')", 'const b = "{\\"password\\":\\"hunter22\\"}";', "get('token', 'x')"]), ["pm.environment.set('token','<redacted>')", 'const b = "{\\"password\\":\\"<redacted>\\"}";', "get('token', 'x')"]);
+});
+
+test('addresses are not credentials, but what is in them can be', () => {
+  const ws = workspace();
+  ws.collections[0].variable = [{ key: 'auth_url', value: 'https://id.test' }, { key: 'tokenUrl', value: 'https://id.test/oauth/token?api_key=zz9' }];
+  assert.deepEqual(build({}, ws).file.collections[0].variable.map((v) => v.value), ['https://id.test', 'https://id.test/oauth/token?api_key=<redacted>']);
+  assert.equal(requestOf({ url: { protocol: 'https', host: ['bob:hunter22@api', 'test'], path: ['x', '{{id}}'], query: [{ key: 'q', value: 'a b' }, { key: 'off', value: '1', disabled: true }] } }).url.raw, 'https://<redacted>@api.test/x/{{id}}?q=a%20b');
+  assert.equal(requestOf({ mongodb: { connection: { mode: 'direct', uri: 'mongodb://bob:pw@h1:27017/db?authSource=admin' } } }).mongodb.connection.uri, 'mongodb://<redacted>@h1:27017/db?authSource=admin');
+  const secret = workspace();
+  secret.collections[0].item[0].item[0].request.body.raw = '{"cb":"https://h.test/S3cret&Value/x?token=abc123def"}';
+  assert.equal(build({}, secret).file.collections[0].item[0].item[0].request.body.raw, '{"cb":"https://h.test/<redacted>/x?token=<redacted>"}');
+});
+
+test('objects, texts in a JSON and commands of a database', () => {
+  const body = '{"session":{"title":"Keynote","seats":300},"authorization":{"amount":1999,"currency":"EUR"}}';
+  assert.equal(bodyOf(body), body);
+  assert.equal(bodyOf('{"token":{"S":"abc"},"tokens":["d1f"],"auth":{"user":"ada","pass":"x1y"}}'), '{"token":{"S":"<redacted>"},"tokens":["<redacted>"],"auth":{"user":"ada","pass":"<redacted>"}}');
+  assert.equal(bodyOf('{"payload":"{\\"password\\":\\"hunter22\\",\\"n\\":1}"}'), '{"payload":"{\\"password\\":\\"<redacted>\\",\\"n\\":1}"}');
+  assert.equal(requestOf({ sql: { query: "CREATE USER bob WITH PASSWORD 'hunter22'" } }).sql.query, "CREATE USER bob WITH PASSWORD '<redacted>'");
+  assert.deepEqual(requestOf({ database: { command: 'AUTH', args: '["hunter22x"]' } }).database, { command: 'AUTH', args: '["<redacted>"]' });
+  assert.deepEqual(requestOf({ database: { command: 'GET', args: '["cart"]' } }).database, { command: 'GET', args: '["cart"]' });
+});
+
+test('a secret that is a word is masked where it is a value, and said when it may be left', () => {
+  const run = (script) => buildFlowPackage({ ...flow, nodes: [n('s', 'start'), n('x', 'script', { script })] }, {}, { secretValues: ['winter'] });
+  assert.equal(run('login("winter")').file.flows[0].nodes[1].data.script, 'login("<redacted>")');
+  assert.deepEqual(run('login("winter")').warnings, []);
+  assert.equal(run('apx.variables.get("winter")').file.flows[0].nodes[1].data.script, 'apx.variables.get("winter")');
+  assert.match(run('// the pass is winter now').warnings[0], /can still be read/);
 });
 
 test('what a response is compared with is not a credential', () => {
