@@ -1517,6 +1517,8 @@ export interface AppState {
   runnerRerunRequest: SavedRunnerRun | null;
   /** Run to make a schedule from, until the Schedules page opens its form. */
   runToSchedule: SavedRunnerRun | null;
+  /** Flow to make a schedule from, or one of its schedules to show, until the Schedules page does. */
+  flowToSchedule: { flowId: string; scheduleId?: string } | null;
   terminalSession: TerminalSessionState;
   // ── AI ───────────────────────────────────────────────────────────────────
   ai: AiState;
@@ -1688,6 +1690,8 @@ export type AppAction =
   | { type: 'CLEAR_LOADED_RUNNER_RUN' }
   | { type: 'SCHEDULE_RUN'; payload: SavedRunnerRun }
   | { type: 'CLEAR_SCHEDULE_RUN' }
+  | { type: 'SCHEDULE_FLOW'; payload: { flowId: string; scheduleId?: string } }
+  | { type: 'CLEAR_SCHEDULE_FLOW' }
   | { type: 'RERUN_FAILED_REQUESTS'; payload: SavedRunnerRun }
   | { type: 'CLEAR_RERUN_REQUEST' }
   // ── Tab session actions ──────────────────────────────────────────────────

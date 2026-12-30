@@ -29,6 +29,7 @@ import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs 
 import FlowDocsDialog from './FlowDocsDialog';
 import FlowHistoryDialog from './FlowHistoryDialog';
 import FlowRunPanel from './FlowRunPanel';
+import FlowScheduleButton from './FlowScheduleButton';
 import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, outputLabel, primaryClass, Svg } from './flowUi';
@@ -455,6 +456,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
           <button type="button" className={buttonClass} title="Past runs" aria-label="Past runs" onClick={() => setBrowsing(true)}><Svg d={ICON.history} className="h-3.5 w-3.5" />{!phone && 'History'}</button>
           <button type="button" className={buttonClass} title="Export the flow as a JSON file" aria-label="Export the flow" onClick={() => setSharing(true)}><Svg d={ICON.export} className="h-3.5 w-3.5" />{!phone && 'Export'}</button>
+          <FlowScheduleButton flow={flow} compact={phone} />
           {issues.length > 0 && (
             <div className="relative">
               <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} warning${issues.length > 1 ? 's' : ''}`}</button>
