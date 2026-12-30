@@ -38,7 +38,8 @@ test('only the folder of one workspace can be deleted, never the data folder', (
   assert.equal(access.deletableFolder(`${dir}/git-sync/workspaces/a1`), path.join(dir, 'git-sync', 'workspaces', 'a1'));
   for (const d of ['', 'workspaces', 'workspaces/', 'workspaces/.', 'workspaces/..', 'git-sync', 'workspaces/a1/snapshots', '..']) assert.throws(() => access.deletableFolder(`${dir}/${d}`), /may not use/, d);
   assert.ok(access.listedFolder(`${dir}/workspaces/a1/snapshots`));
-  assert.throws(() => access.listedFolder(dir), /may not use/);
+  assert.ok(access.listedFolder(`${dir}/workspaces/a1`));
+  for (const d of ['', 'workspaces', 'workspaces/..', 'workspaces/a1/other', 'git-sync/workspaces/a1']) assert.throws(() => access.listedFolder(`${dir}/${d}`), /may not use/, d);
   assert.equal(access.shownFolder(dir), dir);
   done();
 });

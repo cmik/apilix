@@ -58,6 +58,10 @@ export interface FlowRun {
   taken: ReadonlySet<string>;
   /** A run of the history, opened again: its id. */
   past?: string;
+  /** The status of the last run, which this one of the history hides. */
+  lastStatus?: FlowRun['status'];
+  /** Secret values it saw, those it was given and those it received: not written in the history. */
+  seen?: string[];
   /** Values typed for this run that its results do not show. */
   secrets?: string[];
 }
@@ -88,12 +92,13 @@ export function clearFlowRun(key: string): void {
 const bodySize = (step: FlowStep) => (step.result?.body?.length ?? 0) + allDescendants(step.result).reduce((n, c) => n + (c.result.body?.length ?? 0), 0);
 
 /** Show a run of the history in place of the last one; false while one is going on. */
-export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'startedAt' | 'durationMs' | 'message'> & { id: string; status: 'passed' | 'failed' | 'stopped' }, kept: Pick<FlowRun, 'steps' | 'failedStep'>): boolean {
-  if (isActive(runs.get(key))) return false;
-  // what the blocks and the links show is found again from the steps
+export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'startedAt' | 'durationMs' | 'message'> & { id: string; status: 'passed' | 'failed' | 'stopped' }, kept: Pick<FlowRun, 'steps' | 'failedStep'> & Partial<Pick<FlowRun, 'nodes' | 'taken'>>): boolean {
+  const was = runs.get(key);
+  if (isActive(was)) return false;
+  // what the blocks and the links show, found again from the steps when it was not kept
   let run: FlowRun = { status: 'running', message: '', runId: null, startedAt: about.startedAt, durationMs: 0, steps: [], nodes: new Map(), taken: new Set() };
   for (const step of kept.steps) run = { ...applyFlowEvent(run, 'step-end', step), steps: [] };
-  put(key, { ...run, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
+  put(key, { ...run, ...(kept.nodes ? { nodes: kept.nodes } : {}), ...(kept.taken ? { taken: kept.taken } : {}), lastStatus: was?.past ? was.lastStatus : was?.status, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
   return true;
 }
 
@@ -152,6 +157,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,
     };
   }
+  if (event === 'secrets') return { ...now, seen: [...(run.seen ?? []), ...(data as { values: string[] }).values] };
   if (event === 'paused') return { ...now, status: 'paused', at: data as PausedAt };
   if (event === 'flow-end') {
     const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number };

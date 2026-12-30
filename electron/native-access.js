@@ -17,7 +17,7 @@ const JSON_FILES = [
   new RegExp(`^workspaces-trash/${NAME}\\.json$`),
 ];
 const DELETABLE_FOLDERS = [new RegExp(`^(git-sync/)?workspaces/${NAME}$`)];
-const LISTED_FOLDERS = [new RegExp(`^workspaces/${NAME}/snapshots$`)];
+const LISTED_FOLDERS = [new RegExp(`^workspaces/${NAME}$`), new RegExp(`^workspaces/${NAME}/snapshots$`)];
 const SHOWN_FOLDERS = [/^$/, new RegExp(`^workspaces/${NAME}$`)];
 
 const APPROVALS_FILE = 'native-approvals.json'; // not in JSON_FILES: the page cannot approve anything itself

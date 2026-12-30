@@ -1044,6 +1044,23 @@ test('a request nobody waits for any more does not reach the database', () => wi
   assert.deepEqual(queries, ['DELETE FROM t']);
 }));
 
+test('with the variables, the secrets a run receives are told before the step that has them', async () => {
+  const events = [];
+  const set = (id, value) => n(id, 'variable', { name: 'x', mode: 'value', value });
+  const f = flow([set('v', '1'), r('b', 'fresh')], 's>v v>b');
+  const cols = collections();
+  cols[0].item.push(req('fresh', '/x', { auth: { type: 'noauth' } }, [script('test', 'apx.environment.set("pass", "fresh-from-login");')]));
+  const prepared = () => prepareFlowRun({ flow: f, collections: cols, environment: { pass: 'pa55-word' }, secretKeys: ['pass'] });
+  await executePreparedFlowRun(prepared(), { tellVariables: true, onEvent: (event, data) => events.push([event, data]) });
+  const at = events.findIndex(([event, data]) => event === 'secrets' && data.values.includes('fresh-from-login'));
+  const step = events.findIndex(([event, data]) => event === 'step-end' && data.nodeId === 'b');
+  assert.ok(at >= 0 && at < step);
+  assert.equal(events.flatMap(([event, data]) => (event === 'secrets' ? data.values : [])).filter((v) => v === 'fresh-from-login').length, 1);
+  events.length = 0;
+  await executePreparedFlowRun(prepared(), { onEvent: (event) => events.push(event) });
+  assert.ok(!events.includes('secrets'));
+});
+
 test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
   const runState = { paused: false, stopped: false };
   setTimeout(() => { runState.paused = true; setTimeout(() => { runState.paused = false; }, 900); }, 100);

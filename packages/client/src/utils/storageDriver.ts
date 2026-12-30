@@ -133,6 +133,7 @@ export async function readWorkspace(id: string): Promise<WorkspaceData | null> {
 }
 
 export async function writeWorkspace(id: string, data: WorkspaceData): Promise<void> {
+  deletedWorkspaces.delete(id); // brought back
   const encrypted = await encryptWorkspaceSecrets(data);
   lsWrite(LS_WORKSPACE(id), encrypted);
   const api = eAPI();
@@ -781,19 +782,25 @@ export async function writeRunHistory(workspaceId: string, history: RunHistoryEn
 // ─── Past runs of the flows (see flowRunHistory.ts) ───────────────────────────
 
 const LS_FLOW_RUNS = (id: string) => `apilix_flow_runs_${id}`;
+/** The workspace whose list of runs is stored under this key. */
+export const flowRunsOwner = (key: string | null): string | null => (key?.startsWith(LS_FLOW_RUNS('')) ? key.slice(LS_FLOW_RUNS('').length) : null);
 
 export const isDesktop = (): boolean => eAPI() !== null;
 
+/** null when there is none, or when it is damaged. Any other failure is thrown: the list must not be taken for empty, then replaced. */
 export async function readFlowRuns(workspaceId: string): Promise<unknown> {
   const api = eAPI();
   if (!api) return lsRead(LS_FLOW_RUNS(workspaceId));
-  try { return await api.readJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`); } catch { return null; }
+  try { return await api.readJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`); } catch (e) {
+    if (/SyntaxError/.test(String(e))) return null;
+    throw e;
+  }
 }
 
 export async function writeFlowRuns(workspaceId: string, runs: unknown[]): Promise<void> {
   if (deletedWorkspaces.has(workspaceId)) return;
   const api = eAPI();
-  if (!api) lsWrite(LS_FLOW_RUNS(workspaceId), runs);
+  if (!api) localStorage.setItem(LS_FLOW_RUNS(workspaceId), JSON.stringify(runs)); // a refusal is told
   else await api.writeJsonFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-runs.json`, runs);
 }
 
@@ -811,7 +818,15 @@ export async function writeFlowRun(workspaceId: string, runId: string, run: unkn
 
 export async function deleteFlowRun(workspaceId: string, runId: string): Promise<void> {
   const api = eAPI();
-  if (api) await api.deleteFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-run-${runId}.json`).catch(() => {});
+  if (api) await api.deleteFile(`${await api.getDataDir()}/workspaces/${workspaceId}/flow-run-${runId}.json`);
+}
+
+/** The runs that have a file. */
+export async function listFlowRunFiles(workspaceId: string): Promise<string[]> {
+  const api = eAPI();
+  if (!api) return [];
+  const names = await api.listDir(`${await api.getDataDir()}/workspaces/${workspaceId}`);
+  return names.flatMap(name => /^flow-run-([\w-]{1,64})\.json$/.exec(name)?.[1] ?? []);
 }
 
 // ─── Tab session (open tabs per workspace) ────────────────────────────────────

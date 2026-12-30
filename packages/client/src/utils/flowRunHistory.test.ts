@@ -1,24 +1,26 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getFlowRun, resetFlowRuns, showPastRun, type FlowRun, type FlowStep } from './flowRun';
-import { compactSteps, forgetRun, forgetRunsOf, getPastRuns, historyOn, keepRun, loadPastRuns, MAX_RUN_KEPT, MAX_TEXT_KEPT, readPastRun, resetPastRuns, RUNS_PER_FLOW } from './flowRunHistory';
-import { deleteWorkspace } from './storageDriver';
+import { applyFlowEvent, getFlowRun, resetFlowRuns, showPastRun, type FlowRun, type FlowStep } from './flowRun';
+import { compactSteps, forgetLostRuns, forgetRun, forgetRunsOf, getPastRuns, historyOn, keepRun, loadPastRuns, MAX_RUN_KEPT, MAX_TEXT_KEPT, readPastRun, resetPastRuns, RUNS_PER_FLOW } from './flowRunHistory';
+import { deleteWorkspace, writeWorkspace } from './storageDriver';
 
 const step = (extra: Partial<FlowStep> = {}): FlowStep => ({ step: 1, nodeId: 'a', type: 'request', label: 'A', path: [], out: 'success', ok: true, durationMs: 5, ...extra });
 const result = (body: string, extra = {}) => ({ name: 'A', method: 'GET', url: 'u', status: 200, statusText: 'OK', responseTime: 1, body, testResults: [], error: null, ...extra }) as FlowStep['result'];
 const run = (startedAt: number, extra: Partial<FlowRun> = {}): FlowRun => ({ status: 'passed', message: '', runId: 'r', startedAt, durationMs: 10, steps: [step({ result: result('{"id":1}') })], nodes: new Map(), taken: new Set(), ...extra });
 
 const files = new Map<string, string>();
+const locked = new Set<string>();
 const desktop = () => {
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     getDataDir: async () => '/data',
-    readJsonFile: async (f: string) => (files.has(f) ? JSON.parse(files.get(f)!) : null),
+    readJsonFile: async (f: string) => { if (locked.has(f)) throw new Error('EBUSY'); return (files.has(f) ? JSON.parse(files.get(f)!) : null); },
     writeJsonFile: async (f: string, d: unknown) => { files.set(f, JSON.stringify(d)); },
-    deleteFile: async (f: string) => { files.delete(f); },
+    deleteFile: async (f: string) => { if (locked.has(f)) throw new Error('EBUSY'); files.delete(f); },
+    listDir: async (d: string) => [...files.keys()].filter(f => f.startsWith(`${d}/`)).map(f => f.slice(d.length + 1)),
     deleteDirectory: async (d: string) => { for (const f of [...files.keys()]) if (f.startsWith(`${d}/`)) files.delete(f); },
   };
 };
-beforeEach(() => { files.clear(); localStorage.clear(); resetPastRuns(); resetFlowRuns(); });
+beforeEach(() => { files.clear(); locked.clear(); localStorage.clear(); resetPastRuns(); resetFlowRuns(); });
 afterEach(() => { delete (window as unknown as { electronAPI?: unknown }).electronAPI; vi.restoreAllMocks(); });
 
 describe('past runs of the flows', () => {
@@ -86,6 +88,79 @@ describe('past runs of the flows', () => {
     files.clear();
     await keepRun('gone', 'f', run(1), []);
     expect(files.size).toBe(0);
+  });
+
+  const list = '/data/workspaces/w/flow-runs.json';
+  const runFiles = () => [...files.keys()].filter(f => f.includes('/flow-run-'));
+
+  it('values received during the run and tokens in addresses are not written', async () => {
+    desktop();
+    let live = run(1, { steps: [step({ result: result('{"token":"brand-new-token"}', { size: 27, url: 'https://a.test/cb?access_token=qqq1', resolvedUrl: 'https://a.test/cb#access_token=qqq2', headers: { Location: 'https://a.test/cb#access_token=qqq3', 'content-type': 'application/json; charset=utf-8', date: 'Wed, 30 Dec 2026 07:00:00 GMT' } }) })] });
+    live = { ...applyFlowEvent({ ...live, status: 'running' }, 'secrets', { values: ['brand-new-token'] }), status: 'passed' };
+    await keepRun('w', 'f', live, []);
+    expect([...files.values()].join()).not.toMatch(/brand-new|qqq/);
+    const kept = (await readPastRun('w', getPastRuns('w')![0].id))!.steps[0].result!;
+    expect([kept.size, kept.headers!['content-type'], kept.headers!.date]).toEqual([27, 'application/json; charset=utf-8', 'Wed, 30 Dec 2026 07:00:00 GMT']);
+  });
+
+  it('the blocks and the links are shown as they were at the end, and the list keeps the status of the last run', async () => {
+    desktop();
+    const nodes = new Map([['p', { state: 'ok' as const, count: 1, ms: 1 }], ['a', { state: 'failed' as const, count: 2, ms: 5, status: 500 }]]);
+    await keepRun('w', 'f', run(1, { status: 'failed', nodes, taken: new Set(['b1 p', 'b2 p']) }), []);
+    const past = getPastRuns('w')![0];
+    showPastRun('w f', past, (await readPastRun('w', past.id))!);
+    const shown = getFlowRun('w f')!;
+    expect([[...shown.taken], shown.nodes.get('a')!.state, shown.lastStatus]).toEqual([['b1 p', 'b2 p'], 'failed', undefined]);
+  });
+
+  it('a list that cannot be read is not replaced; a damaged one starts again and its files go', async () => {
+    desktop();
+    await keepRun('w', 'f', run(1), []);
+    const before = files.get(list);
+    locked.add(list);
+    await expect(keepRun('w', 'f', run(2), [])).rejects.toThrow();
+    await expect(loadPastRuns('w')).rejects.toThrow();
+    expect(files.get(list)).toBe(before);
+    locked.clear();
+    files.set(list, '[{');
+    await keepRun('w', 'f', run(3), []);
+    expect(runFiles().length).toBe(2);
+    await forgetLostRuns('w', new Set(['f']));
+    expect([runFiles().length, getPastRuns('w')!.map(r => r.startedAt)]).toEqual([1, [3]]);
+  });
+
+  it('the runs of a flow deleted elsewhere go; a file that cannot be deleted keeps its run in the list', async () => {
+    desktop();
+    await keepRun('w', 'gone', run(1), []);
+    await keepRun('w', 'f', run(2), []);
+    await forgetLostRuns('w', new Set(['f']));
+    expect([getPastRuns('w')!.map(r => r.flowId), runFiles().length]).toEqual([['f'], 1]);
+    locked.add(runFiles()[0]);
+    await expect(forgetRunsOf('w', 'f')).rejects.toThrow();
+    expect(getPastRuns('w')!.length).toBe(1);
+    locked.clear();
+    await forgetRunsOf('w', 'f');
+    expect([getPastRuns('w'), runFiles()]).toEqual([[], []]);
+  });
+
+  it('a workspace that is brought back keeps its runs again', async () => {
+    desktop();
+    await keepRun('back', 'f', run(1), []);
+    await deleteWorkspace('back');
+    await writeWorkspace('back', { collections: [], environments: [], flows: [] } as never);
+    await keepRun('back', 'f', run(2), []);
+    expect([getPastRuns('back')!.map(r => r.startedAt), runFiles().length]).toEqual([[2], 1]);
+  });
+
+  it('two tabs of a browser do not erase the runs of each other', async () => {
+    await keepRun('w', 'f', run(1), []);
+    const other = [{ ...getPastRuns('w')![0], id: 'other', startedAt: 2 }, ...getPastRuns('w')!];
+    localStorage.setItem('apilix_flow_runs_w', JSON.stringify(other));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'apilix_flow_runs_w' }));
+    await vi.waitFor(() => expect(getPastRuns('w')!.length).toBe(2));
+    localStorage.setItem('apilix_flow_runs_w', JSON.stringify([{ ...other[0], id: 'third', startedAt: 3 }, ...other]));
+    await keepRun('w', 'f', run(4), []);
+    expect(getPastRuns('w')!.map(r => r.startedAt)).toEqual([4, 3, 2, 1]);
   });
 
   it('a file that was changed by hand is read with care, and a run going on is not replaced', async () => {

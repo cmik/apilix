@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { checkFlow, MAX_NODES, nodeLabel, outputsOf, sendsRequest, subFlows } from '@apilix/core/flow-model';
-import { useApp } from '../../store';
+import { appStateNow, useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, setNote, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
@@ -233,7 +233,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       // read again during the run: a breakpoint can be set meanwhile, also in a flow it runs
       breakpoints: () => breakpointsOf(workspaceId, toRun, state.flows),
       // with the secrets of before and of after: the run can have set one
-      onEnd: ended => { if (historyOn(latest.current.settings)) keepRun(workspaceId, flow.id, ended, [...secrets, ...knownSecrets(state), ...knownSecrets(latest.current)]).catch(() => toast.error('This run could not be kept in the history.')); },
+      onEnd: ended => {
+        const now = appStateNow.current ?? latest.current; // the editor can be closed since
+        if (!historyOn(now.settings) || (now.activeWorkspaceId === workspaceId && !now.flows.some(f => f.id === flow.id))) return;
+        keepRun(workspaceId, flow.id, ended, [...secrets, ...[state, latest.current, now].flatMap(s => [...knownSecrets(s)])]).catch(() => toast.error('This run could not be kept in the history.'));
+      },
     });
   }
   async function openPast(past: PastRun) {
@@ -314,7 +318,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onNote={note => change(g => setNote(g, only.id, note), `${only.id} note`)} onOpenRequest={openRequest} />
   );
   const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
-  const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse);
+  const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped || step.bodyCut ? null : step.result as unknown as RequestResponse);
 
   const blockItems = (id: string): Array<[string, () => void]> => [
     ...(breakpoints[id] === undefined ? [['Add a breakpoint', () => setPause(id, true)]] : [[breakpoints[id] ? 'Disable the breakpoint' : 'Enable the breakpoint', () => setPause(id, !breakpoints[id])], ['Remove the breakpoint', () => setPause(id, null)]]) as Array<[string, () => void]>,
