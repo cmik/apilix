@@ -86,6 +86,25 @@ describe('the file of a flow', () => {
     expect(refs(planFlowImport(file, state({ collections: [collection()] })).flows[1])).toEqual([['c', 'r2']]);
   });
 
+  it('without its requests: one that was deleted does not take the others with it', () => {
+    const left = collection({ info: { name: 'Renamed', schema: '' }, item: [collection().item[0]] });
+    const plan = planFlowImport(fileOf({ includeRequests: false }), state({ collections: [left] }));
+    expect(refs(plan.flows[0])).toEqual([['c', 'r1'], ['c', undefined]]);
+    expect(plan.notes[0]).toMatch(/^1 block/);
+  });
+
+  it('gives new ids to the folders too', () => {
+    expect(planFlowImport(fileOf(), source(), false).collections[0].item[0].id).not.toBe('dir');
+  });
+
+  it('brings the schemas of its Script blocks, and says when one has another name', () => {
+    const from = state({ flows: [{ ...flow, nodes: [node('s', 'start'), node('x', 'script', { collectionId: '', script: "apx.expect(1).to.matchSchema('Order')" })] }], responseSchemas: [{ id: 'sc', name: 'Order', schema: { type: 'object' }, version: 1 }] });
+    for (const includeRequests of [true, false]) expect(planFlowImport(fileOf({ includeRequests }, from), state()).schemas?.map(s => s.name)).toEqual(['Order']);
+    const plan = planFlowImport(fileOf({}, from), state({ responseSchemas: [{ id: 'mine', name: 'Order', schema: { type: 'string' }, version: 1 }] }));
+    expect(plan.notes).toEqual([expect.stringContaining('"Order" is added as "Order (2)"')]);
+    expect(planFlowImport(fileOf({}, from), state({ responseSchemas: [{ id: 'sc', name: 'Order', schema: { type: 'string' }, version: 1 }] })).notes).toEqual([expect.stringContaining('yours is used')]);
+  });
+
   it('exports a script that waits for a review as it was received', () => {
     const waiting = { ...flow, nodes: [node('s', 'start'), node('x', 'script', { collectionId: '', apilixPendingScript: 'let a = 1' })] };
     expect(fileOf({}, state({ flows: [waiting] })).flow.nodes[1].data).toEqual({ collectionId: '', script: 'let a = 1' });

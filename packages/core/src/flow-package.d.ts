@@ -21,7 +21,7 @@ export interface FlowPackage {
 export function buildFlowPackage(
   flow: ApilixFlow,
   workspace: { flows?: readonly ApilixFlow[]; collections?: readonly AppCollection[]; environments?: readonly AppEnvironment[]; databases?: readonly DatabaseConnection[] },
-  options?: { includeRequests?: boolean; includeCredentials?: boolean; secretValues?: Iterable<string>; schemasOf?: (collections: AppCollection[]) => ResponseSchema[] },
+  options?: { includeRequests?: boolean; includeCredentials?: boolean; secretValues?: Iterable<string>; schemasOf?: (collections: AppCollection[], scripts: string[]) => ResponseSchema[] },
 ): { file: Record<string, unknown>; warnings: string[]; masked: number; requests: number };
 export function isFlowPackage(v: unknown): boolean;
 /** @throws {Error} with a message for the user */

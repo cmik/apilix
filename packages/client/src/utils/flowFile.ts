@@ -1,7 +1,7 @@
 // A flow as a file: what leaves the workspace, and what a file brings to it (see @apilix/core/flow-package for the format).
 import { MAX_FLOWS } from '@apilix/core/flow-model';
 import { buildFlowPackage, connectionsOf, readFlowPackage, requestsOf, type FlowPackage } from '@apilix/core/flow-package';
-import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionItem, CollectionRequest, FlowNode, ResponseSchema } from '../types';
+import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, CollectionItem, CollectionRequest, FlowNode, ResponseSchema } from '../types';
 import { freeName, newId } from './flowEdit';
 import { knownSecrets } from './flowInputs';
 import { mergeImportedSchemas, readImportedSchemas, schemasUsedByItems } from './responseSchemas';
@@ -20,10 +20,12 @@ export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExpo
   const { file, ...told } = buildFlowPackage(approveFlow(flow), { flows, collections: state.collections.map(approveCollection), environments: state.environments, databases: state.databases ?? [] }, {
     ...options,
     secretValues: knownSecrets(state),
-    schemasOf: collections => [...new Map(collections.flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)).map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
+    schemasOf: (collections, scripts) => [...new Map([...collections.flatMap(c => schemasUsedByItems(c.item, state.responseSchemas, c.event)), ...schemasUsedByItems([], state.responseSchemas, asEvents(scripts))].map(s => [s.id, s])).values()].map(({ history: _history, ...s }) => { void _history; return s as ResponseSchema; }),
   });
   return { ...told, content: JSON.stringify(file, null, 2) };
 }
+
+const asEvents = (scripts: string[]): CollectionEvent[] => scripts.map(exec => ({ listen: 'test', script: { type: 'text/javascript', exec } }));
 
 export const flowFilename = (name: string): string => `${name.replace(/[^\p{L}\p{N}._ -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'flow'}.flow.json`;
 
@@ -71,7 +73,8 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   const added: AppCollection[] = [];
   const used = usedBy(file.flows);
   const mine = state.collections.map(c => ({ c, requests: requestsOf(c) }));
-  const taken = new Set(mine.flatMap(m => m.requests.map(r => r.id)));
+  const idsOf = (items: CollectionItem[]): Array<string | undefined> => items.flatMap(i => [i.id, ...idsOf(i.item ?? [])]);
+  const taken = new Set(state.collections.flatMap(c => idsOf(c.item)));
   const nameOf = (c: AppCollection) => c.info?.name ?? '';
   /** Old collection -> the new one, and the requests that go by another id there. */
   const moved = new Map<string, { to: string; requests: Map<string, string> }>();
@@ -108,8 +111,8 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   for (const link of file.links) {
     if (moved.has(link._id) || !used.has(link._id)) continue;
     const wanted = new Set(link.requests.map(r => r.id));
-    // by id, else by name when there is no doubt
-    const here = having(link._id, link.name, wanted) ?? only(mine.filter(m => nameOf(m.c) === link.name));
+    // the collection with them all, else the one it was, else the only one of this name
+    const here = having(link._id, link.name, wanted) ?? mine.find(m => m.c._id === link._id) ?? mine.find(m => comesFrom(m.c, link._id)) ?? only(mine.filter(m => nameOf(m.c) === link.name));
     if (!here) continue;
     const found = link.requests.flatMap(r => { const x = here.requests.find(y => y.id === r.id) ?? only(here.requests.filter(y => y.name === r.name && (y.item.request?.method ?? '') === r.method)); return x?.id ? [[r.id, x.id] as const] : []; });
     moved.set(link._id, { to: here.c._id, requests: new Map(found) });
@@ -166,7 +169,15 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   const flows = ordered.map(f => quarantineFlow({ ...f, id: flowIds.get(f.id)!, name: names.get(f.id)!, nodes: f.nodes.map(move), updatedAt: at }));
   const collections = added.map(c => quarantineCollection({ ...c, item: connected(c.item) }));
   const incoming = readImportedSchemas({ schemas: file.responseSchemas });
-  const merged = collections.length > 0 && incoming.length > 0 ? mergeImportedSchemas(state.responseSchemas, incoming) : null;
+  // the requests that are already here have their schemas; the Script blocks may not
+  const needed = collections.length > 0 ? incoming : schemasUsedByItems([], incoming, asEvents(file.flows.flatMap(f => f.nodes).map(n => n?.data?.script).filter((s): s is string => typeof s === 'string')));
+  const merged = needed.length > 0 ? mergeImportedSchemas(state.responseSchemas, needed) : null;
+  for (const s of merged ? needed : []) {
+    const before = state.responseSchemas.find(x => x.id === s.id);
+    const now = merged!.schemas.find(x => x.id === s.id);
+    if (before && JSON.stringify(before.schema) !== JSON.stringify(s.schema)) notes.push(`The response schema "${before.name}" is not the same in the file: yours is used.`);
+    else if (!before && now && now.name !== s.name) notes.push(`The response schema "${s.name}" is added as "${now.name}", because you have another one of that name: change it in the scripts that use matchSchema("${s.name}").`);
+  }
 
   if (lost > 0) notes.push(`${plural(lost, 'block')} without ${lost === 1 ? 'its' : 'their'} request or collection: choose ${lost === 1 ? 'it' : 'them'} in the editor.`);
   if (unknown.size > 0) notes.push(`Database connection not found: ${[...unknown].join(', ')}. Choose another one in the requests that use it.`);

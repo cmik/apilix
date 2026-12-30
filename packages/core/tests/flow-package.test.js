@@ -76,7 +76,7 @@ test('no credential is in the file, and what is not one is left alone', () => {
   const { request: r } = c.item[0].item[0];
   assert.equal(r.url.raw, 'https://<redacted>@api.test/orders?token=<redacted>&page=2');
   assert.deepEqual(r.header.map((h) => h.value), ['<redacted>', 'application/json', 'Bearer {{token}}']);
-  assert.match(r.body.raw, /"qty": 3/);
+  assert.equal(r.body.raw, '{"password":"<redacted>","qty":3,"note":"<redacted>"}');
   const [start, , , script, sw, cond] = file.flows[0].nodes;
   assert.equal(start.data.inputs[0].value, 'ada');
   assert.match(script.data.script, /apx\.flow\.set\("a", 1\);/);
@@ -136,12 +136,82 @@ test('a file that is not one, or is broken', () => {
   assert.throws(() => readFlowPackage({ apilixFlowExport: 1, flows: [sub], collections: [{ _id: 'c', item: Array.from({ length: 2001 }, (_, i) => request(`r${i}`, 'R')) }] }), /2000 requests/);
 });
 
+/** The value a text has in the file, in a body, or in the data of a block. */
+const bodyOf = (raw, options = {}) => {
+  const ws = workspace();
+  ws.collections[0].item[0].item[0].request.body = { mode: 'raw', raw };
+  return build(options, ws).file.collections[0].item[0].item[0].request.body.raw;
+};
+const requestOf = (more, options = {}) => {
+  const ws = workspace();
+  Object.assign(ws.collections[0].item[0].item[0].request, more);
+  return build(options, ws).file.collections[0].item[0].item[0].request;
+};
+
+test('a request that holds no credential is not changed', () => {
+  for (const input of ['{"Key":{"id":{"S":"42"}}}', '{"KeyConditionExpression":"token = :t","ExpressionAttributeNames":{"#token":"token"}}']) assert.equal(requestOf({ database: { connectionId: 'd1', input } }).database.input, input);
+  const sql = "select * from t JOIN u ON t.key=u.key WHERE token=$1 AND session_id=:sid AND code = 'ORDER_404'";
+  assert.equal(requestOf({ sql: { query: sql } }).sql.query, sql);
+  const query = '{ a(token:$token1) { id key } }';
+  assert.deepEqual(requestOf({ body: { mode: 'graphql', graphql: { query, variables: '{"token":""}' } } }).body.graphql, { query, variables: '{"token":""}' });
+  assert.equal(requestOf({ grpc: { message: '{"page_token":"","size":5}' } }).grpc.message, '{"page_token":"","size":5}');
+  assert.equal(requestOf({ mongodb: { filter: '{"token":{"$exists":true},"n":1}', projection: '{"password":0}' } }).mongodb.projection, '{"password":0}');
+  for (const url of ['http://localhost:3000/users/ada@example.com', '{{host}}:8080/users/ada@example.com', 'http://{{host}}:{{port}}/u/a@b.c', '{{base}}/x?code=ORDER_404&key=42&token={{token}}']) assert.equal(requestOf({ url: { raw: url } }).url.raw, url);
+  assert.equal(bodyOf('<a><code>E_12</code><key>42</key></a>'), '<a><code>E_12</code><key>42</key></a>');
+});
+
+test('a credential is masked where it stands, and the text around it stays', () => {
+  assert.equal(bodyOf('{"id":12345678901234567890, "token":"abc"}'), '{"id":12345678901234567890, "token":"<redacted>"}');
+  assert.equal(bodyOf('user=ada&password=hunter'), 'user=ada&password=<redacted>');
+  assert.equal(bodyOf('<a><password>hunter</password></a>'), '<a><password><redacted></password></a>');
+  assert.equal(bodyOf('{"db":"https://bob:pw@h.test/x"}'), '{"db":"https://<redacted>@h.test/x"}');
+  assert.equal(requestOf({ sql: { query: "update u set password = 'hunter'" } }).sql.query, "update u set password = '<redacted>'");
+  assert.equal(requestOf({ url: { raw: 'https://a.test/x?api_key=zz9&key=AIzaSyD1234567890abcdefgh#t=1' } }).url.raw, 'https://a.test/x?api_key=<redacted>&key=<redacted>#t=1');
+  const auth = (basic, options) => requestOf({ auth: { type: 'basic', basic } }, options).auth.basic;
+  assert.deepEqual(auth([{ key: 'username', value: 'sk_live_abcdef1234567890' }, { key: 'password', value: '' }])[0].value, '<redacted>');
+  assert.equal(auth([{ key: 'username', value: 'ada.lovelace@example.com' }])[0].value, 'ada.lovelace@example.com');
+  // the tokens of a session, as Postman writes them
+  assert.deepEqual(requestOf({ auth: { type: 'oauth2', oauth2: [{ key: 'accessToken', value: 'live-123' }, { key: 'clientSecret', value: 'cs-1' }] } }, { includeCredentials: true }).auth.oauth2, [{ key: 'clientSecret', value: 'cs-1' }]);
+});
+
+test('what a response is compared with is not a credential', () => {
+  const nodes = [n('s', 'start'), n('c', 'condition', { rules: [{ on: 'response', assertion: { type: 'json', path: 'error.code', op: 'equals', value: 'ORDER_404' } }, { on: 'variable', name: 'token_type', op: 'equals', value: 'bearer' }] }), n('w', 'switch', { mode: 'response', pick: 'json', path: 'error.code', cases: [{ id: 'c1', op: 'equals', value: 'E1001' }, { id: 'c2', op: 'equals', value: '1001' }] }), n('x', 'script', { script: "if (r.code === 'ORDER_404') apx.flow.set('kind', 'token');" })];
+  assert.deepEqual(buildFlowPackage({ ...flow, nodes }, {}).file.flows[0].nodes, nodes);
+});
+
+test('a secret that is a plain word does not take the names with it', () => {
+  const nodes = [n('s', 'start', { inputs: [{ name: 'password', value: 'admin' }] }), n('l', 'loop', { mode: 'variable', variable: 'admin' }), n('v', 'variable', { name: 'u', mode: 'value', value: '{{adminUrl}}/admin/{{password}}' }), n('x', 'script', { script: 'apx.environment.get("password"); login({"password": "admin", role: "admin"});' }), n('w', 'variable', { name: 'who', mode: 'value', value: 'admin' })];
+  const out = buildFlowPackage({ ...flow, nodes }, {}, { secretValues: ['admin', 'password'] }).file.flows[0].nodes.map((x) => x.data);
+  assert.deepEqual(out[0].inputs, [{ name: 'password', value: '<redacted>' }]);
+  assert.equal(out[1].variable, 'admin');
+  assert.equal(out[2].value, '{{adminUrl}}/admin/{{password}}');
+  assert.equal(out[3].script, 'apx.environment.get("password"); login({"password": "<redacted>", role: "<redacted>"});');
+  assert.equal(out[4].value, '<redacted>');
+});
+
+test('the samples of a response schema', () => {
+  const schema = { type: 'object', required: ['api_key'], properties: { api_key: { type: 'string', default: 'AK-98765', examples: ['sk_live_zzzzzzzz1'] }, token_type: { enum: ['bearer', 'mac'] }, size: { default: 20 } } };
+  const run = (options) => buildFlowPackage(flow, {}, { schemasOf: () => [{ id: 'x', name: 'Order', schema }], ...options }).file.responseSchemas[0].schema;
+  assert.deepEqual(run({}), { ...schema, properties: { ...schema.properties, api_key: { type: 'string', default: '<redacted>', examples: ['<redacted>'] } } });
+  assert.deepEqual(run({ includeCredentials: true }), schema);
+});
+
+test('a request launched by a script under a name that is put together is said to be missing', () => {
+  const run = (script) => { const ws = workspace(); const one = { ...flow, nodes: [n('s', 'start'), n('x', 'script', { collectionId: 'c', script })] }; ws.collections[0].event = []; ws.collections[0].item.push(request('me', "It's me")); const r = buildFlowPackage(one, ws); return [r.warnings.length, requestsOf(r.file.collections[0]).map((x) => x.id)]; };
+  assert.deepEqual(run('apx.executeRequest(`Re ${env}`)'), [1, []]);
+  assert.deepEqual(run("apx.executeRequest('Re' + env)"), [1, []]);
+  assert.deepEqual(run("apx.executeRequest('Gone')"), [1, []]);
+  assert.deepEqual(run("await apx.executeRequest('It\\'s me')"), [0, ['me']]);
+  assert.deepEqual(run("for (const r of ['Refresh', 'List']) await apx.executeRequest(r)"), [1, ['list', 'refresh']]);
+});
+
 test('long texts are read in a bounded time', () => {
   const long = 'password: a1 --x "k":'.repeat(20000);
   const ws = workspace();
   ws.collections[0].item[0].item[0].request.body.raw = long;
   ws.collections[0].item[0].item[0].description = long;
   ws.collections[0].event = [js(`executeRequest${' '.repeat(100000)}(`.repeat(3))];
+  ws.collections[0].variable = ['a'.repeat(200000), '{'.repeat(200000), 'eyJ'.repeat(70000), 'https://a:'.repeat(30000), '"\\'.repeat(60000), 'executeRequest("\\'.repeat(20000)].map((value, i) => ({ key: `k${i}`, value }));
   const at = Date.now();
   build({}, ws);
   assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);

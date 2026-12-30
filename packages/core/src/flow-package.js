@@ -19,7 +19,7 @@ const FLOW_FILE_VERSION = 1;
 const MAX_REQUESTS = 2000;
 const MAX_FOLDERS = 40;
 const MAX_DEPTH = 150;
-/** Above, a text is only searched for URLs and for the names of a JSON: the time to read it stays bounded. */
+/** Above, a description is read like a body: the time it takes stays bounded. */
 const MAX_SENTENCE = 25000;
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -27,21 +27,42 @@ const list = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
 const str = (v) => (typeof v === 'string' ? v : '');
 
 // ─── Credentials ─────────────────────────────────────────────────────────────
+// The documentation can hide too much; what is written here is imported and sent again. A text is only changed where a
+// credential stands, and `Key`, `code` or `$1` are not one.
 
 /** Ids and choices: never changed, or the pieces would not fit together any more. */
-const STRUCTURE = new Set(['id', '_id', 'type', 'from', 'to', 'out', 'collectionId', 'requestId', 'flowId', 'environmentId', 'connectionId', 'schemaId', 'on', 'op', 'mode', 'pick', 'match', 'onFailure', 'status', 'listen', 'method', 'requestType', 'operation', 'databaseType', 'dialect', 'resultView', 'language', 'schema', 'grantType', 'presetProvider', 'itemVar', 'indexVar', 'descriptor', 'updatedAt', 'exportedAt']);
+const STRUCTURE = new Set(['id', '_id', 'type', 'from', 'to', 'out', 'collectionId', 'requestId', 'flowId', 'environmentId', 'connectionId', 'schemaId', 'on', 'op', 'mode', 'pick', 'match', 'onFailure', 'status', 'listen', 'method', 'requestType', 'operation', 'databaseType', 'dialect', 'resultView', 'language', 'schema', 'grantType', 'presetProvider', 'descriptor', 'updatedAt', 'exportedAt']);
+/** What things are called: a secret whose value is a plain word is not looked for there. */
+const NAMES = new Set(['name', 'key', 'path', 'variable', 'header', 'itemVar', 'indexVar', 'distinctField', 'database', 'collection', 'service', 'tags']);
 const CODE = new Set(['exec', 'script', 'apilixPendingScript', 'apilixPendingImport']);
+/** What the user writes for others to read. */
+const PROSE = new Set(['description', 'note', 'message', 'label']);
 /** Under `auth`, all is taken for a credential but these. */
 const PLAIN_AUTH = new Set(['key', 'in', 'username', 'clientId', 'scopes', 'authSource', 'headerPrefix', 'addTokenTo', 'algorithm', 'signatureMethod', 'version', 'realm', 'region', 'service', 'domain', 'workstation']);
 /** Of an OAuth session, not of a configuration. */
 const SESSION = new Set(['accessToken', 'refreshToken', 'expiresAt', 'tokensAt', 'refreshTokenTypedAt', 'state', 'codeChallenge', 'codeVerifier']);
 const HEADERS = new Set(['header', 'metadata', 'customHeaders']);
 
+const REF = '\\{\\{[^{}]{0,200}\\}\\}';
+const PLAIN_WORD = /^[A-Za-z]+(?:[_ -][A-Za-z]+)*$/;
+const quote = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Hides these values wherever they are written, but in a `{{variable}}`. One that is a word or a short number ("admin",
+ * "1234") is only hidden where it stands for a value of its own: not in "/admin", nor in the name of something.
+ */
 function maskText(values) {
-  const forms = new Set();
-  for (const v of values) if (typeof v === 'string' && v.length >= 4) for (const form of encodedForms(v)) forms.add(form);
-  const sorted = [...forms].sort((a, b) => b.length - a.length);
-  return (text) => sorted.reduce((t, form) => (t.includes(form) ? t.split(form).join(REDACTED) : t), text);
+  const forms = new Map();
+  for (const v of values) {
+    if (typeof v !== 'string' || v.length < 4) continue;
+    const common = (PLAIN_WORD.test(v) && v.length < 16) || /^\d{1,8}$/.test(v);
+    for (const form of encodedForms(v)) if (!forms.has(form)) forms.set(form, common);
+  }
+  const sorted = [...forms].sort(([a], [b]) => b.length - a.length).map(([form, common]) => ({
+    form, common,
+    pattern: new RegExp(common ? `${REF}|(^|[=:][ \\t]{0,3}["'\`]?|(?<![(\\[\\w])["'\`])${quote(form)}(?=$|["'\`&,;@}\\]\\s])(?!["'\`]\\s{0,3}:)` : `${REF}|${quote(form)}`, 'g'),
+  }));
+  return (text, key) => sorted.reduce((t, { form, common, pattern }) => (!t.includes(form) || (common && NAMES.has(key)) ? t : t.replace(pattern, (m, before) => (m.startsWith('{{') && m !== form ? m : (common ? before : '') + REDACTED))), text);
 }
 
 /** A copy of `v` with every text through `fn(text, key)`. Too deep, it is left out. */
@@ -53,60 +74,135 @@ function mapTexts(v, fn, key = '', depth = 0) {
   return Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, mapTexts(x, fn, k, depth + 1)]));
 }
 
+/** Kinds of keys that are known by how they begin. */
+const KNOWN_KEY = /(?<![\w-])(?:eyJ[\w-]{8,4000}(?:\.[\w-]{1,8000}){1,2}|(?:sk|pk|rk)[-_][\w-]{10,300}|gh[a-z]_\w{16,300}|github_pat_\w{16,300}|glpat-[\w-]{16,300}|xox[a-z]-[\w-]{10,300}|AKIA[0-9A-Z]{12,40}|AIza[\w-]{16,100})/g;
+const isKnownKey = (v) => /\d/.test(v);
+/** A key and not a word, a number or a name: long, with letters and digits. */
+const looksLikeKey = (v) => (/^[\w+/=.~-]{16,}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) || (v.match(KNOWN_KEY) ?? []).some(isKnownKey);
+
+/** `api_key`, `password`, `token`; and not `key`, `code` or `sort_key`, that say nothing of the value. */
+function isSecretName(name) {
+  const n = String(name).slice(0, 200).trim();
+  if (n.startsWith('#') || !redact.isSensitiveKey(n)) return false; // "#token": the alias of a column in DynamoDB
+  if (/(?:api|access|private|secret|client|encryption|signing|licen[cs]e|auth|master|shared)[-_ ]?key/i.test(n)) return true;
+  return redact.isSensitiveKey(n.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9%]+/).filter((w) => !/^(?:keys?|codes?)$/i.test(w)).join('_'));
+}
+/** A flag, or a number too short to be a credential. */
+const isFlag = (v) => /^(?:true|false|null|undefined|-?\d{1,2})$/.test(v);
+/** `$1`, `?`, `:id`, `${x}`: read from elsewhere. */
+const isReference = (v) => redact.isVarRefOnly(v) || v.includes('${') || /^(?:\?|[$:@]\w{1,60})$/.test(v);
+
+/** Is this value a credential, under this name? */
+function isSecretValue(name, value) {
+  const v = String(value).trim();
+  if (v === '' || v === REDACTED || isFlag(v) || isReference(v)) return false;
+  if (!isSecretName(name)) return redact.isSensitiveKey(String(name)) && looksLikeKey(v) && isCredential(name, v);
+  return !(/^\d{1,5}$/.test(v) && !/pass|pwd|pin/i.test(name));
+}
+
 /** What a file must not hold of a request, a collection or a flow. `found`: the credentials it masked, to look for elsewhere. */
 function cleaner(includeCredentials) {
   const found = new Set();
   const hide = (value) => {
     const v = String(value);
-    if (v === '' || redact.isVarRefOnly(v)) return value;
+    if (v === '' || isReference(v)) return value;
     const own = v.replace(/^(?:bearer|basic|token|digest)[ \t]{1,20}/i, '');
     // a plain word is found everywhere
-    if (own.length >= 6 && own.length <= 5000 && /[^A-Za-z _-]/.test(own) && !own.includes('{{') && own !== REDACTED) found.add(own);
+    if (own.length >= 6 && own.length <= 5000 && !PLAIN_WORD.test(own) && !own.includes('{{') && own !== REDACTED) found.add(own);
     return REDACTED;
   };
-  const loose = (text) => redact.redactUrlsInText(redact.redactBodyText(text), false, true);
+  const pairs = (text) => text.split('&').map((pair) => {
+    const at = pair.indexOf('=');
+    return at > 0 && isSecretValue(redact.safeDecode(pair.slice(0, at)), redact.safeDecode(pair.slice(at + 1))) ? `${pair.slice(0, at)}=${hide(pair.slice(at + 1))}` : pair;
+  }).join('&');
+  function address(url) {
+    const scheme = (/^[^/?#@]{0,40}\/\//.exec(url) || [''])[0];
+    const rest = url.slice(scheme.length);
+    const info = rest.split(/[?#]/, 1)[0];
+    const at = info.lastIndexOf('@');
+    const before = info.slice(0, Math.max(at, 0));
+    // "host:3000/users/ada@example.com" has no password; without a scheme, neither has "users/a:b@c"
+    const plain = at < 0 || /^[^/:]*(?::(?:\d{1,5}|\{\{[^{}]*\}\}))?\//.test(before) || (!scheme && !/^[^/:]+:[^/]*$/.test(before));
+    const clean = plain ? url : scheme + redact.redactUrlUserinfo(`//${info}`, false, true).slice(2) + rest.slice(info.length);
+    const query = clean.search(/[?#]/);
+    return query < 0 ? clean : clean.slice(0, query + 1) + clean.slice(query + 1).split('#').map(pairs).join('#');
+  }
+  /** A URL, `Bearer abc` or a known kind of key in any text. */
+  const spots = (text) => text
+    .replace(/[a-z][a-z0-9+.-]{0,20}:\/\/[^\s<>"'`]+/gi, (m) => (m.includes('${') ? m : address(m)))
+    .replace(/\b(Bearer|Basic)([ \t]{1,10})([\w.~+/=-]{8,})/gi, (m, scheme, space, value) => (/\d/.test(value) || value.length >= 20 ? `${scheme}${space}${hide(value)}` : m))
+    .replace(KNOWN_KEY, (m) => (isKnownKey(m) ? hide(m) : m));
+  /** `password = 'abc'`, `token: "abc"`. In a script, a word can be the name of something. */
+  const assigned = (text, code) => text.replace(/([\w-]{1,60})(["'`]?\s{0,3}(?::=|=|:)\s{0,3})(["'])([^"'\n]{1,500})\3/g, (m, name, sign, q, value) => ((code && PLAIN_WORD.test(value)) || !isSecretValue(name, value) ? m : `${name}${sign}${q}${hide(value)}${q}`));
+
+  /** A body, a query, a value: whatever it is written in, it stays as it is around what is masked. */
+  function sent(text) {
+    const t = text.trim();
+    // `{ user(token: $t) { id } }` is GraphQL
+    if (/^(?:\{\s*["'}/]|\[)/.test(t)) return spots(redact.redactJsonLike(text, isSecretName, isFlag));
+    if (t.startsWith('<')) return spots(redact.redactXmlText(text, isSecretName));
+    if (/^[^\s=&]+=\S*$/.test(t)) return spots(pairs(text));
+    return assigned(spots(text), false);
+  }
   function plain(text, key) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
-    if (CODE.has(key)) return redact.redactUrlsInCode(text);
-    if (/(?:url|uri|proxy)$/i.test(key)) return redact.redactUrl(text);
-    if (text.length > MAX_SENTENCE || key === 'raw') return loose(text);
-    return redactSentence(text);
+    if (CODE.has(key)) return assigned(spots(redact.redactUrlsInCode(text)), true);
+    if (/(?:url|uri|proxy)$/i.test(key)) return spots(address(text));
+    return PROSE.has(key) && text.length <= MAX_SENTENCE ? redactSentence(text) : sent(text);
   }
   /** The names a value goes by: a row, a check of a response or of a variable. */
   const namesOf = (o) => [o.key, o.name, str(o.path).split(/[.[\]]/).filter(Boolean).pop(), o.header].filter((n) => typeof n === 'string' && n);
 
   function walk(v, key, kind, depth, under = []) {
     if (depth > MAX_DEPTH) return undefined;
-    if (typeof v === 'string') return kind === 'auth' && !includeCredentials && !PLAIN_AUTH.has(key) && !STRUCTURE.has(key) ? (/Url$/.test(key) ? redact.redactUrl(v) : hide(v)) : credentialName(key, v) ? hide(v) : plain(v, key);
+    if (typeof v === 'string') {
+      if (includeCredentials || STRUCTURE.has(key)) return v;
+      if (kind === 'auth' && !PLAIN_AUTH.has(key)) return /Url$/.test(key) ? address(v) : hide(v);
+      if (kind === 'auth' && key === 'username' && looksLikeKey(v) && !v.includes('{{')) return hide(v);
+      return isFieldSecret(key, v) ? hide(v) : plain(v, key);
+    }
     if (!v || typeof v !== 'object') return v;
     // the text of a .proto: `string api_key = 1`
     if (key === 'proto') return v;
-    if (Array.isArray(v)) return v.map((x) => walk(x, key, kind, depth + 1, under)).filter((x) => x !== undefined);
-    const at = HEADERS.has(key) ? 'header' : key === 'auth' ? 'auth' : key === 'query' || key === 'authorizationParams' ? 'query' : key === 'variable' || key === 'urlencoded' || key === 'formdata' ? 'row' : kind;
+    const at = HEADERS.has(key) ? 'header' : key === 'auth' ? 'auth' : key === 'query' || key === 'authorizationParams' || key === 'variable' || key === 'urlencoded' || key === 'formdata' ? 'row' : kind;
+    if (Array.isArray(v)) return v.filter((x) => !(at === 'auth' && isObject(x) && SESSION.has(x.key))).map((x) => walk(x, key, kind, depth + 1, under)).filter((x) => x !== undefined);
     const names = [...namesOf(v), ...under];
     const secret = v.secret === true || (v.type === 'secret' && v.secret !== false);
+    const compared = typeof v.op === 'string';
     const out = {};
     for (const [k, x] of Object.entries(v)) {
       if (k === '__proto__' || (at === 'auth' && SESSION.has(k))) continue;
-      if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = secret ? '' : includeCredentials || !isHidden(names, x, v.type === 'header' ? 'header' : at) ? walk(x, 'text', 'row', depth + 1) : hide(x);
-      else if (k === 'value' && secret) out[k] = '';
+      if (k === 'value' && secret) out[k] = '';
+      else if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = !includeCredentials && isHidden(names, x, v.type === 'header' ? 'header' : at, compared) ? hide(x) : walk(x, 'value', 'row', depth + 1);
       else if (k === 'key' || (k === 'name' && 'value' in v)) out[k] = x;
-      // what the cases of a Switch block are compared with
+      // what the cases of a Switch block are compared with: a field of a response, or a variable
       else if (k === 'cases') out[k] = walk(x, k, at, depth + 1, [...namesOf(v), ...(str(v.value).match(/[^{}]{1,200}(?=\}\})/g) ?? [])]);
       else if (k === 'raw' && key === 'url') out[k] = walk(x, 'url', at, depth + 1);
-      else out[k] = walk(x, k, at === 'header' || at === 'query' || at === 'row' ? 'row' : at, depth + 1);
+      else out[k] = walk(x, k, at === 'header' || at === 'row' ? 'row' : at, depth + 1);
     }
     return out;
   }
-  function isHidden(names, value, kind) {
-    if (kind === 'auth') return !PLAIN_AUTH.has(names[0]);
-    if (kind === 'header') return names.some((n) => redact.isSensitiveHeader(n));
-    if (kind === 'query') return names.some((n) => redact.isSensitiveKey(n));
-    return names.some((n) => isCredential(n, String(value)));
+  function isHidden(names, value, kind, compared) {
+    if (kind === 'auth') return !PLAIN_AUTH.has(names[0]) || (names[0] === 'username' && looksLikeKey(String(value)) && !String(value).includes('{{'));
+    // "token_type is bearer" checks a word
+    if (compared && PLAIN_WORD.test(String(value))) return false;
+    return names.some((n) => isSecretValue(n, value) || (kind === 'header' && redact.isSensitiveHeader(n) && /^(?:proxy-)?authorization$|^(?:set-)?cookie$/i.test(n) && !isReference(String(value)) && String(value) !== ''));
   }
   /** `passphrase`, `clientKey`: a field that says it is a credential. */
-  const credentialName = (key, value) => !includeCredentials && !STRUCTURE.has(key) && !PLAIN_AUTH.has(key) && !/^(?:code|path|pre|post)|(?:url|uri)$/i.test(key) && isCredential(key, value);
-  return { clean: (v, key = '') => walk(v, key, '', 0), found };
+  const isFieldSecret = (key, value) => !PLAIN_AUTH.has(key) && !/(?:url|uri)$/i.test(key) && isSecretName(key) && !isReference(value) && value !== '';
+
+  /** The samples a JSON Schema gives of a property that is a credential. What it describes stays. */
+  function schema(node, hidden = false, depth = 0) {
+    if (!node || typeof node !== 'object' || depth > MAX_DEPTH) return node;
+    if (Array.isArray(node)) return node.map((x) => schema(x, hidden, depth + 1));
+    const sample = (x, name) => (typeof x === 'string' ? (hidden || isSecretName(name)) && !PLAIN_WORD.test(x) ? hide(x) : sent(x) : typeof x === 'number' ? (hidden && !isFlag(String(x)) ? hide(x) : x) : Array.isArray(x) ? x.map((y) => sample(y, name)) : isObject(x) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, sample(y, k)])) : x);
+    return Object.fromEntries(Object.entries(node).filter(([k]) => k !== '__proto__').map(([k, x]) => {
+      if (['default', 'example', 'examples', 'const', 'enum'].includes(k)) return [k, sample(x, '')];
+      if (['properties', 'patternProperties', '$defs', 'definitions'].includes(k) && isObject(x)) return [k, Object.fromEntries(Object.entries(x).filter(([n]) => n !== '__proto__').map(([n, y]) => [n, schema(y, isSecretName(n), depth + 1)]))];
+      return [k, typeof x === 'object' ? schema(x, hidden, depth + 1) : k === 'description' && typeof x === 'string' ? plain(x, k) : x];
+    }));
+  }
+  return { clean: (v, key = '') => walk(v, key, '', 0), cleanSchema: (s) => (includeCredentials ? s : { ...s, ...(typeof s.description === 'string' ? { description: plain(s.description, 'description') } : {}), schema: schema(s.schema) }), found };
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
@@ -153,6 +249,16 @@ function requestsOf(collection) {
   return out;
 }
 
+/** Does this code run a request that is not named by a text of its own, or that is not in the collection? */
+function launchesUnknown(code, requests) {
+  for (let at = code.indexOf('executeRequest'); at >= 0; at = code.indexOf('executeRequest', at + 14)) {
+    const call = /^executeRequest\s{0,20}\(\s{0,20}(["'`])((?:\\.|(?!\1)[^\\]){0,500})\1\s{0,20}[,)]/.exec(code.slice(at, at + 1200));
+    if (!call || (call[1] === '`' && call[2].includes('${')) || !requests.some((r) => r.name === unescaped(call[2]))) return true;
+  }
+  return false;
+}
+const unescaped = (text) => text.replace(/\\(["'`\\])/g, '$1');
+
 /** Adds the requests that the scripts run by their name: `apx.executeRequest('Sign in')`. True when a script does not say which. */
 function addLaunched(requests, wanted, codes) {
   let unknown = false;
@@ -163,9 +269,10 @@ function addLaunched(requests, wanted, codes) {
     for (const code of next) {
       if (read.has(code) || !code.includes('executeRequest')) continue;
       read.add(code);
-      if (/executeRequest\s{0,20}\(\s{0,20}[^'"`\s]/.test(code)) unknown = true;
+      if (launchesUnknown(code, requests)) unknown = true;
+      const plain = unescaped(code);
       for (const r of requests) {
-        if (!r.name || wanted.has(r.id) || !["'", '"', '`'].some((q) => code.includes(q + r.name + q))) continue;
+        if (!r.name || wanted.has(r.id) || !["'", '"', '`'].some((q) => plain.includes(q + r.name + q))) continue;
         wanted.add(r.id);
         found.push(...r.codes);
       }
@@ -186,7 +293,7 @@ const countMasked = (file) => { let n = 0; mapTexts(file, (t) => { n += t.split(
  * @param {object} flow
  * @param {{ flows?: object[], collections?: object[], environments?: object[], databases?: object[] }} workspace
  * @param {object} [options] `includeRequests` (true by default), `includeCredentials` (false), `secretValues`: the values flagged
- *   secret in the workspace, `schemasOf(collections)`: the response schemas they use
+ *   secret in the workspace, `schemasOf(collections, scripts)`: the response schemas used by them and by the code of the Script blocks
  * @returns {{ file: object, warnings: string[], masked: number, requests: number }}
  */
 function buildFlowPackage(flow, workspace, options = {}) {
@@ -224,7 +331,7 @@ function buildFlowPackage(flow, workspace, options = {}) {
   const used = withRequests ? collections : [];
   const connections = new Set(used.flatMap(requestsOf).flatMap((r) => connectionsOf(r.item.request)));
   const databases = list(workspace.databases).filter((d) => connections.has(d._id)).map((d) => pickFields(d, ['_id', 'name', 'type']));
-  const schemas = withRequests && options.schemasOf ? options.schemasOf(used) : [];
+  const schemas = options.schemasOf ? options.schemasOf(used, nodes.filter((n) => n.type === 'script').map((n) => str(data(n).script)).filter(Boolean)) : [];
   const content = {
     name: flow.name,
     flows,
@@ -234,16 +341,17 @@ function buildFlowPackage(flow, workspace, options = {}) {
     ...(databases.length > 0 ? { databases } : {}),
   };
   // the secret values first: once a text is cut around a credential, they would not be recognised
-  const { clean, found } = cleaner(options.includeCredentials === true);
+  const { clean, cleanSchema, found } = cleaner(options.includeCredentials === true);
   const known = maskText(options.secretValues ?? []);
   const cleaned = clean(mapTexts(content, known));
+  const cleanedSchemas = schemas.map((s) => cleanSchema(mapTexts(s, known)));
   const again = maskText(found);
   const file = {
     apilixFlowExport: FLOW_FILE_VERSION,
     exportedAt: new Date().toISOString(),
     flow: flow.id,
     ...mapTexts(cleaned, again),
-    ...(schemas.length > 0 ? { responseSchemas: mapTexts(schemas, (t) => again(known(t))) } : {}),
+    ...(schemas.length > 0 ? { responseSchemas: mapTexts(cleanedSchemas, again) } : {}),
   };
   return { file, warnings, masked: countMasked(file), requests: used.reduce((n, c) => n + requestsOf(c).length, 0) };
 }
@@ -326,7 +434,7 @@ function readFlowPackage(raw) {
     environments: named(file.environments).map((e) => ({ _id: e._id, name: e.name })),
     databases: named(file.databases).map((d) => ({ _id: d._id, name: d.name, type: str(d.type) })),
     responseSchemas: Array.isArray(file.responseSchemas) ? file.responseSchemas : [],
-    masked: countMasked({ flows, collections }),
+    masked: countMasked({ flows, collections, schemas: file.responseSchemas }),
   };
 }
 
