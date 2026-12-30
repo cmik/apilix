@@ -1,10 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { subFlows } from '@apilix/core/flow-model';
+import { isVarRefOnly } from '@apilix/core/redact';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
 import { MAX_PRESETS, presetsOf } from '../utils/runPresets';
 import { addPreset, freePresetName, scheduleFromRun } from '../utils/scheduleFromRun';
 import type { ScheduleDraft } from '../utils/scheduleFromRun';
+import { scheduleFromFlow } from '../utils/scheduleFromFlow';
+import type { FlowScheduleDraft } from '../utils/scheduleFromFlow';
+import { droppedInputs, isSecretInput, lastInputs } from '../utils/flowInputs';
+import { getLaunch } from '../utils/flowData';
+import { flowRunKey } from '../utils/flowRun';
+import { useIsMobile } from '../utils/useIsMobile';
 import { removePresets } from '../utils/schedulePresetDraft';
 import { buildMonitorBundleTar } from '../utils/monitorBundle';
 import { pendingFlowScripts, pendingScripts } from '../utils/scriptQuarantine';
@@ -68,7 +75,7 @@ function ago(ms: number, now: number): string {
 /** The value of the preset list for the one that comes from the run, not in the collection yet. */
 const FROM_RUN = ':run';
 
-function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule; isNew: boolean; /** The run it is made from. */ draft?: ScheduleDraft; onSave: (s: Schedule) => void; onCancel: () => void }) {
+function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initial: Schedule; isNew: boolean; /** The run it is made from. */ draft?: ScheduleDraft; /** The flow it is made from. */ flowDraft?: FlowScheduleDraft; onSave: (s: Schedule) => void; onCancel: () => void }) {
   const { state, dispatch } = useApp();
   const [s, setS] = useState<Schedule>(initial);
   const [creatingPreset, setCreatingPreset] = useState(false);
@@ -106,7 +113,7 @@ function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule
   const sameRequests = usesRun || (!fromRun && !draft?.newPreset && s.presetId === draft?.presetId);
   const notes = draft && s.flowId === undefined && s.collectionId === draft.collectionId
     ? draft.notes.filter(n => (n.about === 'requests' ? sameRequests : n.about === 'environment' ? s.environmentId === draft.environmentId : true))
-    : [];
+    : flowDraft && s.flowId === flowDraft.flowId ? flowDraft.notes.filter(n => n.input === undefined || !s.inputs?.[n.input]) : [];
 
   function submit() {
     dropMade(s.presetId);
@@ -124,8 +131,9 @@ function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule
   return (
     <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3 max-w-3xl" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
       {draft && <p className="text-xs text-slate-400">Filled in from the run: choose how often it repeats, and who to alert.</p>}
+      {flowDraft && <p className="text-xs text-slate-400">Filled in from the flow: choose how often it runs, and who to alert.</p>}
       {notes.length > 0 && (
-        <ul className="list-disc pl-5 pr-3 py-2 rounded border border-amber-800 bg-amber-950/30 text-xs text-amber-300 space-y-1" aria-label="Differences with the run">
+        <ul className="list-disc pl-5 pr-3 py-2 rounded border border-amber-800 bg-amber-950/30 text-xs text-amber-300 space-y-1" aria-label={draft ? 'Differences with the run' : 'To know before scheduling this flow'}>
           {notes.map(n => <li key={n.text}>{n.text}</li>)}
         </ul>
       )}
@@ -218,7 +226,7 @@ function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule
             {inputs.map((i, n) => (
               <div key={i.name}>
                 <label className="block text-[11px] text-slate-400 mb-0.5 truncate" htmlFor={`sch-input-${n}`}>{i.name}</label>
-                <input id={`sch-input-${n}`} className={input} value={s.inputs?.[i.name] ?? ''} placeholder={i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
+                <input id={`sch-input-${n}`} type={isSecretInput(i.name) && !isVarRefOnly(s.inputs?.[i.name] ?? '') ? 'password' : 'text'} autoComplete="off" className={input} value={s.inputs?.[i.name] ?? ''} placeholder={isSecretInput(i.name) && i.value ? 'the default value' : i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
                 {i.description && <p className="mt-0.5 break-words text-[11px] text-slate-500">{i.description}</p>}
               </div>
             ))}
@@ -298,10 +306,11 @@ export default function SchedulesPanel() {
   const { state, dispatch } = useApp();
   const toast = useToast();
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
-  const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean; draft?: ScheduleDraft } | null>(null);
+  const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean; draft?: ScheduleDraft; flowDraft?: FlowScheduleDraft } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useResizableWidth('apilix_schedules_list_width', 340, 220, 640);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
+  const phone = useIsMobile();
   const now = Date.now();
 
   // "Schedule…" on a run of the Runner: open the form with what the run used
@@ -317,6 +326,22 @@ export default function SchedulesPanel() {
     setEditing({ schedule: { ...blank(collectionId), name, ...(presetId ? { presetId } : {}), ...(environmentId ? { environmentId } : {}) }, isNew: true, draft });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
+
+  // "Schedule…" on a flow: the form filled in for it, or one of the schedules it has
+  const asked = state.flowToSchedule;
+  useEffect(() => {
+    if (!asked) return;
+    dispatch({ type: 'CLEAR_SCHEDULE_FLOW' });
+    if (asked.scheduleId) { setSelectedId(asked.scheduleId); setEditing(null); return; }
+    const flow = state.flows.find(f => f.id === asked.flowId);
+    if (!flow) { toast.warning('This flow no longer exists.'); return; }
+    if (snap.schedules.length >= MAX_SCHEDULES) { toast.warning(`A workspace holds at most ${MAX_SCHEDULES} schedules: delete one first.`); return; }
+    const workspaceId = state.activeWorkspaceId;
+    const flowDraft = scheduleFromFlow(flow, state, snap.schedules, lastInputs(workspaceId, flow.id), !!getLaunch(flowRunKey(workspaceId, flow.id)), droppedInputs(workspaceId, flow.id));
+    const { name, environmentId, inputs } = flowDraft;
+    setEditing({ schedule: { ...blank('', flow.id), name, ...(environmentId ? { environmentId } : {}), ...(inputs ? { inputs } : {}) }, isNew: true, flowDraft });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
 
   const statusOf = (id: string) => snap.statuses.find(s => s.id === id);
   const nameOf = (s: Schedule) => (s.flowId === undefined ? state.collections.find(c => c._id === s.collectionId)?.info.name : state.flows.find(f => f.id === s.flowId)?.name);
@@ -435,7 +460,8 @@ export default function SchedulesPanel() {
       </div>
 
       <div className="flex flex-1 min-h-0 border-t border-slate-800">
-        <div style={{ width: list.width, maxWidth: 'calc(100% - 320px)' }} className="shrink-0 overflow-y-auto" data-testid="schedule-list">
+        {/* on a phone the form takes the whole width */}
+        <div style={{ width: list.width, maxWidth: 'calc(100% - 320px)' }} className={`shrink-0 overflow-y-auto ${phone && editing ? 'hidden' : ''}`} data-testid="schedule-list">
           {snap.schedules.length === 0 && (
             <p className="p-4 text-xs text-slate-500">{state.collections.length + state.flows.length === 0 ? 'Import or create a collection first.' : 'No schedule yet.'}</p>
           )}
@@ -477,7 +503,7 @@ export default function SchedulesPanel() {
 
         <div className="flex-1 min-w-0 overflow-y-auto p-4">
           {editing
-            ? <Editor key={editing.schedule.id} initial={editing.schedule} isNew={editing.isNew} draft={editing.draft} onSave={save} onCancel={() => setEditing(null)} />
+            ? <Editor key={editing.schedule.id} initial={editing.schedule} isNew={editing.isNew} draft={editing.draft} flowDraft={editing.flowDraft} onSave={save} onCancel={() => setEditing(null)} />
             : selected
               ? renderDetail(selected)
               : <p className="text-xs text-slate-500">Select a schedule to see its state and history, or create one.</p>}

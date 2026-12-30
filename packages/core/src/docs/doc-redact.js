@@ -29,6 +29,19 @@ function isSensitiveName(name) {
   return words.some(w => SENSITIVE_WORDS.has(w.toLowerCase()));
 }
 
+/** A code or a key with one of these before it is no secret: `postal_code`, `primaryKey`. */
+const PLAIN_CODES = 'country|postal|post|zip|status|area|lang|language|locale|currency|product|item|promo|coupon|discount|error|state|region|city|color|colour|primary|foreign|sort|cache|object|row|partition|idempotency'.split('|');
+function isPlainCode(name) {
+  const text = name.trim().toLowerCase();
+  if (!text.endsWith('code') && !text.endsWith('key')) return false;
+  let end = text.length - (text.endsWith('key') ? 3 : 4);
+  while (end > 0 && !/[a-z0-9]/.test(text[end - 1])) end--;
+  const kind = text.slice(0, end);
+  return PLAIN_CODES.some((word) => kind.endsWith(word) && /^[a-z]*[^a-z0-9]*$/.test(kind.slice(0, -word.length)));
+}
+/** Is the value of an input of a flow hidden, by its name? */
+const isSecretInput = (name) => isSensitiveName(name) && !isPlainCode(name);
+
 /**
  * Like isSensitiveName but also looks at the percent-decoded form, so keys such
  * as `api%2Dkey` or the malformed `%74oken%ZZ` are still recognised.
@@ -713,7 +726,7 @@ function redactBodyText(text, includeCredentials) {
 
 module.exports = {
   REDACTED,
-  isSensitiveName,
+  isSensitiveName, isSecretInput,
   isSensitiveKey,
   safeDecode,
   isSensitiveHeader,

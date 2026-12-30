@@ -6,6 +6,9 @@ import '@testing-library/jest-dom/vitest';
 
 const state = {
   runToSchedule: null as unknown,
+  flowToSchedule: null as unknown,
+  activeWorkspaceId: 'w1',
+  activeEnvironmentId: 'e1' as string | null,
   collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
   environments: [{ _id: 'e1', name: 'Prod', values: [] }],
   globalVariables: {}, collectionVariables: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
@@ -30,6 +33,7 @@ beforeEach(() => {
   // a store that applies UPDATE_COLLECTION, so what the panel changes in the collection can be read back
   state.collections = JSON.parse(JSON.stringify(initialCollections));
   state.runToSchedule = null;
+  state.flowToSchedule = null;
   dispatch.mockReset();
   dispatch.mockImplementation((a: { type: string; payload: typeof state.collections[number] }) => {
     if (a.type === 'UPDATE_COLLECTION') state.collections = state.collections.map(c => (c._id === a.payload._id ? a.payload : c));
@@ -411,5 +415,42 @@ describe('SchedulesPanel', () => {
       expect(screen.queryByLabelText('Name')).toBeNull();
       expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('at most 20'));
     });
+  });
+});
+
+describe('a schedule made from a flow', () => {
+  it('opens the form filled in: what is left is how often; cancelling keeps nothing', () => {
+    localStorage.setItem('apilix_flow_inputs_w1', JSON.stringify([['f1', { user: 'bob', gone: 'x' }]]));
+    state.flowToSchedule = { flowId: 'f1' };
+    const { rerender } = render(<SchedulesPanel />);
+    expect(dispatch).toHaveBeenCalledWith({ type: 'CLEAR_SCHEDULE_FLOW' });
+    state.flowToSchedule = null; rerender(<SchedulesPanel />);
+    expect(screen.getByText(/Filled in from the flow/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('Checkout');
+    expect(screen.getByLabelText('Flow')).toHaveValue('f1');
+    expect(screen.getByLabelText('Environment')).toHaveValue('e1');
+    expect(screen.getByLabelText('user')).toHaveValue('bob');
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(stored()).toEqual([]);
+  });
+
+  it('does not show a secret default', () => {
+    const start = state.flows[0].nodes[0].data as { inputs?: unknown };
+    const was = start.inputs;
+    start.inputs = [{ name: 'apiToken', value: 'sk-LITERAL' }];
+    state.flowToSchedule = { flowId: 'f1' };
+    const { container } = render(<SchedulesPanel />);
+    expect(screen.getByLabelText('apiToken')).toHaveAttribute('type', 'password');
+    expect(container.innerHTML).not.toContain('sk-LITERAL');
+    start.inputs = was;
+  });
+
+  it('shows the schedule that was chosen', () => {
+    const one = { collectionId: '', flowId: 'f1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
+    act(() => setSchedules([{ ...one, id: 'a', name: 'First' }, { ...one, id: 'b', name: 'Second' }]));
+    state.flowToSchedule = { flowId: 'f1', scheduleId: 'b' };
+    render(<SchedulesPanel />);
+    expect(within(screen.getByTestId('schedule-detail')).getByText('Second')).toBeInTheDocument();
+    expect(screen.queryByText('Create')).toBeNull();
   });
 });

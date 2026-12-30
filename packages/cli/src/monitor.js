@@ -201,6 +201,7 @@ async function monitorTarget(config, target, state, deps) {
   const reportFile = path.join(dir, `${stamp(now)}.json`);
 
   const argv = [...(target.flow === undefined ? ['run', target.collection] : ['flow', 'run', target.workspace, `--flow=${target.flow}`]), '--reporter', 'json', '--out', reportFile, '--no-color'];
+  if (target.flow !== undefined) argv.push('--hide-secret-inputs');
   for (const [input, value] of Object.entries(target.inputs || {})) argv.push(`--var=${input}=${value}`);
   if (target.environment) argv.push('-e', target.environment);
   if (target.globals) argv.push('--globals', target.globals);

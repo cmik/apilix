@@ -11,6 +11,7 @@ vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(),
 const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void, _signal?: AbortSignal) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
 vi.mock('../api', async (original) => ({ ...(await original<object>()), ...api }));
 import FlowsPanel from './FlowsPanel';
+import { loadSchedulesFor, resetScheduleStore, setSchedules } from '../utils/scheduleStore';
 import { showFlowsUsing } from '../utils/flowUse';
 import BlockSettings from './flows/BlockSettings';
 import FlowDocsDialog from './flows/FlowDocsDialog';
@@ -26,6 +27,7 @@ afterEach(cleanup);
 const flowOf = (extra: Partial<ApilixFlow> = {}): ApilixFlow => ({ id: 'f', name: 'Checkout', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }], edges: [], ...extra });
 
 const consoleLog = vi.fn();
+const sent = vi.fn();
 function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
   const [state, dispatch] = useReducer((s: ApilixFlow[], a: AppAction) => {
     if (a.type === 'FLOW_ADD') return [...s, a.payload];
@@ -33,11 +35,32 @@ function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
     if (a.type === 'FLOW_DELETE') return s.filter(f => f.id !== a.payload);
     return s;
   }, flows);
-  ctx.current = { dispatch: a => (a.type === 'ADD_CONSOLE_LOG' ? consoleLog(a.payload) : dispatch(a)), state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
+  ctx.current = { dispatch: a => (a.type === 'SCHEDULE_FLOW' ? sent(a) : a.type === 'ADD_CONSOLE_LOG' ? consoleLog(a.payload) : dispatch(a)), state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
   return <FlowsPanel />;
 }
 
 describe('the list of flows', () => {
+  it('schedules a flow, or offers the schedules it has', () => {
+    resetScheduleStore(); loadSchedulesFor(`w${workspace}`);
+    render(<App flows={[flowOf(), flowOf({ id: 'bad', name: 'Broken', nodes: [...flowOf().nodes, { id: 'v', type: 'variable', x: 0, y: 0, data: {} }], edges: [{ id: 'e', from: 's', out: 'next', to: 'v' }] })]} />);
+    sent.mockClear();
+    expect(screen.getByLabelText('Schedule Broken')).toBeDisabled();
+    expect(screen.getByLabelText('Schedule Broken')).toHaveAttribute('title', expect.stringContaining('Correct the flow first'));
+    fireEvent.click(screen.getByLabelText('Schedule Checkout'));
+    expect(sent).toHaveBeenLastCalledWith({ type: 'SCHEDULE_FLOW', payload: { flowId: 'f' } });
+    sent.mockClear();
+    act(() => setSchedules([{ id: 'x', name: 'Nightly', collectionId: '', flowId: 'f', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true }]));
+    expect(screen.getByLabelText('Schedule Checkout')).toHaveAttribute('title', 'Scheduled every 1h');
+    fireEvent.click(screen.getByLabelText('Schedule Checkout'));
+    expect(sent).not.toHaveBeenCalled();
+    const box = within(screen.getByRole('dialog'));
+    fireEvent.click(box.getByText('Nightly'));
+    expect(sent).toHaveBeenLastCalledWith({ type: 'SCHEDULE_FLOW', payload: { flowId: 'f', scheduleId: 'x' } });
+    fireEvent.click(box.getByRole('button', { name: 'New schedule' }));
+    expect(sent).toHaveBeenLastCalledWith({ type: 'SCHEDULE_FLOW', payload: { flowId: 'f' } });
+    resetScheduleStore();
+  });
+
   it('renames, duplicates and deletes', () => {
     render(<App flows={[flowOf()]} />);
     fireEvent.click(screen.getByLabelText('Rename Checkout'));

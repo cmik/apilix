@@ -1,6 +1,7 @@
 /** Placeholder written in place of a redacted credential. */
 export const REDACTED: '<redacted>';
 export function isSensitiveName(name: string): boolean;
+export function isSecretInput(name: string): boolean;
 export function isSensitiveKey(name: string): boolean;
 export function safeDecode(s: string): string;
 export function isSensitiveHeader(name: string): boolean;

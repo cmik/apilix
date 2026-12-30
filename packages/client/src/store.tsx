@@ -129,6 +129,7 @@ export const initialState: AppState = {
   runnerLoadedRun: null,
   runnerRerunRequest: null,
   runToSchedule: null,
+  flowToSchedule: null,
   terminalSession: {
     connected: false,
     sessionId: null,
@@ -1009,6 +1010,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         runToSchedule: null,
+        flowToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
 
@@ -1053,6 +1055,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         runToSchedule: null,
+        flowToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1121,6 +1124,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runnerLoadedRun: null,
         runnerRerunRequest: null,
         runToSchedule: null,
+        flowToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1327,6 +1331,12 @@ function reduce(state: AppState, action: AppAction): AppState {
 
     case 'CLEAR_SCHEDULE_RUN':
       return { ...state, runToSchedule: null };
+
+    case 'SCHEDULE_FLOW':
+      return { ...state, flowToSchedule: action.payload, view: 'schedules' };
+
+    case 'CLEAR_SCHEDULE_FLOW':
+      return { ...state, flowToSchedule: null };
 
     case 'CLEAR_RERUN_REQUEST':
       return { ...state, runnerRerunRequest: null };

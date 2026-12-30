@@ -326,7 +326,11 @@ The whole flow runs once per row, one row after the other.
 
 ## Run a Flow on a Schedule
 
-In the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block) and can use another environment.
+Click **Schedule…** above the canvas, or the clock icon of the flow in the list. The form of the **Schedules** page opens filled in: name, flow, environment (the one that is open, unless the Start block has its own) and the values of your last run. Choose how often it runs, who to alert, then **Create**. The form also says what will differ from a run you start yourself: an input without a value, a secret one (never kept from a run), a data file, cookies, scripts that wait for your review.
+
+The icon is orange when the flow is scheduled. A click then lists its schedules, to open one or add another. It is disabled, with the reason, when the flow has an error.
+
+From the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block; a `{{variable}}` is read at each run) and can use another environment.
 
 ![A schedule that runs a flow every hour](images/flows-schedule.png)
 

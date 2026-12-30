@@ -12,6 +12,7 @@ import { listRequests } from '../utils/flowRequests';
 import { flowsUsing, getAskedRequest, searchFlows, showFlowsUsing, subscribeAskedRequest, withCallers } from '../utils/flowUse';
 import { getScheduleSnapshot } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
+import FlowScheduleButton from './flows/FlowScheduleButton';
 import { buttonClass, ICON, primaryClass, Svg } from './flows/flowUi';
 
 const FlowEditor = lazy(() => import('./flows/FlowEditor'));
@@ -87,6 +88,7 @@ export default function FlowsPanel() {
                 </button>
               )}
               <RunState runKey={flowRunKey(workspaceId, f.id)} />
+              <FlowScheduleButton flow={f} compact />
               <button type="button" className={buttonClass} title="Rename" aria-label={`Rename ${f.name}`} onClick={() => setRenaming({ id: f.id, name: f.name })}><Svg d={ICON.pencil} className="h-3.5 w-3.5" /></button>
               <button type="button" className={buttonClass} title="Duplicate" aria-label={`Duplicate ${f.name}`} disabled={full} onClick={() => dispatch({ type: 'FLOW_ADD', payload: duplicateFlow(f, state.flows) })}><Svg d={ICON.copy} className="h-3.5 w-3.5" /></button>
               <button type="button" className={buttonClass} title="Export" aria-label={`Export ${f.name}`} onClick={() => setExporting(f)}><Svg d={ICON.export} className="h-3.5 w-3.5" /></button>

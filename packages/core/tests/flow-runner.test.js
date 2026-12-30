@@ -466,6 +466,39 @@ test('sub-flow: it sees its inputs and gives back what its End block returns; th
   assert.deepEqual(out.steps.find((s) => s.type === 'request').path, [{ nodeId: 'a', flow: 'Sub in', step: 3 }]);
 });
 
+test('the message of a run does not quote what an input with the name of a secret was given', async () => {
+  const main = (message) => withInputs(flow([n('e', 'end', { status: 'failure', message })], 's>e'), { password: '', postal_code: '' });
+  const inputs = { password: 'hunter 22', postal_code: '75001' };
+  const said = async (message, more = {}) => (await run(main(message), { inputs, ...more })).message;
+  assert.equal(await said('refused with {{password}}'), 'refused with {{password}}');
+  assert.equal(await said('refused in {{postal_code}}'), 'refused in 75001');
+  // by its name when the value is short; a word of the author is no quote
+  assert.equal(await said('bad {{ password }}', { inputs: { password: '123' } }), 'bad {{ password }}');
+  assert.equal(await said('test failed in {{postal_code}}', { inputs: { ...inputs, password: 'test' } }), 'test failed in 75001');
+  // a column of a data file, a long value that is cut, an error of the network, a way of a Switch
+  const bare = (nodes, links, variables) => run(flow(nodes, links), { variables });
+  assert.equal((await bare([n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e', { password: 'hunter 22' })).message, 'no {{password}}');
+  const long = 'A1b2'.repeat(80);
+  const told = await bare([n('c', 'condition', { rules: [{ on: 'variable', name: 'password', op: 'equals', value: 'x' }] }), n('w', 'switch', { mode: 'value', value: '{{password}}', cases: [{ id: 'c1', op: 'equals', value: 'x' }] })], 's>c c.false>w', { password: long });
+  assert.ok(!JSON.stringify(told.steps).includes('A1b2'), JSON.stringify(told.steps));
+  const lost = collections();
+  lost[0].item.push({ id: 'lost', name: 'Lost', request: { method: 'GET', url: { raw: 'http://{{password}}.invalid/' } } });
+  const network = await run(withInputs(flow([r('a', 'lost')], 's>a'), { password: 'Hunter22zz' }), { collections: lost }, { hideAsked: true });
+  assert.match(network.message, /the error quotes a secret/);
+  assert.doesNotMatch(JSON.stringify([network.message, network.steps.map((s) => [s.message, s.result?.error, s.result?.url])]), /hunter22zz/i);
+  const read = await run(withInputs(flow([r('a', 'lost'), n('v', 'variable', { name: 'x', mode: 'response', from: 'a', path: 'id' })], 's>a a.failure>v'), { password: 'Hunter22zz' }), { collections: lost });
+  assert.match(read.message, /the error quotes a secret/);
+  const cut = await run(withInputs(flow([r('a', 'lost'), n('v', 'variable', { name: 'x', mode: 'response', from: 'a', path: 'id' })], 's>a a.failure>v'), { password: 'zq7'.repeat(100) }), { collections: lost });
+  assert.ok(!cut.message.includes('zq7'), cut.message);
+  // a secret variable, through an input with an ordinary name
+  lost[0].item.at(-1).request.url.raw = 'http://{{tenant}}.invalid/';
+  const own = await run(withInputs(flow([r('a', 'lost')], 's>a'), { tenant: '{{hush}}' }), { collections: lost, environment: { hush: 'hunter22zz' }, secretKeys: ['hush'], hiddenKeys: ['hush'] }, { hideAsked: true });
+  assert.ok(own.steps[1].result.error && !(own.message + own.steps[1].result.error).includes('hunter22zz'));
+  const outer = flow([f_('a', 'in', { password: 'hunter 22' })], 's>a');
+  const inner = withInputs(sub('in', [n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e'), { password: '' });
+  assert.ok(!(await run(outer, { flows: [inner, outer] })).message.includes('hunter'));
+});
+
 test('sub-flow: its failure takes the failure output; an End block ends only the flow it is in', async () => {
   const bad = sub('bad', [r('x', 'missing')], 's>x');
   const says = sub('says', [par('p'), n('e', 'end', { status: 'failure', message: 'no stock', values: [{ name: 'why', value: 'empty' }] }), n('d', 'delay', { ms: 20 })], 's>p p.b1>d d>e');

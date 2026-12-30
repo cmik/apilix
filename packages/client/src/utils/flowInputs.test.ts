@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApilixFlow, AppState } from '../types';
 import { deleteWorkspace } from './storageDriver';
-import { forgetInputs, isSecretInput, knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from './flowInputs';
+import { droppedInputs, forgetInputs, isSecretInput, knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from './flowInputs';
 
 beforeEach(() => localStorage.clear());
 const none = new Set<string>();
@@ -11,6 +11,8 @@ describe('the values given to the inputs of a flow', () => {
   it('are kept for each flow of each workspace, but not what looks like a secret', () => {
     rememberInputs('w', 'f', { user: 'ada', apiKey: 'abc', token: '{{token}}', auth: 'Bearer {{t}}', copy: 'x s3cret-value', jwt: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U', empty: '', header: 'Bearer eyJhbGciOiJI.x.y', basic: 'Basic YWRhOmxvdmU=', base: 'https://admin:hunter2@host/', raw: 'eyJhbGciOiJIUzI1NiJ9.e30.abc', key: 'ghp_0123456789abcdef', hex: 'd41d8cd98f00b204e9800998ecf8427e', id: '6f1c1a52-8a0e-4c1c-9b7e-0a5f0c1d2e3f', url: 'https://shop.test/a?page=2', long: 'x'.repeat(2001) }, new Set(['s3cret-value']));
     expect(lastInputs('w', 'f')).toEqual({ user: 'ada', token: '{{token}}', auth: 'Bearer {{t}}', id: '6f1c1a52-8a0e-4c1c-9b7e-0a5f0c1d2e3f', url: 'https://shop.test/a?page=2' });
+    expect(droppedInputs('w', 'f')).toEqual(['apiKey', 'copy', 'jwt', 'header', 'basic', 'base', 'raw', 'key', 'hex', 'long']);
+    expect(localStorage.getItem('apilix_flow_inputs_w')).not.toMatch(/s3cret|hunter2/);
     expect(lastInputs('w', 'other')).toEqual({});
     expect(lastInputs('other', 'f')).toEqual({});
     rememberInputs('w', 'f', { user: '' }, none);

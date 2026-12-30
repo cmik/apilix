@@ -249,7 +249,8 @@ function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun
     try { prepared = prepareFlow(payload, databaseFns || (() => ({}))); } catch (e) {
       return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The flow could not be prepared' };
     }
-    const run = await executePreparedFlowRun(prepared, { runState });
+    // an alert and the history name the requests that failed
+    const run = await executePreparedFlowRun(prepared, { runState, hideAsked: true });
     return { exitCode: run.status === 'passed' ? 0 : 1, stopped: run.status === 'stopped', report: { kind: 'flow', ...run } };
   }
 

@@ -1,5 +1,5 @@
 import { subFlows, workspaceSecrets } from '@apilix/core/flow-model';
-import { isSensitiveName, isVarRefOnly, redactBodyText, redactUrlsInText } from '@apilix/core/redact';
+import { isSecretInput, isVarRefOnly, redactBodyText, redactUrlsInText } from '@apilix/core/redact';
 import type { ApilixFlow, AppState } from '../types';
 import { drawable } from './flowEdit';
 import { flowInputs } from './schedules';
@@ -21,9 +21,7 @@ function looksLikeCredential(value: string): boolean {
 }
 
 /** Is the value of this input hidden while it is typed, and in the results? */
-export const isSecretInput = (name: string): boolean => isSensitiveName(name) && !PLAIN_CODE.test(name.trim());
-/** Names a code or a key that is no secret: `postal_code`, `primaryKey`. */
-const PLAIN_CODE = /^(?:[a-z]+[\W_]*)?(?:country|postal|post|zip|status|area|lang|language|locale|currency|product|item|promo|coupon|discount|error|state|region|city|color|colour|primary|foreign|sort|cache|object|row|partition|idempotency)[\W_]*(?:code|key)$/i;
+export { isSecretInput };
 
 /** A credential, or a value that holds a secret variable. A reference such as `{{password}}` is not one. */
 function mayKeep(name: string, value: string, secrets: ReadonlySet<string>): boolean {
@@ -42,6 +40,11 @@ function read(workspaceId: string): Array<[string, Record<string, unknown>]> {
 export function lastInputs(workspaceId: string, flowId: string): Record<string, string> {
   const saved = read(workspaceId).find(([id]) => id === flowId)?.[1] ?? {};
   return Object.fromEntries(Object.entries(saved).filter((e): e is [string, string] => typeof e[1] === 'string'));
+}
+
+/** The inputs that were given a value for the last run, which was not kept. */
+export function droppedInputs(workspaceId: string, flowId: string): string[] {
+  return Object.entries(read(workspaceId).find(([id]) => id === flowId)?.[1] ?? {}).filter(([, value]) => value === false).map(([name]) => name);
 }
 
 /** The names of the secret inputs of a flow and of the flows it runs. */
@@ -73,7 +76,7 @@ export function forgetInputs(workspaceId: string, flowId: string): void { rememb
 export function rememberInputs(workspaceId: string, flowId: string, values: Record<string, string>, secrets: ReadonlySet<string>): void {
   // the password typed twice, or in the login too
   const all = new Set([...secrets, ...Object.entries(values).filter(([name, value]) => isSecretInput(name) && value.length >= 4 && !isVarRefOnly(value)).map(([, value]) => value)]);
-  const kept = Object.fromEntries(Object.entries(values).filter(([name, value]) => mayKeep(name, value, all)));
+  const kept = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== '').map(([name, value]) => [name, mayKeep(name, value, all) ? value : false])); // false: see droppedInputs
   const others = read(workspaceId).filter(([id]) => id !== flowId);
   try { localStorage.setItem(key(workspaceId), JSON.stringify([...(Object.keys(kept).length > 0 ? [[flowId, kept]] : []), ...others].slice(0, MAX_FLOWS))); } catch { /* full or refused: asked again next time */ }
 }
