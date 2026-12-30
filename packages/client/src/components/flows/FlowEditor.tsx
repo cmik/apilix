@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { checkFlow, MAX_NODES, nodeLabel, outputsOf, subFlows } from '@apilix/core/flow-model';
+import { checkFlow, MAX_NODES, nodeLabel, outputsOf, sendsRequest, subFlows } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, setNote, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
@@ -32,7 +32,7 @@ import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg }
 
 const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 const SET_BY_FLOW = '(set by the flow)';
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
@@ -94,7 +94,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   // The canvas keeps its own copy of the blocks: where they are while they are dragged, and their size.
   const toCanvas = useCallback((n: FlowNode, was?: BlockNode): BlockNode => {
     const own = issues.filter(i => i.nodeId === n.id);
-    const request = n.type === 'request' ? requests.get(`${n.data.collectionId} ${n.data.requestId}`) : undefined;
+    const request = sendsRequest(n) ? requests.get(`${n.data.collectionId} ${n.data.requestId}`) : undefined;
     const runs = n.type === 'flow' ? state.flows.find(f => f.id === n.data.flowId) : undefined;
     const data = { node: n, runKey, detail: request ? `${request.method} · ${request.where}` : runs && runs.name !== nodeLabel(n) ? runs.name : n.type === 'script' ? state.collections.find(c => c._id === n.data.collectionId)?.info.name : undefined, problems: own.map(i => i.message), warning: own.every(i => i.level === 'warning'), breakpoint: breakpoints[n.id] };
     const old = was?.data;
@@ -267,7 +267,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
   const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
   const otherFlows = useMemo(() => state.flows.filter(f => f.id !== flow.id), [state.flows, flow.id]);
-  const requestBlocks = useMemo(() => nodes.filter(n => n.type === 'request'), [nodes]);
+  const requestBlocks = useMemo(() => nodes.filter(sendsRequest), [nodes]);
   /** `inputs`: for their values, read before the flow has a collection or a variable. */
   const suggest = (what: 'blocks' | 'inputs') => {
     const vars: Record<string, string> = { ...state.globalVariables };

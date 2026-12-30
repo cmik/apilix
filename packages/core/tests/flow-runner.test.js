@@ -279,7 +279,7 @@ test('JUnit: a request that went well is not a failure when a limit stops the fl
 // ─── at the same time ────────────────────────────────────────────────────────
 
 /** How long the server takes, by what a request asks for. */
-const WAITS = new Map([5, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
+const WAITS = new Map([5, 1500, 6000, 10, 20, 80, 100, 120, 150].map((ms) => [String(ms), ms]));
 const slowServer = () => {
   let now = 0;
   const seen = { most: 0, urls: [] };
@@ -906,3 +906,148 @@ test('the time of a pause does not count in the time a run may take', async () =
   const slow = await run(flow([n('d', 'delay', { ms: 400 }), v('b')], 's>d d>b'), {}, { maxRuntimeMs: 250 });
   assert.match(slow.message, /ran for more than/);
 });
+
+const until = (id, requestId, rules, data = {}) => n(id, 'wait', { collectionId: 'c1', requestId, name: requestId, rules, interval: 500, timeout: 2000, ...data });
+const COUNT = 'apx.environment.set("tries", String(Number(apx.environment.get("tries") || 0) + 1)); apx.test("fine", () => { throw new Error("not yet") });';
+const third = [{ on: 'variable', name: 'tries', op: 'gte', value: '3' }];
+
+test('wait until: the request is sent again until the rules are true, whatever its status and its tests', () => withSlow(async ({ one, go, seen }) => {
+  const f = flow([until('w', 'job', [...third, { on: 'response', from: '', assertion: { type: 'status', op: 'equals', value: '500' } }]), v('ok'), n('e', 'end', { values: [{ name: 'got', value: '{{ok}}' }] })], 's>w w.ready>ok ok>e');
+  f.nodes.find((x) => x.id === 'ok').data = { name: 'ok', mode: 'response', from: 'w', pick: 'status' };
+  const out = await go(f, [one('job', '/bad?ms=5', COUNT)]);
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.urls.length, 3);
+  const step = out.steps[1];
+  assert.deepEqual([step.out, step.ok, step.message, step.rules.map((x) => x.passed)], ['ready', true, 'ready after 3 requests', [true, true]]);
+  assert.equal(out.steps[2].value.text, '500');
+}));
+
+test('wait until: the time is over, a request that cannot be sent, a stop', () => withSlow(async ({ one, go, seen }) => {
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const items = [one('job', '/job?ms=5'), { id: 'gone', name: 'gone', request: { method: 'GET', url: { raw: 'http://127.0.0.1:1/' } } }];
+  const loose = await go(flow([until('w', 'job', never, { timeout: 700 })], 's>w'), items);
+  assert.deepEqual([loose.status, loose.message], ['failed', '"job" failed: not ready after 0.7 s and 3 requests']);
+  const linked = await go(flow([until('w', 'job', never, { timeout: 500 }), n('e', 'end')], 's>w w.timeout>e'), items);
+  assert.deepEqual([linked.status, linked.steps[1].out, linked.steps[1].ok], ['passed', 'timeout', false]);
+  const lost = await go(flow([until('w', 'gone', never, { timeout: 500 }), n('e', 'end')], 's>w w.failure>e'), items);
+  assert.deepEqual([lost.status, lost.steps[1].out], ['passed', 'failure']);
+  // a domain that is not allowed is not asked again
+  const before = Date.now();
+  const refused = await go(flow([until('w', 'job', never, { timeout: 5000 })], 's>w'), items, { allowedDomains: { c1: ['example.test'] } });
+  assert.equal(refused.steps[1].out, 'failure');
+  assert.ok(Date.now() - before < 2000);
+  seen.urls.length = 0;
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.stopped = true; }, 200);
+  assert.equal((await go(flow([until('w', 'job', never, { timeout: 60000 })], 's>w'), items, {}, { runState })).status, 'stopped');
+  assert.equal(seen.urls.length, 1);
+}));
+
+test('wait until: no answer is not ready, a slow answer does not go past the time, a skip and a stop are told', () => withSlow(async ({ one, go }) => {
+  const body = [{ on: 'response', from: '', assertion: { type: 'body', op: 'not-contains', value: 'pending' } }];
+  const gone = { id: 'gone', name: 'gone', request: { method: 'GET', url: { raw: 'http://127.0.0.1:1/' } } };
+  assert.equal((await go(flow([until('w', 'gone', body, { timeout: 500 })], 's>w'), [gone])).steps[1].out, 'failure');
+  assert.equal((await go(flow([until('w', 'job', body, { timeout: 5000 })], 's>w'), [one('job', '/job')], { allowedDomains: { c1: ['example.test'] } })).steps[1].out, 'failure');
+  const before = Date.now();
+  const slow = await go(flow([until('w', 'job', body, { timeout: 500 })], 's>w'), [{ ...one('job', '/job?ms=6000'), request: { ...one('job', '/job?ms=6000').request, requestSettings: { timeout: 0 } } }]);
+  assert.equal(slow.steps[1].out, 'failure');
+  assert.ok(Date.now() - before < 3000);
+  const skip = { ...one('job', '/job'), event: [script('prerequest', 'apx.execution.skipRequest();')] };
+  const skipped = await go(flow([until('w', 'job', [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], { timeout: 5000 })], 's>w'), [skip]);
+  assert.deepEqual([skipped.status, skipped.steps[1].out], ['passed', 'ready']);
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const out = await go(flow([par('p'), r('x', 'bad'), until('w', 'job', never, { timeout: 60000 })], 's>p p.b1>x p.b2>w'), [one('bad', '/bad?ms=150'), one('job', '/job?ms=5')]);
+  const step = out.steps.find((x) => x.nodeId === 'w');
+  assert.deepEqual([out.status, step.out, step.message], ['failed', null, 'the run ended before it was ready']);
+}));
+
+test('wait until: the limit counts for redirects, a slow body and a slow script; one token serves for all', async () => {
+  let tokens = 0;
+  let sent = 0;
+  const srv = http.createServer((q, res) => {
+    if (q.url === '/token') { tokens++; res.setHeader('content-type', 'application/json'); return res.end('{"access_token":"t","expires_in":3600}'); }
+    sent++;
+    if (q.url === '/drip') { const drip = setInterval(() => res.write('x'), 200); res.on('close', () => clearInterval(drip)); return undefined; }
+    if (q.url === '/hop') return setTimeout(() => { res.writeHead(302, { location: '/hop' }); res.end(); }, 400);
+    return res.end('{}');
+  });
+  await new Promise((r2) => srv.listen(0, '127.0.0.1', r2));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const never = [{ on: 'variable', name: 'done', op: 'exists' }];
+  const go = (path, timeout, more = {}, event) => executePreparedFlowRun(prepareFlowRun({ flow: flow([until('w', 'job', never, { timeout })], 's>w'), collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: url + path }, ...more }, ...(event ? { event } : {}) }] }] }));
+  try {
+    for (const args of [['/drip', 600], ['/hop', 600], ['/x', 600, {}, [script('prerequest', `apx.sendRequest('${url}/drip', () => {});`)]]]) {
+      const before = Date.now();
+      const out = await go(...args);
+      assert.equal(out.steps[1].out, 'failure', args[0]);
+      assert.match(out.steps[1].message, /No answer within/);
+      assert.ok(Date.now() - before < 4500, `${args[0]} ${Date.now() - before}`);
+    }
+    // a request that is given up does not undo what another branch wrote
+    const both = flow([par('p', { onFailure: 'wait' }), n('d', 'script', { collectionId: 'c1', script: 'apx.environment.set("jobId", "7");' }), until('w', 'job', never, { timeout: 500 }), n('e', 'end', { message: '[{{jobId}}]' })], 's>p p.b1>d p.b2>w p.failure>e');
+    const kept = await executePreparedFlowRun(prepareFlowRun({ flow: both, collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: `${url}/x` } }, event: [script('prerequest', `apx.environment.set("jobId", "8"); apx.sendRequest('${url}/drip', () => {});`)] }] }] }));
+    assert.equal(kept.message, '[7]');
+    sent = 0;
+    await go('/x', 1200, { auth: { type: 'oauth2', oauth2: { grantType: 'client_credentials', tokenUrl: `${url}/token`, clientId: 'a', clientSecret: 'b' } } });
+    assert.deepEqual([tokens, sent > 2], [1, true]);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('wait until: the time another branch takes for its step does not count', () => withSlow(async ({ one, go }) => {
+  const runState = { paused: false, stopped: false };
+  const f = flow([par('p', { onFailure: 'wait' }), until('w', 'job', third, { timeout: 900 }), r('x', 'slow')], 's>p p.b1>w p.b2>x');
+  const going = go(f, [one('job', '/job?ms=5', COUNT), one('slow', '/slow?ms=1500')], {}, { runState });
+  runState.step = 'running'; // that of another lane
+  setTimeout(() => { runState.step = undefined; }, 1300);
+  const out = await going;
+  assert.equal(out.steps.find((x) => x.nodeId === 'w').out, 'ready', out.message);
+}));
+
+test('wait until: a gRPC stream that stays open is read when it sent something, and is no answer otherwise', async () => {
+  const { startServer, PROTO } = require('./grpc-helpers');
+  const srv = await startServer();
+  const rules = [{ on: 'response', from: '', assertion: { type: 'body', op: 'not-contains', value: 'pending' } }];
+  const go = (from) => executePreparedFlowRun(prepareFlowRun({ flow: flow([until('w', 'job', rules, { timeout: 700 })], 's>w'), collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GRPC', requestType: 'grpc', url: '', grpc: { target: `127.0.0.1:${srv.port}`, tls: { mode: 'none' }, proto: { source: PROTO }, service: 'demo.Greeter', method: 'Countdown', message: `{ "from": ${from} }`, metadata: [] } } }] }] }));
+  try {
+    assert.equal((await go(-2)).steps[1].out, 'ready');
+    assert.equal((await go(-1)).steps[1].out, 'failure');
+  } finally { srv.forceStop(); }
+});
+
+test('wait until: a last sending without an answer does not take the place of the answer before', async () => {
+  let sent = 0;
+  const srv = http.createServer((q, res) => { if (++sent === 1) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"state":"pending"}'); } });
+  await new Promise((r2) => srv.listen(0, '127.0.0.1', r2));
+  try {
+    const f = flow([until('w', 'job', [{ on: 'variable', name: 'done', op: 'exists' }], { timeout: 700 }), n('v', 'variable', { name: 'state', mode: 'response', from: 'w', path: 'state' }), n('e', 'end', { message: '{{state}}' })], 's>w w.timeout>v v>e');
+    const out = await executePreparedFlowRun(prepareFlowRun({ flow: f, collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: `http://127.0.0.1:${srv.address().port}/` } } }] }] }));
+    assert.deepEqual([out.status, out.message, sent, out.steps[1].out, out.steps[1].result.status], ['passed', 'pending', 2, 'timeout', 200]);
+    assert.match(out.steps[1].message, /not ready after 0.7 s and 2 requests \(the last one: No answer within/);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('wait until: the time spent waiting for a free place does not count', () => withSlow(async ({ one, go }) => {
+  const f = flow([par('p', { onFailure: 'wait' }), until('w', 'job', third, { timeout: 1200 }), n('l', 'loop', { mode: 'count', count: '20', together: 10 }), r('x', 'slow')], 's>p p.b1>w p.b2>l l>x');
+  const out = await go(f, [one('job', '/job?ms=5', COUNT), one('slow', '/slow?ms=1500')]);
+  assert.equal(out.steps.find((x) => x.nodeId === 'w').out, 'ready', out.message);
+}));
+
+test('a request nobody waits for any more does not reach the database', () => withSlow(async ({ one }) => {
+  const { executeRequest } = require('../src/request-engine');
+  const queries = [];
+  const url = one('x', '/x?ms=1500').request.url.raw;
+  const item = { id: 'q', name: 'q', request: { method: 'POSTGRESQL', requestType: 'sql', url: { raw: '' }, sql: { connectionId: 'd', query: 'DELETE FROM t' } }, event: [script('prerequest', `apx.sendRequest('${url}', () => {});`)] };
+  const send = (maxTimeout) => executeRequest(item, { maxTimeout, dbQueryFn: async (_id, sql) => { queries.push(sql); return { rows: [], columns: [], rowCount: 0 }; } });
+  assert.match((await send(300)).error, /No answer within 300 ms/);
+  assert.deepEqual(queries, []);
+  assert.equal((await send(8000)).error, null);
+  assert.deepEqual(queries, ['DELETE FROM t']);
+}));
+
+test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => { runState.paused = true; setTimeout(() => { runState.paused = false; }, 900); }, 100);
+  const out = await go(flow([until('w', 'job', third, { timeout: 1500 })], 's>w'), [one('job', '/job?ms=5', COUNT)], {}, { runState });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(seen.urls.length, 3);
+}));

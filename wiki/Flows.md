@@ -17,6 +17,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [A Flow in a Flow](#a-flow-in-a-flow)
 - [Scripts](#scripts)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
+- [Wait Until Something Is Ready](#wait-until-something-is-ready)
 - [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
@@ -53,6 +54,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 |---|---|---|
 | **Start** | Where the flow starts. Holds its **inputs** (variables with a default value) and the environment to use; without one, the active environment. | next |
 | **Request** | Sends a request of a collection, with its authentication, scripts, assertions and schemas. | success, failure |
+| **Wait until** | Sends a request again and again until its response is the one expected. See [Wait Until Something Is Ready](#wait-until-something-is-ready). | ready, timeout, failure |
 | **Condition** | Checks one or more rules on a response (status, header, JSON field, body, time: the same checks as the Assertions tab) or on a variable. | true, false |
 | **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
 | **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
@@ -142,6 +144,20 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 **Try again on failure** sends the request again, after a delay, before the failure output is followed.
 
 `setNextRequest()` has no effect in a flow: the links decide. `apx.execution.skipRequest()` works.
+
+## Wait Until Something Is Ready
+
+For a job that takes time: an export being made, a deployment, an e-mail that arrives. **Wait until** sends its request, checks its rules on the response (or on a variable), and sends it again until they are true.
+
+- **Send again every**: 500 ms or more, 2 seconds at first. **For at most**: up to 20 minutes, 60 seconds at first. The time of a pause does not count, nor the time spent waiting for a free place when many requests are sent at once.
+- **ready**: the rules are true. The next blocks read that response like the one of a Request block.
+- **timeout**: the time is over and the rules are still not true.
+- **failure**: the request cannot be sent (a domain that is not allowed, a certificate that is refused), or it got no answer at all in that time.
+- An answer that does not come within the time left counts as none (the scripts of the request may take two seconds more). When earlier answers came, the next blocks read the last of them. A request that its script skips (`skipRequest()`) ends the wait by **ready**.
+
+An error status or a failed test does not stop the wait: a 404 can be what is there before the thing is ready. **timeout** and **failure** without a link stop the flow, which fails.
+
+A flow with this block needs version 1.0.0-beta.42: an older one keeps the flow but cannot run it.
 
 ## Document a Flow
 
@@ -249,6 +265,7 @@ A workspace export holds its flows; the export of a single collection does not.
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
 | Delay | 5 minutes |
+| Wait until | 20 minutes, every 500 ms at most often |
 
 In the [web version](Web-Version), flows run in the browser. Without the local agent:
 

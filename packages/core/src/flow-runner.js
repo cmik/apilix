@@ -25,7 +25,7 @@ const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
-const { checkFlow, subFlows, nodeLabel, outputsOf, variableNameError } = require('./flow-model');
+const { checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -33,6 +33,8 @@ const MAX_STEPS = 1000;
 const MAX_ALL_STEPS = 5000;
 /** Requests of a flow being sent at the same time, whatever its branches and loops. */
 const MAX_AT_ONCE = 10;
+/** What a request has left to end its scripts once its time is over, before it is no longer waited for. */
+const GIVE_UP_MS = 2000;
 const MAX_ITEM_FIELDS = 100;
 const MAX_SHOWN = 200;
 /** Variables told with each step: characters of a value, names in a step, characters in the whole run. */
@@ -269,7 +271,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
   };
   const root = { get paused() { return pausedNow(); }, get stopped() { return !!runState.stopped || over !== null; } };
   /** The flow did all it may do. */
-  const outOfTime = () => { pausedNow(); if (Date.now() - startedAt - pausedMs - (pausedAt === null ? 0 : Date.now() - pausedAt) > (options.maxRuntimeMs || MAX_RUN_RUNTIME_MS)) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
+  /** How long the run took, without its pauses. */
+  const ranFor = () => { pausedNow(); return Date.now() - startedAt - pausedMs - (pausedAt === null ? 0 : Date.now() - pausedAt); };
+  const outOfTime = () => { if (ranFor() > (options.maxRuntimeMs || MAX_RUN_RUNTIME_MS)) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
   function atLimit() {
     if (outOfTime()) return true;
     if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
@@ -518,15 +522,23 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (collectionId) for (const name of sink.collectionVariables) written.collections.get(collectionId).add(name);
     };
 
-    const sendRequest = async (node, request) => {
+    /** `limit`: what the block that waits sets, the time left (`maxTimeout`) and the tokens it keeps. */
+    const sendRequest = async (node, request, limit) => {
       const { context, kept } = contextOf(node.data.collectionId);
-      const writtenSink = newSink();
+      let writtenSink = newSink();
       let result;
-      try { result = await executeRequest(request, { ...context, writtenSink, requestId: request.id || '' }); } catch (e) {
+      let late;
+      let gaveUp;
+      try {
+        const sending = executeRequest(request, { ...context, writtenSink, requestId: request.id || '', ...limit });
+        // a database, or a script of the request, does not know the limit: its answer is no longer waited for
+        result = limit ? await Promise.race([sending, new Promise((_, no) => { late = setTimeout(() => no(gaveUp = new Error(`No answer within ${limit.maxTimeout} ms`)), limit.maxTimeout + GIVE_UP_MS); })]) : await sending;
+      } catch (e) {
+        if (e === gaveUp) writtenSink = newSink(); // what its scripts wrote is not taken: it must not count as a change
         // no token for the request, for example: it failed like one that got no answer (another attempt, the failure path)
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
-      }
+      } finally { clearTimeout(late); }
       if (result.updatedEnvironment) takeEnvironment(result.updatedEnvironment, kept);
       if (result.updatedCollectionVariables) takeCollectionVariables(node.data.collectionId, result.updatedCollectionVariables);
       if (result.updatedGlobals) takeGlobals(result.updatedGlobals);
@@ -698,6 +710,44 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { out: 'done', notes, message: `${frame.items.length} turns, ${node.data.together} at the same time` };
     }
 
+    /** How long it was held, once ready to send again: no free place, or the step of another lane. */
+    let heldMs = 0;
+    /** Between two sendings of the same request: false when the run ended meanwhile. The place of the block is free for another request until then. */
+    async function waitToSendAgain(ms) {
+      slots.give();
+      const waited = await awaitDelay(halt, ms);
+      const from = ranFor();
+      await slots.take();
+      while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
+      heldMs += ranFor() - from;
+      return !(waited === 'stopped' || halt.stopped || outOfTime());
+    }
+
+    /** The response the next blocks read, and the last one of all. */
+    function keepResponse(node, result) {
+      responses.delete(node.id); // the last one sent comes last
+      responses.set(node.id, result);
+      last = result;
+      lastCollection = node.data.collectionId;
+    }
+    const JUMPS = 'setNextRequest() has no effect in a flow: the links decide what runs next';
+    const jumps = (result) => (result.nextRequest !== undefined || result.nextRequestById !== undefined ? [JUMPS] : []);
+
+    function checkRules({ rules: wanted, match }) {
+      const rules = wanted.map((rule) => {
+        if (rule.on === 'variable') {
+          const checked = checkVariable(rule, variables(), resolve);
+          if (!checked.error) return checked;
+          return { ...checked, error: isProtected(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
+        }
+        const result = responseOf(rule.from);
+        if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
+        const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: result.error ? '' : received(result) }, { resolve });
+        return { name: checked.name, passed: checked.passed, error: checked.error ? withoutSecret(checked.error, rule.assertion.value, SECRET_RULE) : checked.error };
+      });
+      return { rules, passed: match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed) };
+    }
+
     const run = {
       start(node) {
         for (const input of node.data.inputs) {
@@ -713,22 +763,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
         let result = await sendRequest(node, request);
         let attempts = 0;
         while (attempts < node.data.retries && !succeeded(result) && !result.domainBlocked && !result.certificateRefused) {
-          slots.give(); // another request can go meanwhile
-          const waited = await awaitDelay(halt, node.data.retryDelay);
-          await slots.take();
-          while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
-          if (waited === 'stopped' || halt.stopped || outOfTime()) break;
+          if (!(await waitToSendAgain(node.data.retryDelay))) break;
           attempts++;
           result = await sendRequest(node, request);
         }
         result._retryAttempts = attempts;
-        responses.delete(node.id); // the last one sent comes last
-        responses.set(node.id, result);
-        last = result;
-        lastCollection = node.data.collectionId;
+        keepResponse(node, result);
         const ok = succeeded(result);
-        const notes = [];
-        if (result.nextRequest !== undefined || result.nextRequestById !== undefined) notes.push('setNextRequest() has no effect in a flow: the links decide what runs next');
+        const notes = jumps(result);
         const failedTests = (result.testResults || []).filter((t) => t && t.passed === false).length;
         return {
           out: ok ? 'success' : 'failure', ok, notes,
@@ -736,19 +778,40 @@ async function executePreparedFlowRun(prepared, options = {}) {
           result: { ...toResultData(request, result, turnNow()), collectionId: node.data.collectionId },
         };
       },
+      /** The same request, until the rules are true. An error status or a failed test is no reason to stop: that is what is waited for. */
+      async wait(node) {
+        const d = node.data;
+        const request = byCollection.get(d.collectionId).requests.get(d.requestId);
+        const from = ranFor() - heldMs;
+        const leftOf = () => d.timeout - (ranFor() - heldMs - from);
+        const tokens = new Map();
+        let answer = null;
+        let answered = false;
+        for (let sent = 1; ; sent++) {
+          // the last one, sent when the time is over, still has a second
+          const result = await sendRequest(node, request, { maxTimeout: Math.max(1000, leftOf()), tokens });
+          if (result.status === 401) tokens.clear();
+          if (result.grpcCode === 4 && !result.error && !(result.grpcMessageCount > 0)) result.error = 'No answer in the time left'; // its body only says so
+          result._retryAttempts = sent - 1;
+          const blocked = result.domainBlocked || result.certificateRefused; // the same the next time
+          // an answer that came before stays the one to read when this sending got none
+          if (!result.error || !answer || blocked) { answer = result; keepResponse(node, result); }
+          const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(answer), result: { ...toResultData(request, answer, turnNow()), collectionId: d.collectionId }, ...extra });
+          if (result.skipped) return told('ready', 'the script of the request skipped it: nothing to wait for');
+          answered ||= !result.error;
+          const { rules, passed: all } = checkRules(d);
+          const passed = all && !result.error; // "does not contain" is true of an answer that did not come
+          const left = leftOf();
+          if (!passed && !blocked && left > 0 && !halt.stopped && await waitToSendAgain(Math.min(d.interval, left))) continue;
+          const times = `${sent} request${sent === 1 ? '' : 's'}`;
+          if (passed) return told('ready', `ready after ${times}`, { rules });
+          if (halt.stopped && !blocked) return told(null, 'the run ended before it was ready', { rules });
+          // it answered before: it is late, not lost
+          return told(blocked || !answered ? 'failure' : 'timeout', blocked || !answered ? result.error : `not ready after ${d.timeout / 1000} s and ${times}${result.error ? ` (the last one: ${result.error})` : ''}`, { rules });
+        }
+      },
       condition(node) {
-        const rules = node.data.rules.map((rule) => {
-          if (rule.on === 'variable') {
-            const checked = checkVariable(rule, variables(), resolve);
-            if (!checked.error) return checked;
-            return { ...checked, error: isProtected(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
-          }
-          const result = responseOf(rule.from);
-          if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
-          const [checked] = evaluateAssertions([rule.assertion], { status: schemaStatus(result), headers: result.headers || {}, responseTime: result.responseTime, body: result.error ? '' : received(result) }, { resolve });
-          return { name: checked.name, passed: checked.passed, error: checked.error ? withoutSecret(checked.error, rule.assertion.value, SECRET_RULE) : checked.error };
-        });
-        const passed = node.data.match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed);
+        const { rules, passed } = checkRules(node.data);
         return { out: passed ? 'true' : 'false', rules };
       },
       async script(node) {
@@ -912,7 +975,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         visit ??= { node, seen: false };
         if ((await gate({ family, halt, graph }, visit, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
         if (halt.stopped || atLimit()) return { status: 'stopped' };
-        const sends = node.type === 'request' || node.type === 'script';
+        const sends = sendsRequest(node) || node.type === 'script';
         if (sends) {
           await slots.take();
           if (halt.stopped || atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
@@ -933,7 +996,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         if (halt.stopped) return { status: 'stopped' };
         if (done.goTo) { node = graph.nodes.get(done.goTo); continue; }
         const next = nextOf(node, done.out);
-        if (!next && done.out === 'failure') return { status: 'failed', message: `"${label}" failed: ${done.message}`, step: done.cause || step.base.step };
+        if (!next && (done.out === 'failure' || done.out === 'timeout')) return { status: 'failed', message: `"${label}" failed: ${done.message}`, step: done.cause || step.base.step };
         // the end of a path inside a loop goes back to the loop
         node = next || (frames.length > 0 ? graph.nodes.get(frames[frames.length - 1].nodeId) : undefined);
       }

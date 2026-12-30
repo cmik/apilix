@@ -123,6 +123,18 @@ describe('the list of flows', () => {
     expect(offered.some(t => t!.includes('home'))).toBe(false);
   });
 
+  it('a Wait until block: its rules read its own response, its limits are checked', () => {
+    const onPatch = vi.fn();
+    const node = { id: 'w', type: 'wait' as const, x: 0, y: 0, data: { collectionId: '', requestId: '', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], interval: 2000, timeout: 60000 } };
+    render(<BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Choose…' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Response of')).toBeNull();
+    fireEvent.change(screen.getByLabelText('For at most (seconds)'), { target: { value: '90' } });
+    expect(onPatch).toHaveBeenLastCalledWith({ timeout: 90000 }, 'timeout');
+    fireEvent.change(screen.getByLabelText('Send again every (milliseconds)'), { target: { value: '10' } });
+    expect(onPatch).toHaveBeenCalledTimes(1);
+  });
+
   it('documentation that changes elsewhere while it is open', () => {
     const save = vi.fn();
     const dialog = (text: string) => <FlowDocsDialog name="F" text={text} onSave={save} onExport={() => {}} onClose={() => {}} />;

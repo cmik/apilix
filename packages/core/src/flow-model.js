@@ -26,6 +26,9 @@ const MAX_INPUTS = 50;
 const MAX_RULES = 20;
 const MAX_RETRIES = 10;
 const MAX_WAIT_MS = 5 * 60 * 1000;
+// a Wait until block sends its request again until its rules are true
+const MIN_INTERVAL = 500;
+const MAX_UNTIL_MS = 20 * 60 * 1000; // under the time a run may take
 const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the loops themselves not counted
 const DEFAULT_LOOP = 100;
 const MAX_TOGETHER = 10; // turns of a loop at the same time
@@ -34,11 +37,12 @@ const MAX_SCRIPT = 100000;
 const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
   request: ['success', 'failure'],
+  wait: ['ready', 'timeout', 'failure'],
   condition: ['true', 'false'],
   loop: ['each', 'done'],
   parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
@@ -55,6 +59,8 @@ function outputsOf(node) {
   const count = whole(isObject(node.data) ? node.data.branches : undefined, 2, MAX_BRANCHES, 2);
   return OUTPUTS.parallel.filter((out) => !out.startsWith('b') || Number(out.slice(1)) <= count);
 }
+/** Does this block send a request of a collection, whose response the next ones can read? */
+const sendsRequest = (node) => !!node && (node.type === 'request' || node.type === 'wait');
 /** Where a value is read in a response. */
 const PICKS = ['json', 'header', 'status', 'body'];
 const VALUELESS = new Set(['exists', 'not-exists']);
@@ -181,6 +187,24 @@ function cleanValues(list, say, what) {
   return out;
 }
 
+/** The request a block sends, as it is stored: ids, and the name it had. */
+function cleanRequest(d, say, ctx) {
+  const collectionId = id(d.collectionId) || '';
+  const requestId = id(d.requestId) || '';
+  if (!requestId || !collectionId) say('has no request');
+  else if (ctx.requests && !(ctx.requests.get(collectionId) && ctx.requests.get(collectionId).has(requestId))) {
+    say(`uses a request that no longer exists${typeof d.name === 'string' && d.name ? ` ("${d.name.slice(0, 80)}")` : ''}`);
+  }
+  return { collectionId, requestId, name: text(d.name, 200) };
+}
+
+function cleanRules(d, say) {
+  const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
+  if (list.length === 0) say('has no rule');
+  if (Array.isArray(d.rules) && d.rules.length > MAX_RULES) say(`has more than ${MAX_RULES} rules`);
+  return { match: d.match === 'any' ? 'any' : 'all', rules: list.map((r, i) => cleanRule(r, say, i + 1)).filter(Boolean) };
+}
+
 const CLEAN = {
   start(d, say) {
     return { inputs: cleanValues(d.inputs, say, 'input'), environmentId: id(d.environmentId) || '' };
@@ -191,13 +215,12 @@ const CLEAN = {
     return { flowId, name: text(d.name, 200), inputs: cleanValues(d.inputs, say, 'input') };
   },
   request(d, say, ctx) {
-    const collectionId = id(d.collectionId) || '';
-    const requestId = id(d.requestId) || '';
-    if (!requestId || !collectionId) say('has no request');
-    else if (ctx.requests && !(ctx.requests.get(collectionId) && ctx.requests.get(collectionId).has(requestId))) {
-      say(`uses a request that no longer exists${typeof d.name === 'string' && d.name ? ` ("${d.name.slice(0, 80)}")` : ''}`);
-    }
-    return { collectionId, requestId, name: text(d.name, 200), retries: whole(d.retries, 0, MAX_RETRIES, 0), retryDelay: whole(d.retryDelay, 0, MAX_WAIT_MS, 1000) };
+    return { ...cleanRequest(d, say, ctx), retries: whole(d.retries, 0, MAX_RETRIES, 0), retryDelay: whole(d.retryDelay, 0, MAX_WAIT_MS, 1000) };
+  },
+  // the rules read the response it just got, never the one of another block
+  wait(d, say, ctx) {
+    const { match, rules } = cleanRules(d, say);
+    return { ...cleanRequest(d, say, ctx), match, rules: rules.map((r) => (r.on === 'response' ? { ...r, from: '' } : r)), interval: whole(d.interval, MIN_INTERVAL, MAX_WAIT_MS, 2000), timeout: whole(d.timeout, MIN_INTERVAL, MAX_UNTIL_MS, 60000) };
   },
   // `collectionId`: whose variables, domains and protected secrets it goes by; without one it cannot reach the network
   script(d, say, ctx) {
@@ -211,10 +234,7 @@ const CLEAN = {
     return { collectionId, script };
   },
   condition(d, say) {
-    const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
-    if (list.length === 0) say('has no rule');
-    if (Array.isArray(d.rules) && d.rules.length > MAX_RULES) say(`has more than ${MAX_RULES} rules`);
-    return { match: d.match === 'any' ? 'any' : 'all', rules: list.map((r, i) => cleanRule(r, say, i + 1)).filter(Boolean) };
+    return cleanRules(d, say);
   },
   loop(d, say) {
     if (d.mode !== undefined && !['list', 'count', 'variable'].includes(d.mode)) say('does not say what to go through');
@@ -253,12 +273,12 @@ const CLEAN = {
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
 
 /** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
   const own = typeof node.label === 'string' ? node.label.trim() : '';
-  const request = (node.type === 'request' || node.type === 'flow') && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
+  const request = (sendsRequest(node) || node.type === 'flow') && node.data && typeof node.data.name === 'string' ? node.data.name.trim() : '';
   return own || request || TYPE_LABEL[node.type] || 'Block';
 }
 
@@ -368,7 +388,7 @@ function checkFlow(raw, context = {}) {
   for (const n of nodes) {
     // a value can only be read in the response of a request block of this flow
     const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
-    if (sources.some((s) => s && (!byId.get(s) || byId.get(s).type !== 'request'))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
+    if (sources.some((s) => s && !sendsRequest(byId.get(s)))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
   }
   if (Array.isArray(context.flows) && nodes.some((n) => n.type === 'flow')) {
     const subs = subFlows({ id: raw.id, name: raw.name, nodes }, context.flows);
@@ -461,7 +481,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
-  NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
+  NODE_TYPES, OUTPUTS, outputsOf, sendsRequest, PICKS, TYPE_LABEL,
   readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests,
 };

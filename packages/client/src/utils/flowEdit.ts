@@ -1,6 +1,6 @@
 // Changes of a flow made in the editor, as pure functions. They work on the flow as it is stored: what this version does
 // not know is left alone (see `checkFlow` in @apilix/core/flow-model for what keeps a flow from running).
-import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, MAX_NOTE, outputsOf } from '@apilix/core/flow-model';
+import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, MAX_NOTE, outputsOf, sendsRequest } from '@apilix/core/flow-model';
 import { drawable, drawableEdges, type FlowGraph, type Point } from '@apilix/core/flow-layout';
 import type { ApilixFlow, FlowNode, FlowNodeType } from '../types';
 
@@ -21,6 +21,7 @@ export function newId(): string {
 const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   start: () => ({ inputs: [], environmentId: '' }),
   request: () => ({ collectionId: '', requestId: '', name: '', retries: 0, retryDelay: 1000 }),
+  wait: () => ({ collectionId: '', requestId: '', name: '', match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], interval: 2000, timeout: 60000 }),
   condition: () => ({ match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }] }),
   loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, together: 1, itemVar: 'item', indexVar: 'index' }),
   parallel: () => ({ branches: 2, onFailure: 'stop' }),
@@ -77,7 +78,7 @@ export function connect<G extends FlowGraph>(g: G, from: string, out: string, to
 export function requestBefore(g: FlowGraph, id: string): string | null {
   const seen = new Set([id]);
   for (const at of seen) {
-    if (at !== id && nodeOf(g, at)?.type === 'request') return at;
+    if (at !== id && sendsRequest(nodeOf(g, at))) return at;
     for (const e of g.edges) if (e.to === at) seen.add(e.from); // a Set is walked while it grows: nearest first
   }
   return null;

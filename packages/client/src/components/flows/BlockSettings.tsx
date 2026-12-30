@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
+import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
@@ -86,6 +86,15 @@ export default function BlockSettings(props: BlockSettingsProps) {
       )}
       {node.type === 'start' && <StartFields {...props} />}
       {node.type === 'request' && <RequestFields {...props} />}
+      {node.type === 'wait' && (
+        <>
+          <RequestField {...props} />
+          <ConditionFields {...props} />
+          <NumberField label="Send again every (milliseconds)" value={node.data.interval ?? 2000} min={MIN_INTERVAL} max={MAX_WAIT_MS} onChange={interval => onPatch({ interval }, 'interval')} />
+          <NumberField label="For at most (seconds)" value={Math.round(Number(node.data.timeout ?? 60000) / 1000)} min={1} max={MAX_UNTIL_MS / 1000} hint="Then “timeout”. The time of a pause does not count." onChange={s => onPatch({ timeout: s * 1000 }, 'timeout')} />
+          <p className="text-[11px] text-slate-500">An error status or a failed test does not stop it: only the rules count. “failure” is for a request that cannot be sent, or that still got no answer at the end. Without a link, “timeout” and “failure” stop the flow.</p>
+        </>
+      )}
       {node.type === 'condition' && <ConditionFields {...props} />}
       {node.type === 'loop' && <LoopFields {...props} />}
       {node.type === 'parallel' && (
@@ -213,12 +222,11 @@ function StartFields({ node, environments, suggestions, onPatch }: BlockSettings
   );
 }
 
-function RequestFields({ node, collections, onPatch, onOpenRequest }: BlockSettingsProps) {
+function RequestField({ node, collections, onPatch, onOpenRequest }: BlockSettingsProps) {
   const [choosing, setChoosing] = useState(false);
   const d = node.data;
   const collection = collections.find(c => c._id === d.collectionId);
   return (
-    <>
       <div className="space-y-1.5">
         <p className="text-[11px] font-medium text-slate-400">Request</p>
         <p className="break-words text-xs text-slate-200">{str(d.name) || 'None yet'}{collection && <span className="text-slate-500"> in {collection.info.name}</span>}</p>
@@ -228,6 +236,14 @@ function RequestFields({ node, collections, onPatch, onOpenRequest }: BlockSetti
         </div>
         {choosing && <RequestPicker collections={collections} onPick={r => { onPatch({ collectionId: r.collectionId, requestId: r.requestId, name: r.name }, ''); setChoosing(false); }} />}
       </div>
+  );
+}
+
+function RequestFields(props: BlockSettingsProps) {
+  const { node: { data: d }, onPatch } = props;
+  return (
+    <>
+      <RequestField {...props} />
       <p className="text-[11px] text-slate-500">It succeeds when its tests pass; without tests, when the status is under 400. A failure with no link stops the flow.</p>
       <NumberField label="Try again on failure" value={d.retries ?? 0} min={0} max={MAX_RETRIES} hint="Number of further attempts" onChange={retries => onPatch({ retries }, 'retries')} />
       {Number(d.retries) > 0 && <NumberField label="Wait between attempts (milliseconds)" value={d.retryDelay ?? 1000} min={0} max={MAX_WAIT_MS} onChange={retryDelay => onPatch({ retryDelay }, 'retryDelay')} />}
@@ -306,7 +322,7 @@ function ConditionFields({ node, requestBlocks, suggestions, onPatch }: BlockSet
   const patch = (i: number, change: Data, key: string) => put(rules.map((r, n) => (n === i ? { ...r, ...change } : r)), key && `rule ${i} ${key}`);
   return (
     <div className="space-y-2">
-      <Field label="Go to “true” when"><select className={fieldClass} value={node.data.match === 'any' ? 'any' : 'all'} onChange={e => onPatch({ match: e.target.value }, 'match')}><option value="all">every rule is true</option><option value="any">one of the rules is true</option></select></Field>
+      <Field label={node.type === 'wait' ? 'Go to “ready” when' : 'Go to “true” when'}><select className={fieldClass} value={node.data.match === 'any' ? 'any' : 'all'} onChange={e => onPatch({ match: e.target.value }, 'match')}><option value="all">every rule is true</option><option value="any">one of the rules is true</option></select></Field>
       {rules.map((rule, i) => (
         <div key={i} className="space-y-1.5 rounded border border-slate-700 bg-slate-900/40 p-2" role="group" aria-label={`Rule ${i + 1}`}>
           <div className="flex items-center gap-1.5">
@@ -325,7 +341,7 @@ function ConditionFields({ node, requestBlocks, suggestions, onPatch }: BlockSet
               <Comparison type="json" op={str(rule.op)} value={rule.value} suggestions={suggestions} onChange={(c, k) => patch(i, c, k)} />
             </>
           ) : (
-            <AssertionFields rule={rule} suggestions={suggestions} requestBlocks={requestBlocks} onChange={(c, k) => patch(i, c, k)} />
+            <AssertionFields rule={rule} suggestions={suggestions} requestBlocks={node.type === 'wait' ? null : requestBlocks} onChange={(c, k) => patch(i, c, k)} />
           )}
         </div>
       ))}
@@ -334,7 +350,7 @@ function ConditionFields({ node, requestBlocks, suggestions, onPatch }: BlockSet
   );
 }
 
-function AssertionFields({ rule, suggestions, requestBlocks, onChange }: { rule: Data; suggestions: VariableSuggestion[]; requestBlocks: FlowNode[]; onChange: (c: Data, key: string) => void }) {
+function AssertionFields({ rule, suggestions, requestBlocks, onChange }: { rule: Data; suggestions: VariableSuggestion[]; /** null: the response is the one of the block itself. */ requestBlocks: FlowNode[] | null; onChange: (c: Data, key: string) => void }) {
   const a = (rule.assertion && typeof rule.assertion === 'object' ? rule.assertion : { ...NEW_ROW.status }) as Data;
   const type = (str(a.type) || 'status') as AssertionType;
   const set = (change: Data, key: string) => onChange({ assertion: { ...a, ...change } }, key);
@@ -343,7 +359,7 @@ function AssertionFields({ rule, suggestions, requestBlocks, onChange }: { rule:
       {type === 'header' && <input aria-label="Header name" className={fieldClass} placeholder="content-type" value={str(a.name)} onChange={e => set({ name: e.target.value }, 'name')} />}
       {type === 'json' && <input aria-label="JSON path" className={`${fieldClass} font-mono`} placeholder="data.items[0].id" value={str(a.path)} onChange={e => set({ path: e.target.value }, 'path')} />}
       <Comparison type={type} op={str(a.op)} value={Array.isArray(a.value) ? a.value.join(', ') : a.value} suggestions={suggestions} onChange={set} />
-      <SourceField value={rule.from} requestBlocks={requestBlocks} onChange={from => onChange({ from }, 'from')} />
+      {requestBlocks && <SourceField value={rule.from} requestBlocks={requestBlocks} onChange={from => onChange({ from }, 'from')} />}
     </>
   );
 }

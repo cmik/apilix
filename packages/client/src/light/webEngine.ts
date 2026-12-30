@@ -62,7 +62,7 @@ const scriptCode = (item: any, listen: string): string => {
 /** The names scripts write, by scope, and each value written. */
 export type WrittenSink = Record<'environment' | 'collectionVariables' | 'globals', Set<string>> & { onValue?: (name: string, value: unknown) => void };
 
-export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal; writtenSink?: WrittenSink } = {}): Promise<ExecuteResult> {
+export async function executeInBrowser(payload: ExecutePayload, internal: { childDepth?: number; conditionalExecution?: boolean; iteration?: number; schemaCheck?: ((item: unknown, result: unknown) => { name: string; skipped?: boolean } | null) | null; signal?: AbortSignal; writtenSink?: WrittenSink; /** Sent by a block that waits: the time it has left. */ maxTimeout?: number } = {}): Promise<ExecuteResult> {
   const started = Date.now();
   const item: any = payload.item;
   const req = item?.request || {};
@@ -242,7 +242,8 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   }
 
   const settings = { ...(req.requestSettings || {}), ...(payload.requestSettings || {}) };
-  const timeout = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : webSettings.requestTimeout;
+  const own = typeof settings.timeout === 'number' && settings.timeout >= 0 ? settings.timeout : webSettings.requestTimeout;
+  const timeout = internal.maxTimeout ? Math.min(own > 0 ? own : Infinity, internal.maxTimeout) : own;
   if (typeof settings.sslVerification === 'boolean' || settings.proxyEnabled === true) warnings.push('Proxy and certificate settings are not available in the web version: the browser decides.');
   if (settings.followRedirects === false) warnings.push('"Follow redirects: off" is not available in the web version: redirects are followed.');
   try { new URL(url); } catch {
@@ -265,7 +266,10 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   const ctl = new AbortController();
   // the Runner's Stop cancels the request in flight (a call without time limit would block it for ever)
   if (internal.signal?.aborted) ctl.abort(); else internal.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
-  const timer = timeout > 0 ? setTimeout(() => ctl.abort(), timeout) : undefined; // 0 means no limit, as on the server
+  // the time of a block counts from the start, its script included: a request that is late is not sent
+  const left = internal.maxTimeout ? Math.min(timeout, internal.maxTimeout - (Date.now() - started)) : timeout;
+  if (internal.maxTimeout && left <= 0) ctl.abort();
+  const timer = left > 0 ? setTimeout(() => ctl.abort(), left) : undefined; // 0 means no limit, as on the server
   const sentAt = Date.now(); // the time of the call alone: not the scripts, not the child requests
   let res: Response;
   let bytes: Uint8Array;

@@ -110,6 +110,14 @@ test('flow docs: a block that is gone, a branch that fails, a check of a type, a
   assert.match(make('html', f).content, /in the response of a block that is no longer there/);
 });
 
+test('flow docs: a Wait until block', () => {
+  const rules = [{ on: 'response', from: '', assertion: { type: 'json', path: 'state', op: 'equals', value: 'done' } }];
+  const f = { id: 'w', name: 'W', version: 1, nodes: [n('s', 'start'), n('w', 'wait', { collectionId: 'c', requestId: 'login', rules, interval: 2000, timeout: 60000 })], edges: [e('s', 'next', 'w')] };
+  const { content } = make('markdown', f);
+  assert.match(content, /\("Login" of the collection "Shop"\)\. It is sent every 2 s, for 60 s at most, until this is true:\n\n- JSON state equals "done"\n\nThen:\n\n- timeout → the flow fails\n- failure → the flow fails/);
+  assert.match(content, /\| Login \| POST/);
+});
+
 test('flow docs: a query or a form in a sentence, fences of every kind, a branch that goes back', () => {
   const { redactSentence } = require('../src/docs/flow-text');
   for (const text of ['GET /login?ids=1,2&token=abc123def failed', 'GET /login?name=a b&token=abc123def', 'ada:hunt,abc123def@api.test/x is down', 'see /x#token=abc123def now']) assert.doesNotMatch(redactSentence(text), /abc123def/, text);

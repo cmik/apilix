@@ -39,7 +39,8 @@ async function startServer({ credentials, onCall } = {}) {
       const trailer = new grpc.Metadata(); trailer.add('x-trailer', 'yes');
       cb(null, { message: `Hello ${call.request.name}`, big: '9007199254740993', raw: Buffer.from('hi'), mood: call.request.mood }, trailer);
     },
-    Countdown: (call) => { for (let i = call.request.from; i > 0; i--) call.write({ n: i }); call.end(); },
+    // a negative number: the stream stays open, after one message below -1
+    Countdown: (call) => { if (call.request.from < 0) { call.sendMetadata(new grpc.Metadata()); if (call.request.from < -1) call.write({ n: 1 }); return; } for (let i = call.request.from; i > 0; i--) call.write({ n: i }); call.end(); },
     Fail: (call, cb) => { const md = new grpc.Metadata(); md.add('x-why', 'because'); cb({ code: grpc.status.NOT_FOUND, details: 'no such user', metadata: md }); },
     Slow: (call, cb) => { setTimeout(() => cb(null, { message: 'late' }), 1500); },
     Echo: (call, cb) => cb(null, { tags: call.request.tags, counts: call.request.counts, seen_metadata: call.metadata.get('x-token').join(','), seen_auth: call.metadata.get('authorization').join(',') }),

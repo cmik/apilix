@@ -350,3 +350,16 @@ test('a flow that already runs in circles can be renamed', () => {
   const doc = workspace([calls('a', 'A', 'b'), calls('b', 'B', 'a')]);
   assert.equal(patch(doc, { flow: 'a', name: 'New' }).doc.flows[0].name, 'New');
 });
+
+test('a wait block is written with its request, read back the same, and found by that request', () => {
+  const doc = workspace();
+  const rules = [{ on: 'response', assertion: { type: 'json', path: 'state', op: 'equals', value: 'done' } }];
+  const blocks = [start({ next: 'w' }), { id: 'w', type: 'wait', collection: C, request: 'Get', settings: { rules, interval: 1000, timeout: 30000 }, outputs: { ready: 'v' } }, { id: 'v', type: 'variable', settings: { name: 'x', mode: 'response', from: 'w', path: 'id' } }];
+  const next = create(doc, { name: 'F', blocks }).doc;
+  assert.deepEqual(next.flows[0].nodes[1].data, { collectionId: 'c1', requestId: 'r1', name: 'Get', match: 'all', rules: [{ ...rules[0], from: '' }], interval: 1000, timeout: 30000 });
+  const shown = show(next, 'F');
+  assert.deepEqual([shown.blocks[1].collection, shown.blocks[1].request, shown.blocks[1].name, shown.blocks[1].outputs, shown.problems], [C, 'r1', 'Get', { ready: 'v' }, []]);
+  assert.equal(create(next, { flow: 'F', blocks: shown.blocks }).changes[0].includes('no change'), true);
+  assert.equal(publicFlows(next, FILE, 'r1').length, 1);
+  refused(() => create(doc, { name: 'G', blocks: [start({ next: 'w' }), { id: 'w', type: 'wait', settings: { rules } }] }), /a wait block needs "collection" and "request"/);
+});

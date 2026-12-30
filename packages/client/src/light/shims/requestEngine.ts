@@ -27,6 +27,8 @@ interface RunnerContext {
   writtenSink?: WrittenSink;
   /** Stops the request being sent. A flow has its own; the Runner uses the one of `setRunSignal`. */
   signal?: AbortSignal;
+  /** The time left to the block that sends it. */
+  maxTimeout?: number;
 }
 
 // The Runner stops the request in flight through the signal of the run it is executing (set by webRunner).
@@ -46,7 +48,7 @@ export async function executeRequest(item: ExecutePayload['item'], ctx: RunnerCo
     schemas: ctx.schemaRegistry,
     secretKeys: ctx.secretKeys,
     allowedDomains: ctx.allowedDomains ?? undefined,
-  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, writtenSink: ctx.writtenSink, signal: ctx.signal ?? runSignal });
+  }, { childDepth: ctx.childDepth, conditionalExecution: ctx.conditionalExecution, iteration: ctx.iteration, schemaCheck: ctx.schemaCheck, writtenSink: ctx.writtenSink, signal: ctx.signal ?? runSignal, maxTimeout: ctx.maxTimeout });
 }
 
 /** As in request-engine.js: the last one wins. */

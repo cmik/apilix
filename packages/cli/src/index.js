@@ -1622,8 +1622,11 @@ async function runFlowCommand(args, io) {
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);
-    await sqlApi.closeAll();
-    await mongoApi.closeAll();
+    // a query that a block no longer waits for can hold its connection as long as the server wants
+    let stuck;
+    const closed = await Promise.race([sqlApi.closeAll().then(() => mongoApi.closeAll()).then(() => true), new Promise((done) => { stuck = setTimeout(done, 3000, false); })]);
+    clearTimeout(stuck);
+    if (!closed && io.stdout === process.stdout) setTimeout(() => process.stdout.write('', () => process.exit()), 200).unref(); // once the report is written
   }
 }
 

@@ -1,4 +1,4 @@
-import { nodeLabel, subFlows } from '@apilix/core/flow-model';
+import { nodeLabel, sendsRequest, subFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppState, FlowNode } from '../types';
 import { drawable } from '../utils/flowEdit';
 import { findItemInTree, resolveInheritedAuth } from '../utils/treeHelpers';
@@ -10,7 +10,7 @@ const SENT_AUTH = new Set(['noauth', 'inherit', 'bearer', 'basic', 'apikey']);
 /** What the browser cannot do of one block, or null. */
 function limitOf(node: FlowNode, collections: Sources['collections']): string | null {
   if (node.type === 'script') return /\.\s*db\b/.test(String(node.data.script ?? '')) ? 'its script asks a database, which a browser cannot do' : null;
-  if (node.type !== 'request') return null;
+  if (!sendsRequest(node)) return null;
   const collection = collections.find(c => c._id === node.data.collectionId);
   const request = collection && findItemInTree(collection.item, String(node.data.requestId))?.request;
   if (!collection || !request) return null; // told by checkFlow
@@ -39,7 +39,7 @@ export function webFlowNotes(flow: ApilixFlow, sources: Sources): Array<{ level:
       }
     }
   }
-  const sending = [flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => n.type === 'request' || (n.type === 'script' && /executeRequest/.test(String(n.data.script ?? '')))).length;
+  const sending = [flow, ...subFlows(flow, flows).flows].flatMap(f => drawable(f.nodes)).filter(n => sendsRequest(n) || (n.type === 'script' && /executeRequest/.test(String(n.data.script ?? '')))).length;
   const hasCookies = Object.values(sources.cookieJar ?? {}).some(list => Array.isArray(list) && list.length > 0);
   if (sending > 1 || (sending > 0 && hasCookies)) notes.push({ level: 'warning', message: 'Cookies are neither sent nor kept from one request to the next in the web version: an API that signs in with a cookie needs the local agent' });
   return notes;
