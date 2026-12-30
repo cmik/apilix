@@ -13,6 +13,8 @@ export interface WsdlOperation {
   complexTypes?: Record<string, Array<{ name: string; type: string }>>;
 }
 
+const WSDL_SOAP12_NS = 'http://schemas.xmlsoap.org/wsdl/soap12/';
+
 function allDescendants(root: Document | Element): Element[] {
   return Array.from(root.getElementsByTagName('*'));
 }
@@ -58,7 +60,8 @@ export function isWsdlContent(text: string, filename?: string): boolean {
 function parseComplexTypes(
   doc: Document,
 ): Record<string, Array<{ name: string; type: string }>> {
-  const types: Record<string, Array<{ name: string; type: string }>> = {};
+  // no prototype: the names come from the file ("constructor", "__proto__")
+  const types: Record<string, Array<{ name: string; type: string }>> = Object.create(null);
   byLocalName(doc, 'complexType').forEach(ct => {
     const typeName = ct.getAttribute('name');
     if (!typeName) return;
@@ -84,7 +87,7 @@ function parseSchemaElements(
   doc: Document,
   complexTypes: Record<string, Array<{ name: string; type: string }>>,
 ): Record<string, Array<{ name: string; type: string }>> {
-  const elements: Record<string, Array<{ name: string; type: string }>> = {};
+  const elements: Record<string, Array<{ name: string; type: string }>> = Object.create(null);
   byLocalName(doc, 'schema').forEach(schema => {
     Array.from(schema.children).forEach(el => {
       if (el.localName !== 'element') return;
@@ -134,7 +137,7 @@ export function parseWsdl(xml: string): WsdlOperation[] {
 
   // Build message-name → parts map (tracking element= vs type= references)
   interface RawPart { name: string; type: string; elementRef: string | null; }
-  const messageRawParts: Record<string, RawPart[]> = {};
+  const messageRawParts: Record<string, RawPart[]> = Object.create(null);
   byLocalName(doc, 'message').forEach(msg => {
     const msgName = msg.getAttribute('name') ?? '';
     const parts = byLocalName(msg, 'part').map(p => ({
@@ -202,6 +205,18 @@ const XSD_PRIMITIVES = new Set([
   'anyURI', 'base64Binary', 'hexBinary', 'anyType', '',
 ]);
 
+/** Types that use each other several times multiply at each level: past this many fields, types are no longer expanded. */
+const MAX_ENVELOPE_FIELDS = 2000;
+
+function escapeXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** A name from the WSDL, usable as an XML element name. */
+function xmlName(s: string): string {
+  return s.replace(/[^\p{L}\p{M}\p{N}_.\-:]/gu, '_');
+}
+
 /**
  * Recursively builds XML for a list of fields.
  * When a field type is a known complex type it is expanded inline.
@@ -212,24 +227,27 @@ function buildFieldsXml(
   complexTypes: Record<string, Array<{ name: string; type: string }>>,
   depth: number,
   visited: Set<string>,
+  budget: { left: number },
 ): string {
   const pad = '  '.repeat(depth);
+  budget.left -= fields.length;
   return fields
     .map(f => {
+      const name = xmlName(f.name);
       const childFields = complexTypes[f.type];
-      if (childFields && !XSD_PRIMITIVES.has(f.type) && !visited.has(f.type)) {
-        const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.type]));
-        return `${pad}<${f.name}>\n${inner}\n${pad}</${f.name}>`;
+      if (childFields && budget.left > 0 && !XSD_PRIMITIVES.has(f.type) && !visited.has(f.type)) {
+        const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.type]), budget);
+        return `${pad}<${name}>\n${inner}\n${pad}</${name}>`;
       }
-      return `${pad}<${f.name}>${f.type || 'string'}</${f.name}>`;
+      return `${pad}<${name}>${escapeXml(f.type || 'string')}</${name}>`;
     })
     .join('\n');
 }
 
 /** Generates a starter SOAP envelope for an operation. */
 export function buildEnvelope(op: WsdlOperation, version: '1.1' | '1.2'): string {
-  const ns = op.namespace ? ` xmlns:tns="${op.namespace}"` : '';
-  const bodyEl = op.bodyElement ?? op.name;
+  const ns = op.namespace ? ` xmlns:tns="${escapeXml(op.namespace)}"` : '';
+  const bodyEl = xmlName(op.bodyElement ?? op.name);
   const ct = op.complexTypes ?? {};
 
   let paramsXml: string;
@@ -237,10 +255,10 @@ export function buildEnvelope(op: WsdlOperation, version: '1.1' | '1.2'): string
     paramsXml = `      <!-- parameters -->`;
   } else if (op.bodyElement) {
     // Document-literal: expand fields recursively, unqualified names
-    paramsXml = buildFieldsXml(op.inputParts, ct, 3, new Set());
+    paramsXml = buildFieldsXml(op.inputParts, ct, 3, new Set(), { left: MAX_ENVELOPE_FIELDS });
   } else {
     // RPC-style: parts use tns: prefix, self-closing placeholder
-    paramsXml = op.inputParts.map(p => `      <tns:${p.name}/>`).join('\n');
+    paramsXml = op.inputParts.map(p => `      <tns:${xmlName(p.name)}/>`).join('\n');
   }
 
   if (version === '1.2') {
@@ -304,7 +322,7 @@ export function parseWsdlToCollection(
 
   const SOAP_ADDRESS_NAMESPACES = new Set([
     'http://schemas.xmlsoap.org/wsdl/soap/',
-    'http://schemas.xmlsoap.org/wsdl/soap12/',
+    WSDL_SOAP12_NS,
   ]);
 
   const findSoapAddressLocation = (root: Document): string | null => {
@@ -342,13 +360,10 @@ export function parseWsdlToCollection(
     findSoapAddressLocation(doc) ??
     (wsdlUrl ? wsdlUrl.replace(/[?#].*$/, '') : '');
 
-  // SOAP version: detect by whether a soap12:binding element is actually declared.
-  // We check the raw XML for the WSDL SOAP 1.2 namespace being used as a binding —
+  // SOAP version: detect by whether a SOAP 1.2 binding element is actually declared, whatever its prefix —
   // NOT just the soap-envelope namespace (which can appear in schema sections of any WSDL).
   // Default to SOAP 1.1 when ambiguous; most real-world services are SOAP 1.1.
-  const isSoap12 =
-    xml.includes('http://schemas.xmlsoap.org/wsdl/soap12/') &&
-    /<[^>]*soap12:[^>]*binding/i.test(xml);
+  const isSoap12 = byLocalName(doc, 'binding').some(el => el.namespaceURI === WSDL_SOAP12_NS);
   const version: '1.1' | '1.2' = isSoap12 ? '1.2' : '1.1';
 
   const operations = parseWsdl(xml);
