@@ -409,7 +409,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
           {issues.length > 0 && (
             <div className="relative">
-              <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} note${issues.length > 1 ? 's' : ''}`}</button>
+              <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} warning${issues.length > 1 ? 's' : ''}`}</button>
               {showProblems && (
                 <ul className="fixed inset-x-2 z-30 mt-1 max-h-80 overflow-y-auto md:absolute md:inset-x-auto md:right-0 md:top-full md:w-80 rounded border border-slate-600 bg-slate-800 py-1 text-xs shadow-xl" aria-label="Problems">
                   {issues.map((i, n) => <li key={n}><button type="button" disabled={!i.nodeId} className={`w-full px-3 py-1.5 text-left hover:bg-slate-700 ${i.level === 'error' ? 'text-amber-300' : 'text-slate-400'}`} onClick={() => { show(i.nodeId!); setShowProblems(false); }}>{i.message}</button></li>)}
