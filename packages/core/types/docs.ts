@@ -157,6 +157,8 @@ export interface DocsResult {
   mimeType: string;
   extension: string;
   warnings: string[];
+  /** Flows only: the title of the page, without what is redacted. */
+  title?: string;
   /** OpenAPI only: the spec object (pre-serialization). */
   spec?: Record<string, unknown>;
 }

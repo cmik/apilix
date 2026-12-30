@@ -41,7 +41,9 @@ function masker(values) {
 const isSentence = (t) => !/^\s*[{[<]/.test(t) && !/"\s*:/.test(t) && t.split('&').some((pair) => /\S\s+\S/.test(pair.split('=', 1)[0]));
 
 /** What the user writes, which is cut when it is too long. */
-const WRITTEN = new Set(['description', 'note', 'message', 'label']);
+const WRITTEN = new Set(['description', 'note', 'message', 'label', 'name', 'path', 'value', 'text']);
+/** More than what is kept of any of them: the time to read a text stays bounded. */
+const MAX_WRITTEN = 25000;
 
 /** `mask` for every text, `clean` for those that are cut. */
 function maskDeep(v, mask, clean, depth = 0) {
@@ -98,7 +100,12 @@ function buildFlowDoc(raw, context, options) {
   const inc = options.includeCredentials === true;
   const mask = masker(options.secretValues);
   const text = (v) => redact.redactUrlsInText(mask(String(v ?? '')), inc, true);
-  const long = (v) => { const t = mask(String(v ?? '')); return text(isSentence(t) ? t.replace(/\S*=\S*/g, (word) => redact.redactBodyText(word, inc)) : redact.redactBodyText(t, inc)); };
+  const long = (v) => {
+    const t = mask(String(v ?? '')).slice(0, MAX_WRITTEN);
+    if (inc) return t;
+    // "user=ada password=..." is a sentence too: its words are read one by one
+    return text((isSentence(t) ? t : redact.redactBodyText(t, inc)).split(/(\s+)/).map((word) => (word.includes('=') && !/^[<{[]/.test(word) ? redact.redactBodyText(word, inc) : word)).join(''));
+  };
   // before anything is cut: the beginning of a secret, or a URL without the end of its password, would not be recognised
   const { flow, issues } = checkFlow(maskDeep(raw, mask, long), { collections: context.collections, environments: context.environments, ...(Array.isArray(context.flows) ? { flows: context.flows } : {}) });
   if (!flow) throw new Error(issues[0].message);
@@ -158,11 +165,18 @@ function buildFlowDoc(raw, context, options) {
   const label = (n) => text(nodeLabel(n));
   // in a branch of a Parallel block, a failure that is not linked ends the branch: the Parallel block says what comes next
   const inBranch = new Set();
-  for (const n of order.filter((x) => x.type === 'parallel')) {
-    const before = new Set([n.id]); // a link to one of these goes back: it ends the branch
-    for (const at of before) for (const e of flow.edges) if (e.to === at) before.add(e.from); // a Set is walked while it grows
-    const mine = new Set([...next.get(n.id)].filter(([out, to]) => out.startsWith('b') && !before.has(to)).map(([, to]) => to));
-    for (const at of mine) { inBranch.add(at); for (const to of next.get(at).values()) if (!before.has(to)) mine.add(to); }
+  const entered = new Set();
+  // as the runner goes: a link to a block it is in ends the turn or the branch
+  const enter = [{ id: flow.nodes.find((n) => n.type === 'start')?.id, around: [], branch: false }];
+  while (enter.length > 0) {
+    const { id, around, branch } = enter.shift();
+    if (!next.has(id) || entered.has(id) || around.includes(id)) continue;
+    entered.add(id);
+    if (branch) inBranch.add(id);
+    for (const [out, to] of next.get(id)) {
+      const inside = out === 'each' || /^b\d$/.test(out);
+      enter.push({ id: to, around: inside ? [...around, id] : around, branch: branch || /^b\d$/.test(out) });
+    }
   }
   const steps = order.map((n) => {
     const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(out), to: next.get(n.id).get(out) }));
@@ -343,7 +357,7 @@ function renderFlowMarkdown(doc) {
  * @param {object} flow The flow as it is stored.
  * @param {{ collections?: object[], environments?: object[], flows?: object[] }} context The workspace it belongs to.
  * @param {object} [options] `format` ('html' by default, or 'markdown'), `theme`, `renderImages`, `includeCredentials`, `secretValues`.
- * @returns {{ format: string, content: string, mimeType: string, extension: string, warnings: string[] }}
+ * @returns {{ format: string, content: string, mimeType: string, extension: string, warnings: string[], title: string }}
  * @throws {Error} On an unsupported format, or a flow this version cannot read.
  */
 function generateFlowDocs(flow, context, options) {
@@ -351,8 +365,8 @@ function generateFlowDocs(flow, context, options) {
   if (!FORMATS.includes(opts.format)) throw new Error(`Unsupported format "${opts.format}" for a flow. Use one of: ${FORMATS.join(', ')}`);
   const doc = buildFlowDoc(flow, isObject(context) ? context : {}, opts);
   return opts.format === 'html'
-    ? { format: 'html', content: renderFlowHtml(doc, opts), mimeType: 'text/html', extension: 'html', warnings: doc.warnings }
-    : { format: 'markdown', content: renderFlowMarkdown(doc), mimeType: 'text/markdown', extension: 'md', warnings: doc.warnings };
+    ? { format: 'html', content: renderFlowHtml(doc, opts), mimeType: 'text/html', extension: 'html', warnings: doc.warnings, title: doc.title }
+    : { format: 'markdown', content: renderFlowMarkdown(doc), mimeType: 'text/markdown', extension: 'md', warnings: doc.warnings, title: doc.title };
 }
 
 module.exports = { generateFlowDocs };

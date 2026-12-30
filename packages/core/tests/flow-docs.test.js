@@ -123,3 +123,26 @@ test('flow docs: a query or a form in a sentence, fences of every kind, a branch
   const f = only({}, [n('s', 'start'), n('p', 'parallel', { branches: 2 }), n('a', 'delay', { ms: 1 }), n('z', 'request', { collectionId: 'c', requestId: 'login' })], [e('s', 'next', 'p'), e('p', 'b1', 'a'), e('a', 'next', 'p'), e('p', 'done', 'z')]);
   assert.doesNotMatch(make('markdown', f).content, /the branch fails/);
 });
+
+test('flow docs: fences that are not sure, credentials of every kind, long texts, a branch that goes back', () => {
+  const { redactUrlsInText } = require('../src/docs/doc-redact');
+  const { workspaceSecrets } = require('../src/flow-model');
+  const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
+  const md = (description, more = {}) => make('markdown', only({ description, ...more })).content;
+  const tag = '<script>1</script>';
+  for (const text of [`  \`\`\`\ncode\n\`\`\`\n${tag}`, `para\n2. \`\`\`\n   ${tag}`, `| a | b |\n|---|---|\n| \` ${tag} | \` |`, `\`\`\`\nfoo\r\`\`\`\r${tag}`, `\`\`\`\n\`\`\`\u00a0\n\`\`\`\n${tag}`, `> \`\`\`\n${tag}`, `- a\n\n  \`\`\`\n${tag}`]) assert.doesNotMatch(md(text), /<script/, JSON.stringify(text));
+  assert.ok(md('  ```\ncode\n```').includes('code\n```\n\n```mermaid'));
+  for (const text of ['username=ada password=hunter2hunter2', 'user=ada\npassword=hunter2hunter2', 'password=hunter2hunter2 x']) assert.doesNotMatch(md(text), /hunter2/, text);
+  assert.doesNotMatch(md('', { name: `${'n '.repeat(50)} https://ada:hunter2hunter2@api.test` }), /hunter2/);
+  assert.doesNotMatch(redactUrlsInText('GET /login?password=ab,cd12345 failed', false, true), /cd12345/);
+  const secrets = workspaceSecrets({ environments: [{ values: [{ key: 't', value: 'typedsecret1', type: 'secret' }, { key: 'pin', value: 12345678, secret: true }, { key: 'no', value: 'shown', type: 'secret', secret: false }] }] });
+  assert.deepEqual([...secrets], ['typedsecret1', '12345678']);
+  assert.equal(make('markdown', only({ name: 'Login password=hunter2hunter2' })).title, 'Login password=<redacted>');
+  const from = Date.now();
+  md(`a b ${'x'.repeat(200000)}`);
+  make('markdown', only({}, [n('s', 'start', { inputs: Array.from({ length: 50 }, (_, i) => ({ name: `i${i}`, value: `a b ${'x'.repeat(19000)}` })) })]));
+  assert.ok(Date.now() - from < 3000);
+  const back = (edges) => make('markdown', only({}, [n('s', 'start'), n('l', 'loop', { mode: 'count', count: '2' }), n('p', 'parallel', { branches: 2 }), n('a', 'request', { collectionId: 'c', requestId: 'login' }), n('z', 'request', { collectionId: 'c', requestId: 'login' })], edges)).content;
+  assert.match(back([e('s', 'next', 'p'), e('p', 'b1', 'a'), e('a', 'success', 'p'), e('p', 'done', 'z')]), /### 3\. Request[\s\S]*?the branch fails[\s\S]*### 4\. Request[\s\S]*?the flow fails/);
+  assert.equal(back([e('s', 'next', 'l'), e('l', 'each', 'p'), e('p', 'b1', 'a'), e('a', 'success', 'l'), e('l', 'done', 'z')]).match(/the branch fails/g).length, 1);
+});

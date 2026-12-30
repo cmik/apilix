@@ -5,7 +5,6 @@ import type { ApilixFlow, DocsResult, DocsTheme } from '../../types';
 import { docsFilename, previewHtml } from '../../utils/docsExport';
 import { knownSecrets } from '../../utils/flowInputs';
 import { saveResponseToFile } from '../../utils/responseFileSave';
-import { maskSecrets } from '../../utils/secretMask';
 import { useToast } from '../Toast';
 import { buttonClass, primaryClass } from './flowUi';
 
@@ -33,7 +32,7 @@ export default function FlowDocsExport({ flow, onClose }: { flow: ApilixFlow; on
     if (!result) return;
     setSaving(true);
     try {
-      const saved = await saveResponseToFile(docsFilename(maskSecrets(flow.name, knownSecrets(state)), result), result.content, result.mimeType);
+      const saved = await saveResponseToFile(docsFilename(result.title ?? 'flow', result), result.content, result.mimeType);
       if (!saved.ok) toast.error(`Export failed: ${saved.error}`);
       else if (!saved.canceled) { toast.success('Documentation exported.'); onClose(); }
     } finally { setSaving(false); }

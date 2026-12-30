@@ -429,13 +429,14 @@ function firstWords(markdown, max = 160) {
 /** The values of a workspace that are flagged secret, those of a computer or a session included. The short ones are left out: they would be found everywhere. */
 function workspaceSecrets(workspace) {
   const secrets = new Set();
-  const add = (v) => { if (typeof v === 'string' && v.length >= 4) secrets.add(v); };
+  const add = (v) => { const s = typeof v === 'number' ? String(v) : v; if (typeof s === 'string' && s.length >= 4) secrets.add(s); };
+  const isSecret = (v) => v.secret === true || (v.type === 'secret' && v.secret !== false);
   const rows = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
   const own = (o, key) => (isObject(o) && Object.prototype.hasOwnProperty.call(o, key) ? o[key] : undefined);
-  for (const v of rows(workspace.environments).flatMap((e) => rows(e.values))) if (v.secret) add(v.value);
+  for (const v of rows(workspace.environments).flatMap((e) => rows(e.values))) if (isSecret(v)) add(v.value);
   for (const [name, meta] of Object.entries(isObject(workspace.globalVariableMeta) ? workspace.globalVariableMeta : {})) if (isObject(meta) && meta.secret) add(own(workspace.globalVariables, name));
   for (const c of rows(workspace.collections)) {
-    for (const v of rows(c.variable)) if (v.secret || v.type === 'secret') { add(v.value); add(own(own(workspace.collectionVariables, c._id), v.key)); }
+    for (const v of rows(c.variable)) if (isSecret(v)) { add(v.value); add(own(own(workspace.collectionVariables, c._id), v.key)); }
   }
   return secrets;
 }
