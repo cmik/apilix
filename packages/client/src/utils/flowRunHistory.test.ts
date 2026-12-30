@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyFlowEvent, getFlowRun, resetFlowRuns, showPastRun, type FlowRun, type FlowStep } from './flowRun';
-import { compactSteps, forgetLostRuns, forgetRun, forgetRunsOf, getPastRuns, historyOn, keepRun, loadPastRuns, MAX_RUN_KEPT, MAX_TEXT_KEPT, readPastRun, resetPastRuns, RUNS_PER_FLOW } from './flowRunHistory';
+import { applyFlowEvent, clearFlowRun, getFlowRun, resetFlowRuns, showPastRun, startFlowRun, type FlowRun, type FlowStep } from './flowRun';
+import { compactSteps, forgetLostRuns, forgetRun, forgetRunsOf, getPastRuns, historyOn, keepRun, loadPastRuns, MAX_RUN_KEPT, MAX_TEXT_KEPT, readPastRun, resetPastRuns, RUNS_KEPT, RUNS_PER_FLOW } from './flowRunHistory';
 import { deleteWorkspace, writeWorkspace } from './storageDriver';
 
 const step = (extra: Partial<FlowStep> = {}): FlowStep => ({ step: 1, nodeId: 'a', type: 'request', label: 'A', path: [], out: 'success', ok: true, durationMs: 5, ...extra });
@@ -69,9 +69,9 @@ describe('past runs of the flows', () => {
     expect((await readPastRun('w', getPastRuns('w')![0].id))!.steps[0]).toMatchObject({ bodyCut: true });
   });
 
-  it('a long run lets go of its first steps, not of the last ones', () => {
+  it('a long run lets go of its first steps, not of the last ones', async () => {
     const big = Array.from({ length: 1000 }, (_, i) => step({ step: i, result: result('x'.repeat(MAX_TEXT_KEPT * 2), { headers: { a: 'b' } }), variables: [{ name: 'v', scope: 'flow', text: 'y'.repeat(500) }] }));
-    const kept = compactSteps(big, []);
+    const kept = await compactSteps(big, []);
     expect(kept.length).toBe(1000);
     expect([kept[999].bodyCut, kept[999].result!.body!.length, kept[0].bodyDropped, kept[0].result!.body, kept[0].variablesCut]).toEqual([true, MAX_TEXT_KEPT, true, '', true]);
     expect(JSON.stringify(kept).length).toBeLessThan(MAX_RUN_KEPT * 1.3);
@@ -110,7 +110,49 @@ describe('past runs of the flows', () => {
     const past = getPastRuns('w')![0];
     showPastRun('w f', past, (await readPastRun('w', past.id))!);
     const shown = getFlowRun('w f')!;
-    expect([[...shown.taken], shown.nodes.get('a')!.state, shown.lastStatus]).toEqual([['b1 p', 'b2 p'], 'failed', undefined]);
+    expect([[...shown.taken], shown.nodes.get('a')!.state, shown.live]).toEqual([['b1 p', 'b2 p'], 'failed', undefined]);
+  });
+
+  it('a secret in base64, or at the place where a text is cut, is not written; ids and addresses stay right', async () => {
+    const secret = 'test-S3cret';
+    const [kept] = await compactSteps([step({ nodeId: `n-${secret}`, result: result(`{"h":"Basic ${btoa(`user:${secret}`)}","n":"ordinary-words-here"}`, { requestId: `${secret}-login`, url: 'http://localhost:3000/users/ada@example.com' }) })], [secret]);
+    expect(kept.result!.body).toBe('{"h":"Basic ••••••••","n":"ordinary-words-here"}');
+    expect([kept.nodeId, kept.result!.requestId, kept.result!.url]).toEqual([`n-${secret}`, `${secret}-login`, 'http://localhost:3000/users/ada@example.com']);
+    for (let at = MAX_TEXT_KEPT - 40; at < MAX_TEXT_KEPT + 40; at++) {
+      const [cut] = await compactSteps([step({ result: result(`${secret} ${'é'.repeat(at - 12)}${secret}${'é'.repeat(200)}`) })], [secret]);
+      expect(cut.result!.body).not.toMatch(/tes|S3/);
+      expect(cut.bodyCut).toBe(true);
+    }
+  });
+
+  it('a huge log does not take the place of the other steps', async () => {
+    const kept = await compactSteps([step({ result: result('small', { headers: { a: 'b' } }) }), step({ type: 'script', result: result('', { scriptLogs: [{ level: 'log', args: ['x'.repeat(2_100_000)] }] }) })], []);
+    expect([kept[0].result!.body, kept[0].result!.headers, kept[0].bodyDropped]).toEqual(['small', { a: 'b' }, undefined]);
+    expect((kept[1].result!.scriptLogs![0].args[0] as string).length).toBe(MAX_TEXT_KEPT);
+  });
+
+  it('a flow that seldom runs keeps its runs when others run often', async () => {
+    await keepRun('w', 'monthly', run(1), []);
+    for (let f = 0; f < 21; f++) for (let i = 0; i < RUNS_PER_FLOW; i++) await keepRun('w', `f${f}`, run(1000 + f * 100 + i), []);
+    const all = getPastRuns('w')!;
+    expect([all.length, all.filter(r => r.flowId === 'monthly').length]).toEqual([RUNS_KEPT, 1]);
+  });
+
+  it('closing a past run shows the last one again', () => {
+    const past = { id: 'p', startedAt: 1, durationMs: 1, message: '', status: 'failed' as const };
+    showPastRun('w g', past, { steps: [step()] });
+    clearFlowRun('w g');
+    expect(getFlowRun('w g')).toBeUndefined();
+    let live: FlowRun | undefined;
+    return startFlowRun('w g', {}, () => {}, { onEnd: r => { live = r; } }).then(() => {
+      showPastRun('w g', past, { steps: [step()] });
+      showPastRun('w g', { ...past, id: 'q' }, { steps: [] });
+      expect(getFlowRun('w g')!.live).toBe(live);
+      clearFlowRun('w g');
+      expect(getFlowRun('w g')).toBe(live);
+      clearFlowRun('w g');
+      expect(getFlowRun('w g')).toBeUndefined();
+    });
   });
 
   it('a list that cannot be read is not replaced; a damaged one starts again and its files go', async () => {

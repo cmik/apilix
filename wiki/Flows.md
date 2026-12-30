@@ -203,7 +203,7 @@ A run goes on when you look at another page, and stops when the window is closed
 
 **History**, above the canvas, lists the last 20 runs of the flow with their result, date, duration and message. A click opens one again: its steps, responses and variables are shown below, and the blocks and links as they were at the end. Blocks changed since are shown as they are now.
 
-- The runs are kept on this device only, not exported nor synced, and deleted with the flow. In the browser, only the result of each run is kept, not its steps.
+- The runs are kept on this device only, not exported nor synced, and deleted with the flow (when the workspace is opened again, if an agent or a sync deleted it). A workspace keeps 400 runs in all: above that, the flows that have the most lose their oldest ones. In the browser, only the result of each run is kept, not its steps.
 - The values of secret variables and secret inputs are replaced by `••••••••` before anything is written, also those received during the run, as are cookies and tokens in the response headers and in the addresses. A credential that no secret variable holds, in the body of a response for instance, is kept as it came.
 - A body is cut after 20,000 characters, and a long run keeps less of its first steps.
 - Runs of the schedules and of the command line are not listed.

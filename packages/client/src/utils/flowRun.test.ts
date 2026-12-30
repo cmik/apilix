@@ -22,6 +22,29 @@ const result = (body: string) => ({ name: 'A', method: 'GET', url: 'u', status: 
 
 beforeEach(() => { resetFlowRuns(); vi.clearAllMocks(); });
 
+describe('the end of a run', () => {
+  it('is told with this run, also when the user closed it or started another one before the connection was closed', async () => {
+    const ended: FlowRun[] = [];
+    let on: (e: string, d: unknown) => void = () => {};
+    let close = () => {};
+    api.runFlowStream.mockImplementation((_p: unknown, cb: typeof on) => new Promise<void>(resolve => { on = cb; close = resolve; }));
+    const first = startFlowRun('k', {}, () => {}, { onEnd: r => ended.push(r) });
+    on('step-end', step());
+    on('flow-end', { status: 'passed', message: 'one', durationMs: 1 });
+    const closeFirst = close;
+    clearFlowRun('k');
+    const second = startFlowRun('k', {}, () => {}, { onEnd: r => ended.push(r) });
+    closeFirst();
+    await first;
+    expect([ended.map(r => r.message), getFlowRun('k')!.status]).toEqual([['one'], 'running']);
+    on('flow-end', { status: 'failed', message: 'two', durationMs: 1 });
+    clearFlowRun('k');
+    close();
+    await second;
+    expect([ended.map(r => r.message), getFlowRun('k')]).toEqual([['one', 'two'], undefined]);
+  });
+});
+
 describe('what the server gets', () => {
   it('only the collections of the flow, the environment of its Start block, and the protections of each collection', () => {
     const p = buildFlowPayload(flow, sources) as Record<string, any>;

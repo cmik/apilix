@@ -20,7 +20,7 @@ const FlowEditor = lazy(() => import('./flows/FlowEditor'));
 const opened = new Map<string, string>();
 
 function RunState({ runKey }: { runKey: string }) {
-  const status = useSyncExternalStore(subscribeFlowRuns, () => { const run = getFlowRun(runKey); return run?.past ? run.lastStatus : run?.status; });
+  const status = useSyncExternalStore(subscribeFlowRuns, () => { const run = getFlowRun(runKey); return run?.past ? run.live?.status : run?.status; });
   if (!status) return null;
   return <span className={`shrink-0 text-[11px] font-medium ${status === 'passed' ? 'text-emerald-400' : status === 'failed' ? 'text-red-400' : status === 'stopped' ? 'text-slate-400' : 'text-orange-400'}`}>{status}</span>;
 }

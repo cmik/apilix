@@ -1510,14 +1510,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   appStateNow.current = state;
 
   // ── The past runs of flows that are no longer there ──────────────────────
-  const flowIds = useMemo(() => JSON.stringify(state.flows.map(f => f.id)), [state.flows]);
+  // when a workspace is opened, not at once: what an agent deleted can still be undone
+  const cleaned = useRef('');
   const flowsSeen = useRef<{ id: string; flows: unknown } | null>(null);
   useEffect(() => {
-    if (!state.storageReady || !state.activeWorkspaceId) return;
-    const was = flowsSeen.current;
-    if (was && was.id !== state.activeWorkspaceId && was.flows === state.flows) return; // those of the workspace that was left
-    forgetLostRuns(state.activeWorkspaceId, new Set(JSON.parse(flowIds) as string[])).catch(() => { /* the next time */ });
-  }, [flowIds, state.activeWorkspaceId, state.storageReady]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!state.storageReady || !state.activeWorkspaceId || cleaned.current === state.activeWorkspaceId) return;
+    if (flowsSeen.current?.id !== state.activeWorkspaceId && flowsSeen.current?.flows === state.flows) return; // those of the workspace that was left
+    cleaned.current = state.activeWorkspaceId;
+    forgetLostRuns(state.activeWorkspaceId, new Set(state.flows.map(f => f.id))).catch(() => { /* the next time */ });
+  }, [state.flows, state.activeWorkspaceId, state.storageReady]);
   useEffect(() => { flowsSeen.current = { id: state.activeWorkspaceId, flows: state.flows }; }); // after the one above
 
   // ── Debounced workspace persistence ──────────────────────────────────────

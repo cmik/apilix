@@ -3,7 +3,7 @@ import type { AppSettings } from '../types';
 import { allDescendants } from './childRequests';
 import type { FlowRun, FlowStep, NodeRun } from './flowRun';
 import { randomUUID } from './randomId';
-import { encodedForms, maskDeep, SECRET_MASK } from './secretMask';
+import { encodedForms, SECRET_MASK } from './secretMask';
 import * as StorageDriver from './storageDriver';
 
 // The past runs of the flows, on this device only: not exported nor synced. The desktop app keeps each run in a file of its
@@ -11,7 +11,7 @@ import * as StorageDriver from './storageDriver';
 // anything is written.
 
 export const RUNS_PER_FLOW = 20;
-/** Runs of a workspace: the oldest go first. */
+/** Runs of a workspace: see `withinLimits`. */
 export const RUNS_KEPT = 400;
 /** Characters of one text of a response, and of all the texts of a run. */
 export const MAX_TEXT_KEPT = 20_000;
@@ -95,41 +95,99 @@ if (typeof window !== 'undefined') window.addEventListener('storage', e => {
 
 export const loadPastRuns = (workspaceId: string): Promise<readonly PastRun[]> => inTurn(() => read(workspaceId));
 
-/** The steps with what is needed to show them again, their long texts cut, without the values that are secret. */
-export function compactSteps(steps: readonly FlowStep[], secrets: Iterable<string>): FlowStep[] {
-  const masked = new Set([...secrets].filter(Boolean).flatMap(encodedForms));
+const BASE64 = /[A-Za-z0-9+/_-]{8,}={0,2}/g;
+function decoded(run: string): string {
+  const bare = run.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+  try { return new TextDecoder().decode(Uint8Array.from(atob(bare.length % 4 === 1 ? bare.slice(0, -1) : bare), c => c.charCodeAt(0))); } catch { return ''; }
+}
+
+/** Hides the secret values of a run in its texts, also in what base64 holds ("Basic …"), and cuts these texts. */
+export function hiding(secrets: Iterable<string>) {
+  const plain = [...new Set(secrets)].filter(Boolean);
+  const forms = [...new Set(plain.flatMap(encodedForms))].sort((a, b) => b.length - a.length); // the longest first: it can hold a shorter one
+  const inBase64 = plain.filter(v => v.length >= 4);
+  const margin = 2 * (forms[0]?.length ?? 0);
+  const known = new Map<string, string>(); // the variables are the same from one step to the next
+  const mask = (text: string): string => {
+    let out = text;
+    for (const form of forms) if (out.includes(form)) out = out.split(form).join(SECRET_MASK);
+    return inBase64.length === 0 ? out : out.replace(BASE64, run => { const held = decoded(run); return inBase64.some(v => held.includes(v)) ? SECRET_MASK : run; });
+  };
+  const text = (full: string): string => {
+    const short = full.length <= 500;
+    const was = short ? known.get(full) : undefined;
+    if (was !== undefined) return was;
+    let out: string;
+    // cut first, with a margin that is then removed: it can end in the middle of a secret
+    if (full.length > MAX_TEXT_KEPT + margin) { out = mask(full.slice(0, MAX_TEXT_KEPT + margin)); out = out.slice(0, Math.max(0, out.length - margin)); } else out = mask(full);
+    out = out.slice(0, MAX_TEXT_KEPT);
+    if (short && known.size < 20_000) known.set(full, out);
+    return out;
+  };
+  const deep = <T>(value: T, depth = 0): T => {
+    if (typeof value === 'string') return text(value) as T;
+    if (!value || typeof value !== 'object') return value;
+    if (depth > 20) return '…' as T;
+    if (Array.isArray(value)) return value.map(v => deep(v, depth + 1)) as T;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [text(k), deep(v, depth + 1)])) as T;
+  };
+  return { text, deep };
+}
+
+/** The steps with what is needed to show them again, their long texts cut, without the values that are secret. The ids stay as they are. */
+export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable<string>): Promise<FlowStep[]> {
+  const { text, deep } = hiding(secrets);
   let left = MAX_RUN_KEPT;
   const size = (v: unknown) => (v === undefined ? 0 : JSON.stringify(v).length);
-  // from the last one, which tells the most when the flow failed
-  const out = [...steps].reverse().map(full => {
-    const { result: r, variables, ...rest } = full;
-    const step: FlowStep = maskDeep(rest, masked);
+  const address = (url: string) => text(redactUrlsInText(url, false, true));
+  const compact = (full: FlowStep): FlowStep => {
+    const { result: r, variables, label, message, value, returned, rules, notes, path, ...rest } = full;
+    const step: FlowStep = {
+      ...rest, label: text(label), path: path.map(p => (p.flow === undefined ? p : { ...p, flow: text(p.flow) })),
+      ...(message === undefined ? {} : { message: text(message) }), ...(value && { value: deep(value) }), ...(returned && { returned: deep(returned) }), ...(rules && { rules: deep(rules) }), ...(notes && { notes: deep(notes) }),
+    };
     if (r) {
-      const body = maskDeep(r.body ?? '', masked);
       // the values of the response a session or a token can be in
-      const headers = Object.fromEntries(Object.entries(r.headers ?? {}).map(([k, v]) => [k, isSensitiveName(k) || /^set-cookie2?$/i.test(k) ? SECRET_MASK : redactUrlsInText(v, false)]));
-      const children = allDescendants(r).slice(0, 100).map(c => ({ name: c.name, method: c.method, result: { status: c.result.status, error: c.result.error } }));
-      const result = maskDeep({
-        name: r.name, method: r.method, protocol: r.protocol, size: r.size, url: redactUrlsInText(r.url, false), resolvedUrl: r.resolvedUrl && redactUrlsInText(r.resolvedUrl, false), status: r.status, statusText: r.statusText, responseTime: r.responseTime, error: r.error, requestId: r.requestId, collectionId: r.collectionId,
-        skipped: r.skipped, warnings: r.warnings, testResults: r.testResults ?? [], headers,
-        ...(full.type === 'script' ? { scriptLogs: r.scriptLogs?.slice(0, 100), testChildRequests: children } : {}),
-      }, masked) as unknown as NonNullable<FlowStep['result']>;
+      const headers = Object.fromEntries(Object.entries(r.headers ?? {}).map(([k, v]) => [text(k), isSensitiveName(k) || /^set-cookie2?$/i.test(k) ? SECRET_MASK : address(String(v))]));
+      const children = allDescendants(r).slice(0, 100).map(c => ({ name: text(c.name), method: c.method, result: { status: c.result.status, error: deep(c.result.error) } }));
+      const result = {
+        requestId: r.requestId, collectionId: r.collectionId, protocol: r.protocol, method: r.method, status: r.status, size: r.size, responseTime: r.responseTime, skipped: r.skipped,
+        name: text(r.name), url: address(r.url), resolvedUrl: r.resolvedUrl && address(r.resolvedUrl), statusText: deep(r.statusText), error: deep(r.error), warnings: deep(r.warnings), testResults: deep(r.testResults ?? []), headers,
+        ...(full.type === 'script' ? { scriptLogs: r.scriptLogs?.slice(0, 100).map(l => ({ ...l, args: deep(l.args) })), testChildRequests: children } : {}),
+      } as unknown as NonNullable<FlowStep['result']>;
       step.result = result;
+      if (size(result) > left) { result.headers = {}; delete result.scriptLogs; delete result.testChildRequests; result.testResults = result.testResults.filter(t => !t.passed).slice(0, 20); }
       left -= size(result);
-      if (left < 0) { result.headers = {}; delete result.scriptLogs; delete result.testChildRequests; result.testResults = result.testResults.filter(t => !t.passed).slice(0, 20); }
-      const kept = body.slice(0, Math.min(MAX_TEXT_KEPT, Math.max(0, left)));
+      const body = r.body ?? '';
+      const kept = text(body).slice(0, Math.max(0, left));
       left -= kept.length;
       result.body = kept;
-      if (kept.length < body.length) { if (kept) step.bodyCut = true; else step.bodyDropped = true; }
+      if (body.length > MAX_TEXT_KEPT || kept.length < text(body).length) { if (kept) step.bodyCut = true; else step.bodyDropped = true; }
     }
     if (variables) {
-      const values = maskDeep(variables, masked);
-      left -= size(values);
-      if (left >= 0) step.variables = values; else step.variablesCut = true;
+      const values = variables.map(v => ({ ...v, ...(v.text === undefined ? {} : { text: text(v.text) }), ...(v.was === undefined ? {} : { was: text(v.was) }) }));
+      const cost = size(values);
+      if (cost <= left) { step.variables = values; left -= cost; } else step.variablesCut = true;
     }
     return step;
-  });
+  };
+  // from the last one, which tells the most when the flow failed
+  const out: FlowStep[] = [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    out.push(compact(steps[i]));
+    if (out.length % 25 === 0) await new Promise(resolve => setTimeout(resolve)); // a long run does not hold the window
+  }
   return out.reverse();
+}
+
+/** The runs that are kept: the last ones of each flow and, when there are too many in all, fewer of the flows that have the most. */
+function withinLimits(runs: readonly PastRun[]): PastRun[] {
+  const byFlow = new Map<string, PastRun[]>();
+  for (const r of runs) { const own = byFlow.get(r.flowId) ?? []; if (own.length < RUNS_PER_FLOW) byFlow.set(r.flowId, [...own, r]); }
+  let total = [...byFlow.values()].reduce((n, own) => n + own.length, 0);
+  for (; total > RUNS_KEPT; total--) [...byFlow.values()].reduce((a, b) => (b.length > a.length ? b : a)).pop();
+  const kept = new Set([...byFlow.values()].flat());
+  return runs.filter(r => kept.has(r));
 }
 
 /** Keep a run that has ended. `secrets`: the values that are not written, those of the workspace and those typed for the run. */
@@ -138,15 +196,14 @@ export function keepRun(workspaceId: string, flowId: string, run: FlowRun, secre
   const values = [...secrets, ...(run.seen ?? [])];
   const past: PastRun = {
     id: randomUUID(), flowId, startedAt: run.startedAt, durationMs: run.durationMs, status: run.status, steps: run.steps.length,
-    message: maskDeep(run.message, new Set(values.filter(Boolean).flatMap(encodedForms))).slice(0, 500),
+    message: hiding(values).text(run.message).slice(0, 500),
   };
   return inTurn(async () => {
     const was = await read(workspaceId);
     if ((forgotten.get(`${workspaceId} ${flowId}`) ?? 0) >= run.startedAt) return;
-    const stored: StoredRun = { steps: compactSteps(run.steps, values), failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
+    const stored: StoredRun = { steps: await compactSteps(run.steps, values), failedStep: run.failedStep, ...(run.nodes.size > 0 ? { nodes: [...run.nodes], taken: [...run.taken] } : {}) };
     if (keepsSteps()) await StorageDriver.writeFlowRun(workspaceId, past.id, stored);
-    let own = 0;
-    try { await write(workspaceId, [past, ...was].filter(r => r.flowId !== flowId || ++own <= RUNS_PER_FLOW).slice(0, RUNS_KEPT), was); } catch (e) {
+    try { await write(workspaceId, withinLimits([past, ...was]), was); } catch (e) {
       await StorageDriver.deleteFlowRun(workspaceId, past.id).catch(() => {}); // it is in no list
       throw e;
     }

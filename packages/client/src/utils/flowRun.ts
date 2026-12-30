@@ -58,8 +58,8 @@ export interface FlowRun {
   taken: ReadonlySet<string>;
   /** A run of the history, opened again: its id. */
   past?: string;
-  /** The status of the last run, which this one of the history hides. */
-  lastStatus?: FlowRun['status'];
+  /** The last run, which this one of the history hides: shown again once it is closed. */
+  live?: FlowRun;
   /** Secret values it saw, those it was given and those it received: not written in the history. */
   seen?: string[];
   /** Values typed for this run that its results do not show. */
@@ -83,7 +83,10 @@ function put(key: string, run: FlowRun) {
   for (const l of [...listeners]) l();
 }
 
+/** Close the results; those of a past run give way to those of the last one. */
 export function clearFlowRun(key: string): void {
+  const live = runs.get(key)?.live;
+  if (live) { put(key, live); return; }
   if (isActive(runs.get(key)) || !runs.delete(key)) return;
   for (const l of [...listeners]) l();
 }
@@ -98,7 +101,7 @@ export function showPastRun(key: string, { id, ...about }: Pick<FlowRun, 'starte
   // what the blocks and the links show, found again from the steps when it was not kept
   let run: FlowRun = { status: 'running', message: '', runId: null, startedAt: about.startedAt, durationMs: 0, steps: [], nodes: new Map(), taken: new Set() };
   for (const step of kept.steps) run = { ...applyFlowEvent(run, 'step-end', step), steps: [] };
-  put(key, { ...run, ...(kept.nodes ? { nodes: kept.nodes } : {}), ...(kept.taken ? { taken: kept.taken } : {}), lastStatus: was?.past ? was.lastStatus : was?.status, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
+  put(key, { ...run, ...(kept.nodes ? { nodes: kept.nodes } : {}), ...(kept.taken ? { taken: kept.taken } : {}), live: was?.past ? was.live : was, steps: kept.steps, status: about.status, message: about.message, startedAt: about.startedAt, durationMs: about.durationMs, failedStep: kept.failedStep, past: id });
   return true;
 }
 
@@ -174,36 +177,43 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
 export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, { secrets = [], breakpoints, onEnd }: { secrets?: string[]; breakpoints?: () => Record<string, string[]>; onEnd?: (run: FlowRun) => void } = {}): Promise<void> {
   if (isActive(runs.get(key))) return;
   let sent = JSON.stringify(breakpoints?.() ?? {});
+  /** This run once it is over: the user can then close it, or start another one, before the connection is closed. */
+  let ended: FlowRun | undefined;
   const tellBreakpoints = () => {
-    const { runId } = runs.get(key)!;
+    const runId = ended ? null : runs.get(key)?.runId;
     const now = JSON.stringify(breakpoints?.() ?? {});
     if (!runId || now === sent) return;
     sent = now;
     setRunBreakpoints(runId, JSON.parse(now)).catch(() => { /* the run has just ended */ });
   };
   const forget = subscribeBreakpoints(tellBreakpoints);
-  const stop = new AbortController();
-  running.set(key, { stop });
+  const mine = { stop: new AbortController() };
+  const { stop } = mine;
+  running.set(key, mine);
   put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets });
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
+    if (ended) return;
     const run = runs.get(key)!;
     put(key, { ...run, at: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
+    ended = runs.get(key);
   };
   try {
     await runFlowStream(breakpoints ? { ...payload, breakpoints: JSON.parse(sent) } : payload, (event, data) => {
+      if (ended) return;
       put(key, applyFlowEvent(runs.get(key)!, event, data));
+      if (!isActive(runs.get(key))) ended = runs.get(key);
       if (event === 'run-id') tellBreakpoints(); // changed while it was being started
       const { result } = data as FlowStep;
       if (event === 'step-end' && result) for (const entry of consoleEntries(result)) onConsole(entry);
     }, stop.signal);
-    if (isActive(runs.get(key))) end('The connection with the local server was lost');
+    end('The connection with the local server was lost');
   } catch (e) {
     if (stop.signal.aborted) end('Stopped', 'stopped');
     else end((e as Error).message);
   } finally {
     forget();
-    running.delete(key);
-    onEnd?.(runs.get(key)!);
+    if (running.get(key) === mine) running.delete(key);
+    onEnd?.(ended!);
   }
 }
 
