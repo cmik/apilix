@@ -24,7 +24,7 @@ test('a request, a value of its response, another request', () => {
   assert.deepEqual([to(w, 'Start'), to(w, 'Values'), to(w, 'list'), to(w, 'First id')], [['Values'], ['list'], ['First id'], ['one']]);
   assert.equal(byName(w, 'one').parameters.url, '={{ $("Values").last().json.base }}/one/{{ $("First id").last().json.id }}');
   assert.deepEqual(byName(w, 'one').parameters.headerParameters.parameters, [{ name: 'X-A', value: '=a {{ $("First id").last().json.id }}' }]);
-  assert.match(byName(w, 'First id').parameters.assignments.assignments[0].value, /\$\("list"\)\.last\(\)\.json\.body\?\.items\?\.\[0\]\?\.id/);
+  assert.match(byName(w, 'First id').parameters.jsCode, /\$\("list"\)\.last\(0\)\?\.json\?\.body .*\)\?\.items\?\.\[0\]\?\.id;\nif \(value === undefined\) throw/);
   assert.equal(byName(w, 'Values').parameters.assignments.assignments[0].value, 'https://a.test');
   assert.ok(w.nodes.filter((x) => /httpRequest|set$/.test(x.type)).every((x) => x.executeOnce === true));
   assert.equal(todo(r), '');
@@ -51,7 +51,7 @@ test('what has no equivalent is said, in the list and on the canvas', () => {
     req('a', { auth: { type: 'basic', basic: [{ key: 'username', value: 'bob' }, { key: 'password', value: 'hunter22' }] } }, { event, apilix: { assertions: [{ type: 'time', op: 'lt', value: '100' }] } }),
     { id: 'q', name: 'q', request: { method: 'SQL', url: { raw: '' }, sql: { query: 'select 1' } } }, req('b', { header: [{ key: 'X', value: '{{tok}} {{nowhere}}' }] })]);
   const said = todo(r);
-  for (const part of [/a: Its scripts/, /a: This check has no equivalent.*100 ms/, /a: Choose a "Basic Auth" credential/, /q: A sql request/, /Free: Write its script again/, /Cleanup: It runs when the flow succeeds/, /Values: Fill in: .*nowhere/]) assert.match(said, part);
+  for (const part of [/a: Its scripts/, /a: This check has no equivalent.*100 ms/, /a: Choose a "Basic Auth" credential/, /q: A SQL request/, /Free: Write its script again/, /Cleanup: It runs when the flow succeeds/, /Values: Fill in: .*nowhere/]) assert.match(said, part);
   assert.ok(!JSON.stringify(r.workflow).includes('hunter22'));
   assert.match(byName(r.workflow, 'About this export').parameters.content, /### To do\n- \*\*/);
   assert.match(byName(r.workflow, 'Free').parameters.jsCode, /\n\/\/ go\(\)$/);
@@ -65,6 +65,26 @@ test('loops go back, and branches are waited for', () => {
   assert.deepEqual(to(w, 'Loop', 1), ['Parallel']);
   assert.deepEqual(w.connections.b.main[0], [{ node: 'Parallel: all done', type: 'main', index: 1 }]);
   assert.deepEqual(to(w, 'Parallel: all done'), ['Loop']);
+});
+
+test('what would be lost without a word is said, or refused', () => {
+  const link = [e('s', 'next', 'a')];
+  const said = (request, more, options) => todo(convert([R('a', more)], link, [req('a', request)], options));
+  assert.match(said({ apilix: { schemaLinks: [{ schemaId: 'x', match: '200' }] } }), /check of its response against a schema/);
+  assert.match(said({ requestSettings: { proxyEnabled: true, httpProxy: 'http://p' } }), /proxy is left out/);
+  assert.deepEqual(byName(convert([R('a')], link, [req('a', { requestSettings: { followRedirects: false, timeout: 900, sslVerification: false } })]).workflow, 'a').parameters.options, { response: { response: { fullResponse: true } }, redirect: { redirect: { followRedirects: false } }, timeout: 900, allowUnauthorizedCerts: true });
+  assert.throws(() => convert([n('c', 'condition', { rules: [] }), R('a')], [e('s', 'next', 'c'), e('c', 'true', 'a')], [req('a')]), /cannot run as it is, correct it first: "Condition" has no rule/);
+  assert.match(todo(convert([n('p', 'parallel', { branches: 2 }), n('z', 'end', { status: 'success' }), R('a')], [e('s', 'next', 'p'), e('p', 'b1', 'z'), e('p', 'b2', 'a')], [req('a')])), /End: In a branch, it ends this branch only/);
+  const file = { flow: { id: 'F', name: 'F', nodes: [n('s', 'start'), R('a')], edges: link }, collections: [{ _id: 'c', info: { name: 'S' }, variable: [{ key: 'base', value: 'http://localhost' }], item: [req('a')] }] };
+  assert.match(todo(flowToN8n({ ...file, flows: [file.flow] }, { otherVariables: ['base', 'zz'] })), /another value to "base"/);
+});
+
+test('the end of a cleanup does not start it again', () => {
+  const w = convert([R('a'), n('z', 'end', { status: 'success' }), n('k', 'cleanup'), R('b')], [e('s', 'next', 'a'), e('a', 'success', 'z'), e('k', 'next', 'b'), e('b', 'success', 'z')], [req('a'), req('b')]).workflow;
+  const seen = new Set();
+  const walk = (name, trail) => { assert.ok(!trail.includes(name), [...trail, name].join(' > ')); seen.add(name); for (const out of (w.connections[name] || { main: [] }).main) for (const t of out) walk(t.node, [...trail, name]); };
+  walk('Start', []);
+  assert.ok(seen.has('b') && seen.has('End 2'));
 });
 
 test('a flow it runs is inside its node, and too many of them are refused', () => {
