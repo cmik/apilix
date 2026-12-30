@@ -111,9 +111,9 @@ test('flow docs: a block that is gone, a branch that fails, a check of a type, a
 });
 
 test('flow docs: a query or a form in a sentence, fences of every kind, a branch that goes back', () => {
-  const { redactUrlsInText } = require('../src/docs/doc-redact');
-  for (const text of ['GET /login?ids=1,2&token=abc123def failed', 'GET /login?name=a b&token=abc123def', 'ada:hunt,abc123def@api.test/x is down', 'see /x#token=abc123def now']) assert.doesNotMatch(redactUrlsInText(text, false, true), /abc123def/, text);
-  assert.equal(redactUrlsInText('# Is token = 5 ? yes', false, true), '# Is token = 5 ? yes');
+  const { redactSentence } = require('../src/docs/flow-text');
+  for (const text of ['GET /login?ids=1,2&token=abc123def failed', 'GET /login?name=a b&token=abc123def', 'ada:hunt,abc123def@api.test/x is down', 'see /x#token=abc123def now']) assert.doesNotMatch(redactSentence(text), /abc123def/, text);
+  assert.equal(redactSentence('# Is token = 5 ? yes'), '# Is token = 5 ? yes');
   const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
   const md = (description) => make('markdown', only({ description })).content;
   assert.match(md('Log in with user=ada&password=hunter2hunter2 then pay'), /user=ada&amp;password=&lt;redacted&gt; then pay/);
@@ -141,7 +141,7 @@ test('flow docs: a code of a list is not changed, a credential in a sentence, on
 });
 
 test('flow docs: fences that are not sure, credentials of every kind, long texts, a branch that goes back', () => {
-  const { redactUrlsInText } = require('../src/docs/doc-redact');
+  const { redactSentence } = require('../src/docs/flow-text');
   const { workspaceSecrets } = require('../src/flow-model');
   const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
   const md = (description, more = {}) => make('markdown', only({ description, ...more })).content;
@@ -150,7 +150,7 @@ test('flow docs: fences that are not sure, credentials of every kind, long texts
   assert.ok(md('  ```\ncode\n```').includes('code\n```\n\n```mermaid'));
   for (const text of ['username=ada password=hunter2hunter2', 'user=ada\npassword=hunter2hunter2', 'password=hunter2hunter2 x']) assert.doesNotMatch(md(text), /hunter2/, text);
   assert.doesNotMatch(md('', { name: `${'n '.repeat(50)} https://ada:hunter2hunter2@api.test` }), /hunter2/);
-  assert.doesNotMatch(redactUrlsInText('GET /login?password=ab,cd12345 failed', false, true), /cd12345/);
+  assert.doesNotMatch(redactSentence('GET /login?password=ab,cd12345 failed'), /cd12345/);
   const secrets = workspaceSecrets({ environments: [{ values: [{ key: 't', value: 'typedsecret1', type: 'secret' }, { key: 'pin', value: 12345678, secret: true }, { key: 'no', value: 'shown', type: 'secret', secret: false }] }] });
   assert.deepEqual([...secrets], ['typedsecret1', '12345678']);
   assert.equal(make('markdown', only({ name: 'Login password=hunter2hunter2' })).title, 'Login password=<redacted>');
@@ -161,4 +161,23 @@ test('flow docs: fences that are not sure, credentials of every kind, long texts
   const back = (edges) => make('markdown', only({}, [n('s', 'start'), n('l', 'loop', { mode: 'count', count: '2' }), n('p', 'parallel', { branches: 2 }), n('a', 'request', { collectionId: 'c', requestId: 'login' }), n('z', 'request', { collectionId: 'c', requestId: 'login' })], edges)).content;
   assert.match(back([e('s', 'next', 'p'), e('p', 'b1', 'a'), e('a', 'success', 'p'), e('p', 'done', 'z')]), /### 3\. Request[\s\S]*?the branch fails[\s\S]*### 4\. Request[\s\S]*?the flow fails/);
   assert.equal(back([e('s', 'next', 'l'), e('l', 'each', 'p'), e('p', 'b1', 'a'), e('a', 'success', 'l'), e('l', 'done', 'z')]).match(/the branch fails/g).length, 1);
+});
+
+test('flow docs: what is not a credential stays, what is one goes, wherever it is written', () => {
+  const { redactSentence } = require('../src/docs/flow-text');
+  for (const t of ['Calls https://api.test/sessions?page=2 first', 'See [login](https://auth.test/?lang=fr)', '{{user}} signs in. The token: see the wiki for how to get it.', 'Say "hello": then the password: ask your admin please', 'sort_key=orders', 'a && b > c', '[see](x) the token: later'])
+    assert.equal(redactSentence(t), t);
+  for (const t of ['jdbc:postgresql://ada:hunter2hunter2@db.test/x is the base', 'jdbc:mysql://h/db?password=hunter2hunter2 now', '"URL:https://ada:hunter2hunter2@h/x"', 'The db (ada:hunter2hunter2@db.test) x', 'DB=ada:hunter2hunter2@db.test', 'DB=https://ada:hunter2hunter2@db.test,https://b:hunter2hunter2@c', 'https://h/?password=ab,hunter2 x', 'Bearer hunter2hunter2', 'a {"password": "hunter2 \\" hunter2", "pin": 123456} b', '{"a":{"token":"hunter2hunter2"}}', '[{"token":"{{x}} hunter2"}]'])
+    assert.doesNotMatch(redactSentence(t), /hunter2|123456/, t);
+  const from = Date.now();
+  for (const c of ['"', '"a":"', 'a=', '&', '(', '[', '{', '{{', '//', 'a:', 'Basic ', '`', '=', '*', '\\', '"a":"\\']) redactSentence(c.repeat(Math.ceil(25000 / c.length)));
+  assert.ok(Date.now() - from < 3000);
+  const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
+  const pay = only({ id: 'pay', name: 'Pay token=hunter2hunter2', description: 'Signs in with hunter3hunter3' }, [n('s', 'start', { inputs: [{ name: 'password', value: 'hunter3hunter3' }] })]);
+  const rules = [{ on: 'response', from: '', assertion: { type: 'json', path: 'error.code', op: 'equals', value: 'NOT_FOUND' } }, { on: 'variable', name: 'status_code', op: 'equals', value: '200' }];
+  const f = only({ description: 'Lists the orders' }, [n('s', 'start', { inputs: [{ name: 'sort_key', value: 'orders' }] }), n('p', 'flow', { flowId: 'pay' }), n('a', 'request', { collectionId: 'c', requestId: 'r' }, { label: '![x](http://evil.test/a.png)' }), n('q', 'condition', { rules })], [e('s', 'next', 'p'), e('p', 'success', 'a'), e('a', 'success', 'q')]);
+  const { content } = generateFlowDocs(f, { flows: [f, pay], collections: [{ _id: 'c', info: { name: 'C' }, item: [{ id: 'r', name: 'Login password=hunter2hunter2', request: { method: 'GET', url: 'https://h/x' } }] }] }, { format: 'markdown' });
+  assert.doesNotMatch(content, /hunter[23]|!\[/);
+  assert.match(content, /Lists the orders[\s\S]*error\.code equals "NOT&#95;FOUND"|error\.code equals "NOT_FOUND"/);
+  assert.match(content, /equals "200"/);
 });

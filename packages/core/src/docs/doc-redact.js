@@ -228,12 +228,10 @@ function redactUrlsInText(text, includeCredentials, prose = false) {
   URL_IN_TEXT.lastIndex = 0;
   if (URL_IN_TEXT.test(scrubbed)) {
     URL_IN_TEXT.lastIndex = 0;
-    const clean = redactParams(scrubbed.replace(URL_IN_TEXT, (m) => redactUrlCandidate(m, prose && 'prose')));
-    return prose ? proseWords(clean) : clean;
+    return redactParams(scrubbed.replace(URL_IN_TEXT, (m) => redactUrlCandidate(m, prose && 'prose')));
   }
-  // word by word: "email":"ada@example.com" in a JSON is not user:password@host, and a sentence is not a URL whose query
-  // starts at its first "?" or "#" (the title of a Markdown text)
-  if (prose && /["'\s]/.test(scrubbed)) return proseWords(scrubbed);
+  // a JSON: each of its texts, so that "email":"ada@example.com" is not taken for user:password@host
+  if (prose && /["']/.test(scrubbed)) return redactUrlQuery(scrubbed.replace(CODE_WORD, (word) => (USERINFO_WORD.test(word) ? redactUrlUserinfo(word, false, 'prose') : word)), false, 'prose');
   return redactUrl(scrubbed, false, prose && 'prose');
 }
 
@@ -254,11 +252,6 @@ function templatesOf(code) {
 }
 
 const CODE_WORD = /[^\s<>"'`,;]+/g;
-/** The words of a text that hold a password or a query. A query goes on after a "," or a space: "?ids=1,2&token=x". */
-function proseWords(text) {
-  const userinfo = (word) => (!word.includes('//') && USERINFO_WORD.test(word) ? redactUrlUserinfo(word, false, 'prose') : word);
-  return redactParams(text.replace(/[^\s<>"'`]+/g, userinfo).replace(/[^\s"'`]+/g, (word) => (word.includes('//') ? word : redactUrlQuery(userinfo(word), false, 'prose'))));
-}
 /** A query in a word of code: "/a?token=x", "{{url}}?token=x", "?token=x", "&token=x". Not `a?.key==b`, `a?b=c:d` or `a&&b=c`. */
 const holdsQuery = (word) => {
   const at = word.search(/[?#][\w%]/);

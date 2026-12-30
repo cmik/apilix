@@ -64,65 +64,19 @@ function escapeKeepingImages(text) {
   return out + escHtml(text.slice(last));
 }
 
-const LINE_END = /\r\n?|\n/;
-
-/**
- * Reads a Markdown text line by line: is this line in a code fence?
- * Not sure for a fence that is indented or in a list or a quote (see `prose`).
- */
-function fenceReader() {
-  let open = null;
-  let before = ''; // the line before this one
-  const read = (line) => {
-    const paragraph = before.trim() !== '';
-    before = open || /^ {0,3}(?:#|[-*+] |\d{1,9}[.)] )/.test(line) ? '' : line; // what goes on in the next line is a paragraph
-    const indent = /^ */.exec(line)[0].length;
-    let body = line.slice(indent);
-    if (open) {
-      if (open.item && body.trim() !== '' && indent < open.at) open = null; // the end of the list item ends its fence
-      else {
-        const end = /^(`{3,}|~{3,})[ \t]*$/.exec(body);
-        if (end && end[1][0] === open.mark[0] && end[1].length >= open.mark.length && indent <= open.at + 3) open = null;
-        return true;
-      }
-    }
-    if (indent > 3) return false;
-    const item = /^(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[^ ])/.exec(body);
-    if (item && paragraph && /^\d/.test(body) && !/^0*1[.)]/.test(body)) return false; // only a list that starts at 1 cuts a paragraph
-    if (item) body = body.slice(item[0].length);
-    const start = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(body);
-    if (start) { open = { mark: start[1] || start[2], item: !!item, at: item ? indent + item[0].length : 0, indent: item ? indent + item[0].length : indent }; before = ''; }
-    return !!start;
-  };
-  return { read, open: () => open };
-}
-
-/** Is there a fence that readers do not all see in the same place? Those at the start of a line, with nothing odd on it, are sure. */
-const doubtfulFences = (lines) => lines.some((line) => /`{3}|~{3}/.test(line) && !/^(?:`{3,}|~{3,})[^`~]*$/.test(line));
-
-/** Where the spans of a text are not sure, one with a tag in it is written as HTML: read as code or not, the tag stays a text. */
-const codeSpan = (span) => (/<[a-z/!?]/i.test(span) ? `<code>${escHtml(span.slice(1, -1)).replace(/[*_[\]\\]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>` : span);
-
 /** Escape raw HTML in markdown prose, leaving fenced blocks and code spans intact. Safe <img> tags become Markdown images. */
 function prose(text) {
-  const fences = fenceReader();
-  const raw = String(text == null ? '' : text).split(LINE_END);
-  // in doubt nothing is code for sure: its tags are escaped, which shows in the code of such a text but cannot run
-  const doubt = doubtfulFences(raw);
-  const lines = raw.map(line => { const inside = !!fences.open(); const read = fences.read(line); const code = !doubt && read; return { line, starts: code && !inside, code: code && (inside || !line.includes('<')), maybe: doubt && read }; });
-  // spans that all end on their line cannot be read in another way, but in a table: they stay as they are written
-  const plain = !doubt && lines.every(({ line, code }) => code || (!/``|\\`/.test(line) && !(line.includes('|') && line.includes('<')) && line.split('`').length % 2 === 1));
-  return lines
-    // a blank line before a fence: some readers take it for the text of a title when a "-" comes after
-    .map(({ line, starts, code, maybe }, at) => (starts && at > 0 && lines[at - 1].line !== '' ? '\n' : '') + (code ? line : maybe ? line.replace(/<(?=[a-z/!?])/gi, '&lt;') : line.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? (plain ? part : codeSpan(part)) : escapeKeepingImages(part))).join('')))
-    .join('\n');
-}
-
-/** A text whose last code fence is closed: what comes after it is not code. */
-function closed(text) {
-  const fences = fenceReader();
-  for (const line of text.split(LINE_END)) fences.read(line);
-  return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
+  const lines = String(text == null ? '' : text).split(/\r?\n/);
+  let fenceMark = null;
+  return lines.map(line => {
+    const m = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMark) {
+      if (m && m[1][0] === fenceMark[0] && m[1].length >= fenceMark.length) fenceMark = null;
+      return line;
+    }
+    if (m) { fenceMark = m[1]; return line; }
+    return line.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? part : escapeKeepingImages(part))).join('');
+  }).join('\n');
 }
 
 /** Fenced code block whose fence is longer than any backtick run inside. */
@@ -253,4 +207,4 @@ function renderMarkdown(model, options, deps) {
   return { content: `${lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`, warnings };
 }
 
-module.exports = { renderMarkdown, fence, inline, span, prose, closed, table };
+module.exports = { escHtml, escapeKeepingImages, inline, span, table, renderMarkdown, fence };
