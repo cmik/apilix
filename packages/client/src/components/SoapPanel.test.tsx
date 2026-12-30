@@ -16,7 +16,8 @@ import SoapPanel from './SoapPanel';
 describe('SoapPanel', () => {
   it('sets the action that goes with the version', async () => {
     const on = { env: vi.fn(), action: vi.fn(), version: vi.fn() };
-    render(<SoapPanel envelope="" action="" version="1.1" wsdlUrl="https://x.test/?wsdl" onEnvelopeChange={on.env} onActionChange={on.action} onVersionChange={on.version} onWsdlUrlChange={() => {}} />);
+    const panel = (action: string) => <SoapPanel envelope="" action={action} version="1.1" wsdlUrl="https://x.test/?wsdl" onEnvelopeChange={on.env} onActionChange={on.action} onVersionChange={on.version} onWsdlUrlChange={() => {}} />;
+    const { rerender } = render(panel(''));
     fireEvent.click(screen.getByText('SOAP Settings'));
     fireEvent.click(screen.getByText('Fetch'));
     const select = (await screen.findByText('Only12')).closest('select')!;
@@ -25,6 +26,11 @@ describe('SoapPanel', () => {
     expect(on.version).not.toHaveBeenCalled();
     expect(on.action).toHaveBeenLastCalledWith('a11');
 
+    rerender(panel('typed by hand'));
+    fireEvent.change(screen.getByDisplayValue('1.1'), { target: { value: '1.2' } });
+    expect(on.action).toHaveBeenLastCalledWith('a11');
+
+    rerender(panel('a11'));
     fireEvent.change(screen.getByDisplayValue('1.1'), { target: { value: '1.2' } });
     expect(on.action).toHaveBeenLastCalledWith('a12');
 

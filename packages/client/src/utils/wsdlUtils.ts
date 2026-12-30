@@ -10,7 +10,10 @@ export interface WsdlField {
   type: string;
   /** Key of the type in `complexTypes`, when it is one. */
   typeKey?: string;
-  /** Namespace of the element; undefined when the schema wants the name without one. */
+  /**
+   * Namespace of the element; undefined when the schema wants the name without one. Empty in a schema without a
+   * targetNamespace: it takes the one of the element that contains it.
+   */
   namespace?: string;
 }
 
@@ -124,6 +127,8 @@ function parseSchemas(doc: Document): Schemas {
 
   let anonymous = 0;
   const anonymousKeys = new Map<Element, string>();
+  // Types declared inside an element: read after the named ones, that they can extend
+  const pending: Array<[Element, string, string, boolean]> = [];
 
   /** The type of an element: named, or declared inside it. */
   function typeOf(el: Element, ns: string, qualified: boolean): Pick<WsdlField, 'type' | 'typeKey'> {
@@ -133,7 +138,7 @@ function parseSchemas(doc: Document): Schemas {
       if (!key) {
         key = `#${++anonymous}`;
         anonymousKeys.set(inline, key);
-        readType(inline, key, ns, qualified);
+        pending.push([inline, key, ns, qualified]);
       }
       return { type: '', typeKey: key };
     }
@@ -204,6 +209,7 @@ function parseSchemas(doc: Document): Schemas {
   for (const [key, { el, ns }] of topElements) {
     elements.set(key, { name: el.getAttribute('name')!, namespace: ns, ...typeOf(el, ns, isQualified(el.parentElement)) });
   }
+  for (let next = pending.pop(); next; next = pending.pop()) readType(...next);
   return { complexTypes, elements };
 }
 
@@ -273,29 +279,34 @@ function readOperations(doc: Document): WsdlOperation[] {
   }
 
   // Operations of each portType, and of all of them for a binding that names none
-  const portTypes = new Map<string, Map<string, Element>>();
-  const anyPortType = new Map<string, Element>();
+  type Offered = Map<string, Element[]>;
+  const portTypes = new Map<string, Offered>();
+  const anyPortType: Offered = new Map();
+  const offer = (to: Offered, name: string, op: Element) => { to.set(name, [...(to.get(name) ?? []), op]); };
   for (const pt of byLocalName(doc, 'portType')) {
-    const own = new Map<string, Element>();
+    const own: Offered = new Map();
     for (const op of childrenNamed(pt, 'operation')) {
       const name = op.getAttribute('name') ?? '';
-      if (!own.has(name)) own.set(name, op);
-      if (!anyPortType.has(name)) anyPortType.set(name, op);
+      offer(own, name, op);
+      offer(anyPortType, name, op);
     }
     portTypes.set(pt.getAttribute('name') ?? '', own);
   }
 
-  const ops = new Map<string, WsdlOperation>();
+  const ops = new Map<Element | string, WsdlOperation>();
   for (const { el: binding, version, endpoint } of listBindings(doc)) {
     const portType = portTypes.get(qname(binding, binding.getAttribute('type'))?.local ?? '');
     for (const op of childrenNamed(binding, 'operation')) {
       const name = op.getAttribute('name') ?? '';
       if (!name) continue;
       const soapAction = allDescendants(op).find(el => el.hasAttribute('soapAction'))?.getAttribute('soapAction') ?? '';
-      const ptOp = portType?.get(name) ?? anyPortType.get(name);
+      // Operations with the same name are told apart by the name of their input
+      const inputName = childrenNamed(op, 'input')[0]?.getAttribute('name');
+      const offered = portType?.get(name) ?? anyPortType.get(name) ?? [];
+      const ptOp = offered.find(o => childrenNamed(o, 'input')[0]?.getAttribute('name') === inputName) ?? offered[0];
       const input = ptOp && childrenNamed(ptOp, 'input')[0];
       const message = (input && qname(input, input.getAttribute('message'))?.local) ?? '';
-      const soapInput = childrenNamed(op, 'input').flatMap(i => Array.from(i.children));
+      const soapInput = childrenNamed(op, 'input').flatMap(allDescendants); // also inside mime:multipartRelated
       const body = soapInput.find(el => el.localName === 'body');
       const parts = bodyParts(messages.get(message) ?? [], message, body, soapInput);
 
@@ -314,8 +325,8 @@ function readOperations(doc: Document): WsdlOperation[] {
         namespace = body?.getAttribute('namespace') ?? targetNs;
         inputParts = parts.map(p => ({ name: p.name, type: p.type }));
       }
-      // The same operation offered by several bindings is kept once; two services can also have different ones with one name
-      const key = JSON.stringify([name, namespace, bodyElement, inputParts.map(p => p.name)]);
+      // An operation of a portType is kept once, whatever the number of bindings that offer it
+      const key = ptOp ?? name;
       const known = ops.get(key);
       if (!known) ops.set(key, { name, soapAction, namespace, inputParts, bodyElement, complexTypes, version, endpoint, actions: version ? { [version]: soapAction } : {} });
       else if (version && known.actions![version] === undefined) known.actions![version] = soapAction;
@@ -377,16 +388,18 @@ function buildFieldsXml(
   visited: Set<string>,
   budget: { left: number },
   prefixes: Prefixes,
+  parentNs: string,
 ): string {
   const pad = '  '.repeat(depth);
   budget.left -= fields.length;
   return fields
     .map(f => {
-      const name = prefixes.name(f.name, f.namespace);
+      const ns = f.namespace === '' ? parentNs : f.namespace;
+      const name = prefixes.name(f.name, ns);
       const childFields = f.typeKey ? complexTypes[f.typeKey] : undefined;
       if (f.typeKey && childFields && !visited.has(f.typeKey)) {
         if (budget.left <= 0) return `${pad}<${name}><!-- type not expanded, the envelope is too large --></${name}>`;
-        const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.typeKey]), budget, prefixes);
+        const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.typeKey]), budget, prefixes, ns ?? parentNs);
         return `${pad}<${name}>\n${inner}\n${pad}</${name}>`;
       }
       return `${pad}<${name}>${escapeXml(f.type || 'string')}</${name}>`;
@@ -404,7 +417,7 @@ export function buildEnvelope(op: WsdlOperation, version: SoapVersion): string {
     paramsXml = `      <!-- parameters -->`;
   } else if (op.bodyElement) {
     // Document-literal: expand fields recursively
-    paramsXml = buildFieldsXml(op.inputParts, op.complexTypes ?? {}, 3, new Set(), { left: MAX_ENVELOPE_FIELDS }, prefixes);
+    paramsXml = buildFieldsXml(op.inputParts, op.complexTypes ?? {}, 3, new Set(), { left: MAX_ENVELOPE_FIELDS }, prefixes, op.namespace);
   } else {
     // RPC-style: the parts have no namespace (WS-I Basic Profile, R2735), self-closing placeholder
     paramsXml = op.inputParts.map(p => `      <${xmlName(p.name)}/>`).join('\n');

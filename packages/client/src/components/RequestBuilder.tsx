@@ -2801,6 +2801,7 @@ export default function RequestBuilder({ onDirtyChange, urlBarPortalTarget }: Re
             )}
             {bodyPreviewMode === 'edit' && edit.bodyMode === 'soap' && (
               <SoapPanel
+                key={activeTab?.id} // its operations belong to one request
                 envelope={edit.bodyRaw}
                 action={edit.bodySoapAction}
                 version={edit.bodySoapVersion}

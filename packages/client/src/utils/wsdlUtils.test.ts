@@ -216,4 +216,34 @@ describe('WSDL import: ports, namespaces and references', () => {
     expect(parseWsdl(xml)).toMatchObject([{ namespace: 'urn:types', actions: { '1.1': 'a' } }, { namespace: 'urn:other', actions: { '1.2': 'b' } }]);
     expect(parseWsdlToCollection(xml).items.map(i => (i.request?.url as { raw: string }).raw)).toEqual(['https://x.test/users', 'https://x.test/orders']);
   });
+
+  it('does not merge the same operation of two services', () => {
+    const xml = file(schema(get(ID)), '<portType name="P2"><operation name="Get"><input message="tns:In"/></operation></portType>'
+      + binding('B', 'soap', 'users') + binding('B2', 'soap12', 'orders', 'P2') + service(port('B', 'soap', 'https://x.test/users') + port('B2', 'soap12', 'https://x.test/orders')));
+    expect(parseWsdl(xml).map(o => [o.endpoint, o.actions])).toEqual([['https://x.test/users', { '1.1': 'users' }], ['https://x.test/orders', { '1.2': 'orders' }]]);
+  });
+
+  it('reads overloaded operations', () => {
+    const input = (name: string, message: string) => `<operation name="Find"><input name="${name}" message="tns:${message}"/></operation>`;
+    const bound = (name: string) => `<operation name="Find"><soap:operation soapAction="${name}"/><input name="${name}"/></operation>`;
+    const xml = file('', `<message name="In2"><part name="p" element="t:ByName"/></message><portType name="F">${input('ById', 'In')}${input('ByName', 'In2')}</portType>
+      <binding name="B" type="tns:F"><soap:binding/>${bound('ById')}${bound('ByName')}</binding>`);
+    expect(parseWsdl(xml).map(o => [o.soapAction, o.bodyElement])).toEqual([['ById', 'Get'], ['ByName', 'ByName']]);
+  });
+
+  it('qualifies the fields of a schema without a targetNamespace like the element that contains them', () => {
+    expect(flat(envelope(schema(get(ID), 'elementFormDefault="qualified"')))).toContain('<tns:Get><tns:id>int</tns:id></tns:Get>');
+  });
+
+  it('finds the body of a request with attachments', () => {
+    const xml = file(schema(get(ID)), `<binding name="B" type="tns:P"><soap:binding/><operation name="Get"><soap:operation soapAction="a"/><input>
+      <m:multipartRelated xmlns:m="http://schemas.xmlsoap.org/wsdl/mime/"><m:part><soap:body parts="p"/></m:part><m:part><m:content part="file"/></m:part></m:multipartRelated></input></operation></binding>`)
+      .replace('element="t:Get"/>', 'element="t:Get"/><part name="file" type="xs:base64Binary"/>');
+    expect(flat(buildEnvelope(parseWsdl(xml)[0], '1.1'))).toContain('<tns:Get><id>int</id></tns:Get>');
+  });
+
+  it('reads an inline type that extends the type containing it', () => {
+    const node = `<xs:complexType name="Node"><xs:sequence>${ID}<xs:element name="child"><xs:complexType><xs:complexContent><xs:extension base="t:Node"><xs:sequence><xs:element name="x" type="xs:int"/></xs:sequence></xs:extension></xs:complexContent></xs:complexType></xs:element></xs:sequence></xs:complexType>`;
+    expect(flat(envelope(schema(node + get('<xs:element name="n" type="t:Node"/>'))))).toMatch(/<n><id>int<\/id><child><id>int<\/id><child>.*<\/child><x>int<\/x><\/child><\/n>/);
+  });
 });

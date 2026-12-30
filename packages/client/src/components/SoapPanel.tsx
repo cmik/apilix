@@ -85,6 +85,11 @@ export default function SoapPanel({
     }
   }
 
+  function labelOf(op: WsdlOperation): string {
+    const alone = operations.filter(o => o.name === op.name).length === 1;
+    return alone ? op.name : `${op.name} (${op.soapAction || op.endpoint || op.namespace})`;
+  }
+
   // The selection is a position: two services can have an operation with the same name.
   function handleSelectOperation(value: string) {
     setSelectedOp(value);
@@ -102,8 +107,9 @@ export default function SoapPanel({
     // Rebuild envelope from selected op if one is active, to use correct namespace
     const op = selectedOp ? operations[Number(selectedOp)] : undefined;
     if (!op) return;
-    const action = op.actions?.[v];
-    if (action !== undefined) onActionChange(action);
+    // An action typed by hand stays
+    const next = op.actions?.[v];
+    if (next !== undefined && action === (op.actions?.[version] ?? op.soapAction)) onActionChange(next);
     onEnvelopeChange(buildEnvelope(op, v));
   }
 
@@ -194,7 +200,7 @@ export default function SoapPanel({
                   >
                     <option value="">— select an operation —</option>
                     {operations.map((op, i) => (
-                      <option key={i} value={String(i)}>{op.name}</option>
+                      <option key={i} value={String(i)}>{labelOf(op)}</option>
                     ))}
                   </select>
                 </div>
