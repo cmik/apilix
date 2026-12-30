@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchWsdl } from '../api';
 import { parseWsdl, buildEnvelope, defaultEnvelope } from '../utils/wsdlUtils';
 import type { WsdlOperation } from '../utils/wsdlUtils';
@@ -56,6 +56,13 @@ export default function SoapPanel({
   onWsdlUrlChange,
 }: SoapPanelProps) {
   const [wsdlInput, setWsdlInput] = useState(wsdlUrl);
+  useEffect(() => setWsdlInput(wsdlUrl), [wsdlUrl]);
+  // The answer to a fetch must not reach the request opened meanwhile
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState('');
   const [operations, setOperations] = useState<WsdlOperation[]>([]);
@@ -71,6 +78,7 @@ export default function SoapPanel({
     setSelectedOp('');
     try {
       const xml = await fetchWsdl(url);
+      if (!shown.current) return;
       const ops = parseWsdl(xml);
       if (ops.length === 0) {
         setFetchError('No operations found in WSDL (or unsupported WSDL format).');
@@ -85,21 +93,32 @@ export default function SoapPanel({
     }
   }
 
-  function handleSelectOperation(name: string) {
-    setSelectedOp(name);
-    const op = operations.find(o => o.name === name);
-    if (!op) return;
-    onActionChange(op.soapAction);
-    onEnvelopeChange(buildEnvelope(op, version));
+  function labelOf(op: WsdlOperation): string {
+    const alone = operations.filter(o => o.name === op.name).length === 1;
+    return alone ? op.name : `${op.name} (${[op.soapAction, op.endpoint].filter(Boolean).join(', ') || op.namespace})`;
+  }
+
+  // The selection is a position: two services can have an operation with the same name.
+  function handleSelectOperation(value: string) {
+    setSelectedOp(value);
+    const op = operations[Number(value)];
+    if (!value || !op) return;
+    // Keep the version chosen here, unless the service does not offer it for this operation
+    const v = op.version && op.actions?.[version] === undefined ? op.version : version;
+    if (v !== version) onVersionChange(v);
+    onActionChange(op.actions?.[v] ?? op.soapAction);
+    onEnvelopeChange(buildEnvelope(op, v));
   }
 
   function handleVersionChange(v: '1.1' | '1.2') {
     onVersionChange(v);
     // Rebuild envelope from selected op if one is active, to use correct namespace
-    if (selectedOp) {
-      const op = operations.find(o => o.name === selectedOp);
-      if (op) onEnvelopeChange(buildEnvelope(op, v));
-    }
+    const op = selectedOp ? operations[Number(selectedOp)] : undefined;
+    if (!op) return;
+    // An action typed by hand stays
+    const next = op.actions?.[v];
+    if (next !== undefined && action === (op.actions?.[version] ?? op.soapAction)) onActionChange(next);
+    onEnvelopeChange(buildEnvelope(op, v));
   }
 
   // Populate default envelope when first switching to soap mode
@@ -188,8 +207,8 @@ export default function SoapPanel({
                     className="flex-1 bg-slate-700 border border-slate-600 rounded px-2 py-0.5 text-xs text-slate-200"
                   >
                     <option value="">— select an operation —</option>
-                    {operations.map(op => (
-                      <option key={op.name} value={op.name}>{op.name}</option>
+                    {operations.map((op, i) => (
+                      <option key={i} value={String(i)}>{labelOf(op)}</option>
                     ))}
                   </select>
                 </div>
