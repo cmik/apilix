@@ -48,6 +48,8 @@ export interface FlowRun {
   nodes: ReadonlyMap<string, NodeRun>;
   /** The outputs the run went through: "success b1". */
   taken: ReadonlySet<string>;
+  /** Values typed for this run that its results do not show. */
+  secrets?: string[];
 }
 
 /** Characters of response bodies kept for one run; the oldest go first. */
@@ -139,11 +141,11 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
 }
 
 /** Run a flow; the promise ends with the run. Nothing is started when it is already running. */
-export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void): Promise<void> {
+export async function startFlowRun(key: string, payload: Record<string, unknown>, onConsole: (entry: ConsoleEntry) => void, secrets: string[] = []): Promise<void> {
   if (isActive(runs.get(key))) return;
   const stop = new AbortController();
   running.set(key, { stop });
-  put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set() });
+  put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets });
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
     const run = runs.get(key)!;
     put(key, { ...run, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });

@@ -9,8 +9,11 @@ import { useFlowHistory } from '../../utils/flowHistory';
 import { webFlowNotes } from '../../light/flowLimits';
 import { useWebOnly } from '../../light/useWebOnly';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
+import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from '../../utils/flowInputs';
+import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { maskDeep } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -21,11 +24,13 @@ import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
 import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
 import FlowRunPanel from './FlowRunPanel';
+import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
 const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const SET_BY_FLOW = '(set by the flow)';
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;
@@ -52,6 +57,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [chosenEdges, setSelectedEdges] = useState<ReadonlySet<string>>(NONE);
   const [menu, setMenu] = useState<AddMenu | null>(null);
   const [showProblems, setShowProblems] = useState(false);
+  /** The values of the inputs are asked, before a run. */
+  const [asking, setAsking] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
   // phone: what the sheet under the canvas shows, the output being linked, the block to bring into view
@@ -188,15 +195,24 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     return { screen: { x: Math.max(4, Math.min(x - r.left, r.width - 270)), y: Math.max(4, Math.min(y - r.top, r.height - 340)) } };
   }
 
-  async function start() {
+  const inputs = flowInputs(flow);
+  async function start(values?: Record<string, string>) {
     const collections = flowCollections(flow, state.collections, state.flows);
     const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
     setLinking(null);
     setMenu(null);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
+    if (inputs.length > 0 && !values) { setAsking(true); return; }
+    setAsking(false);
+    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(state));
     setSheet('run');
-    await startFlowRun(runKey, buildFlowPayload(flow, state), entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }));
+    const toRun = withInputs(flow, values ?? {});
+    const payload = buildFlowPayload(toRun, state);
+    payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows)];
+    const secrets = secretInputValues(toRun, state.flows, { ...payload.globals as Record<string, string>, ...payload.environment as Record<string, string> });
+    const typed = new Set(state.settings?.maskSecrets === false ? [] : secrets); // the Console only knows the secrets of the workspace
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, typed), workspaceId }), secrets);
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 
@@ -218,18 +234,20 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
   const otherFlows = useMemo(() => state.flows.filter(f => f.id !== flow.id), [state.flows, flow.id]);
   const requestBlocks = useMemo(() => nodes.filter(n => n.type === 'request'), [nodes]);
-  const suggestions = useMemo(() => {
+  /** `inputs`: for their values, read before the flow has a collection or a variable. */
+  const suggest = (what: 'blocks' | 'inputs') => {
     const vars: Record<string, string> = { ...state.globalVariables };
     const secret = new Set(Object.entries(state.globalVariableMeta ?? {}).filter(([, m]) => m?.secret).map(([k]) => k));
-    for (const c of flowCollections(flow, state.collections, state.flows)) for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) { vars[v.key] = v.value; if (v.secret || v.type === 'secret') secret.add(v.key); }
+    if (what === 'blocks') for (const c of flowCollections(flow, state.collections, state.flows)) for (const v of (c.variable ?? []) as Array<{ key: string; value: string; secret?: boolean; type?: string }>) { vars[v.key] = v.value; if (v.secret || v.type === 'secret') secret.add(v.key); }
     for (const v of flowEnvironment(flow, state)?.values ?? []) if (v.enabled) { vars[v.key] = v.value; if (v.secret) secret.add(v.key); }
     for (const key of secret) if (key in vars) vars[key] = '••••••';
-    for (const n of nodes) {
+    if (what === 'blocks') for (const n of nodes) {
       const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : [];
-      for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = '(set by the flow)';
+      for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = SET_BY_FLOW;
     }
     return buildAllVariableSuggestions(vars);
-  }, [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const suggestions = useMemo(() => suggest('blocks'), [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
   const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(run?.steps ?? [])].reverse().find(s => s.result && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
 
   function resizeRun(e: ReactMouseEvent) {
@@ -361,7 +379,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
               )}
             </div>
           )}
-          {!active && <button type="button" className={primaryClass} disabled={errors.length > 0} title={errors.length > 0 ? errors[0].message : 'Run the flow'} onClick={start}><Svg d={ICON.play} className="h-3.5 w-3.5" />Run</button>}
+          {!active && <button type="button" className={primaryClass} disabled={errors.length > 0} title={errors.length > 0 ? errors[0].message : 'Run the flow'} onClick={() => start()}><Svg d={ICON.play} className="h-3.5 w-3.5" />Run</button>}
           {active && (run!.status === 'paused'
             ? <button type="button" className={primaryClass} onClick={control(resumeFlowRun)}><Svg d={ICON.play} className="h-3.5 w-3.5" />Resume</button>
             : <button type="button" className={buttonClass} disabled={!run!.runId} onClick={control(pauseFlowRun)}><Svg d={ICON.pause} className="h-3.5 w-3.5" />Pause</button>)}
@@ -441,6 +459,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
+      {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
       {run && !phone && (
         <>
           <div role="separator" aria-orientation="horizontal" title="Drag to resize" className="h-0.5 shrink-0 cursor-row-resize bg-slate-700 transition-colors hover:bg-orange-500" onMouseDown={resizeRun} />
