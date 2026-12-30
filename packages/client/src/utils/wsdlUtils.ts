@@ -242,7 +242,7 @@ function buildFieldsXml(
       const name = xmlName(f.name);
       const childFields = complexTypes[f.type];
       if (childFields && !XSD_PRIMITIVES.has(f.type) && !visited.has(f.type)) {
-        if (budget.left <= 0) return `${pad}<${name}><!-- ${xmlName(f.type)}: not expanded, the envelope is too large --></${name}>`;
+        if (budget.left <= 0) return `${pad}<${name}><!-- type not expanded, the envelope is too large --></${name}>`;
         const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.type]), budget);
         return `${pad}<${name}>\n${inner}\n${pad}</${name}>`;
       }
