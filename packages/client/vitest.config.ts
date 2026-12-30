@@ -12,6 +12,8 @@ export default defineConfig({
       { find: '@apilix/core/budgets', replacement: resolve(__dirname, '../core/src/budgets.js') },
       { find: '@apilix/core/run-presets', replacement: resolve(__dirname, '../core/src/run-presets.js') },
       { find: '@apilix/core/flow-model', replacement: resolve(__dirname, '../core/src/flow-model.js') },
+      { find: '@apilix/core/flow-data-runner', replacement: resolve(__dirname, '../core/src/flow-data-runner.js') },
+      { find: '@apilix/core/flow-data', replacement: resolve(__dirname, '../core/src/flow-data.js') },
       { find: '@apilix/core/redact', replacement: resolve(__dirname, '../core/src/docs/doc-redact.js') },
       { find: '@apilix/core/flow-layout', replacement: resolve(__dirname, '../core/src/flow-layout.js') },
       { find: '@apilix/core/run-tags', replacement: resolve(__dirname, '../core/src/run-tags.js') },

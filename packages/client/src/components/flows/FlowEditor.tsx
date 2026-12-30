@@ -10,10 +10,11 @@ import { webFlowNotes } from '../../light/flowLimits';
 import { useWebOnly } from '../../light/useWebOnly';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
 import { breakpointsOf, getBreakpoints, setBreakpoint, subscribeBreakpoints } from '../../utils/breakpoints';
-import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from '../../utils/flowInputs';
+import { isSecretInput, knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from '../../utils/flowInputs';
 import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
-import { blockOf, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, showPastRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { blockOf, chooseRow, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, showPastRun, shownFlowRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { getLaunch, rowSecrets, setLaunch, type DataFile } from '../../utils/flowData';
 import { historyOn, keepRun, readPastRun, type PastRun } from '../../utils/flowRunHistory';
 import { buildAllSecretValues, maskDeep, maskSecrets } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
@@ -52,6 +53,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const runKey = flowRunKey(state.activeWorkspaceId, flow.id);
   const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey));
+  /** What the canvas shows: one row of a run with a data file. */
+  const shown = shownFlowRun(run);
   const active = isActive(run);
   const breakpoints = useSyncExternalStore(subscribeBreakpoints, () => getBreakpoints(state.activeWorkspaceId, flow.id));
   const setPause = (id: string, on: boolean | null) => setBreakpoint(state.activeWorkspaceId, flow.id, id, on);
@@ -110,10 +113,10 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   useEffect(() => { setCanvasNodes(prev => { const byId = new Map(prev.map(n => [n.id, n])); return nodes.map(n => toCanvas(n, byId.get(n.id))); }); }, [nodes, toCanvas]);
 
   const canvasEdges = useMemo<Edge[]>(() => edges.map(e => {
-    const taken = run?.taken.has(`${e.out} ${e.from}`) === true;
+    const taken = shown?.taken.has(`${e.out} ${e.from}`) === true;
     const color = selectedEdges.has(e.id) ? '#f97316' : taken ? '#10b981' : '#64748b';
     return { id: e.id, source: e.from, sourceHandle: e.out, target: e.to, selected: selectedEdges.has(e.id), animated: active && taken, className: taken ? 'flow-taken' : undefined, style: { stroke: color, strokeWidth: 2 }, markerEnd: { type: MarkerType.ArrowClosed, color } };
-  }), [edges, run?.taken, active, selectedEdges]);
+  }), [edges, shown?.taken, active, selectedEdges]);
 
   const pick = useCallback((ids: Iterable<string>) => { setSelected(new Set(ids)); setSelectedEdges(NONE); }, []);
 
@@ -215,24 +218,36 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   }
 
   const inputs = flowInputs(flow);
-  async function start(values?: Record<string, string>) {
+  /** `values` and `data` come from the dialog; `only`: these rows of the file again. */
+  async function start(values?: Record<string, string>, data?: { file: DataFile; bail: boolean }, only?: number[]) {
     const collections = flowCollections(flow, state.collections, state.flows);
     const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
     setLinking(null);
     setMenu(null);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
-    if (inputs.length > 0 && !values) { setAsking(true); return; }
+    if ((inputs.length > 0 || getLaunch(runKey)) && !values) { setAsking(true); return; }
     setAsking(false);
-    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(state));
+    if (values && !only) setLaunch(runKey, data && { ...data, values });
+    if (values && !only) rememberInputs(workspaceId, flow.id, values, knownSecrets(state));
     setSheet('run');
     const toRun = withInputs(flow, values ?? {});
     const payload = buildFlowPayload(toRun, state);
-    payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows)];
+    payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows), ...(data?.file.columns ?? []).filter(isSecretInput)];
+    const file = data?.file;
+    if (file) Object.assign(payload, { data: { columns: file.columns, rows: file.rows }, bail: data.bail, ...(only ? { only } : {}) });
     const secrets = secretInputValues(toRun, state.flows, { ...payload.globals as Record<string, string>, ...payload.environment as Record<string, string> });
     const typed = new Set(state.settings?.maskSecrets === false ? [] : secrets); // the Console only knows the secrets of the workspace
-    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, typed), workspaceId }), {
+    const hides = state.settings?.maskSecrets !== false;
+    let ofRow: { row?: number; values: Set<string> } = { values: typed };
+    const secretsNow = () => { // with those of the row that runs
+      const row = getFlowRun(runKey)?.row;
+      if (hides && file && row !== undefined && row !== ofRow.row) ofRow = { row, values: new Set([...typed, ...rowSecrets(file.columns, file.rows[row - 1])]) };
+      return ofRow.values;
+    };
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, secretsNow()), workspaceId }), {
       secrets,
+      ...(file ? { data: { file: file.name, columns: file.columns, source: file.rows, total: only?.length ?? file.rows.length } } : {}),
       // read again during the run: a breakpoint can be set meanwhile, also in a flow it runs
       breakpoints: () => breakpointsOf(workspaceId, toRun, state.flows),
       // with the secrets of before and of after: the run can have set one
@@ -243,6 +258,10 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       },
     });
   }
+  // as long as the file is the one of the run on the screen
+  const launch = getLaunch(runKey);
+  const canRerun = !active && !!run?.data?.source && run.data.source === launch?.file.rows && errors.length === 0;
+  const rerun = canRerun ? (rows: number[]) => void start(launch!.values, launch, rows) : undefined;
   async function openPast(past: PastRun) {
     const kept = await readPastRun(state.activeWorkspaceId, past.id);
     if (!kept) { toast.error('The steps of this run are no longer there.'); return; }
@@ -305,7 +324,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     return buildAllVariableSuggestions(vars);
   };
   const suggestions = useMemo(() => suggest('blocks'), [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...((run?.live ?? run)?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
+  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(shownFlowRun(run?.live ?? run)?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
 
   function resizeRun(e: ReactMouseEvent) {
     e.preventDefault();
@@ -390,7 +409,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       )}
       {phoneSheet && (
         <section className="flex h-[48dvh] shrink-0 flex-col border-t border-slate-600 bg-slate-900" aria-label={phoneSheet === 'add' ? 'Add a block' : phoneSheet === 'run' ? 'Results' : 'Settings of the block'} data-testid="flow-sheet">
-          {phoneSheet === 'run' && <FlowRunPanel run={run!} height="100%" phone focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => { clearFlowRun(runKey); setSheet(null); }} onOpenRequest={openStep} />}
+          {phoneSheet === 'run' && <FlowRunPanel run={run!} onRow={row => chooseRow(runKey, row)} onRerun={rerun} height="100%" phone focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => { clearFlowRun(runKey); setSheet(null); }} onOpenRequest={openStep} />}
           {phoneSheet !== 'run' && (
             <>
               <div className="flex items-center border-b border-slate-700 pl-3 text-xs font-semibold text-slate-200">
@@ -444,11 +463,12 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             </div>
           )}
           {!active && <button type="button" className={primaryClass} disabled={errors.length > 0} title={errors.length > 0 ? errors[0].message : 'Run the flow'} onClick={() => start()}><Svg d={ICON.play} className="h-3.5 w-3.5" />Run</button>}
+          {!active && <button type="button" className={buttonClass} disabled={errors.length > 0} aria-label="Run with a data file" title="Run once per row of a CSV or JSON file" onClick={() => { setMenu(null); setLinking(null); setAsking(true); }}><Svg d={ICON.table} className="h-3.5 w-3.5" />{!phone && 'Data'}</button>}
           {active && (run!.status === 'paused'
             ? <button type="button" className={primaryClass} onClick={control(resumeFlowRun)}><Svg d={ICON.play} className="h-3.5 w-3.5" />Resume</button>
             : <button type="button" className={buttonClass} disabled={!run!.runId} onClick={control(pauseFlowRun)}><Svg d={ICON.pause} className="h-3.5 w-3.5" />Pause</button>)}
           {run?.status === 'paused' && <button type="button" className={buttonClass} title="Run one block, then pause again" onClick={control(stepFlowRun)}><Svg d={ICON.step} className="h-3.5 w-3.5" />Step</button>}
-          {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />{run!.cleaning ? 'Stop the cleanup' : run!.stoppedAt && hasCleanup ? 'Stop now' : 'Stop'}</button>}
+          {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />{run!.cleaning && (!run!.data || run!.stoppedAt) ? 'Stop the cleanup' : run!.stoppedAt && hasCleanup ? 'Stop now' : 'Stop'}</button>}
         </div>
       </div>
       {flowCollections(flow, state.collections, state.flows).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
@@ -543,11 +563,11 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         onSave={text => { dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { description: text || undefined, updatedAt: new Date().toISOString() } } }); setWriting(false); }} />}
       {browsing && <FlowHistoryDialog workspaceId={state.activeWorkspaceId} flowId={flow.id} name={flow.name} on={historyOn(state.settings)} busy={active} shown={run?.past} onOpen={past => void openPast(past)} onClose={() => setBrowsing(false)}
         mask={text => (state.settings?.maskSecrets === false ? text : maskSecrets(text, buildAllSecretValues(state.environments, state.globalVariables, state.globalVariableMeta)))} />}
-      {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
+      {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} data={getLaunch(runKey)} onRun={(values, data) => start(values, data)} onCancel={() => setAsking(false)} />}
       {run && !phone && (
         <>
           <div role="separator" aria-orientation="horizontal" title="Drag to resize" className="h-0.5 shrink-0 cursor-row-resize bg-slate-700 transition-colors hover:bg-orange-500" onMouseDown={resizeRun} />
-          <FlowRunPanel run={run} height={runHeight} focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => clearFlowRun(runKey)}
+          <FlowRunPanel run={run} onRow={row => chooseRow(runKey, row)} onRerun={rerun} height={runHeight} focusNode={only?.id ?? null} onStep={id => pick([id])} onClose={() => clearFlowRun(runKey)}
             onOpenRequest={openStep} />
         </>
       )}

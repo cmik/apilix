@@ -31,6 +31,8 @@ export default defineConfig(({ command, mode }) => {
   resolve: {
     alias: [
       { find: '@apilix/core/types', replacement: resolve(__dirname, '../core/types/index.ts') },
+      // csv-parse: the fallback path of @apilix/core is for the packaged CLI, the package export is the one to use
+      { find: /^csv-parse\/dist\/cjs\/sync\.cjs$/, replacement: 'csv-parse/sync' },
       ...(light ? [
         // The browser script engine and Runner (light mode) bundle the real script runtime and collection runner:
         // Node's own modules are replaced.
@@ -42,8 +44,6 @@ export default defineConfig(({ command, mode }) => {
         { find: /^\.\/request-engine(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/requestEngine.ts') },
         // ... and the flow runner, for its Script block (the Worker asks for the real one by the name of the package)
         { find: /^\.\/script-runtime(\.js)?$/, replacement: resolve(__dirname, 'src/light/shims/scriptRuntime.ts') },
-        // csv-parse: the collection runner's fallback path is for the packaged CLI, the package export is the one to use
-        { find: /^csv-parse\/dist\/cjs\/sync\.cjs$/, replacement: 'csv-parse/sync' },
         { find: /^node:(path|worker_threads)$/, replacement: resolve(__dirname, 'src/light/shims/empty.ts') },
       ] : [
         // every other build (desktop app, local web app) leaves the light engine out: it is never loaded there
@@ -69,7 +69,7 @@ export default defineConfig(({ command, mode }) => {
     },
   },
   optimizeDeps: {
-    include: ['@apilix/core/variable-resolver', '@apilix/core/schema-rules', '@apilix/core/rerun-select', '@apilix/core/run-diff', '@apilix/core/budgets', '@apilix/core/run-presets', '@apilix/core/flow-model', '@apilix/core/flow-layout', '@apilix/core/redact', '@apilix/core/run-tags', '@apilix/core/runner-reporters', '@apilix/core/run-report-html', '@apilix/core/run-flaky', '@apilix/core/openapi-coverage', '@apilix/core/openapi-diff', '@apilix/core/openapi-mock', '@apilix/core/assertions', '@apilix/core/xml-object', '@apilix/core/assertion-convert', '@apilix/core/monitor-alerts', '@apilix/core/domain-allowlist', '@apilix/core/stored-secrets', '@apilix/core/docs'],
+    include: ['@apilix/core/variable-resolver', '@apilix/core/schema-rules', '@apilix/core/rerun-select', '@apilix/core/run-diff', '@apilix/core/budgets', '@apilix/core/run-presets', '@apilix/core/flow-model', '@apilix/core/flow-data', '@apilix/core/flow-layout', '@apilix/core/redact', '@apilix/core/run-tags', '@apilix/core/runner-reporters', '@apilix/core/run-report-html', '@apilix/core/run-flaky', '@apilix/core/openapi-coverage', '@apilix/core/openapi-diff', '@apilix/core/openapi-mock', '@apilix/core/assertions', '@apilix/core/xml-object', '@apilix/core/assertion-convert', '@apilix/core/monitor-alerts', '@apilix/core/domain-allowlist', '@apilix/core/stored-secrets', '@apilix/core/docs'],
     // These workspace packages change with branch switches; a stale prebundle gives "x is not a function" at runtime.
     force: true,
   },

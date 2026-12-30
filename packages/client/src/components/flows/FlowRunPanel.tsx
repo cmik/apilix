@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
+import { rowSecrets } from '../../utils/flowData';
+import FlowRows from './FlowRows';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { blockOf, branchOf, isActive, isInner, orderSteps, type FlowRun, type FlowStep, type PausedAt, type StepVariable } from '../../utils/flowRun';
+import { blockOf, branchOf, isActive, isInner, orderSteps, shownFlowRun, type FlowRun, type FlowStep, type PausedAt, type StepVariable } from '../../utils/flowRun';
 import { allDescendants } from '../../utils/childRequests';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
@@ -114,8 +116,12 @@ function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep;
 }
 
 /** The steps of the last run and, on the right, what happened in the chosen one. */
-export default function FlowRunPanel({ run, focusNode, height, phone = false, onStep, onOpenRequest, onClose }: {
+export default function FlowRunPanel({ run: whole, focusNode, height, phone = false, onRow, onRerun, onStep, onOpenRequest, onClose }: {
   run: FlowRun;
+  /** With a data file: look at a row that ended, or at the one that runs. */
+  onRow?: (row: number | undefined) => void;
+  /** Run these rows again; none when the file is no longer there. */
+  onRerun?: (rows: number[]) => void;
   /** A block chosen on the canvas: its last step is shown. */
   focusNode: string | null;
   height: number | string;
@@ -125,14 +131,18 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   onOpenRequest: (collectionId: string, requestId: string, step: FlowStep) => void;
   onClose: () => void;
 }) {
+  const run = shownFlowRun(whole);
   const { state } = useApp();
   const { environments, globalVariables, globalVariableMeta } = state;
   const masked = state.settings?.maskSecrets !== false;
+  const values = run.row === undefined ? undefined : run.data?.source?.[run.row - 1];
+  const columns = run.data?.columns;
   const mask = useMemo(() => {
     const secrets = masked ? buildAllSecretValues(environments, globalVariables, globalVariableMeta) : new Set<string>();
     if (masked) for (const value of run.secrets ?? []) secrets.add(value);
+    if (masked && values && columns) for (const value of rowSecrets(columns, values)) secrets.add(value);
     return (text: string) => maskSecrets(text, secrets);
-  }, [masked, run.secrets, environments, globalVariables, globalVariableMeta]);
+  }, [masked, run.secrets, values, columns, environments, globalVariables, globalVariableMeta]);
   const [tab, setTab] = useState<'result' | 'variables'>('result');
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -140,7 +150,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   const { at } = run;
   // a new pause is what the user waits for
   useEffect(() => { if (at) setChosen(null); }, [at]);
-  useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt, run.past]);
+  useEffect(() => { setChosen(null); setFolded(new Set()); }, [run.startedAt, run.past, run.row]);
   // the block the run is paused before shows the pause, not its last turn
   useEffect(() => { if (at && blockOf(at) === focusNode) { setChosen(was => { const open = run.steps.find(s => s.step === was); return open && blockOf(open) === focusNode ? was : null; }); return; } if (focusNode && (at => !at || blockOf(at) !== focusNode)(run.steps.find(s => s.step === chosen))) { const last = [...run.steps].reverse().find(s => blockOf(s) === focusNode && !isInner(s)); if (last) setChosen(last.step); } /* only when another block is chosen */ }, [focusNode]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow the run, unless the user looks at a step
@@ -166,15 +176,16 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   return (
     <div className="flex shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-900" style={{ height }} data-testid="flow-run">
       <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5 text-xs">
-        <span role="status" className={`font-semibold capitalize ${TONE[run.status]}`} data-testid="flow-status">{run.cleaning && run.status === 'running' ? 'cleaning up' : run.stoppedAt && run.status === 'running' ? 'stopping' : run.status}</span>
+        <span role="status" className={`font-semibold capitalize ${TONE[whole.status]}`} data-testid="flow-status">{whole.stoppedAt && whole.status === 'running' && !whole.cleaning ? 'stopping' : whole.cleaning && whole.status === 'running' ? 'cleaning up' : whole.status}</span>
         {run.past && <span className="shrink-0 text-slate-300" data-testid="flow-past">Run of {new Date(run.startedAt).toLocaleString()}</span>}
-        <span className="min-w-0 truncate text-slate-400" title={mask(run.message)}>{run.steps.length} step{run.steps.length === 1 ? '' : 's'} · {run.durationMs} ms{run.message ? ` · ${mask(run.message)}` : ''}</span>
-        <button type="button" aria-label="Close the results" disabled={active} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
+        <span className="min-w-0 truncate text-slate-400" title={mask(whole.message)}>{whole.data ? `${whole.data.rows.length} of ${whole.data.total} row${whole.data.total === 1 ? '' : 's'} · ${whole.data.file}` : `${whole.steps.length} step${whole.steps.length === 1 ? '' : 's'}`} · {whole.durationMs} ms{whole.message ? ` · ${mask(whole.message)}` : ''}</span>
+        <button type="button" aria-label="Close the results" disabled={isActive(whole)} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
       </div>
       {byCollection.map(([collectionId, hosts]) => <BlockedDomainsNotice key={collectionId} hosts={[...hosts]} collectionId={collectionId} />)}
       <UntrustedCertificateNotice hosts={run.steps.flatMap(s => s.result?.untrustedHosts ?? [])} />
       <div className={`flex min-h-0 flex-1 ${phone ? 'flex-col' : ''}`}>
-        <ol ref={listRef} className={`overflow-y-auto border-slate-700 py-1 ${phone ? 'max-h-[40%] shrink-0 border-b' : 'w-2/5 max-w-md border-r'}`} aria-label="Steps">
+        {whole.data && <FlowRows key={`${whole.startedAt} ${whole.past ?? ''}`} run={whole} shown={run.row} phone={phone} mask={masked ? mask : undefined} onRow={onRow} onRerun={onRerun} />}
+        <ol ref={listRef} className={`overflow-y-auto border-slate-700 py-1 ${phone ? 'max-h-[40%] shrink-0 border-b' : whole.data ? 'w-1/4 shrink-0 border-r' : 'w-2/5 max-w-md border-r'}`} aria-label="Steps">
           {ordered.map((s, i) => (
             <Fragment key={s.step}>
             {branchOf(s) && (i === 0 || branchOf(ordered[i - 1]) !== branchOf(s)) && <li className="px-3 pt-1 text-[10px] font-medium text-slate-400" style={{ paddingLeft: 12 + Math.min(s.path.length - 1, 5) * 12 }}>Branch {branchOf(s)}</li>}
@@ -191,7 +202,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
           ))}
           {at && <li><button type="button" aria-current={!waitingShown ? undefined : true} className={`flex w-full items-center gap-2 px-3 ${phone ? 'py-2' : 'py-0.5'} text-left text-xs text-amber-300 hover:bg-slate-800 ${waitingShown ? 'bg-slate-800' : ''}`} onClick={() => { setChosen(null); onStep(blockOf(at)); }}><Svg d={ICON.pause} className="h-3 w-3 shrink-0" /><span className="min-w-0 flex-1 truncate">{at.label}</span></button></li>}
         </ol>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{waitingShown ? <PauseDetail at={at!} mask={mask} /> : step && <StepDetail key={step.step} step={step} mask={mask} tab={tab} onTab={setTab} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{whole.data && run.status !== 'running' && run.message && whole.message !== run.message && <p className="break-words px-3 pt-2 text-xs text-slate-300" data-testid="flow-row-message">Row {run.row}: {mask(run.message)}</p>}{whole.data?.rows.find(r => r.row === run.row)?.cut && run.steps.length === 0 && <p className="p-3 text-xs text-slate-500">The steps of this row are not kept: this run has too much data.</p>}{waitingShown ? <PauseDetail at={at!} mask={mask} /> : step && <StepDetail key={step.step} step={step} mask={mask} tab={tab} onTab={setTab} onOpenRequest={sent ? () => onOpenRequest(sent.collectionId, sent.requestId, step) : undefined} />}</div>
       </div>
     </div>
   );

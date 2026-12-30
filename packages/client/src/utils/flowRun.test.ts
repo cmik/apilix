@@ -4,7 +4,7 @@ import type { ApilixFlow, AppCollection } from '../types';
 
 const api = vi.hoisted(() => ({ runFlowStream: vi.fn(), pauseRun: vi.fn(), resumeRun: vi.fn(), stopRun: vi.fn(), stepRun: vi.fn(), setRunBreakpoints: vi.fn(async () => {}) }));
 vi.mock('../api', () => api);
-import { applyFlowEvent, blockOf, branchOf, clearFlowRun, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
+import { applyFlowEvent, blockOf, branchOf, chooseRow, clearFlowRun, shownFlowRun, trimRows, getFlowRun, isActive, orderSteps, pauseFlowRun, resetFlowRuns, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, trimBodies, type FlowRun, type FlowStep } from './flowRun';
 import { breakpointsOf, resetBreakpoints, setBreakpoint } from './breakpoints';
 import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { jsonPaths } from './jsonPaths';
@@ -115,6 +115,35 @@ describe('a run', () => {
     await stopFlowRun('k');
     await done;
     expect(getFlowRun('k')!.status).toBe('stopped');
+  });
+
+  it('a data file: each row keeps its steps; the first that failed is shown once it is over', async () => {
+    let on!: (e: string, d: unknown) => void;
+    let end!: () => void;
+    api.runFlowStream.mockImplementation((_p: unknown, cb: typeof on) => new Promise<void>(resolve => { on = cb; end = resolve; }));
+    const done = startFlowRun('rows', {}, () => {}, { data: { file: 'u.csv', columns: ['user'], total: 3, source: [['ada'], ['bob'], ['eve']] } });
+    const shown = () => shownFlowRun(getFlowRun('rows'))!;
+    const row = (n: number, status: string, s: Partial<FlowStep>) => { on('row-start', { row: n }); on('step-end', step(s)); on('row-end', { row: n, status, message: status === 'failed' ? 'no' : '', durationMs: n }); };
+    on('run-id', { runId: 'R' });
+    row(1, 'passed', { result: result('one') as FlowStep['result'] });
+    row(2, 'failed', { ok: false });
+    on('row-start', { row: 3 });
+    expect([shown().row, shown().steps.length, isActive(shown())]).toEqual([3, 0, true]);
+    chooseRow('rows', 1);
+    expect([shown().row, shown().steps[0].result!.body, shown().nodes.get('a')!.state, isActive(shown())]).toEqual([1, 'one', 'ok', false]);
+    expect(shownFlowRun(getFlowRun('rows'))).toBe(shown()); // the same object, for useSyncExternalStore
+    on('paused', { nodeId: 'a', type: 'request', label: 'A', path: [], reason: 'breakpoint' }); // what the user waits for
+    expect([shown().row, shown().status]).toEqual([3, 'paused']);
+    end(); // the server is gone
+    await done;
+    const run = getFlowRun('rows')!;
+    expect(run.data!.rows.map(r => [r.row, r.status, r.values[0], r.count])).toEqual([[1, 'passed', 'ada', 1], [2, 'failed', 'bob', 1], [3, 'stopped', 'eve', 0]]);
+    expect([run.status, shown().row, shown().message]).toEqual(['failed', 2, 'no']);
+    const cut = applyFlowEvent({ ...run, status: 'running', data: { ...run.data!, rows: run.data!.rows.slice(0, 2) } }, 'error', { error: 'broken' });
+    expect(cut.data!.rows.map(r => [r.row, r.status, r.message])).toEqual([[1, 'passed', ''], [2, 'failed', 'no'], [3, 'failed', 'broken']]);
+    // too much is kept: first the rows that passed
+    const kept = trimRows([...run.data!.rows, { ...run.data!.rows[0], row: 4, steps: [step()] }], 1100);
+    expect(kept.map(r => [r.row, !!r.cut, r.count])).toEqual([[1, true, 1], [2, false, 1], [3, false, 0], [4, false, 1]]);
   });
 
   it('a second stop, not a double click, stops the cleanup too; the message says what it left', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyFlowEvent, clearFlowRun, getFlowRun, resetFlowRuns, showPastRun, startFlowRun, type FlowRun, type FlowStep } from './flowRun';
+import { applyFlowEvent, clearFlowRun, getFlowRun, resetFlowRuns, showPastRun, shownFlowRun, startFlowRun, type FlowRun, type FlowStep } from './flowRun';
 import { compactSteps, forgetLostRuns, forgetRun, forgetRunsOf, getPastRuns, historyOn, keepRun, loadPastRuns, MAX_RUN_KEPT, MAX_TEXT_KEPT, readPastRun, resetPastRuns, RUNS_KEPT, RUNS_PER_FLOW } from './flowRunHistory';
 import { deleteWorkspace, writeWorkspace } from './storageDriver';
 
@@ -43,6 +43,20 @@ describe('past runs of the flows', () => {
     expect(await readPastRun('w', own[0].id)).toBeNull();
     await forgetRunsOf('w', 'f');
     expect([getPastRuns('w')!.map(r => r.flowId), files.size]).toEqual([['other'], 2]);
+  });
+
+  it('a run with a data file is one entry, with its rows; the secret columns are not written', async () => {
+    desktop();
+    const row = (n: number, status: 'passed' | 'failed', values: string[]) => ({ row: n, status, message: status === 'failed' ? `no ${values[1]}` : '', durationMs: n, steps: [step({ result: result(`sent ${values[1]} by ${values[0]}`) })], count: 1, nodes: new Map(), taken: new Set<string>(), values });
+    const rows = [row(1, 'passed', ['ada', 'hunter22']), row(2, 'failed', ['bob', 'swordfish'])];
+    await keepRun('w', 'f', run(1, { status: 'failed', message: '1 of 2', steps: [], data: { file: 'u.csv', columns: ['user', 'password'], total: 2, rows, source: rows.map(r => r.values) } }), []);
+    expect([...files.values()].join()).not.toMatch(/hunter22|swordfish/);
+    const past = getPastRuns('w')![0];
+    expect([past.rows, past.steps]).toEqual([{ total: 2, failed: 1 }, 2]);
+    expect(showPastRun('w f', past, (await readPastRun('w', past.id))!)).toBe(true);
+    const shown = shownFlowRun(getFlowRun('w f'))!;
+    expect([shown.row, shown.message, shown.steps[0].result!.body]).toEqual([2, 'no ••••••••', 'sent •••••••• by bob']);
+    expect(getFlowRun('w f')!.data!.rows.map(r => [r.row, ...r.values])).toEqual([[1, 'ada', '••••••••'], [2, 'bob', '••••••••']]);
   });
 
   it('a browser keeps the list only', async () => {

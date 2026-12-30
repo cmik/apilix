@@ -37,6 +37,9 @@ function breather(): () => Promise<void> | undefined {
  */
 export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, cancel?: AbortSignal): Promise<void> {
   const { prepareFlowRun, executePreparedFlowRun } = await import('@apilix/core/flow-runner');
+  const { data } = payload;
+  const rows = data === undefined ? null : await import('@apilix/core/flow-data-runner');
+  if (rows) (await import('@apilix/core/flow-data')).checkFlowData(data);
   const prepared = prepareFlowRun({ ...payload, databases: [], mongoConnections: {} });
   const { runId } = prepared;
   runStates.set(runId, { paused: false, stopped: false, step: null, breakpoints: payload.breakpoints });
@@ -48,10 +51,12 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => { clearTimeout(timer); timer = undefined; const now = waiting; waiting = []; for (const [event, data] of now) onEvent(event, data); };
   try {
-    await executePreparedFlowRun(prepared, {
+    const options = {
       runState: runStates.get(runId), collectSteps: false, tellVariables: true, breathe: breather(), signal: runAborts.get(runId)!.signal, cutSignal: cleanupAborts.get(runId)!.signal,
       onEvent: (event: string, data: unknown) => { waiting.push([event, data]); timer ??= setTimeout(flush, 8); },
-    });
+    };
+    if (rows) await rows.executeFlowDataRun(prepared, data as Parameters<typeof rows.executeFlowDataRun>[1], { ...options, only: payload.only, bail: payload.bail === true });
+    else await executePreparedFlowRun(prepared, options);
   } catch (err) {
     waiting.push(['error', { error: err instanceof Error ? err.message : String(err) }]);
   } finally {

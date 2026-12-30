@@ -31,6 +31,16 @@ describe('the results of a run', () => {
     expect(screen.getByText('blocked x.io in c')).toBeInTheDocument();
   });
 
+  it('the filter on the rows that failed does not stay for the next run', () => {
+    const row = (n: number, status: 'passed' | 'failed') => ({ row: n, status, values: [`v${n}`], message: '', durationMs: 1, steps: [step(1, 'one')], count: 1, nodes: new Map(), taken: new Set<string>() });
+    const panel = (r: FlowRun) => <FlowRunPanel run={r} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
+    const { rerender } = render(panel({ ...run, data: { file: 'a.csv', columns: ['c'], total: 2, rows: [row(1, 'passed'), row(2, 'failed')] } }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByText('v1')).toBeNull();
+    rerender(panel({ ...run, startedAt: 2, data: { file: 'a.csv', columns: ['c'], total: 2, rows: [row(1, 'passed'), row(2, 'passed')] } }));
+    expect(screen.getByText('v1')).toBeInTheDocument();
+  });
+
   it('secret values are masked, unless the user chose to see them', () => {
     const one = { ...run, message: 'no s3cret-key', steps: [{ ...step(1, ''), type: 'parallel' as const, result: undefined, message: 'branch 1: no s3cret-key' }, step(2, 'body s3cret-key')] };
     const page = <FlowRunPanel run={one} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;

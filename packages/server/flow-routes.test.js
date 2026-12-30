@@ -221,3 +221,17 @@ test('a page that goes away while the cleanup is paused: the cleanup goes on', a
   await new Promise((r) => setTimeout(r, 600));
   assert.deepEqual(hits, ['/list']);
 });
+
+test('a data file: the flow once per row, some rows only; bad data is refused', async () => {
+  const f = flow([n('c', 'condition', { rules: [{ on: 'variable', name: 'ok', op: 'equals', value: 'yes' }] }), req('list'), n('e', 'end', { status: 'failure', message: 'no' })], [e('s', 'next', 'c'), e('c', 'true', 'list'), e('c', 'false', 'e')]);
+  const data = { columns: ['ok'], rows: [['yes'], ['no'], ['yes']] };
+  const events = await run(f, { data });
+  assert.deepEqual(events.filter(([k]) => k === 'row-end').map(([, d]) => [d.row, d.status]), [[1, 'passed'], [2, 'failed'], [3, 'passed']]);
+  assert.deepEqual([outcome(events).message, hits.length, outcome(events).rows], ['2 of 3 rows passed, 1 failed', 2, undefined]);
+  assert.equal((await run(f, { data, bail: true })).filter(([k]) => k === 'row-end').length, 2);
+  assert.deepEqual((await run(f, { data, only: [2] })).filter(([k]) => k === 'row-end').map(([, d]) => d.row), [2]);
+  for (const extra of [{ data: { columns: ['ok'], rows: [[1]] } }, { data: null }, { data, only: ['1'] }]) {
+    const res = await post('/flow/run', { flow: f, collections: collections(), ...extra });
+    assert.equal(res.status, 400);
+  }
+});

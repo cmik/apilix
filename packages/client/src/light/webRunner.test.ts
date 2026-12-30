@@ -110,6 +110,16 @@ describe('the cleanup of a flow in the browser', () => {
   });
 });
 
+describe('a flow with a data file in the browser', () => {
+  it('runs once per row, with the events of the server', async () => {
+    const events: string[] = [];
+    const flow = { id: 'f', name: 'F', version: 1, nodes: [['s', 'start', {}], ['v', 'variable', { name: 'x', value: '{{col}}!' }]].map(([id, type, data]) => ({ id, type, x: 0, y: 0, data })), edges: [{ id: '1', from: 's', out: 'next', to: 'v' }] };
+    await runFlowInBrowser({ collections: [], flow, data: { columns: ['col'], rows: [['a'], ['b']] } }, (event, data) => { const d = data as { row?: number; nodeId?: string; value?: { text: string }; message?: string }; if (event !== 'step-start') events.push([event, d.row, d.value?.text, event === 'flow-end' ? d.message : undefined].filter(Boolean).join(' ')); });
+    expect(events).toEqual(['run-id', 'data-start', 'row-start 1', 'step-end', 'step-end a!', 'row-end 1', 'row-start 2', 'step-end', 'step-end b!', 'row-end 2', 'flow-end 2 of 2 rows passed']);
+    await expect(runFlowInBrowser({ collections: [], flow, data: { columns: [], rows: [] } }, () => {})).rejects.toThrow(/no column/);
+  });
+});
+
 describe('Runner in the browser', () => {
   it('runs every request for every row of a CSV file, with the row in the variables and the same events as the server', async () => {
     const { events, results, callbacks } = record();

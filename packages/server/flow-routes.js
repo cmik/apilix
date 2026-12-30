@@ -1,6 +1,7 @@
 'use strict';
 
-const { prepareFlowRun, executePreparedFlowRun, InputError } = require('@apilix/core');
+const { prepareFlowRun, executePreparedFlowRun, executeFlowDataRun, InputError } = require('@apilix/core');
+const { checkFlowData } = require('@apilix/core/flow-data');
 
 const SCHEMA_MODES = ['off', 'warn', 'strict'];
 
@@ -14,6 +15,7 @@ function flowPayloadProblem(body) {
   if (body.secretKeys !== undefined && !lists(body.secretKeys, false)) return 'secretKeys must be an array of names, or one per collection id';
   if (body.hiddenKeys !== undefined && !texts(body.hiddenKeys)) return 'hiddenKeys must be an array of names';
   if (body.allowedDomains !== undefined && body.allowedDomains !== null && !lists(body.allowedDomains, true)) return 'allowedDomains must be an array of domains, or an array or null per collection id';
+  if (body.only !== undefined && !(Array.isArray(body.only) && body.only.every(Number.isInteger))) return 'only must be the numbers of the rows to run';
   if (body.breakpoints !== undefined && !lists(body.breakpoints, false)) return 'breakpoints must be the ids of blocks per flow id';
   return null;
 }
@@ -32,6 +34,7 @@ function prepareFlow(body, databaseFns) {
 
 /**
  * POST /api/flow/run: run a flow, its steps streamed as server-sent events (run-id, step-start, step-end, flow-end, error).
+ * With `data` (`{ columns, rows }`), once per row: `only` (numbers of rows) and `bail` are those of `executeFlowDataRun`, and so are the events.
  * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop. Of a flow only: `step` does one
  * block then pauses again, `breakpoints` replaces those of the run (`{ [flowId]: [nodeId] }`).
  * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object }} deps
@@ -61,6 +64,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     if (problem) return res.status(400).json({ error: problem });
     let prepared;
     try {
+      if (body.data !== undefined) checkFlowData(body.data);
       prepared = prepareFlow(body, databaseFns);
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
@@ -78,7 +82,9 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     // a wait or a pause sends nothing: a proxy in between would close the connection, and stop the flow
     const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, heartbeatMs);
     try {
-      await executePreparedFlowRun(prepared, { runState, onEvent: send, collectSteps: false, tellVariables: true });
+      const options = { runState, onEvent: send, collectSteps: false, tellVariables: true };
+      if (body.data === undefined) await executePreparedFlowRun(prepared, options);
+      else await executeFlowDataRun(prepared, body.data, { ...options, only: body.only, bail: body.bail === true });
     } catch (err) {
       console.error('Flow error:', err);
       send('error', { error: err.message });
