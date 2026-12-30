@@ -2,6 +2,8 @@ import type { AppCollection, AppEnvironment, CookieJar, RunPreset, SavedRunnerRu
 import { buildPreset, presetNameTaken, presetsOf, resolvePreset, withPresets, DEFAULT_PRESET_OPTIONS, MAX_NAME, MAX_PRESETS } from './runPresets';
 import type { PresetRunOptions } from './runPresets';
 import { getAllRequestIds } from './treeHelpers';
+import { listRequestChoices } from './schedulePresetDraft';
+import { allDescendants } from './childRequests';
 
 /** A difference with the run. `about`: the choice of the form it depends on; it no longer holds when that one is changed. */
 export interface ScheduleNote { text: string; about?: 'requests' | 'environment' }
@@ -19,6 +21,7 @@ export interface ScheduleDraft {
   notes: ScheduleNote[];
 }
 
+const some = (names: string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const hasData = (run: SavedRunnerRun) => run.iterations.some(i => Object.keys(i.dataRow ?? {}).length > 0);
@@ -63,9 +66,31 @@ function jumpedTo(run: SavedRunnerRun): string[] {
   return [...new Set(names)];
 }
 
+/**
+ * Requests between a jump and its target: the schedule goes straight to the target. The Runner runs every request
+ * selected, each with those it jumps to, so it does not show in the results of the run.
+ */
+function jumpedOver(run: SavedRunnerRun, collection: AppCollection, order: string[]): string[] {
+  const names = new Map(listRequestChoices(collection.item).map(r => [r.id, r.name]));
+  const list = order.map(id => names.get(id) ?? '');
+  const over = new Set<string>();
+  for (const jump of run.iterations.flatMap(i => i.jumps ?? [])) {
+    const from = list.indexOf(jump.afterName);
+    const to = jump.via === 'id' ? order.indexOf(jump.targetId ?? '') : list.indexOf(jump.to, from + 1);
+    if (from >= 0) for (const name of list.slice(from + 1, Math.max(to, 0))) over.add(name);
+  }
+  return [...over];
+}
+
+/** Tests and assertions of the requests; the time budget is not one of them. */
+function hadTests(run: SavedRunnerRun): boolean {
+  const own = (tests: Array<{ passed: boolean | null; budget?: boolean }> = []) => tests.some(t => t.passed !== null && !t.budget);
+  return run.iterations.some(i => i.results.some(r => own(r.testResults) || allDescendants(r).some(c => own(c.result.testResults))));
+}
+
 /** The app holds cookies for a server the run called. */
 function hadCookies(run: SavedRunnerRun, jar: CookieJar): boolean {
-  const domains = Object.keys(jar).filter(d => jar[d].length > 0).map(d => d.replace(/^\./, '').toLowerCase());
+  const domains = Object.keys(jar).filter(d => jar[d].some(c => c.enabled !== false && !(c.expires && Date.parse(c.expires) <= Date.now()))).map(d => d.replace(/^\./, '').toLowerCase());
   return domains.length > 0 && run.iterations.some(i => i.results.some(r => {
     let host: string;
     try { host = new URL(r.resolvedUrl ?? r.url).hostname; } catch { return false; }
@@ -122,20 +147,25 @@ export function scheduleFromRun(run: SavedRunnerRun, collection: AppCollection, 
   const isDefault = sameRun(wanted, everything);
   const same = isDefault && found?.id !== run.config.presetId ? undefined : found;
   let newPreset: RunPreset | undefined;
+  let kept = true;
   if (!same && !isDefault) {
-    if (presetsOf(collection).length >= MAX_PRESETS) note(`The requests and options of the run cannot be kept: the collection already has ${MAX_PRESETS} presets. Choose one of them, or every request runs.`, 'requests');
+    kept = presetsOf(collection).length < MAX_PRESETS;
+    if (!kept) note(`The requests and options of the run cannot be kept: the collection already has ${MAX_PRESETS} presets. Choose one of them, or every request runs.`, 'requests');
     else newPreset = buildPreset(newId(), freePresetName(collection, name), collection, order, wanted.options) ?? undefined;
   }
 
-  const { requests, passed, failed, errors } = run.summary;
-  if (requests > errors && passed + failed === 0) note('No test or assertion ran: a bad status code alone does not make the schedule fail. Add a status assertion to the requests.');
+  if (run.summary.requests > run.summary.errors && !hadTests(run)) note('No test or assertion ran: a bad status code alone does not make the schedule fail. Add a status assertion to the requests.');
   if (run.config.mockServer) note('The run used the mock server. The schedule sends its requests to the real addresses.');
   if (hasData(run)) note('The run read its data from a file or a database. A schedule has no data: variables that came from it will be empty.');
   if (hadCookies(run, cookies)) note('Apilix holds cookies for the servers of this run. A schedule starts without them: requests that need a session must sign in first.');
-  if (run.config.rerunOf) note('This run only repeated the failed requests of another one. The schedule runs those requests only.', 'requests');
-  const jumped = jumpedTo(run);
-  if (jumped.length > 0) note(`Scripts of the run jumped to requests that were not selected (${jumped.slice(0, 3).join(', ')}${jumped.length > 3 ? '…' : ''}). The schedule stops there: select them in the Runner too, and run again.`, 'requests');
-  if (missing > 0) note(`${plural(missing, 'request')} of the run no longer exist${missing === 1 ? 's' : ''} and will not run.`, 'requests');
+  if (kept) {
+    if (run.config.rerunOf) note('This run only repeated the failed requests of another one. The schedule runs those requests only.', 'requests');
+    const jumped = jumpedTo(run);
+    if (jumped.length > 0) note(`Scripts of the run jumped to requests that were not selected (${some(jumped)}). The schedule stops there: select them in the Runner too, and run again.`, 'requests');
+    const over = jumpedOver(run, collection, order);
+    if (over.length > 0) note(`Scripts of the run jump over some requests (${some(over)}): the Runner also runs those, the schedule does not. Schedule them on their own to watch them.`, 'requests');
+    if (missing > 0) note(`${plural(missing, 'request')} of the run no longer exist${missing === 1 ? 's' : ''} and will not run.`, 'requests');
+  }
   if (run.config.environmentId === undefined) note('This run does not say which environment it used: choose it below.', 'environment');
   else if (run.config.environmentId && !environment) note(`The environment of the run${run.config.environmentName ? `, "${run.config.environmentName}",` : ''} no longer exists: choose another one below.`, 'environment');
 

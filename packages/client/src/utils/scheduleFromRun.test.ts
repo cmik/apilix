@@ -7,10 +7,11 @@ const req = (id: string) => ({ id, name: id, request: { method: 'GET', url: { ra
 const col = (presets?: unknown[]) => ({ _id: 'c', info: { name: 'Shop' }, item: ['a', 'b', 'c'].map(req), ...(presets ? { apilix: { presets } } : {}) }) as unknown as AppCollection;
 const envs = [{ _id: 'e', name: 'Prod', values: [] }] as unknown as AppEnvironment[];
 const run = (config: Partial<RunnerRunConfig> = {}, dataRow: Record<string, string> = {}) => ({
-  id: 'r', summary: { requests: 1, passed: 1, failed: 0, errors: 0 }, iterations: [{ iteration: 1, dataRow, results: [] }],
+  id: 'r', summary: { requests: 1, passed: 1, failed: 0, errors: 0 }, iterations: [{ iteration: 1, dataRow, results: [{ requestId: 'a', name: 'a', url: 'http://x', testResults: [{ name: 't', passed: true, error: null }] }] }],
   config: { collectionId: 'c', selectedRequestIds: ['a', 'b', 'c'], executionOrder: ['a', 'b', 'c'], iterations: 1, delay: 0, executeChildRequests: false, conditionalExecution: true, maxRetries: 0, environmentId: null, ...config },
 }) as unknown as SavedRunnerRun;
 const make = (r: SavedRunnerRun, c = col()) => scheduleFromRun(r, c, envs, () => 'new');
+const tested = (testResults: unknown[]) => ({ ...run(), iterations: [{ iteration: 1, dataRow: {}, results: [{ requestId: 'a', name: 'a', url: 'http://x', testResults }] }] }) as unknown as SavedRunnerRun;
 const texts = (r: SavedRunnerRun) => make(r).notes.map(n => n.text).join();
 
 describe('scheduleFromRun', () => {
@@ -35,7 +36,7 @@ describe('scheduleFromRun', () => {
 
   it('says what will differ from the run', () => {
     expect(texts(run({}, { user: 'ada' }))).toContain('has no data');
-    expect(texts({ ...run(), summary: { requests: 1, passed: 0, failed: 0, errors: 0 } })).toContain('No test or assertion');
+    expect(texts(tested([]))).toContain('No test or assertion');
     expect(texts(run({ mockServer: true }))).toContain('real addresses');
     expect(texts(run({ rerunOf: { id: 'x', name: 'x' } }))).toContain('failed requests');
     expect(texts(run({ environmentId: undefined }))).toContain('does not say which environment');
@@ -43,6 +44,18 @@ describe('scheduleFromRun', () => {
     const lost = make(run({ selectedRequestIds: ['a', 'z'], executionOrder: ['z', 'a'] }));
     expect(lost.notes).toEqual([{ text: '1 request of the run no longer exists and will not run.', about: 'requests' }]);
     expect(lost.newPreset?.requestIds).toEqual(['a']);
+  });
+
+  it('does not take the time budget for a test', () => {
+    expect(texts(tested([{ name: 'Budget', passed: true, error: null, budget: true }]))).toContain('No test or assertion');
+    expect(texts(tested([{ name: 'ok', passed: false, error: 'x' }]))).toBe('');
+  });
+
+  it('mentions the requests a jump leaves out', () => {
+    const jump = (to: string, extra = {}) => ({ ...run(), iterations: [{ ...run().iterations[0], jumps: [{ afterName: 'a', to, via: 'name', ...extra }] }] }) as unknown as SavedRunnerRun;
+    expect(texts(jump('c'))).toContain('jump over some requests (b)');
+    expect(texts(jump('c', { via: 'id', targetId: 'c' }))).toContain('(b)');
+    expect(texts(jump('b'))).toBe('');
   });
 
   it('does not blame missing tests when nothing answered', () => {
@@ -69,14 +82,17 @@ describe('scheduleFromRun', () => {
   it('mentions the requests scripts jump to and the cookies of the app', () => {
     const r = { ...run({ selectedRequestIds: ['a'], executionOrder: ['a'] }), iterations: [{ iteration: 1, dataRow: {}, results: [{ requestId: 'a', name: 'a', url: 'https://api.x.test/a' }, { requestId: 'b', name: 'Profile', url: 'https://api.x.test/b' }] }] } as unknown as SavedRunnerRun;
     expect(texts(r)).toContain('not selected (Profile)');
-    const cookies = (domain: string) => scheduleFromRun(r, col(), envs, () => 'new', { [domain]: [{}] } as never).notes.map(n => n.text).join();
+    const cookies = (domain: string, cookie = {}) => scheduleFromRun(r, col(), envs, () => 'new', { [domain]: [cookie] } as never).notes.map(n => n.text).join();
     expect(cookies('x.test')).toContain('starts without them');
+    expect(cookies('x.test', { enabled: false })).not.toContain('starts without them');
+    expect(cookies('x.test', { expires: '2001-01-01T00:00:00Z' })).not.toContain('starts without them');
     expect(cookies('test.other')).not.toContain('starts without them');
   });
 
   it('says so when the collection holds no more presets', () => {
     const full = col(Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, iterations: 5 })));
-    const draft = make(run({ iterations: 2 }), full);
+    const draft = make(run({ iterations: 2, rerunOf: { id: 'x', name: 'x' }, delay: 5 }), full);
+    expect(draft.notes).toHaveLength(1);
     expect(draft.newPreset).toBeUndefined();
     expect(draft.notes.map(n => n.text).join()).toContain('already has 50 presets');
   });

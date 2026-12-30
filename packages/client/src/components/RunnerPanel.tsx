@@ -24,7 +24,7 @@ import { presetsOf, buildPreset, resolvePreset, withPresets } from '../utils/run
 import type { PresetRunOptions } from '../utils/runPresets';
 import { collectionTags, tagsByRequestId, requestIdsMatching, cycleTagInFilter, hasTagFilter, NO_TAG_FILTER } from '../utils/itemTags';
 import type { TagFilter } from '../utils/itemTags';
-import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
+import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
 import { IconDatabase, IconFile, IconSchedule } from './Icons';
@@ -853,7 +853,7 @@ export default function RunnerPanel() {
   const dragOverRef = useRef<number | null>(null);
 
   const selectedCollection = state.collections.find(c => c._id === selectedCollectionId);
-  const hasBaseRunToSave = !!lastRunRef.current;
+  const hasBaseRunToSave = !!(lastRunRef.current ?? loadedRunDataRef.current);
   const presets = useMemo(() => presetsOf(selectedCollection), [selectedCollection]);
   const runnerTags = useMemo(() => (selectedCollection ? collectionTags(selectedCollection.item) : []), [selectedCollection]);
   const activeTagFilter = hasTagFilter(tagFilter) && tagFilterOrder.length === executionOrder.length && tagFilterOrder.every((id, i) => id === executionOrder[i])
@@ -951,6 +951,8 @@ export default function RunnerPanel() {
     setIsViewingLoadedRun(true);
     loadedSavedRunIdRef.current = state.savedRuns.some(r => r.id === run.id) ? run.id : null;
     loadedRunDataRef.current = loadedSavedRunIdRef.current ? run : null;
+    lastRunRef.current = loadedSavedRunIdRef.current ? null : run; // what Save Run keeps is the run on screen
+    setActivePresetId(null);
     setConfigOpen(false);
     setError(null);
   }, [dispatch, state.runnerLoadedRun]);
@@ -1260,6 +1262,7 @@ export default function RunnerPanel() {
     setResults(null);
     setIsViewingLoadedRun(false);
     loadedRunDataRef.current = null;
+    lastRunRef.current = null;
     dispatch({ type: 'SET_RUNNER_RESULTS', payload: null });
 
     try {
@@ -1502,25 +1505,7 @@ export default function RunnerPanel() {
     const base = liveRun ?? loadedRun;
     if (!base) return;
 
-    const updatedConfig: RunnerRunConfig = liveRun
-      ? base.config
-      : {
-          collectionId: selectedCollectionId,
-          selectedRequestIds: [...selectedRequestIds],
-          executionOrder,
-          iterations,
-          delay,
-          executeChildRequests,
-          conditionalExecution,
-          maxRetries,
-          retryDelay,
-          retryBackoff,
-          retryOn,
-          budgetMaxMs,
-          budgetP95Ms,
-        };
-
-    const payload: SavedRunnerRun = { ...base, config: updatedConfig, name: saveRunName.trim(), timestamp: liveRun ? base.timestamp : Date.now() };
+    const payload: SavedRunnerRun = { ...base, name: saveRunName.trim(), timestamp: liveRun ? base.timestamp : Date.now() };
     const existingId = loadedSavedRunIdRef.current;
 
     if (mode === 'update' && existingId && state.savedRuns.some(r => r.id === existingId)) {

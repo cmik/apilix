@@ -352,7 +352,7 @@ describe('SchedulesPanel', () => {
 
   describe('from a run', () => {
     const run = (config = {}) => ({
-      id: 'r1', summary: { requests: 1, passed: 1, failed: 0, errors: 0 }, iterations: [{ iteration: 1, dataRow: {}, results: [] }],
+      id: 'r1', summary: { requests: 1, passed: 1, failed: 0, errors: 0 }, iterations: [{ iteration: 1, dataRow: {}, results: [{ requestId: 'a', name: 'A', url: 'http://x', testResults: [{ name: 't', passed: true, error: null }] }] }],
       config: { collectionId: 'c1', selectedRequestIds: ['a'], executionOrder: ['a'], iterations: 3, delay: 0, executeChildRequests: false, conditionalExecution: true, environmentId: 'e1', ...config },
     });
 
