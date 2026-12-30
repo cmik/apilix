@@ -53,7 +53,7 @@
   "devDependencies": {
     "@apilix/server": "*",
     "@electron/rebuild": "^4.2.1",
-    "@yao-pkg/pkg": "^6.23.0",
+    "@yao-pkg/pkg": "^6.27.0",
     "concurrently": "^8.2.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.5.0",
@@ -66,6 +66,12 @@
     "simple-git": "4.0.2",
     "tailwindcss": "^3.4.1",
     "win-ca": "3.5.1"
+  },
+  "overrides": {
+    "tar@^7": "^8.2.3",
+    "node-gyp@^12": "^13.2.0",
+    "minimatch@^9 || ^10": "^11.0.31",
+    "semver@~7.7.3": "^7.8.6"
   },
   "pkg": {
     "scripts": [

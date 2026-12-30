@@ -32,7 +32,7 @@ The root `workspaces` field covers `packages/*`, so a single `npm install` from 
 
 | Tool | Minimum version |
 |------|-----------------|
-| Node.js | 22.14.0 |
+| Node.js | 22.14.0 (22.22.2 to build the desktop app) |
 | npm | 9 |
 
 ---
