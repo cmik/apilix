@@ -607,6 +607,8 @@ export interface RunnerRunConfig {
   environmentName?: string;
   /** Set on a run that only re-ran the failed requests of another run. */
   rerunOf?: { id: string; name: string };
+  /** Run preset applied in the Runner (its options or requests may have been changed since). */
+  presetId?: string;
   /** The requests went to the mock server. */
   mockServer?: true;
 }

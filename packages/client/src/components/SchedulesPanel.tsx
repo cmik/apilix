@@ -51,6 +51,8 @@ function runSummary(p: RunPreset): string {
     ...((p.iterations ?? 1) > 1 ? [count(p.iterations!, 'iteration')] : []),
     ...((p.delay ?? 0) > 0 ? [`${p.delay} ms between requests`] : []),
     ...((p.maxRetries ?? 0) > 0 ? ['with retries'] : []),
+    ...(p.executeChildRequests ? ['with child requests'] : []),
+    ...(p.conditionalExecution === false ? ['without conditional flow'] : []),
     ...(p.budgetMaxMs || p.budgetP95Ms ? ['time budget'] : []),
   ].join(', ');
 }
@@ -100,6 +102,12 @@ function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule
       if (next !== col) dispatch({ type: 'UPDATE_COLLECTION', payload: next });
     }
   }
+  // What still holds of the differences with the run, once choices are changed
+  const sameRequests = usesRun || (!fromRun && !draft?.newPreset && s.presetId === draft?.presetId);
+  const notes = draft && s.flowId === undefined && s.collectionId === draft.collectionId
+    ? draft.notes.filter(n => (n.about === 'requests' ? sameRequests : n.about === 'environment' ? s.environmentId === draft.environmentId : true))
+    : [];
+
   function submit() {
     dropMade(s.presetId);
     const done = { ...s, name: s.name.trim() };
@@ -116,9 +124,9 @@ function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule
   return (
     <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3 max-w-3xl" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
       {draft && <p className="text-xs text-slate-400">Filled in from the run: choose how often it repeats, and who to alert.</p>}
-      {draft && draft.notes.length > 0 && (
+      {notes.length > 0 && (
         <ul className="list-disc pl-5 pr-3 py-2 rounded border border-amber-800 bg-amber-950/30 text-xs text-amber-300 space-y-1" aria-label="Differences with the run">
-          {draft.notes.map(n => <li key={n}>{n}</li>)}
+          {notes.map(n => <li key={n.text}>{n.text}</li>)}
         </ul>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3">
@@ -304,7 +312,7 @@ export default function SchedulesPanel() {
     const collection = state.collections.find(c => c._id === run.config.collectionId);
     if (!collection) { toast.warning('The collection of this run no longer exists.'); return; }
     if (snap.schedules.length >= MAX_SCHEDULES) { toast.warning(`A workspace holds at most ${MAX_SCHEDULES} schedules: delete one first.`); return; }
-    const draft = scheduleFromRun(run, collection, state.environments, generateId);
+    const draft = scheduleFromRun(run, collection, state.environments, generateId, state.cookieJar);
     const { name, collectionId, presetId, environmentId } = draft;
     setEditing({ schedule: { ...blank(collectionId), name, ...(presetId ? { presetId } : {}), ...(environmentId ? { environmentId } : {}) }, isNew: true, draft });
   // eslint-disable-next-line react-hooks/exhaustive-deps

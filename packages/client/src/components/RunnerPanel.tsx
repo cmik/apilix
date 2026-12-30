@@ -793,6 +793,8 @@ interface RunParams {
   /** Rows read from a database connection at every run (instead of a file). */
   dataSource?: DataSource | null;
   chains: ChainEntry[][] | null;
+  /** Preset applied in the Runner. */
+  presetId?: string;
   /** Set to run again only the failed requests of an earlier run. */
   rerun?: { plan: RerunPlan; source: { id: string; name: string } };
 }
@@ -1186,6 +1188,7 @@ export default function RunnerPanel() {
       csvFile,
       dataSource,
       chains: conditionalChains,
+      ...(activePresetId ? { presetId: activePresetId } : {}),
     });
   }
 
@@ -1319,6 +1322,7 @@ export default function RunnerPanel() {
             environmentId: state.activeEnvironmentId ?? null,
             environmentName: environmentName(state.environments, state.activeEnvironmentId),
             ...(rerun ? { rerunOf: rerun.source } : {}),
+            ...(p.presetId ? { presetId: p.presetId } : {}),
             ...(useMockServer && state.mockServerRunning ? { mockServer: true as const } : {}),
           },
           summary: buildRunSummary(streamingResults),

@@ -393,6 +393,17 @@ describe('SchedulesPanel', () => {
       expect(within(screen.getByLabelText('Differences with the run')).getByText(/mock server/)).toBeInTheDocument();
     });
 
+    it('drops the remarks that no longer hold', () => {
+      state.runToSchedule = run({ environmentId: 'gone', rerunOf: { id: 'x', name: 'x' } });
+      render(<SchedulesPanel />);
+      expect(screen.getByText(/only repeated the failed/)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Run preset'), { target: { value: 'p1' } });
+      expect(screen.queryByText(/only repeated the failed/)).toBeNull();
+      expect(screen.getByText(/environment of the run/)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Environment'), { target: { value: 'e1' } });
+      expect(screen.queryByLabelText('Differences with the run')).toBeNull();
+    });
+
     it('opens nothing when the workspace is full', () => {
       setSchedules(Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, name: `S${i}`, collectionId: 'c1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true })));
       state.runToSchedule = run();
