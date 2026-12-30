@@ -87,6 +87,16 @@ test('the end of a cleanup does not start it again', () => {
   assert.ok(seen.has('b') && seen.has('End 2'));
 });
 
+test('a name is never an expression', () => {
+  const nodes = [R('a', { }), n('w', 'wait', { collectionId: 'c', requestId: 'a', name: 'a', rules: [{ on: 'response', assertion: { type: 'status', op: 'equals', value: '200' } }] }, { label: '={{ $env.B }}' }), n('v', 'variable', { name: '=v', mode: 'value', value: '1' }, { label: '=1+1' })];
+  nodes[0].label = '={{ $env.SECRET }}';
+  const r = convert(nodes, [e('s', 'next', 'a'), e('a', 'success', 'w'), e('w', 'ready', 'v')], [req('a', {}, { apilix: { assertions: [{ type: 'status', op: 'equals', value: '200' }] } })]);
+  const stops = r.workflow.nodes.filter((x) => x.type.endsWith('.stopAndError')).map((x) => x.parameters.errorMessage);
+  assert.ok(stops.length >= 3);
+  for (const text of stops) assert.match(text, /^=\{\{ "=\\u007b\\u007b [^{}]*" \}\}$/);
+  assert.equal(byName(r.workflow, '1+1').parameters.assignments.assignments[0].name, '={{ "=v" }}');
+});
+
 test('each collection keeps its own value, and nothing grows without end', () => {
   const ids = ['one', 'two', 'three'];
   const nodes = [n('s', 'start'), ...ids.map((id) => n(id, 'request', { collectionId: id, requestId: id, name: id }))];

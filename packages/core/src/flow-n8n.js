@@ -99,6 +99,22 @@ function access(steps) {
   if (steps.some((s) => s === '__proto__' || s === 'constructor' || s === 'prototype')) return null;
   return steps.map((s) => (typeof s === 'number' ? `?.[${s}]` : /^[A-Za-z_]\w{0,99}$/.test(s) ? `?.${s}` : `?.[${literal(s)}]`)).join('');
 }
+/** What stands at a path, as assertions.js reads it: only what the JSON holds, not the length of a list. */
+function valueAt(from, steps) {
+  let text = from;
+  let plainSteps = [];
+  const flush = () => { const more = access(plainSteps); plainSteps = []; text = more === null ? 'undefined' : `${text}${more}`; };
+  for (const step of steps) {
+    if (typeof step === 'string' && BUILT_IN.has(step)) {
+      flush();
+      text = `((o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? o[${literal(step)}] : undefined))(${text})`;
+    } else plainSteps.push(step);
+  }
+  flush();
+  return text;
+}
+const BUILT_IN = new Set([Array, String, Number].flatMap((x) => Object.getOwnPropertyNames(x.prototype)).filter((name) => !['__proto__', 'constructor', 'prototype'].includes(name)));
+
 /** A variable in the item of a node; `from` is empty for the item that arrives. */
 const field = (from, name) => `${from ? `${from}.json` : '$json'}${/^[A-Za-z_]\w{0,99}$/.test(name) ? `.${name}` : `[${literal(name)}]`}`;
 
@@ -131,8 +147,8 @@ function convertFlow(raw, all, isMain) {
     let own = base;
     for (let i = 2; names.has(own.toLowerCase()); i++) own = `${base} ${i}`;
     names.add(own.toLowerCase());
-    const { writes = {}, response, shared = false, ...settings } = more;
-    const node = { name: own, type: `n8n-nodes-base.${type}`, typeVersion, parameters, settings: { executeOnce: true, ...settings }, writes, response, shared, index: nodes.length };
+    const { writes = {}, response, collection, shared = false, ...settings } = more;
+    const node = { name: own, type: `n8n-nodes-base.${type}`, typeVersion, parameters, settings: { executeOnce: true, ...settings }, writes, response, collection, shared, index: nodes.length };
     nodes.push(node);
     return node;
   }
@@ -205,7 +221,7 @@ function convertFlow(raw, all, isMain) {
     const own = onlyShared ? { found: [], open: true } : givers(node, givesAs(false));
     const kept = own.found.length > 0 && !own.open ? { found: [], open: false } : givers(node, givesAs(true));
     if ((own.found.length > 1 || kept.found.length > 1) && !several.has(name)) { several.add(name); note(null, `The variable "${name}" is given a value in several places: check the expressions that read it`, 'check'); }
-    const otherwise = own.found.length > 0 && !own.open ? undefined : latest(kept, givesAs(true), kept.found.length === 0 || kept.open ? valueFor(name, collectionId, { onlyShared, orNothing }) : undefined);
+    const otherwise = own.found.length > 0 && !own.open ? undefined : latest(kept, givesAs(true), kept.found.length === 0 || kept.open ? valueFor(name, collectionId || collectionBefore(node, name), { onlyShared, orNothing }) : undefined);
     return own.found.length === 0 ? otherwise : latest(own, givesAs(false), otherwise);
   };
   /** What a request node gave: its first output, since a failure can leave by the other. */
@@ -219,12 +235,10 @@ function convertFlow(raw, all, isMain) {
   };
 
   // ── the values the flow starts with ──
-  /** That of the variables of the blocks that send nothing. */
-  const firstCollection = (flow.nodes.find((n) => n.data.collectionId) || { data: {} }).data.collectionId || '';
   const start = flow.nodes.find((n) => n.type === 'start');
   if (!start) throw new Error('The flow has no Start block');
   const trigger = isMain ? add('Start', 'manualTrigger', 1, {}) : add('Start', 'executeWorkflowTrigger', 1.1, { inputSource: 'passthrough' });
-  const values = add('Values', 'set', 3.4, () => ({ assignments: { assignments: [...known.values()].map((v, i) => ({ id: `v${i + 1}`, name: v.key, value: v.value(), type: 'string' })) }, options: { dotNotation: false } }));
+  const values = add('Values', 'set', 3.4, () => ({ assignments: { assignments: [...known.values()].map((v, i) => ({ id: `v${i + 1}`, name: emitParts([{ text: v.key }]), value: v.value(), type: 'string' })) }, options: { dotNotation: false } }));
   wire(trigger, 0, at(values));
   const known = new Map(); // key -> { key, value() }
   const ownValue = (key) => field(`$(${literal(values.name)}).last()`, key);
@@ -234,11 +248,10 @@ function convertFlow(raw, all, isMain) {
   const plainRead = (trail) => (name, asWritten) => {
     if (/[{}]/.test(name)) return literal(asWritten);
     if (name.startsWith('$')) return dynamicCode(name) || literal(asWritten);
-    const value = inputs.has(name) ? inputs.get(name) : fromCollections(name, firstCollection).value;
+    const value = inputs.get(name); // no request was sent yet: no collection gives anything
     all.expanded += String(value ?? '').length + 20;
     if (all.expanded > MAX_N8N_CHARS) throw new Error('This flow is too large for one n8n workflow');
     if (!trail.includes(name) && inputs.has(name)) return `${given(name)}(${code(value, plainRead([...trail, name]))})`;
-    if (!inputs.has(name) && value !== undefined) { overridden(name); return literal(value); }
     all.missing.add(`${prefix}${name} (in ${trail[0]})`);
     return literal(asWritten);
   };
@@ -247,14 +260,17 @@ function convertFlow(raw, all, isMain) {
     known.set(name, { key: name, input: true, value: () => (isMain ? emit(value, plainRead([name])) : `={{ ${given(name)}(${code(value, plainRead([name]))}) }}`) });
     values.writes[name] = ownValue(name);
   }
-  /** The value a collection gives, its own first; a {{name}} in it is not looked for, as in a request. */
+  /** The value a collection gives; a {{name}} in it is not looked for, as in a request. */
   function fromCollections(name, collectionId) {
-    const own = all.collections.filter((c) => c._id === collectionId);
-    for (const c of [...own, ...all.collections]) {
-      const row = list(c.variable).filter((v) => v.key === name && !v.disabled).pop();
-      if (row) return { value: str(row.value), collection: isObject(c.info) ? str(c.info.name) : '' };
-    }
-    return { value: undefined };
+    const c = all.collections.find((x) => x._id === collectionId);
+    const row = c && list(c.variable).filter((v) => v.key === name && !v.disabled).pop();
+    return { value: row ? str(row.value) : undefined, collection: c && isObject(c.info) ? str(c.info.name) : '' };
+  }
+  /** Of a block that sends nothing: the collection of the last request before it, as in Apilix. */
+  function collectionBefore(node, name) {
+    const ids = [...new Set(givers(node, (n) => n.collection).found.map((n) => n.collection))];
+    if (new Set(ids.map((id) => fromCollections(name, id).value)).size > 1) note(null, `"${name}" has another value in each collection: check the expressions that read it`, 'check');
+    return ids[0];
   }
   /** A variable no block gives: from the collection, from the flow that runs this one, or to fill in. */
   function valueFor(name, collectionId, { onlyShared, orNothing }) {
@@ -279,9 +295,12 @@ function convertFlow(raw, all, isMain) {
   /** `value` (code) compared with a template, as the assertions on a JSON do; null when it cannot be. `typed`: a number written in a text is not one. */
   function compare(value, op, against, read, typed = false) {
     const expected = code(against, read);
-    const test = (body) => isTrue(`((v, e) => ${body})(${value}, ${expected})`);
-    const same = '(typeof v === "object" && v !== null ? JSON.stringify(v) === JSON.stringify(((t) => { try { return JSON.parse(t) } catch (x) { return undefined } })(e)) : typeof v === "string" ? v === e : String(v) === e.trim())';
-    const holds = '(typeof v === "object" && v !== null ? Array.isArray(v) && v.some((x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x)) === e) : typeof v === "string" && v.includes(e))';
+    const deep = /[{[]/.test(against); // a list or an object to compare with: the order of the keys does not count
+    const sorted = 'const c = (x) => Array.isArray(x) ? x.map(c) : x !== null && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, c(x[k])])) : x; const j = (x) => JSON.stringify(c(x));';
+    const parsedE = '((t) => { try { return JSON.parse(t) } catch (x) { return undefined } })(e)';
+    const test = (body) => isTrue(deep ? `((v, e) => { ${sorted} return ${body} })(${value}, ${expected})` : `((v, e) => ${body})(${value}, ${expected})`);
+    const same = `(typeof v === "object" && v !== null ? ${deep ? `j(v) === j(${parsedE})` : 'false'} : typeof v === "string" ? v === e : String(v) === e.trim())`;
+    const holds = `(typeof v === "object" && v !== null ? Array.isArray(v) && v.some((x) => (typeof x === "object" && x !== null ? ${deep ? `j(x) === j(${parsedE})` : 'false'} : String(x) === e)) : typeof v === "string" && v.includes(e))`;
     const size = '(typeof v === "string" || Array.isArray(v) ? v.length : typeof v === "object" && v !== null ? Object.keys(v).length : NaN)';
     const sign = { gt: '>', gte: '>=', lt: '<', lte: '<=', 'length-equals': '===', 'length-gt': '>', 'length-lt': '<' }[op];
     switch (op) {
@@ -310,8 +329,7 @@ function convertFlow(raw, all, isMain) {
       const value = `${response}?.headers?.[${literal(d.header.toLowerCase())}]`;
       return d.header.toLowerCase() === 'set-cookie' ? `((h) => (Array.isArray(h) ? h.join(", ") : h))(${value})` : value;
     }
-    const steps = access(parsePath(d.path) || []);
-    return steps === null ? 'undefined' : `${bodyJson(response)}${steps}`;
+    return valueAt(bodyJson(response), parsePath(d.path) || []);
   }
   function checkOf(a, response, read) {
     const against = str(a.value);
@@ -325,12 +343,13 @@ function convertFlow(raw, all, isMain) {
     if (a.type === 'body') {
       const text = bodyText(response);
       // a file is apart, and an empty JSON becomes {}
-      const filled = `(!!${response.replace(/\.json$/, '.binary')} || (${response}?.headers?.["content-length"] !== "0" && ${text}.trim() !== ""))`;
+      const filled = `(!!${response.replace(/\.last\(0\)\?\.json/g, '.last(0)?.binary')} || (${response}?.headers?.["content-length"] !== "0" && ${text}.trim() !== ""))`;
       if (a.op === 'is-empty') return isTrue(`!${filled}`);
       if (a.op === 'not-empty') return isTrue(filled);
-      if (a.op === 'is-json') return isTrue(`${bodyJson(response)} !== undefined`);
+      if (a.op === 'is-json') return isTrue(`${filled} && ${bodyJson(response)} !== undefined`);
       return compare(text, a.op, against, read);
     }
+    if (a.type === 'json' && a.op === 'not-exists') return isTrue(`${bodyJson(response)} !== undefined && ${pick({ pick: 'json', path: a.path }, response)} === undefined`);
     return a.type === 'json' ? compare(pick({ pick: 'json', path: a.path }, response), a.op, against, read, true) : null;
   }
   const group = (conditions, match) => ({ options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 }, combinator: match === 'any' ? 'or' : 'and', conditions: conditions.map((c, i) => ({ id: `c${i + 1}`, ...c })) });
@@ -344,9 +363,8 @@ function convertFlow(raw, all, isMain) {
       if (rule.on === 'variable') {
         said = `${rule.name} ${rule.op}`;
         const text = reader(node, block, block.data.collectionId, { orNothing: true })(rule.name);
-        const steps = rule.path ? access(parsePath(rule.path) || []) : '';
         const asList = rule.op.startsWith('length-') || rule.op === 'contains' || rule.op === 'not-contains';
-        const value = rule.path ? (steps === null ? 'undefined' : `${JSON_OR_NOTHING}(${text})${steps}`) : rule.op === 'type' ? `${JSON_OR_TEXT}(${text})` : asList ? `${LIST_OR_TEXT}(${text})` : text;
+        const value = rule.path ? valueAt(`${JSON_OR_NOTHING}(${text})`, parsePath(rule.path) || []) : rule.op === 'type' ? `${JSON_OR_TEXT}(${text})` : asList ? `${LIST_OR_TEXT}(${text})` : text;
         made = compare(value, rule.op, str(rule.value), read, !!rule.path);
       } else {
         said = describeAssertion(rule.assertion);
@@ -364,8 +382,8 @@ function convertFlow(raw, all, isMain) {
     const entry = all.requests.get(`${collectionId} ${requestId}`);
     const label = nodeLabel(block);
     const refuse = (why) => {
-      note(block, why);
-      return add(label, 'code', 2, { jsCode: `// ${why.replace(/[\r\n\u2028\u2029]+/g, ' ')}\nthrow new Error(${literal(`To do: ${label}`)});` }, { response: block.id, ...(stops ? {} : { onError: 'continueErrorOutput' }) });
+      note(block, stops ? why : `${why}. Until then, it goes by its failure link`);
+      return add(label, 'code', 2, { jsCode: `// ${why.replace(/[\r\n\u2028\u2029]+/g, ' ')}\nthrow new Error(${literal(`To do: ${label}`)});` }, { response: block.id, collection: collectionId, ...(stops ? {} : { onError: 'continueErrorOutput' }) });
     };
     if (!entry) return refuse('Its request is not in the collections: make it again');
     const r = isObject(entry.item.request) ? entry.item.request : {};
@@ -374,12 +392,12 @@ function convertFlow(raw, all, isMain) {
     if (other || !METHODS.includes(method)) return refuse(`A ${other || method.slice(0, 20)} request: use the node of n8n for it`);
     if (entry.codes.some((c) => c.trim())) scriptNotes(block, entry);
     if (isObject(r.apilix) && list(r.apilix.schemaLinks).length > 0) note(block, 'The check of its response against a schema is left out');
-    const node = add(label, 'httpRequest', 4.2, () => httpParameters(block, node, r, method, soft), { response: block.id, ...(stops ? {} : { onError: 'continueErrorOutput' }) });
+    const node = add(label, 'httpRequest', 4.2, () => httpParameters(block, node, r, method, soft), { response: block.id, collection: collectionId, ...(stops ? {} : { onError: 'continueErrorOutput' }) });
     if (isObject(r.body) && (r.body.soap || (isObject(r.body.options) && isObject(r.body.options.raw) && r.body.options.raw.language === 'xml'))) note(block, 'n8n does not read a value in an XML response: add its XML node');
     const retries = block.type === 'request' ? block.data.retries : 0;
     if (retries > 0) {
       Object.assign(node.settings, { retryOnFail: true, maxTries: Math.min(5, retries + 1), waitBetweenTries: Math.min(5000, block.data.retryDelay) });
-      note(block, `n8n sends again after an error only, not after a check that fails${retries + 1 > 5 ? ', and 5 times at most' : ''}${block.data.retryDelay > 5000 ? ', and waits 5 s at most in between' : ''}`, 'check');
+      note(block, `n8n sends again ${soft ? 'only when there is no answer, not after an error status or' : 'after an error only, not after'} a check that fails${retries + 1 > 5 ? ', and 5 times at most' : ''}${block.data.retryDelay > 5000 ? ', and waits 5 s at most in between' : ''}`, 'check');
     }
     return node;
   }
@@ -444,7 +462,7 @@ function convertFlow(raw, all, isMain) {
   }
 
   function settingsOf(block, r) {
-    const wanted = isObject(r.requestSettings) ? r.requestSettings : {};
+    const wanted = { ...all.settings, ...(isObject(r.requestSettings) ? r.requestSettings : {}) };
     const options = {};
     if (wanted.followRedirects === false) options.redirect = { redirect: { followRedirects: false } };
     // as Apilix does: 30 s without a setting (n8n waits 5 minutes), and never more than the block may wait
@@ -481,22 +499,23 @@ function convertFlow(raw, all, isMain) {
   }
 
   /** The request, the variables its script keeps, then its checks. `ready`, `failed`: where to go. */
-  function sendAndCheck(block, passed, failed) {
+  function sendAndCheck(block, passed, failed, onward) {
     const entry = all.requests.get(`${block.data.collectionId} ${block.data.requestId}`);
     const asked = entry && isObject(entry.item.apilix) ? sanitizeAssertions(entry.item.apilix.assertions).filter((a) => a.enabled !== false) : [];
     const checks = asked.filter((a) => a.type !== 'time' && a.op !== 'format');
     for (const a of asked) if (!checks.includes(a)) note(block, `This check has no equivalent and is left out: ${describeAssertion(a)}`);
     // without a check, an error status is a failure: n8n says so itself, but then the failure path cannot read the response
-    const direct = entry && isObject(entry.item.request) && isObject(entry.item.request.requestSettings) && entry.item.request.requestSettings.followRedirects === false; // to n8n, a redirect is then an error
+    const direct = entry && isObject(entry.item.request) && ({ ...all.settings, ...(isObject(entry.item.request.requestSettings) ? entry.item.request.requestSettings : {}) }).followRedirects === false; // to n8n, a redirect is then an error
     const needsIf = checks.length > 0 || direct || (!!failed && !block.data.retries);
     if (failed && !needsIf) note(block, 'After a failure, nothing can be read in its response (status, body)');
     const node = requestNode(block, needsIf, !failed);
+    if (onward && !failed) node.settings.onError = 'continueRegularOutput'; // in a cleanup, a failure does not keep the rest from running
     let last = keep(block, entry, node);
     if (node.type.endsWith('.httpRequest') && needsIf) {
       const response = responseIn(node);
       const test = add(`${nodeLabel(block)}: OK?`, 'if', 2.2, () => looseIf(checks.length > 0 ? checks.flatMap((a) => checkOf(a, response, reader(test, block, block.data.collectionId)) || []) : [isTrue(`${response}?.statusCode < 400`)]));
       wire(last, 0, at(test));
-      wire(test, 1, failed || at(stop(`${nodeLabel(block)}: failed`, `${nodeLabel(block)}: a check failed`)));
+      wire(test, 1, failed || (onward && passed) || at(stop(`${nodeLabel(block)}: failed`, `${nodeLabel(block)}: a check failed`)));
       last = test;
     }
     wire(last, 0, passed);
@@ -504,23 +523,23 @@ function convertFlow(raw, all, isMain) {
     return node;
   }
   /** The variables that the script of a request takes out of its response. */
-  function keep(block, entry, node) {
+  function keep(block, entry, node, last = node) {
     const { writes } = entry && node.type.endsWith('.httpRequest') ? storedBy(entry) : { writes: {} };
-    if (Object.keys(writes).length === 0) return node;
+    if (Object.keys(writes).length === 0) return last;
     const set = setNode(`${nodeLabel(block)}: variables`, () => Object.entries(writes).map(([name, steps]) => [name, textOf(`${bodyJson(responseIn(node))}${steps}`)]), Object.keys(writes));
     set.shared = true;
     for (const name of Object.keys(writes)) kept.add(name);
-    wire(node, 0, at(set));
+    wire(last, 0, at(set));
     return set;
   }
   /** What a variable holds is a text. */
   const textOf = (value) => `={{ ((v) => (typeof v === "object" ? JSON.stringify(v) : v))(${value}) }}`;
   function setNode(name, entries, written) {
-    const node = add(name, 'set', 3.4, () => ({ assignments: { assignments: entries().map(([key, value], i) => ({ id: `v${i + 1}`, name: key, value, type: 'string' })) }, options: { dotNotation: false } }));
+    const node = add(name, 'set', 3.4, () => ({ assignments: { assignments: entries().map(([key, value], i) => ({ id: `v${i + 1}`, name: emitParts([{ text: key }]), value, type: 'string' })) }, options: { dotNotation: false } }));
     for (const key of written) node.writes[key] = field(`$(${literal(node.name)}).last()`, key);
     return node;
   }
-  const stop = (name, message) => add(name, 'stopAndError', 1, () => ({ errorMessage: message.trim() || 'The flow ended as a failure' }));
+  const stop = (name, message) => add(name, 'stopAndError', 1, () => ({ errorMessage: emitParts([{ text: message.trim() || 'The flow ended as a failure' }]) }));
 
   // ── blocks ──
   const made = new Map(); // where a block goes on without a link -> block -> where to enter it
@@ -565,7 +584,7 @@ function convertFlow(raw, all, isMain) {
 
   const make = {
     request(block, after) {
-      entry(block, sendAndCheck(block, lazy(block, 'success', after), lazyIf(block, 'failure', after)));
+      entry(block, sendAndCheck(block, lazy(block, 'success', after), lazyIf(block, 'failure', after), !!(after && after.last)));
     },
     wait(block, after) {
       const d = block.data;
@@ -580,14 +599,16 @@ function convertFlow(raw, all, isMain) {
         return;
       }
       const response = responseIn(node);
+      const answer = add(`${label}: answered`, 'set', 3.4, { assignments: { assignments: [{ id: 'v1', name: 'at', value: '={{ Date.now() }}', type: 'number' }] }, options: {} });
+      wire(node, 0, at(answer));
       const ready = add(`${label}: ready?`, 'if', 2.2, () => looseIf(rulesOf(block, ready, d.rules, response), d.match));
-      wire(keep(block, all.requests.get(`${d.collectionId} ${d.requestId}`), node), 0, at(ready));
+      wire(keep(block, all.requests.get(`${d.collectionId} ${d.requestId}`), node, answer), 0, at(ready));
       wire(ready, 0, lazy(block, 'ready', after));
       const late = add(`${label}: too late?`, 'if', 2.2, () => looseIf([isTrue(`Date.now() - $(${literal(from.name)}).last().json.since >= ${d.timeout}`)]));
       wire(ready, 1, at(late));
       wire(node, 1, at(late)); // no answer yet: it is sent again
       const tooLate = lazyIf(block, 'timeout', after) || at(stop(`${label}: not ready`, `${label}: not ready after ${d.timeout / 1000} s`));
-      const answered = add(`${label}: any answer?`, 'if', 2.2, () => looseIf([isTrue(`$(${literal(ready.name)}).isExecuted`)]));
+      const answered = add(`${label}: any answer?`, 'if', 2.2, () => looseIf([isTrue(`$(${literal(answer.name)}).isExecuted && $(${literal(answer.name)}).last().json.at >= $(${literal(from.name)}).last().json.since`)]));
       wire(late, 0, at(answered));
       wire(answered, 0, tooLate);
       wire(answered, 1, failure || at(stop(`${label}: no answer`, `${label}: no answer after ${d.timeout / 1000} s`)));
@@ -603,12 +624,12 @@ function convertFlow(raw, all, isMain) {
     switch(block, after) {
       const d = block.data;
       const node = entry(block, add(nodeLabel(block), 'switch', 3.2, () => {
-        const read = reader(node, block, firstCollection);
+        const read = reader(node, block);
         const alone = partsOf(d.value || '').length === 1 && partsOf(d.value)[0].name;
-        const value = d.mode === 'response' ? pick(d, responseOf(node, d.from)) : alone ? reader(node, block, firstCollection, { orNothing: true })(alone, d.value) : `(${code(d.value, read)})`;
+        const value = d.mode === 'response' ? pick(d, responseOf(node, d.from)) : alone ? reader(node, block, undefined, { orNothing: true })(alone, d.value) : `(${code(d.value, read)})`;
         // "contains" looks for an item in a list, and in the text of anything else
         const searched = d.mode === 'response' ? `((v) => (v === undefined || typeof v === "string" || Array.isArray(v) ? v : JSON.stringify(v)))(${value})` : `((t) => { try { const v = JSON.parse(t); return Array.isArray(v) ? v : t } catch (e) { return t } })(${value})`;
-        return { rules: { values: d.cases.map((c, i) => ({ conditions: group([compare(c.op === 'contains' ? searched : value, c.op, c.value, read, d.mode === 'response')]), renameOutput: true, outputKey: (c.name || `case ${i + 1}`).replace(/[{}=]/g, ' ') })) }, looseTypeValidation: true, options: { fallbackOutput: 'extra', renameFallbackOutput: 'otherwise' } };
+        return { rules: { values: d.cases.map((c, i) => ({ conditions: group([compare(c.op === 'contains' ? searched : value, c.op, c.value, read)]), renameOutput: true, outputKey: (c.name || `case ${i + 1}`).replace(/[{}=]/g, ' ') })) }, looseTypeValidation: true, options: { fallbackOutput: 'extra', renameFallbackOutput: 'otherwise' } };
       }));
       [...d.cases.map((c) => c.id), 'other'].forEach((output, i) => wire(node, i, lazy(block, output, after)));
     },
@@ -616,7 +637,7 @@ function convertFlow(raw, all, isMain) {
       const d = block.data;
       const label = nodeLabel(block);
       const items = entry(block, add(`${label}: items`, 'code', 2, () => {
-        const read = reader(items, block, firstCollection);
+        const read = reader(items, block);
         const source = d.mode === 'count' ? `((n) => (/^\\d+$/.test(n) ? Array.from({ length: Math.min(Number(n), ${d.max}) }, (_, i) => i + 1) : undefined))((${code(d.count, read)}).trim())`
           : d.mode === 'variable' ? `JSON.parse(${read(d.variable)})` : pick({ ...d, pick: 'json' }, responseOf(items, d.from));
         return { jsCode: `// The turns of the loop, one item for each\nconst list = ${source};\nif (!Array.isArray(list)) throw new Error(${literal(`${label}: this is not a list`)});\nconst text = (v) => (typeof v === "object" ? JSON.stringify(v) : String(v));\nreturn list.slice(0, ${d.max}).map((item, index) => ({\n  json: {\n    ...(item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).map(([k, v]) => [${literal(`${d.itemVar}.`)} + k, text(v)])) : {}),\n    [${literal(d.itemVar)}]: text(item),\n    [${literal(d.indexVar)}]: String(index),\n  },\n}));` };
@@ -657,8 +678,8 @@ function convertFlow(raw, all, isMain) {
       const called = all.flows.find((f) => f.id === d.flowId);
       if (!called) throw new Error(`${quoted(label)} runs a flow that is not there`);
       const passed = entry(block, setNode(`${label}: inputs`, () => {
-        const read = reader(passed, block, firstCollection);
-        const readShared = reader(passed, block, firstCollection, { onlyShared: true });
+        const read = reader(passed, block);
+        const readShared = reader(passed, block, undefined, { onlyShared: true });
         const isKept = (name) => givers(passed, (n) => (n.shared && Object.prototype.hasOwnProperty.call(n.writes, name) ? true : undefined)).found.length > 0;
         return [...d.inputs.map((i) => [i.name, emit(i.value, read)]), ...[...inner.asks].filter(([name, has]) => !d.inputs.some((i) => i.name === name) && (!has || !isMain || isKept(name))).map(([name]) => [name, `={{ ${readShared(name)} }}`])];
       }, []));
@@ -666,7 +687,7 @@ function convertFlow(raw, all, isMain) {
       const inner = convertFlow(called, all, false);
       const text = JSON.stringify(inner.workflow);
       if (text.length > MAX_N8N_CHARS) throw new Error('This flow is too large for one n8n workflow');
-      const node = add(label, 'executeWorkflow', 1.2, { source: 'parameter', workflowJson: text, mode: 'once', options: { waitForSubWorkflow: true } }, failed ? { onError: 'continueErrorOutput' } : {});
+      const node = add(label, 'executeWorkflow', 1.2, { source: 'parameter', workflowJson: text, mode: 'once', options: { waitForSubWorkflow: true } }, failed ? { onError: 'continueErrorOutput' } : after && after.last ? { onError: 'continueRegularOutput' } : {});
       for (const name of inner.outputs) node.writes[name] = field(`$(${literal(node.name)}).last()`, name);
       wire(passed, 0, at(node));
       const lost = [...inner.kept].filter((name) => !inner.outputs.has(name));
@@ -679,7 +700,7 @@ function convertFlow(raw, all, isMain) {
       const label = nodeLabel(block);
       const failed = lazyIf(block, 'failure', after);
       const node = entry(block, add(label, 'code', 2, { jsCode: `// The script of the flow. It uses the functions of Apilix (apx.*): write it again for n8n.\nthrow new Error(${literal(`To do: ${label}`)});\n\n${scriptOf(block).split(/\r\n|[\n\r\u2028\u2029]/).map((l) => `// ${l}`).join('\n')}` }, failed ? { onError: 'continueErrorOutput' } : {}));
-      note(block, 'Write its script again: the node stops with an error until then');
+      note(block, `Write its script again: until then, the node ${failed ? 'goes by its failure link' : 'stops with an error'}`);
       wire(node, 0, lazy(block, 'success', after));
       if (failed) wire(node, 1, failed);
     },
@@ -689,7 +710,7 @@ function convertFlow(raw, all, isMain) {
       // in code when it reads a response: a value that is not there stops the flow
       const node = entry(block, d.mode === 'response'
         ? add(label, 'code', 2, () => ({ jsCode: `const value = ${pick(d, responseOf(node, d.from))};\nif (value === undefined) throw new Error(${literal(`${label}: this is not in the response`)});\nreturn [{ json: { [${literal(d.name)}]: typeof value === "object" ? JSON.stringify(value) : String(value) } }];` }))
-        : setNode(label, () => [[d.name, emit(d.value, reader(node, block, firstCollection))]], [d.name]));
+        : setNode(label, () => [[d.name, emit(d.value, reader(node, block))]], [d.name]));
       node.writes[d.name] = field(`$(${literal(node.name)}).last()`, d.name);
       wire(node, 0, lazy(block, 'next', after));
     },
@@ -700,10 +721,10 @@ function convertFlow(raw, all, isMain) {
       const d = block.data;
       if (d.status === 'failure') {
         if (d.values.length > 0) note(block, `A flow that fails gives nothing back in n8n: its outputs are left out (${d.values.map((v) => v.name).slice(0, 10).join(', ')})`);
-        const node = entry(block, add(nodeLabel(block), 'stopAndError', 1, () => ({ errorMessage: d.message.trim() ? emit(d.message, reader(node, block, firstCollection)) : 'The flow ended as a failure' })));
+        const node = entry(block, add(nodeLabel(block), 'stopAndError', 1, () => ({ errorMessage: d.message.trim() ? emit(d.message, reader(node, block)) : 'The flow ended as a failure' })));
         return;
       }
-      const node = entry(block, setNode(nodeLabel(block), () => { const read = reader(node, block, firstCollection); return d.values.map((v) => [v.name, emit(v.value, read)]); }, []));
+      const node = entry(block, setNode(nodeLabel(block), () => { const read = reader(node, block); return d.values.map((v) => [v.name, emit(v.value, read)]); }, []));
       for (const v of d.values) outputs.add(v.name);
       if (!(after && after.last)) wire(node, 0, cleaning);
     },
@@ -717,6 +738,8 @@ function convertFlow(raw, all, isMain) {
   const outputs = new Set();
   const kept = new Set(); // by the scripts, in the environment
   const cleanup = flow.nodes.find((n) => n.type === 'cleanup' && next(n, 'next'));
+  // n8n gives back what the last node gave: a flow that another one runs always ends on a node that gives something
+  const done = isMain ? { node: null } : at(add('Done', 'noOp', 1, {}));
   let cleaning = null;
   place = new Map();
   if (cleanup) {
@@ -725,9 +748,9 @@ function convertFlow(raw, all, isMain) {
     if (!isMain) note(cleanup, 'What a flow returns is what its last node gives: here, one of the cleanup', 'check');
     cleaning = at(node);
     node.writes.flowStatus = '"passed"';
-    wire(node, 0, lazy(cleanup, 'next', { node: null, last: true }));
+    wire(node, 0, lazy(cleanup, 'next', { ...done, last: true }));
   }
-  wire(values, 0, lazy(start, 'next', cleaning));
+  wire(values, 0, lazy(start, 'next', cleaning || done));
   for (let i = 0; ;) {
     if (i < wires.length) { const w = wires[i++]; if (w.to.lazy) w.to = w.to.lazy(); } else if (bodies.length > 0) bodies.shift()(); else break;
   }
@@ -779,16 +802,17 @@ function readsText({ flows, collections }) {
 
 /**
  * @param {object} file  a flow file with its requests: what readFlowPackage() gives
- * @param {{ otherVariables?: Iterable<string> }} [options] the names that the environment and the globals give a value to: it wins over that of the collection
+ * @param {{ otherVariables?: Iterable<string> }} [options] the names that the environment and the globals give a value to: it wins over that of the collection;
+ *   `settings`: those of the requests in the app (`timeout`, `followRedirects`, `sslVerification`)
  * @returns {{ workflow: object, notes: Array<{ block: string, text: string, kind: 'todo'|'check' }> }}
  *   `todo`: what is not converted, or has to be filled in; `check`: what does not work quite the same way
  * @throws {Error} with a message for the user
  */
-function flowToN8n(file, { otherVariables = [] } = {}) {
+function flowToN8n(file, { otherVariables = [], settings = {} } = {}) {
   const notes = [];
   const seen = new Set();
   const all = {
-    flows: file.flows, collections: file.collections, count: 0, missing: new Set(), elsewhere: new Set(otherVariables), expanded: 0,
+    flows: file.flows, collections: file.collections, count: 0, missing: new Set(), elsewhere: new Set(otherVariables), expanded: 0, settings,
     requests: new Map(file.collections.flatMap((c) => requestsOf({ ...c, item: applyInheritedAuth(c.item, c.auth) }).map((r) => [`${c._id} ${r.id}`, r]))),
     note(block, text, kind) { const key = `${block} ${text}`; if (!seen.has(key)) { seen.add(key); notes.push({ block, text, kind }); } },
   };
@@ -797,7 +821,7 @@ function flowToN8n(file, { otherVariables = [] } = {}) {
   if (all.missing.size > 0) all.note('Values', `Fill in: ${[...all.missing].slice(0, 20).join(', ')}${all.missing.size > 20 ? '…' : ''}`, 'todo');
   const masked = JSON.stringify(workflow).split(REDACTED).length - 1;
   if (masked > 0) all.note('', `Replace the ${masked} masked value${masked === 1 ? '' : 's'} (<redacted>), better with credentials of n8n`, 'todo');
-  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'Whole numbers of more than 15 digits in a JSON response are rounded', 'check');
+  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'n8n reads a JSON response itself: whole numbers of more than 15 digits are rounded, an empty one becomes {}, and one that cannot be read is an error', 'check');
   if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'The cookies that a response sets are not sent again by the next requests', 'check');
   notes.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'todo' ? -1 : 1));
   const lines = (kind) => notes.filter((n) => n.kind === kind).slice(0, 40).map((n) => `- ${n.block ? `**${plain(n.block)}**: ` : ''}${plain(n.text)}`);

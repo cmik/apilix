@@ -296,7 +296,7 @@ The import shows what the file brings before it adds anything:
 
 The window lists what remains to be done before you save, and a note on the canvas of n8n repeats it:
 
-- **To do in n8n**: scripts (only a value of the JSON response kept in a variable, such as `apx.environment.set('token', apx.response.json().token)`, is converted), requests to a database, gRPC and WebSocket, checks on the time or the format, credentials of the Basic and OAuth 2.0 authentications, files, and the variables that have no value. A node that is not converted stops the workflow with an error, so that nothing is skipped unseen.
+- **To do in n8n**: scripts (only a value of the JSON response kept in a variable, such as `apx.environment.set('token', apx.response.json().token)`, is converted), requests to a database, gRPC and WebSocket, checks on the time or the format, credentials of the Basic and OAuth 2.0 authentications, files, and the variables that have no value. A node that is not converted ends with an error until you make it again: the workflow stops there, or goes by the failure link of the block.
 - **Not quite the same**: n8n runs branches and turns one after the other, does not keep the cookies of a response nor the exact text of a JSON one, ends only its branch at an **End** block, and has no equivalent of a **Cleanup** block after an error.
 
 A `{{variable}}` becomes an expression that reads the node which gave its value; those of the collection are in the **Values** node, at the start. Passwords and keys are masked as in a flow file. The values of the environment are not in the export: the window names the variables to change. A flow with an error cannot be exported: correct it first.

@@ -30,11 +30,11 @@ export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExpo
 }
 
 /** The same, as a workflow of n8n. `notes`: what is not converted, or not quite the same there. */
-export function exportFlowToN8n(flow: ApilixFlow, state: Workspace & Pick<AppState, 'activeEnvironmentId'>, includeCredentials: boolean) {
+export function exportFlowToN8n(flow: ApilixFlow, state: Workspace & Pick<AppState, 'activeEnvironmentId' | 'settings'>, includeCredentials: boolean) {
   const { content, masked, warnings } = exportFlow(flow, state, { includeRequests: true, includeCredentials });
   const chosen = flow.nodes.find(n => n?.type === 'start')?.data?.environmentId || state.activeEnvironmentId;
   const environment = state.environments.find(e => e._id === chosen);
-  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)] });
+  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)], settings: { timeout: state.settings?.requestTimeout, followRedirects: state.settings?.followRedirects, sslVerification: state.settings?.sslVerification } });
   return { content: JSON.stringify(workflow, null, 2), notes, masked, warnings };
 }
 
