@@ -363,3 +363,29 @@ test('a wait block is written with its request, read back the same, and found by
   assert.equal(publicFlows(next, FILE, 'r1').length, 1);
   refused(() => create(doc, { name: 'G', blocks: [start({ next: 'w' }), { id: 'w', type: 'wait', settings: { rules } }] }), /a wait block needs "collection" and "request"/);
 });
+
+test('a switch: its cases are outputs; a masked case comes back whole, a literal credential is refused', () => {
+  const doc = workspace();
+  const cases = [{ id: 'c1', op: 'equals', value: 'paid', name: 'Paid' }, { id: 'c2', op: 'gt', value: '5' }];
+  const blocks = (settings, outputs = { c2: 'a', other: 'a' }) => [start({ next: 'w' }), { id: 'w', type: 'switch', settings, outputs }, request('a')];
+  const made = create(doc, { name: 'F', blocks: blocks({ mode: 'value', value: '{{state}}', cases }) });
+  const flow = made.doc.flows[0];
+  assert.deepEqual([made.problems, flow.edges.map((e) => e.out)], [[], ['next', 'c2', 'other']]);
+  assert.deepEqual(flow.nodes[1].data.cases, cases);
+  // a case that goes away takes its link with it
+  const less = patch(made.doc, { flow: flow.id, blocks: [{ id: 'w', settings: { cases: [cases[0]] } }] });
+  assert.deepEqual(less.doc.flows[0].edges.map((e) => e.out), ['next', 'other']);
+  refused(() => create(doc, { name: 'G', blocks: blocks({ value: '{{state}}', cases }, { c3: 'a' }) }), /has no output "c3" \(it has: c1, c2, other\)/);
+  refused(() => create(doc, { name: 'G', blocks: blocks({ value: '{{state}}', cases: [{ op: 'equals', value: 'x' }] }, {}) }), /case 1 needs an id from c1 to c10/);
+  refused(() => create(doc, { name: 'G', blocks: blocks({ value: '{{password}}', cases: [{ ...cases[0], value: 'hunter2-hunter2' }] }, {}) }), /a case would hold a literal credential/);
+  refused(() => create(doc, { name: 'G', blocks: blocks({ value: '{{state}}', cases: [{ ...cases[0], value: 'prodSecret_5f4e' }] }, {}) }), /a case would hold a literal credential/);
+
+  const held = structuredClone(flow);
+  held.nodes[1].data = { mode: 'response', from: '', pick: 'json', path: 'user.password', cases: [{ id: 'c1', op: 'equals', value: 'hunter2-hunter2' }, cases[1]] };
+  const kept = workspace([held]);
+  const shown = show(kept, held.id).blocks.find((b) => b.id === 'w');
+  assert.equal(shown.settings.cases[0].value, '<redacted>');
+  const moved = patch(kept, { flow: held.id, blocks: [{ id: 'w', settings: { cases: [shown.settings.cases[1], shown.settings.cases[0]] } }] });
+  assert.deepEqual(moved.doc.flows[0].nodes[1].data.cases.map((c) => c.value), ['5', 'hunter2-hunter2']);
+  refused(() => patch(kept, { flow: held.id, blocks: [{ id: 'w', settings: { cases: [{ ...shown.settings.cases[0], op: 'contains' }] } }] }), /can only be sent back unchanged/);
+});

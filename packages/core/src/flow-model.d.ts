@@ -16,6 +16,9 @@ export const MAX_LOOP: number;
 export const DEFAULT_LOOP: number;
 export const MAX_TOGETHER: number;
 export const MAX_BRANCHES: number;
+/** Of a Switch block. */
+export const MAX_CASES: number;
+export const MAX_CASE_NAME: number;
 export const MAX_FLOW_LEVELS: number;
 export const MAX_SCRIPT: number;
 export const MAX_RETRIES: number;
@@ -25,6 +28,10 @@ export const MIN_INTERVAL: number;
 export const MAX_UNTIL_MS: number;
 export const NODE_TYPES: FlowNodeType[];
 export const OUTPUTS: Record<FlowNodeType, string[]>;
+/** How a case of a Switch block can compare. */
+export const CASE_OPS: string[];
+/** What stands on the output of a case: its name, or what it compares with. */
+export function caseLabel(c: unknown): string;
 export function outputsOf(node: { type: string; data?: unknown } | null | undefined): string[];
 /** Does this block send a request of a collection, whose response the next ones can read? */
 export function sendsRequest(node: { type?: unknown } | null | undefined): boolean;

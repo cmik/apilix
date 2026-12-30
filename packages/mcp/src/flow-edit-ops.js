@@ -15,7 +15,7 @@ const { arrange, placeAfter } = require('@apilix/core/flow-layout');
 const coreRedact = require('@apilix/core/redact');
 const { internals } = require('./ops');
 const { findNode } = require('./model');
-const { publicFlow, maskFlow, cleanMessage } = require('./flow-ops');
+const { publicFlow, maskFlow, cleanMessage, comparedNames } = require('./flow-ops');
 
 const { begin, fail, isPlain, cleanName, newId, PLACEHOLDER } = internals;
 const { checkFlow, readFlows, findFlow, subFlows, flowContent, outputsOf, nodeLabel } = model;
@@ -128,13 +128,16 @@ function noCredential(data, known, redactor, where) {
   const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
   const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
-    if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name).slice(0, 80)}"`);
+    if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name ?? 'value').slice(0, 80)}"`);
   }
   for (const { name, description } of [...fresh('inputs'), ...fresh('values')]) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
     if ((!ORDER.test(check.op) && !isKind(check) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
+  }
+  for (const c of fresh('cases')) {
+    if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
@@ -266,7 +269,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const lost = altered(mine, data);
   if (lost.changed.length > 0) fail(`${where}: ${lost.changed.slice(0, 5).join('; ')}. Nothing was changed`);
   ignored.push(...lost.ignored.map((key) => `${block.id}.${key}`));
-  for (const key of ['rules', 'inputs', 'values']) {
+  for (const key of ['rules', 'cases', 'inputs', 'values']) {
     const gone = Array.isArray(raw[key]) && touched(key) ? raw[key].length - list(cleaned[key]).length : 0;
     if (gone > 0) ignored.push(`${block.id}.${key}: ${gone} that could not be read before ${gone === 1 ? 'is' : 'are'} gone`);
   }

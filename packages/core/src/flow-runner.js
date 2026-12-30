@@ -25,7 +25,7 @@ const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
-const { checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
+const { caseLabel, checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -950,6 +950,27 @@ async function executePreparedFlowRun(prepared, options = {}) {
         }
         startTurn(d, frame);
         return { out: 'each', notes, message: `turn ${frame.index + 1} of ${frame.items.length}` };
+      },
+      /** The first case that is true. No value (a field that is not there, a variable that is not set) is no failure: it goes to "other". */
+      switch(node) {
+        const d = node.data;
+        const template = d.mode === 'response' ? '' : d.value;
+        let value;
+        let missing = null;
+        if (d.mode === 'response') {
+          try { value = asText(pickValue(d, responseOf(d.from))); } catch (e) {
+            if (!(e instanceof BlockError)) throw e;
+            missing = withoutSecret(e.message, '', 'the response has no such value');
+          }
+        } else {
+          value = resolve(template);
+          if (value === template && /^\s*\{\{[^{}]*\}\}\s*$/.test(template)) missing = `${template.trim()} is not set`;
+        }
+        const untold = missing === null && (holdsSecret(template, value) || isQuiet(template, value));
+        const chosen = missing === null ? d.cases.find((c) => checkVariable({ name: 'value', op: c.op, value: c.value }, { value }, resolve).passed) : undefined;
+        // without a name, a case says what the value is
+        const way = !chosen ? 'other' : untold && !chosen.name ? `case ${d.cases.indexOf(chosen) + 1}` : withoutSecret(caseLabel(chosen), '', `case ${d.cases.indexOf(chosen) + 1}`);
+        return { out: chosen ? chosen.id : 'other', message: `${missing ?? (untold ? DOTS : value === '' ? '(empty)' : shown(value))} → ${way}` };
       },
       variable(node) {
         const d = node.data;

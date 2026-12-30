@@ -23,6 +23,7 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   request: () => ({ collectionId: '', requestId: '', name: '', retries: 0, retryDelay: 1000 }),
   wait: () => ({ collectionId: '', requestId: '', name: '', match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], interval: 2000, timeout: 60000 }),
   condition: () => ({ match: 'all', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }] }),
+  switch: () => ({ mode: 'value', value: '', cases: [{ id: 'c1', op: 'equals', value: '' }] }),
   loop: () => ({ mode: 'list', from: '', path: '', max: DEFAULT_LOOP, together: 1, itemVar: 'item', indexVar: 'index' }),
   parallel: () => ({ branches: 2, onFailure: 'stop' }),
   flow: () => ({ flowId: '', name: '', inputs: [] }),
@@ -96,10 +97,10 @@ export function addBlock<G extends FlowGraph>(g: G, node: FlowNode, after?: { id
   return after ? connect(next, after.id, after.out, node.id) : next;
 }
 
-/** The links of the outputs a block no longer has (a branch that was removed) go away. */
+/** The links of the outputs a block no longer has (a branch or a case that was removed) go away. */
 export function patchData<G extends FlowGraph>(g: G, id: string, patch: Record<string, unknown>): G {
   const nodes = g.nodes.map(n => (n.id === id ? { ...n, data: { ...(isObject(n.data) ? n.data : {}), ...patch } } : n));
-  if (!('branches' in patch)) return { ...g, nodes };
+  if (!('branches' in patch) && !('cases' in patch)) return { ...g, nodes };
   const outs = outputsOf(nodes.find(n => n.id === id));
   return { ...g, nodes, edges: g.edges.filter(e => e.from !== id || outs.includes(e.out)) };
 }

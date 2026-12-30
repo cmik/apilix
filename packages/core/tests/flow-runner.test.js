@@ -1068,3 +1068,41 @@ test('wait until: the time of a pause does not count', () => withSlow(async ({ o
   assert.equal(out.status, 'passed', out.message);
   assert.equal(seen.urls.length, 3);
 }));
+
+test('switch: the first case that is true wins, on a text, a variable or a part of a response; else "other"', async () => {
+  const c = (id, op, value, name) => ({ id, op, value, ...(name ? { name } : {}) });
+  const go = async (data, payload = {}) => {
+    const out = await run(flow([r('a', 'login'), n('w', 'switch', data)], 's>a a>w'), payload);
+    assert.equal(out.status, 'passed', out.message);
+    return [out.steps[2].out, out.steps[2].message];
+  };
+  const env = { environment: { state: 'paid', n: '12', big: '150', empty: '' } };
+  const words = [c('c3', 'equals', 'paid', 'Paid'), c('c1', 'contains', 'ai'), c('c2', 'equals', 'late')];
+  assert.deepEqual(await go({ value: '{{state}}', cases: words }, env), ['c3', 'paid → Paid']);
+  assert.deepEqual(await go({ value: '{{state}}', cases: [words[1], words[0]] }, env), ['c1', 'paid → contains ai']);
+  assert.deepEqual(await go({ value: 'x-{{state}}', cases: [words[0], words[2]] }, env), ['other', 'x-paid → other']);
+  assert.deepEqual(await go({ value: '{{big}}', cases: [c('c1', 'lt', '{{n}}'), c('c2', 'gte', '{{n}}')] }, env), ['c2', '150 → ≥ {{n}}']);
+  assert.deepEqual(await go({ value: '{{state}}', cases: [c('c1', 'gt', '5'), c('c2', 'not-equals', '')] }, env), ['c2', 'paid → not empty']);
+  assert.deepEqual(await go({ value: '{{empty}}', cases: [c('c1', 'equals', '')] }, env), ['c1', '(empty) → empty']);
+  assert.deepEqual(await go({ value: '{{nobody}}', cases: [c('c1', 'contains', 'body'), c('c2', 'not-equals', 'x')] }, env), ['other', '{{nobody}} is not set → other']);
+  const read = (more, ...cases) => go({ mode: 'response', from: 'a', ...more, cases });
+  assert.equal((await read({ path: 'items[1].id' }, c('c1', 'equals', '7'), c('c2', 'equals', '8')))[0], 'c2');
+  assert.equal((await read({ path: 'id' }, c('c1', 'equals', '12345678901234567890')))[0], 'c1');
+  assert.equal((await read({ pick: 'status' }, c('c1', 'gte', '400'), c('c2', 'lt', '300')))[0], 'c2');
+  assert.equal((await read({ pick: 'header', header: 'X-Next' }, c('c1', 'equals', 'page2')))[0], 'c1');
+  assert.deepEqual(await read({ path: 'nope' }, c('c1', 'not-equals', 'x')), ['other', '"nope" is not in the response → other']);
+});
+
+test('switch: a link goes with its case, and a secret is neither shown nor told by the case it is equal to', async () => {
+  const cases = [{ id: 'c1', op: 'equals', value: 'no' }, { id: 'c2', op: 'equals', value: 's3cret-key' }];
+  const f = flow([n('w', 'switch', { value: '{{apiKey}}', cases }), n('y', 'end', { message: 'yes' }), n('z', 'end', { status: 'failure', message: 'other' })], 's>w w.c2>y w.other>z');
+  const secret = { environment: { apiKey: 's3cret-key', pin: '42' }, secretKeys: ['apiKey', 'pin'] };
+  const out = await run(f, secret);
+  assert.deepEqual([out.message, out.steps[1].message], ['yes', '•••••• → case 2']);
+  f.nodes[1].data.cases = [cases[1], cases[0]];
+  assert.equal((await run(f, secret)).message, 'yes');
+  f.nodes[1].data = { value: '{{pin}}', cases: [{ id: 'c2', op: 'equals', value: '42' }] };
+  assert.equal((await run(f, secret)).steps[1].message, '•••••• → case 1');
+  f.nodes[1].data = { value: 'x', cases: [{ id: 'c2', op: 'equals', value: '{{apiKey}}' }] };
+  assert.equal((await run(f, secret)).message, 'other');
+});

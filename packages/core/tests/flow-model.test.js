@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkFlow, readFlows, findFlow, flowContent, outputsOf, subFlows, MAX_NODES } = require('../src/flow-model');
+const { checkFlow, readFlows, findFlow, flowContent, outputsOf, subFlows, MAX_NODES, caseLabel } = require('../src/flow-model');
 
 const collections = [{ _id: 'c1', item: [{ id: 'dir', name: 'Folder', item: [{ id: 'r1', name: 'Login', request: {} }] }] }];
 const node = (id, type, data = {}, more = {}) => ({ id, type, x: 0, y: 0, data, ...more });
@@ -182,4 +182,23 @@ test('a Wait until block: its request, its rules on its own response, its limits
   assert.deepEqual(flow.nodes[1].data, { collectionId: 'c', requestId: 'r', name: 'Job', match: 'all', rules: [{ ...rule, from: '', assertion: { type: 'status', op: 'equals', value: '200' } }], interval: 500, timeout: 1200000 });
   assert.match(checkFlow(raw({})).issues.map((i) => i.message).join(), /"Wait until" has no rule.*"Wait until" has no request/);
   assert.match(checkFlow(raw({ collectionId: 'c', requestId: 'r', rules: [rule] }), { collections: [{ _id: 'c', item: [] }] }).issues[0].message, /no longer exists/);
+});
+
+test('a switch: an output for each case, in order, and "other"; what cannot be compared is said', () => {
+  const sw = (data) => checkFlow(flow([node('s', 'start'), node('w', 'switch', data), node('e', 'end')], [link('s', 'next', 'w'), link('w', 'c2', 'e')]));
+  const ok = sw({ value: '{{x}}', cases: [{ id: 'c2', op: 'equals', value: 1, name: ' One ' }, { id: 'c1', op: 'gt', value: '3', extra: 1 }] });
+  assert.deepEqual(ok.issues, []);
+  assert.deepEqual(ok.flow.nodes[1].data, { mode: 'value', value: '{{x}}', cases: [{ id: 'c2', name: 'One', op: 'equals', value: '1' }, { id: 'c1', op: 'gt', value: '3' }] });
+  assert.deepEqual(outputsOf(ok.flow.nodes[1]), ['c2', 'c1', 'other']);
+  for (const data of [null, {}, { cases: 'x' }, { cases: [null, { id: 'other' }, { id: '__proto__' }, { id: 'c11' }, { id: 5 }] }]) assert.deepEqual(outputsOf({ type: 'switch', data }), ['other']);
+  const said = (data) => sw(data).issues.filter((i) => i.level === 'error').map((i) => i.message).join('\n');
+  assert.match(said({ value: 'x', cases: [] }), /has no case/);
+  assert.match(said({ value: ' ', cases: [{ id: 'c2', op: 'equals', value: '' }] }), /has nothing to compare/);
+  // the link of a case that is wrong is not wrong too
+  assert.equal(said({ value: 'x', cases: [{ id: 'c2', op: 'gt', value: '' }] }), '"Switch" case 1 has no value to compare with');
+  assert.match(said({ value: 'x', cases: [{ id: 'c2', op: 'like', value: '1' }] }), /case 1 has no comparison/);
+  assert.match(said({ value: 'x', cases: [{ id: 'c2', op: 'equals', value: '1' }, { id: 'c2', op: 'equals', value: '1' }, { op: 'equals' }] }), /two cases with the id c2[\s\S]*case 3 needs an id/);
+  assert.match(said({ value: 'x', cases: Array.from({ length: 11 }, (_, i) => ({ id: `c${i + 1}`, op: 'equals', value: '1' })) }), /more than 10 cases/);
+  assert.match(said({ mode: 'response', from: 'e', path: 'a', cases: [{ id: 'c2', op: 'equals', value: '1' }] }), /reads the response of a block that is not there/);
+  assert.deepEqual([{ op: 'gte', value: '5' }, { op: 'equals', value: '' }, { name: 'N' }, { op: '__proto__', value: 'x'.repeat(60) }, null].map(caseLabel), ['≥ 5', 'empty', 'N', `= ${'x'.repeat(40)}…`, '']);
 });

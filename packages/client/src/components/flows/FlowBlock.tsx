@@ -1,9 +1,9 @@
-import { createContext, memo, useContext, useSyncExternalStore } from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import { createContext, memo, useContext, useEffect, useSyncExternalStore } from 'react';
+import { Handle, Position, type Node, type NodeProps, useUpdateNodeInternals } from '@xyflow/react';
 import { nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
 import { blockOf, getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
-import { BLOCKS, BlockIcon, blockSummary, ICON, OUTPUT_LABEL, Svg } from './flowUi';
+import { BLOCKS, BlockIcon, blockSummary, ICON, outputLabel, Svg } from './flowUi';
 
 export type BlockNode = Node<{ node: FlowNode; runKey: string; /** Method and collection of a request block. */ detail?: string; problems: string[]; warning: boolean; /** false: kept, but the runs do not pause there. */ breakpoint?: boolean }, 'block'>;
 
@@ -22,6 +22,11 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
   const run = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey)?.nodes.get(id));
   const pausedHere = useSyncExternalStore(subscribeFlowRuns, () => { const at = getFlowRun(runKey)?.at; return !!at && blockOf(at) === id; });
   const touch = useContext(TouchContext);
+  const outs = outputsOf(node);
+  // cases that are moved keep the size of the block: the canvas must be told that the links leave from elsewhere
+  const order = node.type === 'switch' ? outs.join() : '';
+  const measure = useUpdateNodeInternals();
+  useEffect(() => { if (order) measure(id); }, [order, id, measure]);
   const kind = BLOCKS[node.type];
   const name = nodeLabel(node);
   const summary = detail ?? blockSummary(node);
@@ -40,8 +45,8 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
         <span className="min-w-0 flex-1 truncate" title={summary}>{name === kind?.label ? summary : `${kind?.label ?? 'Unknown block'}${summary ? ` · ${summary}` : ''}`}</span>
         {run && run.count > 0 && <span className={`shrink-0 tabular-nums ${run.state === 'failed' ? 'text-red-400' : 'text-slate-400'}`}>{run.status !== undefined ? `${run.status} · ` : ''}{run.ms} ms{run.count > 1 ? ` · ×${run.count}` : ''}</span>}
       </div>
-      {touch && outputsOf(node).map(out => {
-        const label = OUTPUT_LABEL[out] || 'next';
+      {touch && outs.map(out => {
+        const label = outputLabel(node, out) || 'next';
         const linking = touch.linking === `${out} ${id}`;
         return (
           <div key={out} className={`relative flex h-8 items-stretch justify-end border-t border-slate-700/60 pr-2 text-[11px] ${touch.small ? 'pointer-events-none' : ''} ${OUTPUT_TONE[out] ?? 'text-slate-400'}`}>
@@ -51,10 +56,10 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
           </div>
         );
       })}
-      {!touch && outputsOf(node).map(out => (
-        <div key={out} className={`relative h-5 pr-3 text-right text-[10px] leading-5 ${OUTPUT_TONE[out] ?? 'text-slate-400'} ${OUTPUT_LABEL[out] ? 'border-t border-slate-700/60' : '-mt-5'}`}>
-          {OUTPUT_LABEL[out]}
-          <Handle type="source" id={out} position={Position.Right} isConnectable={isConnectable} className={HANDLE} aria-label={`Output ${OUTPUT_LABEL[out] || out}`} />
+      {!touch && outs.map(out => (
+        <div key={out} className={`relative h-5 pl-3 pr-3 text-right text-[10px] leading-5 ${OUTPUT_TONE[out] ?? 'text-slate-400'} ${outputLabel(node, out) ? 'border-t border-slate-700/60' : '-mt-5'}`}>
+          <span className="block truncate" title={outputLabel(node, out)}>{outputLabel(node, out)}</span>
+          <Handle type="source" id={out} position={Position.Right} isConnectable={isConnectable} className={HANDLE} aria-label={`Output ${outputLabel(node, out) || out}`} />
         </div>
       ))}
     </div>

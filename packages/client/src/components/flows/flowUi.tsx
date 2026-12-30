@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { MAX_BRANCHES } from '@apilix/core/flow-model';
+import { caseLabel, MAX_BRANCHES } from '@apilix/core/flow-model';
 import type { FlowNode, FlowNodeType } from '../../types';
 
 /** How each kind of block looks and is explained. */
@@ -8,6 +8,7 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
   request: { label: 'Request', help: 'Send a request of a collection', dot: 'bg-orange-500', text: 'text-orange-400', icon: <path d="M4 12h14m-6-6 6 6-6 6" /> },
   wait: { label: 'Wait until', help: 'Send a request again and again until its response is the one expected', dot: 'bg-yellow-500', text: 'text-yellow-300', icon: <path d="M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9" /> },
   condition: { label: 'Condition', help: 'Go one way or the other, after the response or a variable', dot: 'bg-sky-500', text: 'text-sky-300', icon: <path d="M4 12h6m0 0 8-6m-8 6 8 6" /> },
+  switch: { label: 'Switch', help: 'Go one of several ways, after a value: the first case that is true, or “other”', dot: 'bg-lime-500', text: 'text-lime-300', icon: <path d="M4 12h5m0 0 6-7h5M9 12h11M9 12l6 7h5" /> },
   loop: { label: 'Loop', help: 'Do the same thing for each item of a list, or a number of times', dot: 'bg-purple-500', text: 'text-purple-400', icon: <path d="M4 9a8 8 0 0 1 14-2l2 2m0-5v5h-5M20 15a8 8 0 0 1-14 2l-2-2m0 5v-5h5" /> },
   parallel: { label: 'Parallel', help: 'Do several things at the same time, then go on when all are done', dot: 'bg-teal-500', text: 'text-teal-300', icon: <path d="M4 12h4m0 0V6h12M8 12h12M8 12v6h12" /> },
   flow: { label: 'Flow', help: 'Run another flow of this workspace, and use the values it returns', dot: 'bg-indigo-500', text: 'text-indigo-300', icon: <path d="M4 4h6v6H4zM14 14h6v6h-6zM7 10v4a3 3 0 0 0 3 3h4" /> },
@@ -18,6 +19,12 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
 };
 
 export const OUTPUT_LABEL: Record<string, string> = { next: '', success: 'success', failure: 'failure', ready: 'ready', timeout: 'timeout', true: 'true', false: 'false', each: 'each item', done: 'when done', ...Object.fromEntries(Array.from({ length: MAX_BRANCHES }, (_, i) => [`b${i + 1}`, `branch ${i + 1}`])) };
+
+/** What stands on an output of a block: a case of a Switch block goes by its name, or by what it compares with. */
+export function outputLabel(node: FlowNode | undefined, out: string): string {
+  if (node?.type !== 'switch') return OUTPUT_LABEL[out] ?? '';
+  return out === 'other' ? 'other' : caseLabel(Array.isArray(node.data?.cases) ? node.data.cases.find((c: { id?: unknown } | null) => c?.id === out) : undefined);
+}
 
 export function BlockIcon({ type, className = 'w-3.5 h-3.5' }: { type: string; className?: string }) {
   return (
@@ -42,17 +49,20 @@ export const primaryClass = 'inline-flex items-center gap-1.5 px-3 py-1 rounded 
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 
+const readSummary = (d: Record<string, unknown>): string => (d.pick === 'header' ? `header ${str(d.header)}` : d.pick === 'json' || !d.pick ? str(d.path) || 'response' : str(d.pick));
+
 /** What a block does, in a line under its name. */
 export function blockSummary(node: FlowNode): string {
   const d = node.data;
   switch (node.type) {
     case 'start': { const n = Array.isArray(d.inputs) ? d.inputs.filter((i: { name?: unknown }) => i?.name).length : 0; return n > 0 ? `${n} input${n > 1 ? 's' : ''}` : ''; }
     case 'condition': { const n = Array.isArray(d.rules) ? d.rules.length : 0; return `${n} rule${n === 1 ? '' : 's'}${n > 1 ? `, ${d.match === 'any' ? 'any' : 'all'}` : ''}`; }
+    case 'switch': return d.mode === 'response' ? readSummary(d) : str(d.value) || 'nothing to compare yet';
     case 'wait': return d.requestId ? `every ${Number(d.interval ?? 2000) / 1000} s, ${Number(d.timeout ?? 60000) / 1000} s at most` : 'no request yet';
     case 'loop': return `${d.mode === 'count' ? `${str(d.count) || '1'} times` : d.mode === 'variable' ? `items of {{${str(d.variable)}}}` : `items of ${str(d.path) || 'the response'}`}${Number(d.together) > 1 ? `, ${str(d.together)} at once` : ''}`;
     case 'parallel': return d.onFailure === 'wait' ? 'waits for every branch' : 'stops at the first failure';
     case 'script': { if (d.apilixPendingScript || d.apilixPendingImport) return 'waits for your review'; const n = typeof d.script === 'string' && d.script.trim() ? d.script.trim().split('\n').length : 0; return `${n} line${n === 1 ? '' : 's'}`; }
-    case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${d.pick === 'header' ? `header ${str(d.header)}` : d.pick === 'json' || !d.pick ? str(d.path) || 'response' : str(d.pick)}` : ''}` : 'no name yet';
+    case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${readSummary(d)}` : ''}` : 'no name yet';
     case 'delay': return `${Number(d.ms ?? 1000) / 1000} s`;
     case 'end': { const n = Array.isArray(d.values) ? d.values.filter((v: { name?: unknown }) => v?.name).length : 0; return `${d.status === 'failure' ? 'failure' : 'success'}${n > 0 ? `, returns ${n} value${n > 1 ? 's' : ''}` : ''}`; }
     default: return '';
