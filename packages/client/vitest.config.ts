@@ -15,6 +15,7 @@ export default defineConfig({
       { find: '@apilix/core/flow-data-runner', replacement: resolve(__dirname, '../core/src/flow-data-runner.js') },
       { find: '@apilix/core/flow-data', replacement: resolve(__dirname, '../core/src/flow-data.js') },
       { find: '@apilix/core/redact', replacement: resolve(__dirname, '../core/src/docs/doc-redact.js') },
+      { find: '@apilix/core/flow-package', replacement: resolve(__dirname, '../core/src/flow-package.js') },
       { find: '@apilix/core/flow-layout', replacement: resolve(__dirname, '../core/src/flow-layout.js') },
       { find: '@apilix/core/run-tags', replacement: resolve(__dirname, '../core/src/run-tags.js') },
       { find: '@apilix/core/runner-reporters', replacement: resolve(__dirname, '../core/src/runner-reporters.js') },

@@ -66,6 +66,11 @@
       "require": "./src/flow-model.js",
       "default": "./src/flow-model.js"
     },
+    "./flow-package": {
+      "types": "./src/flow-package.d.ts",
+      "require": "./src/flow-package.js",
+      "default": "./src/flow-package.js"
+    },
     "./flow-data": {
       "types": "./src/flow-data.d.ts",
       "require": "./src/flow-data.js",

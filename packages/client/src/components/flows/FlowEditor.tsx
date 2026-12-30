@@ -34,6 +34,7 @@ import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, outputLabel, primaryClass, Svg } from './flowUi';
 
 const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
+const FlowExportDialog = lazy(() => import('./FlowExportDialog'));
 const NODE_TYPES = { block: FlowBlock };
 const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'];
 const SET_BY_FLOW = '(set by the flow)';
@@ -72,6 +73,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   /** The values of the inputs are asked, before a run. */
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [writing, setWriting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const latest = useRef(state);
@@ -452,6 +454,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         <div className="ml-auto flex items-center gap-1.5">
           <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
           <button type="button" className={buttonClass} title="Past runs" aria-label="Past runs" onClick={() => setBrowsing(true)}><Svg d={ICON.history} className="h-3.5 w-3.5" />{!phone && 'History'}</button>
+          <button type="button" className={buttonClass} title="Export the flow as a JSON file" aria-label="Export the flow" onClick={() => setSharing(true)}><Svg d={ICON.export} className="h-3.5 w-3.5" />{!phone && 'Export'}</button>
           {issues.length > 0 && (
             <div className="relative">
               <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} warning${issues.length > 1 ? 's' : ''}`}</button>
@@ -558,6 +561,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
+      {sharing && <Suspense fallback={null}><FlowExportDialog flow={flow} onClose={() => setSharing(false)} /></Suspense>}
       {exporting && <Suspense fallback={null}><FlowDocsExport flow={flow} onClose={() => setExporting(false)} /></Suspense>}
       {writing && <FlowDocsDialog name={flow.name} onExport={() => { setWriting(false); setExporting(true); }} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}
         onSave={text => { dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { description: text || undefined, updatedAt: new Date().toISOString() } } }); setWriting(false); }} />}

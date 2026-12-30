@@ -406,9 +406,10 @@ function keyName(text, from, to) {
  * (`keyForced`) lasts until the value ends (`,` `}` `]`), so comments or extra
  * tokens in between cannot clear it. Empty strings, null and pure {{var}}
  * values survive. With `stopAtEnd` the scan begins right after a key's colon
- * and stops where that value ends.
+ * and stops where that value ends. `names`: which keys are sensitive, and
+ * `keep`: the values left alone all the same.
  */
-function scanJsonLike(text, start, forced0, stopAtEnd) {
+function scanJsonLike(text, start, forced0, stopAtEnd, names = isSensitiveKey, keep = () => false) {
   const n = text.length;
   const stack = []; // { f: forced flag of the open container }
   const edits = [];
@@ -428,13 +429,13 @@ function scanJsonLike(text, start, forced0, stopAtEnd) {
       const p = skipGap(text, e);
       if (text[p] === ':' && !(done() && !valueSeen)) {
         if (done()) return { edits, end: i };
-        keyForced = isSensitiveKey(keyName(text, i, e));
+        keyForced = names(keyName(text, i, e));
         i = p + 1;
         continue;
       }
       if (forcedNow()) {
         const inner = text.slice(i + 1, e - 1);
-        if (inner !== '' && inner !== REDACTED && !isVarRefOnly(inner)) edits.push([i, e]);
+        if (inner !== '' && inner !== REDACTED && !isVarRefOnly(inner) && !keep(inner)) edits.push([i, e]);
       }
       if (stack.length === 0) valueSeen = true;
       i = e;
@@ -474,10 +475,10 @@ function scanJsonLike(text, start, forced0, stopAtEnd) {
       if (e === i) e = i + 1; // stray '{' / '}' safety net (cannot happen, kept for termination)
       const tok = text.slice(i, e);
       if (forcedNow()) {
-        if (tok !== 'null' && !isVarRefOnly(tok)) edits.push([i, e]);
+        if (tok !== 'null' && !isVarRefOnly(tok) && !keep(tok)) edits.push([i, e]);
       } else if (text[skipGap(text, e)] === ':') {
         // Unquoted / single-quoted key: {password: "x"}, {'password': 'x'}
-        keyForced = isSensitiveKey(tok.replace(/^'|'$/g, ''));
+        keyForced = names(tok.replace(/^'|'$/g, ''));
       }
       if (stack.length === 0) valueSeen = true;
       i = e;
@@ -507,7 +508,7 @@ function applyEdits(text, edits) {
  * every sensitive one. Ranges already scanned are skipped, so the cost stays
  * linear.
  */
-function resyncEdits(text) {
+function resyncEdits(text, names = isSensitiveKey, keep) {
   const n = text.length;
   const edits = [];
   let covered = 0;
@@ -519,8 +520,8 @@ function resyncEdits(text) {
     if (prev >= 0) {
       let p = j + 1;
       while (p < n && isWs(text[p])) p++;
-      if (text[p] === ':' && p >= covered && isSensitiveKey(keyName(text, prev, j + 1))) {
-        const r = scanJsonLike(text, p + 1, true, true);
+      if (text[p] === ':' && p >= covered && names(keyName(text, prev, j + 1))) {
+        const r = scanJsonLike(text, p + 1, true, true, names, keep);
         for (const e of r.edits) edits.push(e);
         covered = r.end;
       }
@@ -530,9 +531,9 @@ function resyncEdits(text) {
   return edits;
 }
 
-function redactJsonLike(text) {
-  const first = applyEdits(text, scanJsonLike(text, 0, false, false).edits);
-  return applyEdits(first, resyncEdits(first));
+function redactJsonLike(text, names, keep) {
+  const first = applyEdits(text, scanJsonLike(text, 0, false, false, names, keep).edits);
+  return applyEdits(first, resyncEdits(first, names, keep));
 }
 
 function redactUrlEncodedText(text) {
@@ -560,7 +561,7 @@ function makeFinder(text) {
 const isNameChar = c => /[\w.:-]/.test(c);
 
 /** Redact sensitive attribute values in one opening tag (linear manual scan). */
-function redactTagAttrs(tag) {
+function redactTagAttrs(tag, names = isSensitiveName, keep = () => false) {
   const n = tag.length;
   let k = 1;
   while (k < n && isNameChar(tag[k])) k++;
@@ -591,7 +592,7 @@ function redactTagAttrs(tag) {
     }
     const val = tag.slice(vs, ve);
     const local = name.includes(':') ? name.split(':').pop() : name;
-    if (name.startsWith('xmlns') || !isSensitiveName(local) || val === '' || isVarRefOnly(val)) continue;
+    if (name.startsWith('xmlns') || !names(local) || val === '' || isVarRefOnly(val) || keep(val)) continue;
     out += tag.slice(last, vs) + REDACTED;
     last = ve;
   }
@@ -603,7 +604,7 @@ function redactTagAttrs(tag) {
  * sensitive leaf element (text, CDATA and comments only, in any mix) and
  * sensitive attributes are replaced; everything else is preserved byte-for-byte.
  */
-function redactXmlText(text) {
+function redactXmlText(text, names = isSensitiveName, keep = () => false) {
   const find = makeFinder(text);
   const n = text.length;
   let out = '';
@@ -630,10 +631,10 @@ function redactXmlText(text) {
     }
     if (gt < 0) { pos = i + 1; continue; }
     const tagText = text.slice(i, gt + 1);
-    const newTag = redactTagAttrs(tagText);
+    const newTag = redactTagAttrs(tagText, names, keep);
     const selfClosing = text[gt - 1] === '/';
     const local = qname.includes(':') ? qname.split(':').pop() : qname;
-    if (!selfClosing && local && isSensitiveName(local)) {
+    if (!selfClosing && local && names(local)) {
       // Leaf scan: text / CDATA / comments until the matching close tag.
       let eff = '';
       let q = gt + 1;
@@ -662,7 +663,7 @@ function redactXmlText(text) {
       }
       if (closeEnd >= 0) {
         const t = eff.trim();
-        if (t !== '' && !isVarRefOnly(t)) {
+        if (t !== '' && !isVarRefOnly(t) && !keep(t)) {
           out += `${text.slice(last, i)}${newTag}${REDACTED}</${qname}>`;
           last = closeEnd;
           pos = closeEnd;
@@ -726,4 +727,6 @@ module.exports = {
   redactUrlsInCode,
   redactUrlsInText,
   redactBodyText,
+  redactJsonLike,
+  redactXmlText,
 };
