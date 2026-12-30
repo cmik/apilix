@@ -48,6 +48,22 @@ export function maskSecrets(text: string, secrets: Set<string>): string {
   return result;
 }
 
+/** The ways a value can appear in what was sent or received: as written, in JSON, in a URL, in a form. */
+export function encodedForms(value: string): string[] {
+  const forms = [value, JSON.stringify(value).slice(1, -1), new URLSearchParams([['', value]]).toString().slice(1)];
+  try { forms.push(encodeURIComponent(value), encodeURI(value)); } catch { /* lone surrogate: the other forms are enough */ }
+  return [...new Set(forms)];
+}
+
+/** A copy with every text in it masked. */
+export function maskDeep<T>(value: T, secrets: Set<string>, depth = 0): T {
+  if (secrets.size === 0 || depth > 20) return value;
+  if (typeof value === 'string') return maskSecrets(value, secrets) as T;
+  if (Array.isArray(value)) return value.map(v => maskDeep(v, secrets, depth + 1)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, secrets, depth + 1)])) as T;
+  return value;
+}
+
 /**
  * Secret values from EVERY environment plus globals. Used for AI previews, where a response
  * may have been produced under an environment other than the currently active one.

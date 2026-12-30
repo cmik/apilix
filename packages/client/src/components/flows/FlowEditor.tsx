@@ -13,6 +13,7 @@ import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInput
 import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { maskDeep } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -204,12 +205,14 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
     if (inputs.length > 0 && !values) { setAsking(true); return; }
     setAsking(false);
-    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(flow, state));
+    if (values) rememberInputs(workspaceId, flow.id, values, knownSecrets(state));
     setSheet('run');
     const toRun = withInputs(flow, values ?? {});
     const payload = buildFlowPayload(toRun, state);
     payload.hiddenKeys = [...payload.hiddenKeys as string[], ...secretInputNames(flow, state.flows)];
-    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }), secretInputValues(toRun));
+    const secrets = secretInputValues(toRun, state.flows, { ...payload.globals as Record<string, string>, ...payload.environment as Record<string, string> });
+    const typed = new Set(state.settings?.maskSecrets === false ? [] : secrets); // the Console only knows the secrets of the workspace
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, typed), workspaceId }), secrets);
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 

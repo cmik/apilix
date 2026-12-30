@@ -24,6 +24,7 @@ afterEach(cleanup);
 
 const flowOf = (extra: Partial<ApilixFlow> = {}): ApilixFlow => ({ id: 'f', name: 'Checkout', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }], edges: [], ...extra });
 
+const consoleLog = vi.fn();
 function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
   const [state, dispatch] = useReducer((s: ApilixFlow[], a: AppAction) => {
     if (a.type === 'FLOW_ADD') return [...s, a.payload];
@@ -31,7 +32,7 @@ function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
     if (a.type === 'FLOW_DELETE') return s.filter(f => f.id !== a.payload);
     return s;
   }, flows);
-  ctx.current = { dispatch, state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
+  ctx.current = { dispatch: a => (a.type === 'ADD_CONSOLE_LOG' ? consoleLog(a.payload) : dispatch(a)), state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
   return <FlowsPanel />;
 }
 
@@ -93,6 +94,21 @@ describe('the list of flows', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Use the default values' }));
     expect(dialog.getByLabelText('user')).toHaveValue('');
     expect(JSON.stringify({ ...localStorage })).not.toContain('hopper');
+  });
+
+  it('a secret typed for a run does not show in the Console', async () => {
+    api.runFlowStream.mockImplementationOnce(async (_p, on) => {
+      on('step-end', { step: 1, nodeId: 'r', type: 'request', label: 'R', path: [], out: 'success', ok: true, durationMs: 1, result: { iteration: 1, name: 'R', method: 'GET', url: 'x', resolvedUrl: 'https://a.test/?p=p%40ss+one', status: 200, headers: {}, body: '{"p":"p@ss one"}', testResults: [] } });
+      on('flow-end', { status: 'passed', message: '', durationMs: 1 });
+    });
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'password', value: '' }] } }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('password'), { target: { value: 'p@ss one' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(consoleLog).toHaveBeenCalled());
+    expect(JSON.stringify(consoleLog.mock.lastCall)).not.toMatch(/ss.one/);
   });
 
   it('an input proposes what its value can use: not the variables of a collection, which it does not see', async () => {
