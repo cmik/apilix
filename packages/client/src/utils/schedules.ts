@@ -115,10 +115,10 @@ function requestMap(items: CollectionItem[], into = new Map<string, CollectionIt
 }
 
 /** The names of the inputs of a flow, with the value each has in its Start block. */
-export function flowInputs(flow: ApilixFlow | undefined): Array<{ name: string; value: string }> {
+export function flowInputs(flow: ApilixFlow | undefined): Array<{ name: string; value: string; description?: string }> {
   const start = flow && drawable(flow.nodes).find(n => n.type === 'start');
   const inputs = Array.isArray(start?.data.inputs) ? start.data.inputs as unknown[] : [];
-  return inputs.filter(isObject).filter(i => typeof i.name === 'string' && i.name.trim() !== '').map(i => ({ name: (i.name as string).trim(), value: typeof i.value === 'string' ? i.value : '' }));
+  return inputs.filter(isObject).filter(i => typeof i.name === 'string' && i.name.trim() !== '').map(i => ({ name: (i.name as string).trim(), value: typeof i.value === 'string' ? i.value : '', ...(typeof i.description === 'string' && i.description.trim() ? { description: i.description } : {}) }));
 }
 
 /** The collections a schedule sends requests of. */

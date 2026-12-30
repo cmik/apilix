@@ -4,7 +4,7 @@ import '@xyflow/react/dist/base.css';
 import { checkFlow, MAX_NODES, nodeLabel, outputsOf, subFlows } from '@apilix/core/flow-model';
 import { useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
-import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
+import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, setNote, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
 import { webFlowNotes } from '../../light/flowLimits';
 import { useWebOnly } from '../../light/useWebOnly';
@@ -24,6 +24,7 @@ import PendingScriptsNotice from '../PendingScriptsNotice';
 import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
 import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
+import FlowDocsDialog from './FlowDocsDialog';
 import FlowRunPanel from './FlowRunPanel';
 import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
@@ -64,6 +65,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [showProblems, setShowProblems] = useState(false);
   /** The values of the inputs are asked, before a run. */
   const [asking, setAsking] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
   // phone: what the sheet under the canvas shows, the output being linked, the block to bring into view
@@ -292,7 +294,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const environment = flowEnvironment(flow, state);
   const settings = only && (
     <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf} breakpoint={breakpoints[only.id]} onBreakpoint={on => setPause(only.id, on)}
-      onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onOpenRequest={openRequest} />
+      onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onNote={note => change(g => setNote(g, only.id, note), `${only.id} note`)} onOpenRequest={openRequest} />
   );
   const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
   const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse);
@@ -404,9 +406,10 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           onBlur={() => { if (name !== null && name.trim() && name.trim() !== flow.name) dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { name: name.trim(), updatedAt: new Date().toISOString() } } }); setName(null); }} />
         <span className="hidden truncate text-[11px] text-slate-500 md:inline" title="The environment of this flow: change it in the Start block">{environment ? environment.name : 'No environment'}</span>
         <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
           {issues.length > 0 && (
             <div className="relative">
-              <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} note${issues.length > 1 ? 's' : ''}`}</button>
+              <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} warning${issues.length > 1 ? 's' : ''}`}</button>
               {showProblems && (
                 <ul className="fixed inset-x-2 z-30 mt-1 max-h-80 overflow-y-auto md:absolute md:inset-x-auto md:right-0 md:top-full md:w-80 rounded border border-slate-600 bg-slate-800 py-1 text-xs shadow-xl" aria-label="Problems">
                   {issues.map((i, n) => <li key={n}><button type="button" disabled={!i.nodeId} className={`w-full px-3 py-1.5 text-left hover:bg-slate-700 ${i.level === 'error' ? 'text-amber-300' : 'text-slate-400'}`} onClick={() => { show(i.nodeId!); setShowProblems(false); }}>{i.message}</button></li>)}
@@ -509,6 +512,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
+      {writing && <FlowDocsDialog name={flow.name} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}
+        onSave={text => { dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { description: text || undefined, updatedAt: new Date().toISOString() } } }); setWriting(false); }} />}
       {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
       {run && !phone && (
         <>

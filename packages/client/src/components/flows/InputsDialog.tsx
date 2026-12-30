@@ -8,7 +8,7 @@ import { buttonClass, fieldClass, ICON, primaryClass, Svg } from './flowUi';
 export default function InputsDialog({ name, inputs, last, suggestions, onRun, onCancel }: {
   name: string;
   /** With the default value of each. */
-  inputs: Array<{ name: string; value: string }>;
+  inputs: Array<{ name: string; value: string; description?: string }>;
   /** What was typed for the run before. */
   last: Record<string, string>;
   suggestions: VariableSuggestion[];
@@ -29,11 +29,14 @@ export default function InputsDialog({ name, inputs, last, suggestions, onRun, o
           {inputs.map((input, i) => {
             const secret = isSecretInput(input.name);
             return (
-              <label key={input.name} className="block space-y-1">
+              <div key={input.name} className="space-y-1">
+              <label className="block space-y-1">
                 <span className="block break-all font-mono text-[11px] font-medium text-slate-300">{input.name}</span>
                 <VarInput autoFocus={i === 0} aria-label={input.name} type={secret ? 'password' : undefined} autoComplete={secret ? 'new-password' : 'off'} className={fieldClass} value={values[input.name]} variableSuggestions={suggestions}
                   placeholder={secret && input.value ? 'the default value' : input.value || 'empty by default'} onChange={value => setValues(v => ({ ...v, [input.name]: value }))} />
               </label>
+              {input.description && <p className="break-words text-[11px] text-slate-400">{input.description}</p>}
+              </div>
             );
           })}
         </div>

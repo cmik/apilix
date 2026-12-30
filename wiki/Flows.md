@@ -17,6 +17,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [A Flow in a Flow](#a-flow-in-a-flow)
 - [Scripts](#scripts)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
+- [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
 - [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
@@ -142,6 +143,14 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 
 `setNextRequest()` has no effect in a flow: the links decide. `apx.execution.skipRequest()` works.
 
+## Document a Flow
+
+- **Documentation**, at the top of the editor: what the flow is for, in Markdown. The list of flows shows its beginning.
+- **Description** of an input (Start block) or an output (End block): shown where a value is asked, so in the window before a run, in a **Flow** block that runs this flow and in a schedule.
+- **Note** of a block, in its settings: an icon on the block shows it.
+
+These texts are part of the flow: they are synced and exported with it. Do not write a password in them.
+
 ## Run a Flow
 
 **Run** starts the flow; **Pause**, **Resume**, **Step** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.
@@ -233,7 +242,7 @@ A workspace export holds its flows; the export of a single collection does not.
 
 In the [web version](Web-Version), flows run in the browser. Without the local agent:
 
-- requests a browser cannot send (databases, gRPC...), and those sent without their file or their authentication (OAuth, Digest), are marked on the canvas and listed under **notes** before you run;
+- requests a browser cannot send (databases, gRPC...), and those sent without their file or their authentication (OAuth, Digest), are marked on the canvas and listed under **warnings** before you run;
 - cookies are neither sent nor kept from one request to the next: an API that signs in with a cookie needs the local agent;
 - a script may take 30 seconds and is [not isolated](Web-Version#scripts-are-not-isolated);
 - a flow stops when you close or reload the page, and [schedules](#run-a-flow-on-a-schedule) are not available.

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
+import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_WAIT_MS, nodeLabel } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
 import type { VariableSuggestion } from '../../utils/variableAutocomplete';
 import { drawable } from '../../utils/flowEdit';
+import { outputDescriptions } from '../../utils/flowDocs';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { flowInputs } from '../../utils/schedules';
 import { flattenRequestNames } from '../../utils/treeHelpers';
@@ -30,6 +31,7 @@ export interface BlockSettingsProps {
   bodyOf: (nodeId: string) => string | undefined;
   onPatch: (patch: Data, key: string) => void;
   onLabel: (label: string) => void;
+  onNote: (note: string) => void;
   onOpenRequest: (collectionId: string, requestId: string) => void;
   onOpenFlow: (id: string) => void;
   /** true: the runs pause before this block; false: the breakpoint is kept but disabled. */
@@ -65,7 +67,7 @@ function NumberField({ label, value, min, max, hint, onChange }: { label: string
 }
 
 export default function BlockSettings(props: BlockSettingsProps) {
-  const { node, problems, readOnly, onPatch, onLabel, breakpoint, onBreakpoint } = props;
+  const { node, problems, readOnly, onPatch, onLabel, onNote, breakpoint, onBreakpoint } = props;
   const kind = BLOCKS[node.type];
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-3 p-3" aria-label="Block settings">
@@ -104,6 +106,7 @@ export default function BlockSettings(props: BlockSettingsProps) {
           <ValueRows title="Outputs" help="What a flow that runs this one gets back: the only values it sees." what="output" valueLabel="Value given back" rows={list(node.data.values)} suggestions={props.suggestions} onChange={(values, key) => onPatch({ values }, key)} />
         </>
       )}
+      <Field label="Note"><textarea className={`${fieldClass} resize-y`} rows={str(node.note) ? 4 : 2} maxLength={MAX_NOTE} value={str(node.note)} placeholder="What to know about this block" onChange={e => onNote(e.target.value)} /></Field>
     </fieldset>
   );
 }
@@ -123,6 +126,7 @@ function ValueRows({ title, help, what, valueLabel, rows, suggestions, onChange 
             <button type="button" aria-label={`Remove ${what}`} title={`Remove ${what}`} className="shrink-0 p-1.5 text-slate-400 hover:text-red-400" onClick={() => onChange(rows.filter((_, n) => n !== i), '')}><Svg d={ICON.close} className="w-3.5 h-3.5" /></button>
           </div>
           <Field label={valueLabel}><VarInput aria-label={`${label} value`} className={fieldClass} placeholder="Text or {{variable}}" value={str(row.value)} variableSuggestions={suggestions} onChange={value => set(i, { value }, 'value')} /></Field>
+          <Field label="Description"><input aria-label={`${label} description`} className={fieldClass} maxLength={MAX_VALUE_NOTE} placeholder="Optional" value={str(row.description)} onChange={e => { const { description: _old, ...rest } = row; onChange(rows.map((x, n) => (n === i ? (e.target.value ? { ...rest, description: e.target.value } : rest) : x)), `${what} ${i} description`); }} /></Field>
         </div>
       ))}
       <button type="button" className={buttonClass} disabled={rows.length >= MAX_INPUTS} onClick={() => onChange([...rows, { name: '', value: '' }], '')}>Add an {what}</button>
@@ -137,6 +141,7 @@ function FlowFields({ node, flows, suggestions, onPatch, onOpenFlow }: BlockSett
   const inputs = flowInputs(chosen);
   const lost = given.filter(g => str(g.name) && !inputs.some(i => i.name === g.name));
   const outputs = flowOutputs(chosen);
+  const described = outputDescriptions(chosen);
   const set = (name: string, value: string) => onPatch({ inputs: value === '' ? given.filter(g => g.name !== name) : given.some(g => g.name === name) ? given.map(g => (g.name === name ? { ...g, value } : g)) : [...given, { name, value }] }, `input ${name}`);
   return (
     <>
@@ -152,11 +157,11 @@ function FlowFields({ node, flows, suggestions, onPatch, onOpenFlow }: BlockSett
       {(inputs.length > 0 || lost.length > 0) && (
         <div className="space-y-2">
           <p className="text-[11px] font-medium text-slate-400">Inputs</p>
-          {inputs.map(i => <Field key={i.name} label={i.name}><VarInput aria-label={`Input ${i.name}`} className={fieldClass} value={str(given.find(g => g.name === i.name)?.value)} variableSuggestions={suggestions} placeholder={i.value || 'as in its Start block'} onChange={value => set(i.name, value)} /></Field>)}
+          {inputs.map(i => <Field key={i.name} label={i.name} hint={i.description}><VarInput aria-label={`Input ${i.name}`} className={fieldClass} value={str(given.find(g => g.name === i.name)?.value)} variableSuggestions={suggestions} placeholder={i.value || 'as in its Start block'} onChange={value => set(i.name, value)} /></Field>)}
           {lost.map(g => <p key={str(g.name)} className="flex items-center gap-2 text-[11px] text-amber-300"><span className="min-w-0 flex-1 truncate">{str(g.name)}: no longer an input</span><button type="button" className={buttonClass} onClick={() => onPatch({ inputs: given.filter(x => x !== g) }, '')}>Remove</button></p>)}
         </div>
       )}
-      {chosen && <p className="text-[11px] text-slate-500">{outputs.length > 0 ? <>Gives back {outputs.map((o, i) => <span key={o}>{i > 0 && ', '}<code>{`{{${o}}}`}</code></span>)}.</> : 'Gives nothing back: add outputs to its End block.'} It sees its inputs, not the variables of this flow.</p>}
+      {chosen && <p className="text-[11px] text-slate-500">{outputs.length > 0 ? <>Gives back {outputs.map((o, i) => <span key={o}>{i > 0 && ', '}<code>{`{{${o}}}`}</code>{described.has(o) && ` (${described.get(o)})`}</span>)}.</> : 'Gives nothing back: add outputs to its End block.'} It sees its inputs, not the variables of this flow.</p>}
       {chosen && str(drawable(chosen.nodes).find(n => n.type === 'start')?.data.environmentId) && <p className="text-[11px] text-slate-500">The environment of its Start block is not used here: it runs with the one of this flow.</p>}
     </>
   );

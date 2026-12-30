@@ -166,3 +166,10 @@ test('flows that run flows: missing, in circles, too deep, wrong inputs, or that
   for (const f of many) checkFlow(f, { collections, flows: many, checked });
   assert.ok(Date.now() - from < 5000);
 });
+
+test('what the user wrote about a flow is kept, within limits', () => {
+  const { flow, issues } = checkFlow({ id: 'f', name: 'F', version: 1, description: 'd'.repeat(20000), nodes: [{ id: 's', type: 'start', x: 0, y: 0, note: 'n'.repeat(3000), data: { inputs: [{ name: 'a', value: '', description: 'x'.repeat(900) }, { name: 'b', value: '', description: 5 }] } }, { id: 'e', type: 'end', x: 0, y: 0, note: '  ', data: { values: [{ name: 'o', value: '1', description: 'Out' }] } }], edges: [{ id: 'x', from: 's', out: 'next', to: 'e' }] });
+  assert.deepEqual(issues, []);
+  assert.deepEqual([flow.description.length, flow.nodes[0].note.length, flow.nodes[0].data.inputs[0].description.length], [10000, 2000, 500]);
+  assert.deepEqual([flow.nodes[0].data.inputs[1], flow.nodes[1].data.values, 'note' in flow.nodes[1]], [{ name: 'b', value: '' }, [{ name: 'o', value: '1', description: 'Out' }], false]);
+});

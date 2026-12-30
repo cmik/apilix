@@ -1,6 +1,6 @@
 // Changes of a flow made in the editor, as pure functions. They work on the flow as it is stored: what this version does
 // not know is left alone (see `checkFlow` in @apilix/core/flow-model for what keeps a flow from running).
-import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, outputsOf } from '@apilix/core/flow-model';
+import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, MAX_NOTE, outputsOf } from '@apilix/core/flow-model';
 import { drawable, drawableEdges, type FlowGraph, type Point } from '@apilix/core/flow-layout';
 import type { ApilixFlow, FlowNode, FlowNodeType } from '../types';
 
@@ -108,6 +108,14 @@ export function setLabel<G extends FlowGraph>(g: G, id: string, label: string): 
     if (n.id !== id) return n;
     const { label: _old, ...rest } = n;
     return label ? { ...rest, label: label.slice(0, MAX_NAME) } : rest;
+  }) };
+}
+
+export function setNote<G extends FlowGraph>(g: G, id: string, note: string): G {
+  return { ...g, nodes: g.nodes.map(n => {
+    if (n.id !== id) return n;
+    const { note: _old, ...rest } = n;
+    return note ? { ...rest, note: note.slice(0, MAX_NOTE) } : rest;
   }) };
 }
 
