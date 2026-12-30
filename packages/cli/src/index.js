@@ -1626,7 +1626,7 @@ async function runFlowCommand(args, io) {
     let stuck;
     const closed = await Promise.race([sqlApi.closeAll().then(() => mongoApi.closeAll()).then(() => true), new Promise((done) => { stuck = setTimeout(done, 3000, false); })]);
     clearTimeout(stuck);
-    if (!closed && io.stdout === process.stdout) setTimeout(() => process.exit(), 200).unref();
+    if (!closed && io.stdout === process.stdout) setTimeout(() => process.stdout.write('', () => process.exit()), 200).unref(); // once the report is written
   }
 }
 

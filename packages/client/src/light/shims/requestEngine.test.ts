@@ -51,6 +51,19 @@ describe('request engine stand-in for the browser Runner', () => {
     expect((await executeRequest(item, { maxTimeout: 30 })).error).toBe('Timed out after 30 ms');
   });
 
+  it('a request that is late because of its script is not sent', async () => {
+    const fn = vi.fn().mockImplementation(async (_url, { signal }) => { if (signal.aborted) throw new DOMException('x', 'AbortError'); return new Response('{}'); });
+    vi.stubGlobal('fetch', fn);
+    const now = Date.now();
+    let calls = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + (calls++ ? 5000 : 0));
+    try {
+      const item = { id: 'a', name: 'a', request: { method: 'GET', url: 'https://a.test' } } as never;
+      expect((await executeRequest(item, { maxTimeout: 1000 })).error).toBe('Timed out after 1000 ms');
+      expect(fn.mock.calls[0][1].signal.aborted).toBe(true);
+    } finally { clock.mockRestore(); }
+  });
+
   it('flattens folders with their scripts, like the server engine', () => {
     const items = [{ name: 'F', event: [{ listen: 'prerequest', script: { exec: ['a()'] } }], item: [{ id: 'r', name: 'r', request: { method: 'GET', url: 'x' }, event: [{ listen: 'prerequest', script: { exec: ['b()'] } }] }] }];
     const [flat] = flattenItemsWithScripts(items, [{ listen: 'prerequest', script: { exec: ['c()'] } }]);

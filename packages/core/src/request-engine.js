@@ -1539,10 +1539,14 @@ async function executeRequestCore(item, context) {
   let jar = cookies || {}; // with what each response sets, under the host that answered
 
   const deadline = context.deadline;
+  // whoever sent it no longer waits: nothing more is sent, no script is run
+  const stillWanted = () => { if (deadline?.aborted) throw new Error('late'); };
   try {
     if (authError) throw authError;
+    stillWanted();
     if (isDatabase) {
       const databaseResponse = await executeDatabaseOperation(databaseCfg || {}, vars, context, method);
+      stillWanted();
 
       const testScript = (item.event || []).find(e => e.listen === 'test');
       let testResults = [];
@@ -1668,6 +1672,7 @@ async function executeRequestCore(item, context) {
       const mongoResponse = await executeMongoOperation(req.mongodb || {}, vars, context, {
         resolvedScript: resolvedMongoScript,
       });
+      stillWanted();
 
       const testScript = (item.event || []).find(e => e.listen === 'test');
       let testResults = [];
@@ -2028,7 +2033,8 @@ async function executeRequestCore(item, context) {
       error: null,
     }, wireText);
   } catch (error) {
-    const err = deadline?.aborted ? new Error(`No answer within ${context.maxTimeout} ms`) : isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
+    const cause = isMongo || isDatabase ? error : certificateError(error, certUrl, untrustedSink);
+    const err = deadline?.aborted && !cause.domainBlocked && !cause.untrustedHost ? new Error(`No answer within ${context.maxTimeout} ms`) : cause;
     const errorResponseTime = Date.now() - startTime;
     return {
       ...(err.domainBlocked ? { domainBlocked: true } : {}),

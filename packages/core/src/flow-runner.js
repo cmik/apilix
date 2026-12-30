@@ -710,14 +710,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { out: 'done', notes, message: `${frame.items.length} turns, ${node.data.together} at the same time` };
     }
 
-    /** Between two sendings of the same request: false when the run ended meanwhile. The place of the block is free for another request until then. */
-    /** How long it was held while another lane did its step. */
+    /** How long it was held, once ready to send again: no free place, or the step of another lane. */
     let heldMs = 0;
+    /** Between two sendings of the same request: false when the run ended meanwhile. The place of the block is free for another request until then. */
     async function waitToSendAgain(ms) {
       slots.give();
       const waited = await awaitDelay(halt, ms);
-      await slots.take();
       const from = ranFor();
+      await slots.take();
       while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
       heldMs += ranFor() - from;
       return !(waited === 'stopped' || halt.stopped || outOfTime());
@@ -785,6 +785,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const from = ranFor() - heldMs;
         const leftOf = () => d.timeout - (ranFor() - heldMs - from);
         const tokens = new Map();
+        let answer = null;
         let answered = false;
         for (let sent = 1; ; sent++) {
           // the last one, sent when the time is over, still has a second
@@ -792,14 +793,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
           if (result.status === 401) tokens.clear();
           if (result.grpcCode === 4 && !result.error && !(result.grpcMessageCount > 0)) result.error = 'No answer in the time left'; // its body only says so
           result._retryAttempts = sent - 1;
-          keepResponse(node, result);
-          const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(result), result: { ...toResultData(request, result, turnNow()), collectionId: d.collectionId }, ...extra });
+          const blocked = result.domainBlocked || result.certificateRefused; // the same the next time
+          // an answer that came before stays the one to read when this sending got none
+          if (!result.error || !answer || blocked) { answer = result; keepResponse(node, result); }
+          const told = (out, message, extra = {}) => ({ out, ok: out === 'ready', message, notes: jumps(answer), result: { ...toResultData(request, answer, turnNow()), collectionId: d.collectionId }, ...extra });
           if (result.skipped) return told('ready', 'the script of the request skipped it: nothing to wait for');
           answered ||= !result.error;
           const { rules, passed: all } = checkRules(d);
           const passed = all && !result.error; // "does not contain" is true of an answer that did not come
           const left = leftOf();
-          const blocked = result.domainBlocked || result.certificateRefused; // the same the next time
           if (!passed && !blocked && left > 0 && !halt.stopped && await waitToSendAgain(Math.min(d.interval, left))) continue;
           const times = `${sent} request${sent === 1 ? '' : 's'}`;
           if (passed) return told('ready', `ready after ${times}`, { rules });

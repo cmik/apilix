@@ -266,7 +266,10 @@ export async function executeInBrowser(payload: ExecutePayload, internal: { chil
   const ctl = new AbortController();
   // the Runner's Stop cancels the request in flight (a call without time limit would block it for ever)
   if (internal.signal?.aborted) ctl.abort(); else internal.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
-  const timer = timeout > 0 ? setTimeout(() => ctl.abort(), timeout) : undefined; // 0 means no limit, as on the server
+  // the time of a block counts from the start, its script included: a request that is late is not sent
+  const left = internal.maxTimeout ? Math.min(timeout, internal.maxTimeout - (Date.now() - started)) : timeout;
+  if (internal.maxTimeout && left <= 0) ctl.abort();
+  const timer = left > 0 ? setTimeout(() => ctl.abort(), left) : undefined; // 0 means no limit, as on the server
   const sentAt = Date.now(); // the time of the call alone: not the scripts, not the child requests
   let res: Response;
   let bytes: Uint8Array;

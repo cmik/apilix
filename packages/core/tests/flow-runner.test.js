@@ -1014,6 +1014,36 @@ test('wait until: a gRPC stream that stays open is read when it sent something, 
   } finally { srv.forceStop(); }
 });
 
+test('wait until: a last sending without an answer does not take the place of the answer before', async () => {
+  let sent = 0;
+  const srv = http.createServer((q, res) => { if (++sent === 1) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"state":"pending"}'); } });
+  await new Promise((r2) => srv.listen(0, '127.0.0.1', r2));
+  try {
+    const f = flow([until('w', 'job', [{ on: 'variable', name: 'done', op: 'exists' }], { timeout: 700 }), n('v', 'variable', { name: 'state', mode: 'response', from: 'w', path: 'state' }), n('e', 'end', { message: '{{state}}' })], 's>w w.timeout>v v>e');
+    const out = await executePreparedFlowRun(prepareFlowRun({ flow: f, collections: [{ _id: 'c1', info: { name: 'S' }, item: [{ id: 'job', name: 'job', request: { method: 'GET', url: { raw: `http://127.0.0.1:${srv.address().port}/` } } }] }] }));
+    assert.deepEqual([out.status, out.message, sent, out.steps[1].out, out.steps[1].result.status], ['passed', 'pending', 2, 'timeout', 200]);
+    assert.match(out.steps[1].message, /not ready after 0.7 s and 2 requests \(the last one: No answer within/);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('wait until: the time spent waiting for a free place does not count', () => withSlow(async ({ one, go }) => {
+  const f = flow([par('p', { onFailure: 'wait' }), until('w', 'job', third, { timeout: 1200 }), n('l', 'loop', { mode: 'count', count: '20', together: 10 }), r('x', 'slow')], 's>p p.b1>w p.b2>l l>x');
+  const out = await go(f, [one('job', '/job?ms=5', COUNT), one('slow', '/slow?ms=1500')]);
+  assert.equal(out.steps.find((x) => x.nodeId === 'w').out, 'ready', out.message);
+}));
+
+test('a request nobody waits for any more does not reach the database', () => withSlow(async ({ one }) => {
+  const { executeRequest } = require('../src/request-engine');
+  const queries = [];
+  const url = one('x', '/x?ms=1500').request.url.raw;
+  const item = { id: 'q', name: 'q', request: { method: 'POSTGRESQL', requestType: 'sql', url: { raw: '' }, sql: { connectionId: 'd', query: 'DELETE FROM t' } }, event: [script('prerequest', `apx.sendRequest('${url}', () => {});`)] };
+  const send = (maxTimeout) => executeRequest(item, { maxTimeout, dbQueryFn: async (_id, sql) => { queries.push(sql); return { rows: [], columns: [], rowCount: 0 }; } });
+  assert.match((await send(300)).error, /No answer within 300 ms/);
+  assert.deepEqual(queries, []);
+  assert.equal((await send(8000)).error, null);
+  assert.deepEqual(queries, ['DELETE FROM t']);
+}));
+
 test('wait until: the time of a pause does not count', () => withSlow(async ({ one, go, seen }) => {
   const runState = { paused: false, stopped: false };
   setTimeout(() => { runState.paused = true; setTimeout(() => { runState.paused = false; }, 900); }, 100);
