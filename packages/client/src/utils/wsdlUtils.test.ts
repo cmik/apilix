@@ -54,6 +54,15 @@ describe('WSDL import', () => {
     expect(isXml(text)).toBe(true);
   });
 
+  it('keeps every valid name and repairs the others', () => {
+    const cases = [['col\u00b7lecci\u00f3', 'col\u00b7lecci\u00f3'], ['a\u200cb', 'a\u200cb'], ['x-1.y', 'x-1.y'], ['1a', '_1a'], ['a:b', 'a_b'], ['a\u00bd', 'a_']];
+    for (const [name, expected] of cases) {
+      const text = buildEnvelope(parseWsdl(wsdl({ field: `<xs:element name="${name}" type="xs:int"/>` }))[0], '1.1');
+      expect(text).toContain(`<${expected}>int</${expected}>`);
+      expect(isXml(text)).toBe(true);
+    }
+  });
+
   it('accepts types named like object members', () => {
     for (const type of ['constructor', '__proto__', 'toString']) {
       const [op] = parseWsdl(wsdl({ field: `<xs:element name="a" type="${type}"/>` }));
@@ -65,6 +74,9 @@ describe('WSDL import', () => {
     const types = Array.from({ length: 40 }, (_, i) =>
       `<xs:complexType name="T${i}"><xs:sequence><xs:element name="a" type="tns:T${i + 1}"/><xs:element name="b" type="tns:T${i + 1}"/></xs:sequence></xs:complexType>`).join('');
     const [op] = parseWsdl(wsdl({ types, field: '<xs:element name="r" type="tns:T0"/>' }));
-    expect(buildEnvelope(op, '1.1').split('\n').length).toBeLessThan(5000);
+    const text = buildEnvelope(op, '1.1');
+    expect(text.split('\n').length).toBeLessThan(5000);
+    expect(text).toContain('not expanded, the envelope is too large');
+    expect(isXml(text)).toBe(true);
   });
 });

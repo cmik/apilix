@@ -212,9 +212,15 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// The characters of a name in "Namespaces in XML" (NCName): the first one, then the others.
+const NAME_START = 'A-Z_a-z\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2FF}\\u{370}-\\u{37D}\\u{37F}-\\u{1FFF}\\u{200C}-\\u{200D}\\u{2070}-\\u{218F}\\u{2C00}-\\u{2FEF}\\u{3001}-\\u{D7FF}\\u{F900}-\\u{FDCF}\\u{FDF0}-\\u{FFFD}\\u{10000}-\\u{EFFFF}';
+const NOT_IN_NAME = new RegExp(`[^${NAME_START}0-9.\\-\\u{B7}\\u{300}-\\u{36F}\\u{203F}-\\u{2040}]`, 'gu');
+const STARTS_A_NAME = new RegExp(`^[${NAME_START}]`, 'u');
+
 /** A name from the WSDL, usable as an XML element name. */
 function xmlName(s: string): string {
-  return s.replace(/[^\p{L}\p{M}\p{N}_.\-:]/gu, '_');
+  const name = s.replace(NOT_IN_NAME, '_');
+  return STARTS_A_NAME.test(name) ? name : `_${name}`;
 }
 
 /**
@@ -235,7 +241,8 @@ function buildFieldsXml(
     .map(f => {
       const name = xmlName(f.name);
       const childFields = complexTypes[f.type];
-      if (childFields && budget.left > 0 && !XSD_PRIMITIVES.has(f.type) && !visited.has(f.type)) {
+      if (childFields && !XSD_PRIMITIVES.has(f.type) && !visited.has(f.type)) {
+        if (budget.left <= 0) return `${pad}<${name}><!-- ${xmlName(f.type)}: not expanded, the envelope is too large --></${name}>`;
         const inner = buildFieldsXml(childFields, complexTypes, depth + 1, new Set([...visited, f.type]), budget);
         return `${pad}<${name}>\n${inner}\n${pad}</${name}>`;
       }
