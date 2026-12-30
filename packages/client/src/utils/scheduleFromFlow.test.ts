@@ -27,6 +27,10 @@ describe('scheduleFromFlow', () => {
     const notes = scheduleFromFlow(flowOf({ inputs: [{ name: 'user', value: '' }, { name: 'password', value: '' }] }), sources(), []).notes;
     expect(notes.map(n => n.input)).toEqual(['user', 'password']);
     expect(notes[1].text).toContain('looks like a secret');
+    // the default may not be what was typed for the last run
+    const about = (value: string) => scheduleFromFlow(flowOf({ inputs: [{ name: 'password', value }] }), sources(), []).notes;
+    expect(about('changeme')[0].text).toContain('unless the one of the Start block is right');
+    expect(about('{{pw}}')).toEqual([]);
   });
 
   it('says what the schedule will not have: data file, cookies, scripts that wait', () => {

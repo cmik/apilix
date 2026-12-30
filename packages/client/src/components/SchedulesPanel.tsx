@@ -226,7 +226,7 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
             {inputs.map((i, n) => (
               <div key={i.name}>
                 <label className="block text-[11px] text-slate-400 mb-0.5 truncate" htmlFor={`sch-input-${n}`}>{i.name}</label>
-                <input id={`sch-input-${n}`} type={isSecretInput(i.name) && !isVarRefOnly(s.inputs?.[i.name] ?? '') ? 'password' : 'text'} autoComplete="off" className={input} value={s.inputs?.[i.name] ?? ''} placeholder={i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
+                <input id={`sch-input-${n}`} type={isSecretInput(i.name) && !isVarRefOnly(s.inputs?.[i.name] ?? '') ? 'password' : 'text'} autoComplete="off" className={input} value={s.inputs?.[i.name] ?? ''} placeholder={isSecretInput(i.name) && i.value ? 'the default value' : i.value} onChange={e => setInput(i.name, e.target.value === '' ? null : e.target.value)} />
                 {i.description && <p className="mt-0.5 break-words text-[11px] text-slate-500">{i.description}</p>}
               </div>
             ))}

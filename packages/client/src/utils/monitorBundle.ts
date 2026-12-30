@@ -3,7 +3,7 @@ import type { ApilixFlow, AppCollection, AppEnvironment } from '../types';
 import { buildPostmanExport } from './postmanExport';
 import { presetsOf } from './runPresets';
 import { allowedDomainsFor } from './domains';
-import { buildServerSchedules, resolveFlowSchedule, scheduledCollections } from './schedules';
+import { buildServerSchedules, flowInputs, resolveFlowSchedule, scheduledCollections } from './schedules';
 import type { Schedule, ScheduleContext } from './schedules';
 import { buildTar, type TarFile } from './tarArchive';
 
@@ -115,10 +115,12 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
 
   /** A workspace file with the flow and what it uses. The environment is a file of its own, as for a collection. */
   function flowFile(flow: ApilixFlow, collections: AppCollection[]): string {
-    let file = flowFiles.get(flow.id);
+    // two schedules of a flow can have other values in its Start block (see resolveFlowSchedule)
+    const key = JSON.stringify([flow.id, flowInputs(flow).map(i => i.value)]);
+    let file = flowFiles.get(key);
     if (!file) {
       file = `flows/${unique(slug(flow.name, 'flow'), flowFileNames)}.json`;
-      flowFiles.set(flow.id, file);
+      flowFiles.set(key, file);
       const domains = Object.fromEntries(collections.map(c => [c._id, allowedDomainsFor(ctx.settings, c._id) ?? null]));
       add(file, json({
         collections, flows: [flow, ...subFlows(flow, ctx.flows ?? []).flows],

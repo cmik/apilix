@@ -110,6 +110,12 @@ describe('a schedule that runs a flow', () => {
     expect(doc.flows).toHaveLength(1);
     expect(doc.databases).toBeUndefined();
     expect(doc.allowedDomains).toEqual({ c1: ['api.test'] });
+    // a {{variable}} is read in the Start block: each schedule with its own has its file
+    const refs = buildMonitorBundle(['{{a}}', '{{b}}', 'bob', 'eve'].map((who, i) => sched({ id: `s${i}`, collectionId: '', flowId: 'f', inputs: { who } })), ctx({ flows: [flow] }));
+    const ts = config(refs).targets as Array<{ workspace: string; inputs?: object }>;
+    expect(ts.map(t => t.inputs)).toEqual([undefined, undefined, { who: 'bob' }, { who: 'eve' }]);
+    expect(ts.map(t => JSON.parse(file(refs, t.workspace)!).flows[0].nodes[0].data.inputs[0].value)).toEqual(['{{a}}', '{{b}}', '', '']);
+    expect(ts[2].workspace).toBe(ts[3].workspace);
     // the flows it runs go with it, and their collections
     const caller = { id: 'g', name: 'Caller', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'flow', x: 0, y: 0, data: { flowId: 'f', name: 'Check out', inputs: [] } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
     const nested = JSON.parse(file(buildMonitorBundle([sched({ collectionId: '', flowId: 'g' })], ctx({ flows: [flow, caller] })), 'flows/Caller.json')!);

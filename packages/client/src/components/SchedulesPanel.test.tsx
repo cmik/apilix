@@ -434,6 +434,17 @@ describe('a schedule made from a flow', () => {
     expect(stored()).toEqual([]);
   });
 
+  it('does not show a secret default', () => {
+    const start = state.flows[0].nodes[0].data as { inputs?: unknown };
+    const was = start.inputs;
+    start.inputs = [{ name: 'apiToken', value: 'sk-LITERAL' }];
+    state.flowToSchedule = { flowId: 'f1' };
+    const { container } = render(<SchedulesPanel />);
+    expect(screen.getByLabelText('apiToken')).toHaveAttribute('type', 'password');
+    expect(container.innerHTML).not.toContain('sk-LITERAL');
+    start.inputs = was;
+  });
+
   it('shows the schedule that was chosen', () => {
     const one = { collectionId: '', flowId: 'f1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
     act(() => setSchedules([{ ...one, id: 'a', name: 'First' }, { ...one, id: 'b', name: 'Second' }]));

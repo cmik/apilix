@@ -118,6 +118,14 @@ describe('a schedule that runs a flow', () => {
   const payload = (one: Schedule, c: Partial<ScheduleContext>) => (buildServerSchedules([one], ctx(c)).schedules[0] as { payload: Record<string, unknown> }).payload;
   const why = (one: Schedule, c: Partial<ScheduleContext>) => buildServerSchedules([one], ctx(c)).skipped.s1;
 
+  it('reads the variables in the values of its inputs, as a run from the editor does', () => {
+    const own = flow({ inputs: [{ name: 'who', value: 'ada' }, { name: 'pw', value: '' }] });
+    const p = payload(s({ inputs: { who: 'bob', pw: '{{secret}}' } }), { flows: [own] });
+    expect(p.inputs).toEqual({ who: 'bob' });
+    expect((p.flow as { nodes: Array<{ data: { inputs: unknown } }> }).nodes[0].data.inputs).toEqual([{ name: 'who', value: 'ada' }, { name: 'pw', value: '{{secret}}' }]);
+    expect((own as unknown as { nodes: Array<{ data: object }> }).nodes[0].data).toEqual({ inputs: [{ name: 'who', value: 'ada' }, { name: 'pw', value: '' }] });
+  });
+
   it('sends the flow with its environment, or the one of the schedule, and never the cookies', () => {
     const p = payload(s({ inputs: { who: 'bob' } }), { flows: [flow({ environmentId: 'e1' })] });
     expect(p).toMatchObject({ environment: { host: 'x' }, inputs: { who: 'bob' }, cookies: {}, collectionVariables: { c1: { v: '2' } } });

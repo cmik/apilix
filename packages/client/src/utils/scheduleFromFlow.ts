@@ -1,4 +1,5 @@
 import { checkFlow, sendsRequest, subFlows } from '@apilix/core/flow-model';
+import { isVarRefOnly } from '@apilix/core/redact';
 import type { ApilixFlow, AppState, CookieJar } from '../types';
 import { drawable } from './flowEdit';
 import { isSecretInput } from './flowInputs';
@@ -53,7 +54,8 @@ export function scheduleFromFlow(flow: ApilixFlow, sources: Sources, schedules: 
     const typed = Object.prototype.hasOwnProperty.call(last, name) ? last[name] : '';
     // the same as in the Start block: left empty, it follows the block when it changes
     if (typed !== '') { if (typed !== value) inputs.push([name, typed]); }
-    else if (value === '') notes.push({ input: name, text: isSecretInput(name) ? `“${name}” looks like a secret: what you type for a run is not kept. Give its value below, or a {{variable}} of the environment.` : `“${name}” has no value: give one below, or it will be empty.` });
+    else if (isSecretInput(name) && !isVarRefOnly(value)) notes.push({ input: name, text: `“${name}” looks like a secret: what you type for a run is not kept. Give its value below, or a {{variable}} of the environment${value === '' ? '' : ', unless the one of the Start block is right'}.` });
+    else if (value === '') notes.push({ input: name, text: `“${name}” has no value: give one below, or it will be empty.` });
   }
   if (withData) notes.push({ text: 'The last run read a data file. A schedule cannot: the flow runs once each time, with the values below.' });
   const nodes = [flow, ...subFlows(flow, sources.flows).flows].flatMap(f => drawable(f.nodes));

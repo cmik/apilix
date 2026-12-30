@@ -330,7 +330,7 @@ Click **Schedule…** above the canvas, or the clock icon of the flow in the lis
 
 The icon is orange when the flow is scheduled. A click then lists its schedules, to open one or add another. It is disabled, with the reason, when the flow has an error.
 
-From the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block) and can use another environment.
+From the **Schedules** page, choose **Run: A flow**. The schedule has its own values for the inputs (one left empty keeps the value of the Start block; a `{{variable}}` is read at each run) and can use another environment.
 
 ![A schedule that runs a flow every hour](images/flows-schedule.png)
 

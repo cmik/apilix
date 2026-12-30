@@ -8,6 +8,7 @@ import { presetsOf, resolvePreset, DEFAULT_PRESET_OPTIONS } from './runPresets';
 import { getAllRequestIds } from './treeHelpers';
 import { buildFlowPayload, flowCollections, type FlowRunSources } from './flowPayload';
 import { drawable } from './flowEdit';
+import { withInputs } from './flowInputs';
 
 // A schedule is what the user sets up here; the local server runs it while the app is open (see server/schedules.js).
 // It is kept on this machine only, never in a collection or an export: the webhook URLs are secrets.
@@ -135,7 +136,10 @@ const flowSources = (ctx: ScheduleContext): FlowRunSources => ({
   activeEnvironmentId: null, cookieJar: {},
 });
 
-/** The flow of a schedule with the environment it runs with, or why it cannot run. */
+/**
+ * The flow of a schedule with the environment it runs with, or why it cannot run. A value with a `{{variable}}` is put in
+ * the Start block, where it is read, as for a run from the editor: `inputs`, the others, are sent as they are.
+ */
 export function resolveFlowSchedule(s: Schedule, ctx: ScheduleContext): { flow: ApilixFlow; environment?: AppEnvironment; inputs: Record<string, string> } | { problem: string } {
   const flow = (ctx.flows ?? []).find(f => f.id === s.flowId);
   if (!flow) return { problem: 'The flow no longer exists' };
@@ -148,7 +152,8 @@ export function resolveFlowSchedule(s: Schedule, ctx: ScheduleContext): { flow: 
   const gone = Object.keys(inputs).find(name => !known.has(name));
   if (gone !== undefined) return { problem: `The flow has no input "${gone}" any more: edit the schedule` };
   const own = drawable(flow.nodes).find(n => n.type === 'start')?.data.environmentId;
-  return { flow, environment: chosen ?? ctx.environments.find(e => e._id === own), inputs };
+  const pick = (read: boolean) => Object.fromEntries(Object.entries(inputs).filter(([, value]) => value.includes('{{') === read));
+  return { flow: withInputs(flow, pick(true)), environment: chosen ?? ctx.environments.find(e => e._id === own), inputs: pick(false) };
 }
 
 const alertsOf = (s: Schedule) => ({
