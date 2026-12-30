@@ -124,6 +124,22 @@ test('flow docs: a query or a form in a sentence, fences of every kind, a branch
   assert.doesNotMatch(make('markdown', f).content, /the branch fails/);
 });
 
+test('flow docs: a code of a list is not changed, a credential in a sentence, one the flow repeats', () => {
+  const only = (more, nodes = [n('s', 'start')], edges = []) => ({ id: 'd', name: 'D', version: 1, nodes, edges, ...more });
+  const md = (description) => make('markdown', only({ description })).content;
+  const list = '1. ```\n   npm i && a > b\n   ```\n2. ```\n   npm start\n   ```';
+  assert.ok(md(list).includes(`${list}\n\n\`\`\`mermaid`), md(list));
+  assert.ok(md('- a\n\n  ```\n  x').includes('  x\n  ```\n\n```mermaid'));
+  assert.doesNotMatch(md('Header X-Api-Key: abcdef123456, password: hunter2hunter2, **token** = "abc123def"'), /abcdef|hunter2|abc123/);
+  assert.match(md('The token: see the wiki. A password = something secret. status: 200000'), /The token: see the wiki\. A password = something secret\. status: 200000/);
+  const two = md('See https://docs.test/x. The database is ada:hunter2hunter2@db.test/x now, http://localhost:3000/users/ada@example.com too.');
+  assert.match(two, /https:\/\/docs\.test\/x\. The database is &lt;redacted&gt;@db\.test\/x now, http:\/\/localhost:3000\/users\/ada@example\.com too/);
+  assert.match(md('Set `api_key=abc123def` in the header, then **pay** with `POST /pay`.'), /Set `api_key=<redacted>` in the header, then \*\*pay\*\* with `POST \/pay`\./);
+  const f = only({}, [n('s', 'start', { inputs: [{ name: 'password', value: 'hunter2hunter2' }] }, { note: 'uses hunter2hunter2' }), n('v', 'variable', { name: 'login', mode: 'value', value: 'ada/hunter2hunter2' })], [e('s', 'next', 'v')]);
+  assert.doesNotMatch(make('markdown', f).content, /hunter2/);
+  assert.match(generateFlowDocs(f, {}, { format: 'markdown', includeCredentials: true }).content, /ada\/hunter2hunter2/);
+});
+
 test('flow docs: fences that are not sure, credentials of every kind, long texts, a branch that goes back', () => {
   const { redactUrlsInText } = require('../src/docs/doc-redact');
   const { workspaceSecrets } = require('../src/flow-model');

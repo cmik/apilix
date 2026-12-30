@@ -75,7 +75,7 @@ function fenceReader() {
   let before = ''; // the line before this one
   const read = (line) => {
     const paragraph = before.trim() !== '';
-    before = line;
+    before = open || /^ {0,3}(?:#|[-*+] |\d{1,9}[.)] )/.test(line) ? '' : line; // what goes on in the next line is a paragraph
     const indent = /^ */.exec(line)[0].length;
     let body = line.slice(indent);
     if (open) {
@@ -91,7 +91,7 @@ function fenceReader() {
     if (item && paragraph && /^\d/.test(body) && !/^0*1[.)]/.test(body)) return false; // only a list that starts at 1 cuts a paragraph
     if (item) body = body.slice(item[0].length);
     const start = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(body);
-    if (start) open = { mark: start[1] || start[2], item: !!item, at: item ? indent + item[0].length : 0 };
+    if (start) { open = { mark: start[1] || start[2], item: !!item, at: item ? indent + item[0].length : 0, indent: item ? indent + item[0].length : indent }; before = ''; }
     return !!start;
   };
   return { read, open: () => open };
@@ -107,14 +107,14 @@ const codeSpan = (span) => (/<[a-z/!?]/i.test(span) ? `<code>${escHtml(span.slic
 function prose(text) {
   const fences = fenceReader();
   const raw = String(text == null ? '' : text).split(LINE_END);
-  // in doubt nothing is code: its HTML is escaped, which shows in the code of such a text but cannot run
+  // in doubt nothing is code for sure: its tags are escaped, which shows in the code of such a text but cannot run
   const doubt = doubtfulFences(raw);
-  const lines = raw.map(line => { const inside = !!fences.open(); const code = !doubt && fences.read(line); return { line, starts: code && !inside, code: code && (inside || !line.includes('<')) }; });
+  const lines = raw.map(line => { const inside = !!fences.open(); const read = fences.read(line); const code = !doubt && read; return { line, starts: code && !inside, code: code && (inside || !line.includes('<')), maybe: doubt && read }; });
   // spans that all end on their line cannot be read in another way, but in a table: they stay as they are written
   const plain = !doubt && lines.every(({ line, code }) => code || (!/``|\\`/.test(line) && !(line.includes('|') && line.includes('<')) && line.split('`').length % 2 === 1));
   return lines
     // a blank line before a fence: some readers take it for the text of a title when a "-" comes after
-    .map(({ line, starts, code }, at) => (starts && at > 0 && lines[at - 1].line !== '' ? '\n' : '') + (code ? line : line.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? (plain ? part : codeSpan(part)) : escapeKeepingImages(part))).join('')))
+    .map(({ line, starts, code, maybe }, at) => (starts && at > 0 && lines[at - 1].line !== '' ? '\n' : '') + (code ? line : maybe ? line.replace(/<(?=[a-z/!?])/gi, '&lt;') : line.split(/(`[^`]*`)/).map((part, i) => (i % 2 ? (plain ? part : codeSpan(part)) : escapeKeepingImages(part))).join('')))
     .join('\n');
 }
 
@@ -122,7 +122,7 @@ function prose(text) {
 function closed(text) {
   const fences = fenceReader();
   for (const line of text.split(LINE_END)) fences.read(line);
-  return fences.open() ? `${text}\n${' '.repeat(fences.open().at)}${fences.open().mark}` : text;
+  return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
 }
 
 /** Fenced code block whose fence is longer than any backtick run inside. */

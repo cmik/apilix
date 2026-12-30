@@ -40,6 +40,29 @@ function masker(values) {
 /** "Sign in & get a token = ..." is not a form: the name of a field has no space. A JSON in the text is still read. */
 const isSentence = (t) => !/^\s*[{[<]/.test(t) && !/"\s*:/.test(t) && t.split('&').some((pair) => /\S\s+\S/.test(pair.split('=', 1)[0]));
 
+/** "password: abc123": after such a name, a word with a digit is taken for the credential. */
+const NAMED_IN_TEXT = /(?<![\w-])([a-z][\w-]{0,60})(["'`*]{0,3} ?[:=] ?["'`*]{0,3})([^\s"'`<>,;]{6,})/gi;
+/** `name=value` in a sentence, without the Markdown and the punctuation around it. */
+function redactWord(word, inc) {
+  let from = 0;
+  let to = word.length;
+  while (from < to && '`*_(["\''.includes(word[from])) from++;
+  while (to > from && '`*_)].,;:"\''.includes(word[to - 1])) to--;
+  return word.slice(0, from) + redact.redactBodyText(word.slice(from, to), inc) + word.slice(to);
+}
+
+/** The values the flow itself gives to a name that says it is a credential: hidden wherever it repeats them. */
+function ownSecrets(flow) {
+  const found = [];
+  for (const n of isObject(flow) ? list(flow.nodes) : []) {
+    const d = isObject(n) && isObject(n.data) ? n.data : {};
+    for (const v of [...list(d.inputs), ...list(d.values), ...(n.type === 'variable' && d.mode !== 'response' ? [d] : [])]) {
+      if (isObject(v) && typeof v.name === 'string' && typeof v.value === 'string' && v.value.length >= 6 && v.value.length <= 5000 && !v.value.includes('{{') && redact.isSensitiveName(v.name)) found.push(v.value);
+    }
+  }
+  return found;
+}
+
 /** What the user writes, which is cut when it is too long. */
 const WRITTEN = new Set(['description', 'note', 'message', 'label', 'name', 'path', 'value', 'text']);
 /** More than what is kept of any of them: the time to read a text stays bounded. */
@@ -98,13 +121,14 @@ const outputLabel = (out) => ({ next: '', each: 'each item', done: 'when done' }
  */
 function buildFlowDoc(raw, context, options) {
   const inc = options.includeCredentials === true;
-  const mask = masker(options.secretValues);
+  const mask = masker([...(options.secretValues ?? []), ...(inc ? [] : ownSecrets(raw))]);
   const text = (v) => redact.redactUrlsInText(mask(String(v ?? '')), inc, true);
   const long = (v) => {
     const t = mask(String(v ?? '')).slice(0, MAX_WRITTEN);
     if (inc) return t;
     // "user=ada password=..." is a sentence too: its words are read one by one
-    return text((isSentence(t) ? t : redact.redactBodyText(t, inc)).split(/(\s+)/).map((word) => (word.includes('=') && !/^[<{[]/.test(word) ? redact.redactBodyText(word, inc) : word)).join(''));
+    return text((isSentence(t) ? t : redact.redactBodyText(t, inc)).split(/(\s+)/).map((word) => (word.includes('=') && !/^[<{]/.test(word) ? redactWord(word, inc) : word)).join('')
+      .replace(NAMED_IN_TEXT, (m, name, sign, value) => (/\d/.test(value) && !value.includes('{{') && !value.includes('//') && redact.isSensitiveName(name) ? `${name}${sign}<redacted>` : m)));
   };
   // before anything is cut: the beginning of a secret, or a URL without the end of its password, would not be recognised
   const { flow, issues } = checkFlow(maskDeep(raw, mask, long), { collections: context.collections, environments: context.environments, ...(Array.isArray(context.flows) ? { flows: context.flows } : {}) });
