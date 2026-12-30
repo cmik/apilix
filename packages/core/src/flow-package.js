@@ -473,7 +473,9 @@ function readCommon(o) {
   return {
     ...(typeof o.description === 'string' ? { description: o.description } : {}),
     ...(auth ? { auth } : {}),
-    ...(Array.isArray(o.event) || Array.isArray(o.apilixPendingEvent) ? { event: readEvents([...list(o.apilixPendingEvent), ...list(o.event)]) } : {}),
+    ...(Array.isArray(o.event) ? { event: readEvents(o.event) } : {}),
+    // still waiting for a review, for the command line too
+    ...(Array.isArray(o.apilixPendingEvent) ? { apilixPendingEvent: readEvents(o.apilixPendingEvent) } : {}),
     ...(Array.isArray(o.variable) ? { variable: rows(o.variable) } : {}),
     ...(isObject(o.apilix) ? { apilix: { ...(Array.isArray(o.apilix.tags) ? { tags: o.apilix.tags.filter((t) => typeof t === 'string') } : {}), ...(Array.isArray(o.apilix.assertions) ? { assertions: list(o.apilix.assertions) } : {}) } } : {}),
   };

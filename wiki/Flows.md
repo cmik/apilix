@@ -23,6 +23,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
+- [Give a Flow to Someone Else](#give-a-flow-to-someone-else)
 - [Run a Flow for Each Row of a File](#run-a-flow-for-each-row-of-a-file)
 - [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
 - [Find the Flows That Use a Request](#find-the-flows-that-use-a-request)
@@ -243,17 +244,18 @@ A run goes on when you look at another page, and stops when the window is closed
 
 ## Command Line
 
-Export the workspace (**Workspaces → Export**), then:
+Export the workspace (**Workspaces → Export**), or [one flow](#give-a-flow-to-someone-else), then:
 
 ```bash
 apilix flow list workspace.json
 apilix flow run workspace.json --flow "Checkout" --var user=ada --env Staging
 apilix flow run workspace.json --flow "Checkout" --reporter junit --out flow.xml
+apilix flow run Checkout.flow.json --environment staging.json
 ```
 
 | Option | |
 |---|---|
-| `--flow <name or id>` | Not needed when the workspace has only one |
+| `--flow <name or id>` | Not needed when the workspace has only one, nor for a flow file |
 | `--var name=value` | Gives an input of the Start block its value (repeatable) |
 | `--csv <file>` or `--data <file>` | Runs the flow [once per row](#run-a-flow-for-each-row-of-a-file) of a CSV or JSON file |
 | `--bail` | With a data file, stops at the first row that fails |
@@ -264,8 +266,28 @@ apilix flow run workspace.json --flow "Checkout" --reporter junit --out flow.xml
 The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` for a mistake in the command or the flow. `apilix flow run --help` lists the other options (domains, certificates, proxy, schemas), which are those of `apilix run`.
 
 - Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
+- A [flow file](#give-a-flow-to-someone-else) holds neither the values of the environment nor the database connections, and its credentials are masked: the command says what is missing. Its scripts run, as those of a workspace file: read them when the file is not yours.
 - Of the database requests, the command line runs those of MySQL, PostgreSQL and MongoDB only, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
+
+## Give a Flow to Someone Else
+
+**Export**, in the list of flows or at the top of the editor, saves the flow as a JSON file (`.flow.json`), with the flows it runs. **Import**, next to **New flow**, adds it to another workspace.
+
+| When exporting | |
+|---|---|
+| **Include the requests** (on) | The requests the flow sends, with the authentication, scripts and variables of their folders and collection, and the response schemas they use. Off, the flow only works in a workspace that has the same requests |
+| **Include credentials** (off) | The passwords and keys written in the flow and in its requests. Off, they are replaced by `<redacted>` |
+
+- Never in the file: the values of secret variables and of the environment, the tokens of an OAuth session, the saved examples, the database connections, and the variables that scripts saved in a collection. A request that a script launches with `apx.executeRequest('Name')` is included when the script gives its name.
+- **Read the file before you publish it.** What looks like a credential is masked, but a password in a script or in the middle of a text cannot always be recognised. A secret variable whose value is a plain word can also be left in a text: the export says so.
+
+The import shows what the file brings before it adds anything:
+
+- Everything is added next to what you have; nothing is replaced.
+- When your workspace already has the requests of the file, the blocks use them. Tick **Add the requests of the file instead of using mine** to get those of the file, in a collection of their own.
+- The environment and the database connections are found by their name. What is not found is listed, with the secret variables to fill in and the number of values to replace.
+- The scripts stay off until you review them.
 
 ## Run a Flow for Each Row of a File
 
@@ -319,7 +341,7 @@ An AI agent can read flows through the [MCP server](MCP-Server), and create or c
 
 **Version 1.0.0-beta.40 and earlier do not know flows, and remove them from a workspace as soon as they save it.** This matters when you go back to an older version, or share a workspace by sync with someone who has not updated: update every device first. The flows can be found again in a [snapshot](Workspaces) taken before.
 
-A workspace export holds its flows; the export of a single collection does not.
+A workspace export holds its flows; the export of a single collection does not. A [flow file](#give-a-flow-to-someone-else) needs a version that has **Flows → Import**.
 
 ## Limits
 

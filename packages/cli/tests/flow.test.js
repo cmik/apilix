@@ -88,6 +88,50 @@ test('flow run: values encrypted by the desktop app are said to be missing', () 
   assert.doesNotMatch(r.err, /encrypted/);
 }));
 
+test('flow run: a flow file, exported on its own', () => setup(async ({ base, hits, dir }) => {
+  const { buildFlowPackage } = require('@apilix/core/flow-package');
+  const w = workspace(base);
+  const pack = (options) => buildFlowPackage(w.flows.find((x) => x.name === 'Checkout'), w, options).file;
+  await fs.writeFile(path.join(dir, 'env.json'), JSON.stringify(w.environments[0]));
+  const r = await cli(dir, pack(), ['flow', 'run', 'w.json', '--var', 'user=ada', '--environment', path.join(dir, 'env.json')]);
+  assert.equal(r.code, 0, r.err);
+  assert.ok(hits.length > 0);
+  assert.doesNotMatch(r.err, /--environment/);
+  hits.length = 0;
+  const without = await cli(dir, pack({ includeRequests: false }), ['flow', 'run', 'w.json']);
+  assert.equal(without.code, 2);
+  assert.match(without.err, /exported without its requests/);
+  assert.match((await cli(dir, { ...pack(), apilixFlowExport: 9 }, ['flow', 'run', 'w.json'])).err, /newer version/);
+  const waiting = pack();
+  waiting.flows[0].nodes.push({ id: 'w', type: 'script', x: 0, y: 0, data: { collectionId: '', apilixPendingScript: '1' } });
+  assert.match((await cli(dir, waiting, ['flow', 'run', 'w.json'])).err, /waits for your review/);
+  assert.equal(hits.length, 0);
+  const masked = pack();
+  masked.collections[0].item[0].request.header = [{ key: 'X-Key', value: '<redacted>' }];
+  assert.match((await cli(dir, masked, ['flow', 'run', 'w.json', '--var', 'user=ada'])).err, /1 value\(s\) were masked/);
+}));
+
+test('flow run: what a flow file lacks is said, and its limits hold', () => setup(async ({ base, hits, dir }) => {
+  const { buildFlowPackage } = require('@apilix/core/flow-package');
+  const w = {
+    flows: [{ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', data: {} }, { id: 'l', type: 'loop', data: { mode: 'count', count: '1' } }, { id: 'r', type: 'request', data: { collectionId: 'k', requestId: 'r' } }], edges: [{ from: 's', out: 'next', to: 'l' }, { from: 'l', out: 'each', to: 'r' }] }],
+    collections: [{ _id: 'k', info: { name: 'K' }, variable: [{ key: 'apiKey', value: 'sec-ret-1', type: 'secret' }], item: [{ id: 'r', name: 'R', apilixPendingEvent: [{ listen: 'test', script: { exec: ['x()'] } }], request: { method: 'GET', url: { raw: `${base}/x/{{item.id}}?a={{where}}&g={{$guid}}` }, header: [{ key: 'X-Key', value: '{{apiKey}}' }] } }] }],
+  };
+  const { file } = buildFlowPackage(w.flows[0], w);
+  const r = await cli(dir, file, ['flow', 'run', 'w.json']);
+  assert.match(r.err, /give apiKey a value with --environment/);
+  assert.match(r.err, /gives a value to where:/);
+  assert.match(r.err, /1 script\(s\) of the requests waited for a review/);
+  await fs.writeFile(path.join(dir, 'env.json'), JSON.stringify({ name: 'E', values: [{ key: 'where', value: 'here' }] }));
+  const complete = await cli(dir, file, ['flow', 'run', 'w.json', '--environment', path.join(dir, 'env.json')]);
+  assert.doesNotMatch(complete.err, /apiKey|where/);
+  hits.length = 0;
+  const limited = await cli(dir, { ...file, allowedDomains: { k: ['example.com'] } }, ['flow', 'run', 'w.json']);
+  assert.equal(limited.code, 1);
+  assert.match(limited.err, /allowed domains/);
+  assert.equal(hits.length, 0);
+}));
+
 test('flow list', () => setup(async ({ base, dir }) => {
   const r = await cli(dir, workspace(base), ['flow', 'list', 'w.json']);
   assert.equal(r.code, 0);
