@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Check that the tag is the version of package.json
@@ -70,7 +70,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Install dependencies
@@ -150,7 +150,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Install dependencies
@@ -230,7 +230,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Install dependencies
@@ -325,7 +325,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.24.0' # node-gyp 13 needs 22.22.2
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Install dependencies
@@ -362,7 +362,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.24.0' # node-gyp 13 needs 22.22.2
+          node-version: '22.22.2'
           cache: 'npm'
 
       - name: Install dependencies
@@ -402,7 +402,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
 
       - name: Download the files of every build
         uses: actions/download-artifact@v4
@@ -436,7 +436,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
 
       - name: Publish wiki/ to the GitHub wiki
         shell: bash

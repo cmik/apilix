@@ -51,7 +51,7 @@ The agent is the normal Apilix server, started on your machine and trusted by th
 
 ### Start it
 
-From a clone of the repository (Node 22.14 or later):
+From a clone of the repository (Node 22.22.2 or later):
 
 ```bash
 npm install

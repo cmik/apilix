@@ -7,7 +7,7 @@
     "apilix": "bin/apilix.js"
   },
   "engines": {
-    "node": ">=22.14.0",
+    "node": ">=22.22.2",
     "npm": ">=9"
   },
   "workspaces": [
