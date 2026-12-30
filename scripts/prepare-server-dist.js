@@ -254,8 +254,9 @@ function main() {
 	if (targetPlatform === 'win32') {
 		// rebuilt in the repository's node_modules, to be packed from there
 		console.log(`[dist:prepare:server] Rebuilding node-pty for Electron ${electronVersion} on ${targetPlatform}/${targetArch}...`);
+		// "-m ." is the repository (run() starts there): its path is not written in a shell command
 		run(
-			`npx --yes @electron/rebuild -f -w node-pty -v ${electronVersion} -m ${JSON.stringify(rootDir)}`,
+			`npx --yes @electron/rebuild -f -w node-pty -v ${electronVersion} -m .`,
 			{
 				env: {
 					...process.env,

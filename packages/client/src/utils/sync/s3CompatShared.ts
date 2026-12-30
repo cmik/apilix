@@ -18,6 +18,11 @@ export function readTimestampHeader(headers: Headers): string | null {
   return headers.get('Last-Modified') ?? headers.get('X-Last-Modified');
 }
 
+/** amazonaws.com (and .com.cn for China) or a name under it. */
+export function isAwsHost(hostname: string): boolean {
+  return /(^|\.)amazonaws\.com(\.cn)?$/i.test(hostname);
+}
+
 /**
  * Wraps fetch() so that a generic "Failed to fetch" TypeError is replaced with
  * a provider-labelled diagnostic message.
@@ -52,7 +57,7 @@ export async function s3CompatFetch(
       try {
         const parsed = new URL(url);
         const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
-        const isAws = parsed.hostname.includes('amazonaws.com');
+        const isAws = isAwsHost(parsed.hostname);
         hint = isAws ? ` (host: ${parsed.hostname})` : ` (host: ${parsed.hostname}:${port})`;
       } catch { /* ignore */ }
       throw new Error(

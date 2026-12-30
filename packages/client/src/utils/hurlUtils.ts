@@ -102,6 +102,11 @@ function parseHurlPredicateValue(v: string): string {
   return JSON.stringify(v);
 }
 
+/** Text for a one-line comment of the generated script: every character that ends a line in JavaScript becomes a space. */
+function commentText(s: string): string {
+  return s.replace(/[\r\n\u2028\u2029]/g, ' ');
+}
+
 /** Map a HURL query keyword + optional arg to a JS expression string. */
 function hurlQueryToJsExpr(queryType: string, arg: string | null): string | null {
   switch (queryType) {
@@ -137,11 +142,11 @@ function hurlAssertToPmTest(raw: string): string {
     queryExpr = hurlQueryToJsExpr(noArgMatch[1], null);
     predStr = noArgMatch[2];
   } else {
-    return `// assert not translatable: ${line}`;
+    return `// assert not translatable: ${commentText(line)}`;
   }
 
   if (!queryExpr) {
-    return `// assert type not supported in Apilix: ${line}`;
+    return `// assert type not supported in Apilix: ${commentText(line)}`;
   }
 
   // Negation prefix (e.g. "not contains")
@@ -181,7 +186,7 @@ function hurlAssertToPmTest(raw: string): string {
   else if (predStr === 'isCollection') chainSuffix = `${pfx}.be.an('array')`;
   else if (predStr === 'isEmpty')     chainSuffix = `${pfx}.be.empty`;
 
-  if (!chainSuffix) return `// predicate not supported in Apilix: ${line}`;
+  if (!chainSuffix) return `// predicate not supported in Apilix: ${commentText(line)}`;
 
   return `apx.test(${JSON.stringify(line)}, function() { apx.expect(${queryExpr})${chainSuffix}; });`;
 }

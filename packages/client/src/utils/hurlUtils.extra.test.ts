@@ -702,3 +702,23 @@ describe('parseHurlFile — URL with existing query string', () => {
     expect(rawUrl).toContain('&page=2');
   });
 });
+
+// ─── Lines that cannot be translated ─────────────────────────────────────────
+
+describe('parseHurlFile — comments of the generated script', () => {
+  it('keeps an untranslatable line in one comment', () => {
+    for (const end of ['\r', '\u2028', '\u2029']) {
+      const lines = [
+        [`unknown${end}second()`, 'assert not translatable'],
+        [`cookie "a${end}second()" == 1`, 'assert type not supported'],
+        [`header "a${end}second()" odd`, 'predicate not supported'],
+      ];
+      for (const [assert, comment] of lines) {
+        const [item] = parseHurlFile(`GET https://x.test\nHTTP 200\n[Asserts]\n${assert}`);
+        const script = (item.event![0].script.exec as string[]).join('\n');
+        expect(script).toContain(comment);
+        expect(script.split(/[\r\n\u2028\u2029]/).filter(l => l.includes('second()')).map(l => l.trim().slice(0, 2))).toEqual(['//']);
+      }
+    }
+  });
+});
