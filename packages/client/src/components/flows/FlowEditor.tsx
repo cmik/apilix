@@ -9,6 +9,9 @@ import { useFlowHistory } from '../../utils/flowHistory';
 import { webFlowNotes } from '../../light/flowLimits';
 import { useWebOnly } from '../../light/useWebOnly';
 import { buildFlowPayload, flowCollections, flowEnvironment } from '../../utils/flowPayload';
+import { isSecretInput, lastInputs, rememberInputs, withInputs } from '../../utils/flowInputs';
+import { flowInputs } from '../../utils/schedules';
+import { buildAllSecretValues } from '../../utils/secretMask';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
 import { listRequests } from '../../utils/flowRequests';
@@ -21,11 +24,13 @@ import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
 import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
 import FlowRunPanel from './FlowRunPanel';
+import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
 import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg } from './flowUi';
 
 const NODE_TYPES = { block: FlowBlock };
 const ADDABLE: FlowNodeType[] = ['request', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const SET_BY_FLOW = '(set by the flow)';
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;
@@ -52,6 +57,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [chosenEdges, setSelectedEdges] = useState<ReadonlySet<string>>(NONE);
   const [menu, setMenu] = useState<AddMenu | null>(null);
   const [showProblems, setShowProblems] = useState(false);
+  /** The values of the inputs are asked, before a run. */
+  const [asking, setAsking] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
   // phone: what the sheet under the canvas shows, the output being linked, the block to bring into view
@@ -188,15 +195,21 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     return { screen: { x: Math.max(4, Math.min(x - r.left, r.width - 270)), y: Math.max(4, Math.min(y - r.top, r.height - 340)) } };
   }
 
-  async function start() {
+  const inputs = flowInputs(flow);
+  async function start(values?: Record<string, string>) {
     const collections = flowCollections(flow, state.collections, state.flows);
     const workspaceId = state.activeWorkspaceId;
     setShowProblems(false);
     setLinking(null);
     setMenu(null);
     if (errors.length > 0 || collections.length === 0 && nodes.length < 2) return;
+    if (inputs.length > 0 && !values) { setAsking(true); return; }
+    setAsking(false);
+    if (values) rememberInputs(workspaceId, flow.id, values, buildAllSecretValues(state.environments, state.globalVariables, state.globalVariableMeta));
     setSheet('run');
-    await startFlowRun(runKey, buildFlowPayload(flow, state), entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }));
+    const payload = buildFlowPayload(withInputs(flow, values ?? {}), state);
+    payload.hiddenKeys = [...payload.hiddenKeys as string[], ...inputs.map(i => i.name).filter(isSecretInput)];
+    await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: entry, workspaceId }));
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 
@@ -226,7 +239,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     for (const key of secret) if (key in vars) vars[key] = '••••••';
     for (const n of nodes) {
       const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : [];
-      for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = '(set by the flow)';
+      for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = SET_BY_FLOW;
     }
     return buildAllVariableSuggestions(vars);
   }, [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -361,7 +374,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
               )}
             </div>
           )}
-          {!active && <button type="button" className={primaryClass} disabled={errors.length > 0} title={errors.length > 0 ? errors[0].message : 'Run the flow'} onClick={start}><Svg d={ICON.play} className="h-3.5 w-3.5" />Run</button>}
+          {!active && <button type="button" className={primaryClass} disabled={errors.length > 0} title={errors.length > 0 ? errors[0].message : 'Run the flow'} onClick={() => start()}><Svg d={ICON.play} className="h-3.5 w-3.5" />Run</button>}
           {active && (run!.status === 'paused'
             ? <button type="button" className={primaryClass} onClick={control(resumeFlowRun)}><Svg d={ICON.play} className="h-3.5 w-3.5" />Resume</button>
             : <button type="button" className={buttonClass} disabled={!run!.runId} onClick={control(pauseFlowRun)}><Svg d={ICON.pause} className="h-3.5 w-3.5" />Pause</button>)}
@@ -441,6 +454,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
+      {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggestions.filter(s => s.value !== SET_BY_FLOW)} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
       {run && !phone && (
         <>
           <div role="separator" aria-orientation="horizontal" title="Drag to resize" className="h-0.5 shrink-0 cursor-row-resize bg-slate-700 transition-colors hover:bg-orange-500" onMouseDown={resizeRun} />

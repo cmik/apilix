@@ -146,6 +146,8 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 
 **Run** starts the flow; **Pause**, **Resume** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.
 
+When the Start block has inputs, a window asks for their values first: <kbd>Enter</kbd> runs. They are for this run only and do not change the Start block; an empty field keeps its default value, and `{{variables}}` work. The values of the last run are proposed again. They are kept on this device only, and never when they look like a secret (an input named `password` or `token`, a value that holds a secret variable or a credential).
+
 Each step has two tabs: **Result**, and **Variables** with what the step changed (before and after) and the other variables of the flow at that moment. A change of the environment, the globals or a collection is listed too. Secret variables, and values that hold one, show as `••••••`; a secret that a script cuts, encrypts or replaces before it ends is not recognised in what it was copied to. A value is cut after 500 characters, and a very long run stops keeping them.
 
 A run goes on when you look at another page, and stops when the window is closed or reloaded. The last run of each flow is kept until then, in memory only. Its requests also appear in the Console, not in the request history.

@@ -8,6 +8,8 @@ import type { ApilixFlow, AppAction, AppState } from '../types';
 const ctx = vi.hoisted(() => ({ current: null as unknown as { state: AppState; dispatch: (a: AppAction) => void } }));
 vi.mock('../store', async (original) => ({ ...(await original<object>()), useApp: () => ctx.current }));
 vi.mock('./Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
+const api = vi.hoisted(() => ({ runFlowStream: vi.fn(async (_payload: any, onEvent: (event: string, data: unknown) => void) => { onEvent('flow-end', { status: 'passed', message: '', durationMs: 1 }); }) }));
+vi.mock('../api', async (original) => ({ ...(await original<object>()), ...api }));
 import FlowsPanel from './FlowsPanel';
 import { showFlowsUsing } from '../utils/flowUse';
 import BlockSettings from './flows/BlockSettings';
@@ -62,6 +64,35 @@ describe('the list of flows', () => {
     expect(screen.getByRole('button', { name: /problem/ })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Undo'));
     expect(ctx.current.state.flows[0].nodes).toHaveLength(2);
+  });
+
+  it('asks the inputs before a run, with what was typed the time before; a secret is not kept', async () => {
+    localStorage.clear();
+    const inputs = [{ name: 'user', value: 'ada' }, { name: 'password', value: '' }];
+    render(<App flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs } }, { id: 'd', type: 'delay', x: 300, y: 0, data: { ms: 1 } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'd' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    const run = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 })); return within(screen.getByRole('dialog', { name: 'Run Checkout' })); };
+    let dialog = await run();
+    expect(api.runFlowStream).not.toHaveBeenCalled();
+    expect(dialog.getByLabelText('user')).toHaveAttribute('placeholder', 'ada');
+    expect(dialog.getByLabelText('password')).toHaveAttribute('type', 'password');
+    fireEvent.keyDown(dialog.getByLabelText('user'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    dialog = await run();
+    fireEvent.change(dialog.getByLabelText('user'), { target: { value: 'grace' } });
+    fireEvent.change(dialog.getByLabelText('password'), { target: { value: 'hopper-1906' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Run' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const sent = api.runFlowStream.mock.calls[0][0];
+    expect(sent.flow.nodes[0].data.inputs).toEqual([{ name: 'user', value: 'grace' }, { name: 'password', value: 'hopper-1906' }]);
+    expect(sent.hiddenKeys).toEqual(['password']);
+    expect(ctx.current.state.flows[0].nodes[0].data.inputs).toEqual(inputs); // the Start block is as it was
+    dialog = await run();
+    expect(dialog.getByLabelText('user')).toHaveValue('grace');
+    expect(dialog.getByLabelText('password')).toHaveValue('');
+    fireEvent.click(dialog.getByRole('button', { name: 'Use the default values' }));
+    expect(dialog.getByLabelText('user')).toHaveValue('');
+    expect(JSON.stringify({ ...localStorage })).not.toContain('hopper');
   });
 
   it('on a phone: + adds after an output, an output then a block makes a link, and it can be undone', async () => {
