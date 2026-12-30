@@ -319,6 +319,11 @@ test('notes of blocks, descriptions of inputs and outputs: read, written, taken 
   const sample = '{"password":"Sup3rS3cret99"}';
   assert.doesNotMatch(JSON.stringify(get(workspace([stored([{ id: 'e', type: 'end', note: sample, data: { status: 'success', values: [{ name: 'o', value: '1', description: sample }] } }])]))), /Sup3r/);
   refused(() => patch(doc, { flow: 'f', blocks: [{ id: 'v', note: sample }] }), /literal credential/);
+  const told = 'Send this:\n\n```json\n{"user":"ada","password":"Sup3rS3cret99"}\n```';
+  const documented = workspace([stored([], { description: told })]);
+  assert.match(get(documented).description, /Send this:[\s\S]*ada/);
+  assert.doesNotMatch(JSON.stringify([get(documented), maskList(publicFlows(documented, 'w.json'), createRedactor(documented))]), /Sup3r/);
+  refused(() => patch(doc, { flow: 'f', description: told }), /literal credential/);
   // many long notes leave room for the rest, and one that was cut is not written back
   const many = workspace([stored(Array.from({ length: 60 }, (_, i) => ({ id: `v${i}`, type: 'variable', note: i === 0 ? 'short' : 'n'.repeat(1900), data: { name: `x${i}`, mode: 'value', value: '1' } })), { description: 'd'.repeat(3000) })]);
   const shownMany = get(many);

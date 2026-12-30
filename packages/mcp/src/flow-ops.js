@@ -122,12 +122,13 @@ function maskFlow(flow, redactor) {
   };
   const scriptMax = fairMax(flow.blocks.flatMap((b) => (typeof b.settings.script === 'string' ? [b.settings.script] : [])), MAX_SCRIPT_SHOWN, MAX_SCRIPTS_SHOWN);
   const noteMax = fairMax(flow.blocks.flatMap((b) => (b.note ? [b.note] : [])), MAX_TEXT_SHOWN, MAX_NOTES_SHOWN);
-  return cleanTexts({ ...flow, blocks: flow.blocks.map((b) => ({ ...b, ...(b.note ? { note: redactor.prose(redactor.body(b.note), noteMax) } : {}), settings: settings(b.settings) })) }, redactor, scriptMax);
+  return cleanTexts({ ...flow, ...(flow.description ? { description: redactor.body(flow.description) } : {}), blocks: flow.blocks.map((b) => ({ ...b, ...(b.note ? { note: redactor.prose(redactor.body(b.note), noteMax) } : {}), settings: settings(b.settings) })) }, redactor, scriptMax);
 }
 
 /** The same for a list. */
 function maskList(flows, redactor) {
-  const clean = cleanTexts(flows, redactor);
+  // a description can hold a sample of a body, with a password in it
+  const clean = cleanTexts(Array.isArray(flows) ? flows.map((f) => (f.description ? { ...f, description: redactor.body(f.description) } : f)) : flows, redactor);
   return Array.isArray(clean) ? clean.map((f) => (f.description ? { ...f, description: redactor.prose(f.description, MAX_LISTED) } : f)) : clean;
 }
 

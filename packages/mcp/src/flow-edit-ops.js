@@ -372,7 +372,7 @@ function openFlow(workspace, file, wanted, redactor) {
 }
 
 function texts(next, args, old, shown, changes, redactor, flows) {
-  for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor)) fail(`${key}: a literal credential cannot be written`);
+  for (const key of ['name', 'description']) if (args[key] !== undefined && !(old && args[key] === shown[key]) && holdsCredential(args[key], redactor, { body: key === 'description' })) fail(`${key}: a literal credential cannot be written`);
   if (args.name !== undefined && !(old && args.name === shown.name)) {
     if (hidden(args.name)) fail('name: a masked text cannot be written');
     const name = cleanName(args.name, 'name').slice(0, model.MAX_NAME);
