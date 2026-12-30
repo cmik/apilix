@@ -193,7 +193,7 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
- *   With `options.hideAsked`, what the inputs with the name of a secret were given is masked in what an alert tells of each request.
+ *   With `options.hideAsked`, the secret variables and what the inputs with the name of a secret were given are masked in what an alert tells of each request.
  *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data-runner.js).
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
@@ -274,7 +274,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const asked = String(template ?? '');
     if ((asked.match(/\{\{[^{}]*\}\}/g) || []).some((ref) => askedNames.has(ref.slice(2, -2).trim()))) return true;
     const written = asked.replace(/\{\{[^{}]*\}\}/g, '\n');
-    return [...askedSecrets].some((value) => text.includes(value) && !written.includes(value));
+    // by its beginning: the end of a long one can be cut
+    return [...askedSecrets].some((value) => text.includes(value.slice(0, 16)) && !written.includes(value));
   };
   /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
   let quietNoted = 0;
@@ -1175,8 +1176,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
   if (cleaned && cleaned.status !== 'passed' && over.status === 'passed') over = { status: cleaned.status, message: cleaned.message, ...(cleaned.step ? { failedStep: cleaned.step } : {}) };
   const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, durationMs: Date.now() - startedAt };
   send('flow-end', outcome);
-  if (options.hideAsked && askedSecrets.size > 0) {
-    const secrets = [...askedSecrets].sort((a, b) => b.length - a.length);
+  if (options.hideAsked) {
+    // with the secret variables: a request can use one without any input
+    const scopes = [payload.environment, payload.globals, ...startCollectionVariables.values(), ...collectionDefaults.values()].filter(isObject);
+    const known = scopes.flatMap((vars) => [...secretNames].filter((name) => has(vars, name)).map((name) => asText(vars[name]))).filter((value) => value.trim().length >= 4);
+    const secrets = [...new Set([...askedSecrets, ...known.flatMap(encodedForms).flatMap((form) => [form, form.toLowerCase()])])].sort((a, b) => b.length - a.length);
     const mask = (v) => (typeof v === 'string' ? secrets.reduce((text, secret) => text.split(secret).join(DOTS), v) : v);
     for (const { result } of steps) {
       if (!result) continue;
