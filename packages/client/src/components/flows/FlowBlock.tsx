@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useEffect, useSyncExternalStore } from 'react';
 import { Handle, Position, type Node, type NodeProps, useUpdateNodeInternals } from '@xyflow/react';
-import { nodeLabel, outputsOf } from '@apilix/core/flow-model';
+import { isEntry, nodeLabel, outputsOf } from '@apilix/core/flow-model';
 import type { FlowNode } from '../../types';
 import { blockOf, getFlowRun, subscribeFlowRuns } from '../../utils/flowRun';
 import { BLOCKS, BlockIcon, blockSummary, ICON, outputLabel, Svg } from './flowUi';
@@ -34,7 +34,7 @@ function FlowBlock({ id, data, selected, isConnectable }: NodeProps<BlockNode>) 
   return (
     <div className={`w-52 rounded-lg border bg-slate-800 text-xs shadow-lg ${border} ${selected && !pausedHere ? 'ring-2 ring-orange-500' : ''}`} data-block={node.type} data-run={run?.state} data-paused={pausedHere || undefined}>
       {breakpoint !== undefined && <span role="img" aria-label={breakpoint ? 'Breakpoint' : 'Disabled breakpoint'} title={breakpoint ? 'Runs pause before this block' : 'Disabled breakpoint'} className={`absolute -left-1.5 -top-1.5 z-10 h-3.5 w-3.5 rounded-full border-2 ${breakpoint ? 'border-slate-900 bg-red-500' : 'border-red-500 bg-slate-900'}`} />}
-      {node.type !== 'start' && <Handle type="target" position={Position.Left} isConnectable={isConnectable} className={HANDLE} />}
+      {!isEntry(node) && <Handle type="target" position={Position.Left} isConnectable={isConnectable} className={HANDLE} />}
       <div className="flex items-center gap-2 px-3 pt-2">
         <span className={kind?.text ?? 'text-slate-400'}><BlockIcon type={node.type} /></span>
         <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={name}>{name}</span>

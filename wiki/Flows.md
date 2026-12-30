@@ -13,11 +13,13 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Build a Flow](#build-a-flow)
 - [The Blocks](#the-blocks)
 - [Variables](#variables)
+- [One of Several Ways](#one-of-several-ways)
 - [Several Things at the Same Time](#several-things-at-the-same-time)
 - [A Flow in a Flow](#a-flow-in-a-flow)
 - [Scripts](#scripts)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Wait Until Something Is Ready](#wait-until-something-is-ready)
+- [Clean Up at the End](#clean-up-at-the-end)
 - [Document a Flow](#document-a-flow)
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
@@ -64,6 +66,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
 | **Delay** | Waits. | next |
 | **End** | Ends the flow, as a success or a failure, with a message and the **outputs** it gives back to a flow that runs it. | |
+| **Cleanup** | Starts what runs at the end, whatever happened. See [Clean Up at the End](#clean-up-at-the-end). | next |
 
 - A block that reads a response can name the request block it comes from, or take the last response received. After a run, the fields of that response are suggested.
 - A path is written like `data.items[0].id`; `$` is the whole body. An XML response is read as in the [Assertions tab](Scripting).
@@ -170,6 +173,22 @@ For a job that takes time: an export being made, a deployment, an e-mail that ar
 An error status or a failed test does not stop the wait: a 404 can be what is there before the thing is ready. **timeout** and **failure** without a link stop the flow, which fails.
 
 A flow with this block needs version 1.0.0-beta.42: an older one keeps the flow but cannot run it.
+
+## Clean Up at the End
+
+A test that creates a user should delete it, even when a step in between failed. Add a **Cleanup** block and link to it what must always run. Nothing leads to this block: it is a second starting point, and a flow has one at most.
+
+- It runs after a success, a failure, an **End** block, a limit reached, or **Stop**. It does not run when the flow was stopped before its first block.
+- It knows the variables the flow had at its end, and `{{flowStatus}}`: `passed`, `failed` or `stopped`. The variables of a loop (its item) are gone, and a block that was interrupted may not have set its own. When the user was never created, `{{userId}}` has no value: start with a [Condition](#the-blocks) on the variable when that matters.
+- When a block fails, the next ones still run, to clean as much as possible. The path goes on by the usual output (*success*, *when done*…), unless you linked its **failure**.
+- A cleanup that failed makes a flow that had succeeded fail. When the flow had already failed, its own error stays first.
+- An **End** block there ends the cleanup, not the flow; as a failure, it makes the cleanup fail.
+- It has its own limits, 2 minutes and 100 steps, even when the flow used up its own.
+- **Stop** ends the flow, then runs the cleanup. Press it again to stop the cleanup too. In a terminal, the same goes for Ctrl+C.
+- A flow that another one runs does its own cleanup as soon as it is over.
+- After a Stop, breakpoints no longer pause the run.
+
+The cleanup does not run when Apilix itself is closed, or, in the [web version](Web-Version), the page.
 
 ## Document a Flow
 
@@ -287,6 +306,7 @@ A workspace export holds its flows; the export of a single collection does not.
 | Requests sent and scripts run at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
+| Cleanup | 2 minutes, 100 steps |
 | Delay | 5 minutes |
 | Wait until | 20 minutes, every 500 ms at most often |
 

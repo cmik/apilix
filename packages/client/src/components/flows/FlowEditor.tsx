@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { checkFlow, MAX_NODES, nodeLabel, outputsOf, sendsRequest, subFlows } from '@apilix/core/flow-model';
+import { checkFlow, isEntry, MAX_NODES, nodeLabel, outputsOf, sendsRequest, subFlows } from '@apilix/core/flow-model';
 import { appStateNow, useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, setNote, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
@@ -34,7 +34,7 @@ import { BLOCKS, BlockIcon, buttonClass, ICON, outputLabel, primaryClass, Svg } 
 
 const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'];
 const SET_BY_FLOW = '(set by the flow)';
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
@@ -135,18 +135,21 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const add = useCallback((type: FlowNodeType, at: Point | null, after: { id: string; out: string } | null, data?: Record<string, unknown>) => {
     if (flow.nodes.length >= MAX_NODES) { toast.warning(`A flow holds ${MAX_NODES} blocks at most.`); return; }
+    // it starts a path of its own: one is enough
+    const already = type === 'cleanup' && nodes.find(n => n.type === 'cleanup');
+    if (already) { pick([already.id]); setMenu(null); setToShow(already.id); toast.info('This flow already has a Cleanup block.'); return; }
     const node = newNode(type, at ?? { x: 0, y: 0 }, data);
     change(g => {
       // without a place: to the right of the chosen block, linked to its free output
       const only = !at && selected.size === 1 ? [...selected][0] : null;
-      const from = after ?? (only && freeOutput(g, only) ? { id: only, out: freeOutput(g, only)! } : null);
-      const place = at ?? placeAfter(g, from?.id ?? only, node);
+      const from = isEntry(node) ? null : after ?? (only && freeOutput(g, only) ? { id: only, out: freeOutput(g, only)! } : null);
+      const place = at ?? placeAfter(g, isEntry(node) ? null : from?.id ?? only, node);
       return addBlock(g, { ...node, x: Math.round(place.x), y: Math.round(place.y) }, from);
     });
     pick([node.id]);
     setMenu(null);
-    if (phone) { setToShow(node.id); setSheet(['request', 'parallel', 'end'].includes(type) ? null : 'settings'); }
-  }, [change, flow.nodes.length, phone, pick, selected, toast]);
+    if (phone) { setToShow(node.id); setSheet(['request', 'parallel', 'end', 'cleanup'].includes(type) ? null : 'settings'); }
+  }, [change, flow.nodes.length, nodes, phone, pick, selected, toast]);
 
   const remove = useCallback(() => {
     change(g => removeFrom(g, selected, selectedEdges));
@@ -285,6 +288,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const only = selected.size === 1 && selectedEdges.size === 0 ? nodes.find(n => selected.has(n.id)) : undefined;
   const withInner = useMemo(() => [flow, ...subFlows(flow, state.flows).flows], [flow, state.flows]);
+  const hasCleanup = useMemo(() => withInner.some(f => f.nodes.some(n => n?.type === 'cleanup')), [withInner]);
   const otherFlows = useMemo(() => state.flows.filter(f => f.id !== flow.id), [state.flows, flow.id]);
   const requestBlocks = useMemo(() => nodes.filter(sendsRequest), [nodes]);
   /** `inputs`: for their values, read before the flow has a collection or a variable. */
@@ -295,7 +299,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     for (const v of flowEnvironment(flow, state)?.values ?? []) if (v.enabled) { vars[v.key] = v.value; if (v.secret) secret.add(v.key); }
     for (const key of secret) if (key in vars) vars[key] = '••••••';
     if (what === 'blocks') for (const n of nodes) {
-      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : [];
+      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : n.type === 'cleanup' ? ['flowStatus'] : [];
       for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = SET_BY_FLOW;
     }
     return buildAllVariableSuggestions(vars);
@@ -322,7 +326,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const blockItems = (id: string): Array<[string, () => void]> => [
     ...(breakpoints[id] === undefined ? [['Add a breakpoint', () => setPause(id, true)]] : [[breakpoints[id] ? 'Disable the breakpoint' : 'Enable the breakpoint', () => setPause(id, !breakpoints[id])], ['Remove the breakpoint', () => setPause(id, null)]]) as Array<[string, () => void]>,
-    ...(nodes.find(n => n.id === id)?.type === 'start' ? [] : [['Duplicate', duplicate], ['Delete', remove]] as Array<[string, () => void]>),
+    ...(nodes.find(n => n.id === id)?.type === 'start' ? [] : [...(isEntry(only) ? [] : [['Duplicate', duplicate]]), ['Delete', remove]] as Array<[string, () => void]>),
   ];
 
   // ---- phone ----
@@ -397,7 +401,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
                 {phoneSheet === 'settings' && settings}
                 {phoneSheet === 'add' && (menu!.requests ? <div className="p-2">{requestPicker}</div> : (
                   <div className="grid grid-cols-2 gap-2 p-3">
-                    {ADDABLE.map(type => <button key={type} type="button" className="flex min-h-11 items-center gap-2 rounded border border-slate-700 bg-slate-800 px-3 text-left text-xs text-slate-200" onClick={() => (type === 'request' ? setMenu({ ...menu!, requests: true }) : add(type, null, menu!.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}</button>)}
+                    {ADDABLE.filter(type => type !== 'cleanup' || !menu!.after).map(type => <button key={type} type="button" className="flex min-h-11 items-center gap-2 rounded border border-slate-700 bg-slate-800 px-3 text-left text-xs text-slate-200" onClick={() => (type === 'request' ? setMenu({ ...menu!, requests: true }) : add(type, null, menu!.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}</button>)}
                   </div>
                 ))}
               </div>
@@ -410,7 +414,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         {barButton('Settings of the block', ICON.pencil, () => { setMenu(null); setSheet(s => (s === 'settings' && !menu ? null : 'settings')); }, !only, phoneSheet === 'settings')}
         {barButton('Undo', ICON.undo, history.undo, !history.canUndo)}
         {barButton('Redo', ICON.redo, history.redo, !history.canRedo)}
-        {barButton('Duplicate', ICON.copy, duplicate, selected.size === 0 || only?.type === 'start')}
+        {barButton('Duplicate', ICON.copy, duplicate, selected.size === 0 || isEntry(only))}
         {barButton('Delete', ICON.trash, remove, selected.size + selectedEdges.size === 0 || only?.type === 'start')}
         {barButton('Arrange', ICON.arrange, () => { change(arrange); requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ maxZoom: 1, duration: 200 }))); })}
         {run && barButton('Results', ICON.play, () => { setMenu(null); setSheet(s => (s === 'run' && !menu ? null : 'run')); }, false, phoneSheet === 'run')}
@@ -444,7 +448,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             ? <button type="button" className={primaryClass} onClick={control(resumeFlowRun)}><Svg d={ICON.play} className="h-3.5 w-3.5" />Resume</button>
             : <button type="button" className={buttonClass} disabled={!run!.runId} onClick={control(pauseFlowRun)}><Svg d={ICON.pause} className="h-3.5 w-3.5" />Pause</button>)}
           {run?.status === 'paused' && <button type="button" className={buttonClass} title="Run one block, then pause again" onClick={control(stepFlowRun)}><Svg d={ICON.step} className="h-3.5 w-3.5" />Step</button>}
-          {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />Stop</button>}
+          {active && <button type="button" className={buttonClass} onClick={control(stopFlowRun)}><Svg d={ICON.stop} className="h-3.5 w-3.5" />{run!.cleaning ? 'Stop the cleanup' : run!.stoppedAt && hasCleanup ? 'Stop now' : 'Stop'}</button>}
         </div>
       </div>
       {flowCollections(flow, state.collections, state.flows).map(c => <PendingScriptsNotice key={c._id} name={c.info.name} scripts={pendingScripts(c, c.info.name)} onEnable={() => dispatch({ type: 'APPROVE_SCRIPTS', payload: { collectionId: c._id } })} />)}
@@ -458,7 +462,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
               <span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}
             </button>
           ))}
-          <span className="hidden text-[11px] text-slate-500 lg:inline">Requests can also be dragged from the side panel.</span>
+          <span className="hidden text-[11px] text-slate-500 2xl:inline">Requests can also be dragged from the side panel.</span>
           <div className="ml-auto flex items-center gap-1">
             <button type="button" aria-label="Undo" title="Undo" className={buttonClass} disabled={!history.canUndo} onClick={history.undo}><Svg d={ICON.undo} className="h-3.5 w-3.5" /></button>
             <button type="button" aria-label="Redo" title="Redo" className={buttonClass} disabled={!history.canRedo} onClick={history.redo}><Svg d={ICON.redo} className="h-3.5 w-3.5" /></button>
@@ -517,7 +521,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             <div data-add-menu className="absolute z-20 w-64 rounded border border-slate-600 bg-slate-800 p-1.5 shadow-xl" style={{ left: menu.screen.x, top: menu.screen.y }} onKeyDown={e => { if (e.key === 'Escape') { setMenu(null); box.current?.focus(); } }} aria-label="Add a block" role="dialog">
               {menu.requests
                 ? requestPicker
-                : ADDABLE.map((type, i) => <button key={type} type="button" autoFocus={i === 0} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-700" onClick={() => (type === 'request' ? setMenu({ ...menu, requests: true }) : add(type, menu.at, menu.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}{type === 'request' && '…'}</button>)}
+                : ADDABLE.filter(type => type !== 'cleanup').map((type, i) => <button key={type} type="button" autoFocus={i === 0} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-700" onClick={() => (type === 'request' ? setMenu({ ...menu, requests: true }) : add(type, menu.at, menu.after))}><span className={BLOCKS[type].text}><BlockIcon type={type} /></span>{BLOCKS[type].label}{type === 'request' && '…'}</button>)}
             </div>
           )}
         </div>
@@ -526,7 +530,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
             {only ? settings : <p className="p-3 text-xs text-slate-400">{[selected.size > 0 && `${selected.size} block${selected.size > 1 ? 's' : ''}`, selectedEdges.size > 0 && `${selectedEdges.size} link${selectedEdges.size > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} selected</p>}
             {only?.type !== 'start' && (
               <div className="flex gap-1.5 border-t border-slate-700 p-3">
-                {selected.size > 0 && <button type="button" className={buttonClass} onClick={duplicate}><Svg d={ICON.copy} className="h-3.5 w-3.5" />Duplicate</button>}
+                {selected.size > 0 && !isEntry(only) && <button type="button" className={buttonClass} onClick={duplicate}><Svg d={ICON.copy} className="h-3.5 w-3.5" />Duplicate</button>}
                 <button type="button" className={`${buttonClass} hover:!text-red-400`} onClick={remove}><Svg d={ICON.trash} className="h-3.5 w-3.5" />Delete</button>
               </div>
             )}

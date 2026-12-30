@@ -13,6 +13,10 @@
 // Variables of the flow (inputs, Variable blocks, loop items) live for the run and win over the others, like the columns
 // of a data file: `{{name}}` in a request, `apx.iterationData.get("name")` in a script. What scripts write goes on from
 // one request to the next: environment and globals for the whole flow, collection variables for their own collection.
+//
+// What hangs from the Cleanup block runs last, in the same lane, whatever ended the flow (its end, a failure, a limit, a
+// Stop), with limits of its own: only a second Stop cuts it (see `stopFlow` in flow-model.js). A block that fails there does not keep
+// the next ones from running.
 
 const { executeRequest, scriptLimits, WIRE_TEXT, flattenItemsWithScripts, buildVariables, mergeCookies } = require('./request-engine');
 const { resolveVariables } = require('./variable-resolver');
@@ -31,6 +35,13 @@ const { caseLabel, checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, vari
 const MAX_STEPS = 1000;
 /** ...unless there are too many of them: loops that hold nothing but loops. */
 const MAX_ALL_STEPS = 5000;
+/** A cleanup has its own limits: the flow may have used up those it had. Without the loops, with them, and all the cleanups of a run. */
+const MAX_CLEANUP_STEPS = 100;
+const MAX_CLEANUP_ALL_STEPS = 500;
+const MAX_CLEANUPS_STEPS = 5000;
+const MAX_CLEANUP_MS = 2 * 60 * 1000;
+/** Where a cleanup goes on after a block that failed. */
+const ONWARD = { request: 'success', wait: 'ready', flow: 'success', script: 'success', parallel: 'done', loop: 'done', variable: 'next', delay: 'next', switch: 'other', condition: 'false' };
 /** Requests of a flow being sent at the same time, whatever its branches and loops. */
 const MAX_AT_ONCE = 10;
 /** What a request has left to end its scripts once its time is over, before it is no longer waited for. */
@@ -181,7 +192,8 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
- *   `options.runState`: `paused` and `stopped`, read all along; `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
+ *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
+ *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
  *   these blocks; `step: 'asked'` with `paused: false`: do one block, then pause again. Each of these pauses sends a `paused`
  *   event with the block that comes next (`{ nodeId, type, label, path, reason: 'breakpoint'|'step', variables? }`).
  */
@@ -207,7 +219,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const nodes = new Map(f.nodes.map((n) => [n.id, n]));
     const links = new Map(f.edges.map((e) => [`${e.out} ${e.from}`, e.to]));
     const outputs = new Set(f.nodes.filter((n) => n.type === 'end').flatMap((n) => n.data.values.map((v) => v.name)));
-    return { id: f.id, name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
+    return { id: f.id, name: f.name, nodes, outputs, start: f.nodes.find((n) => n.type === 'start'), cleanup: f.nodes.find((n) => n.type === 'cleanup'), nextOf: (node, out) => nodes.get(links.get(`${out} ${node.id}`)) };
   };
   const graphs = new Map(subs.map((f) => [f.id, graphOf(f)]));
 
@@ -267,7 +279,6 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let told = 0;
   const collectionDefaults = new Map([...byCollection].map(([key, { collection }]) => [key, buildVariables({}, {}, {}, {}, Array.isArray(collection.variable) ? collection.variable.filter(isObject) : [])]));
   let count = 0;
-  let counted = 0; // without the loops
   /** Set by what ends the whole flow, from any lane: an End block, a limit. */
   let over = null;
   const finish = (status, message, step) => { if (!over) over = { status, message, ...(status === 'failed' && step ? { failedStep: step } : {}) }; };
@@ -280,18 +291,31 @@ async function executePreparedFlowRun(prepared, options = {}) {
     return runState.paused;
   };
   const root = { get paused() { return pausedNow(); }, get stopped() { return !!runState.stopped || over !== null; } };
-  /** The flow did all it may do. */
   /** How long the run took, without its pauses. */
   const ranFor = () => { pausedNow(); return Date.now() - startedAt - pausedMs - (pausedAt === null ? 0 : Date.now() - pausedAt); };
-  const outOfTime = () => { if (ranFor() > (options.maxRuntimeMs || MAX_RUN_RUNTIME_MS)) finish('failed', `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`); return over !== null; };
-  function atLimit() {
-    if (outOfTime()) return true;
-    if (counted >= maxSteps || count >= MAX_ALL_STEPS) finish('failed', `The flow was stopped after ${count} steps: it goes round in circles, or its loops have too many turns`);
-    return over !== null;
+  /** What the flow may use, or one of its cleanups: `end` is called with why it is over, and `isOver` says so. */
+  function createBudget({ maxMs, maxSteps: max, maxAll, isOver, end: stop, tooLong, tooMany, signal, limitsRequests }) {
+    const from = ranFor();
+    let all = 0;
+    let counted = 0; // without the loops
+    const budget = {
+      signal,
+      outOfTime() { if (!isOver() && ranFor() - from > maxMs) stop(tooLong); return isOver(); },
+      atLimit() { if (!budget.outOfTime() && (counted >= max || all >= maxAll)) stop(tooMany(all)); return isOver(); },
+      step(node) { all++; if (node.type !== 'loop') counted++; },
+      /** What a request may take at most. */
+      left: () => (limitsRequests ? Math.max(1000, maxMs - (ranFor() - from)) : Infinity),
+    };
+    return budget;
   }
-  function begin(node, path, outs) {
+  const mainBudget = createBudget({
+    maxMs: options.maxRuntimeMs || MAX_RUN_RUNTIME_MS, maxSteps, maxAll: MAX_ALL_STEPS, isOver: () => over !== null, end: (why) => finish('failed', why), signal: options.signal,
+    tooLong: `The flow ran for more than ${MAX_RUN_RUNTIME_MS / 60000} minutes`, tooMany: (n) => `The flow was stopped after ${n} steps: it goes round in circles, or its loops have too many turns`,
+  });
+  let cleanupSteps = 0; // of all the cleanups
+  function begin(node, path, outs, budget) {
     count++;
-    if (node.type !== 'loop') counted++;
+    budget.step(node);
     const base = { step: count, nodeId: node.id, type: node.type, label: nodeLabel(node), path };
     send('step-start', outs ? { ...base, outs } : base);
     return { base, from: Date.now() };
@@ -313,6 +337,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let announced = 0;
   let orphan = false;
   const isBreakpoint = (graph, node) => {
+    if (runState.stopped) return false; // its cleanup goes to the end
     const all = runState.breakpoints;
     return isObject(all) && has(all, graph.id) && Array.isArray(all[graph.id]) && all[graph.id].includes(node.id);
   };
@@ -351,7 +376,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /**
    * One walk. `init`: what it knows when it starts (`snapshot()` of the lane it comes from), `halt` (paused, stopped) and
    * `around`, the loops and branches it is in: a link to one of these blocks ends it, as the end of its path does.
-   * `graph` is the flow it walks in, `call` the run of that flow (its inputs, `finish` for its End blocks, `trail`: where it runs).
+   * `budget`: the steps and the time it may use. `graph` is the flow it walks in, `call` the run of that flow (its inputs, `finish` for its End blocks, `trail`: where it runs).
    */
   function createLane(init) {
     let environment = { ...init.environment };
@@ -359,7 +384,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
     let cookies = { ...init.cookies };
     const collectionVariables = new Map([...init.collectionVariables].map(([key, vars]) => [key, { ...vars }]));
     const flowVars = { ...init.flowVars };
-    const { halt, graph, call } = init;
+    let { halt, call, budget } = init; // its cleanup has its own
+    const { graph } = init;
+    let began = false;
     const { nextOf } = graph;
     const family = [...(init.family || []), ++laneCount]; // the lanes it comes from, and itself
     const around = init.around.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold), written: new Set() }));
@@ -507,7 +534,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         schemaRegistry, schemaCheck,
         secretKeys: [...secretsOf(collectionId), ...Object.keys(kept)],
         allowedDomains: domainsOf(collectionId),
-        ...(options.signal ? { signal: options.signal } : {}), // web version: Stop also ends the request being sent
+        ...(budget.signal ? { signal: budget.signal } : {}), // web version: Stop also ends the request being sent
       };
       return { context, kept };
     };
@@ -585,7 +612,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     }
 
     /** What a lane that starts here knows. */
-    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), quiet: new Set(quiet), responses: new Map(responses), last, lastCollection, graph, call, family });
+    const snapshot = () => ({ environment, globals, cookies, collectionVariables: new Map(collectionVariables), flowVars: { ...flowVars }, hidden: new Set(hidden), quiet: new Set(quiet), responses: new Map(responses), last, lastCollection, graph, call, budget, family });
     const copyFrames = (list) => list.map((f) => ({ ...f, vars: { ...f.vars }, hidden: new Set(f.hidden), untold: new Set(f.untold) }));
     /** What this lane changed since `before`, the snapshot it was made from. */
     const changesSince = (before) => ({
@@ -695,10 +722,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
       let next = 0;
       let left = null; // a turn went to a block further out: the loop ends there, as when turns come one after the other
       const worker = async () => {
-        while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !atLimit()) {
+        while (next < frame.items.length && (await waitForResume(group.halt)) !== 'stopped' && next < frame.items.length && !budget.atLimit()) {
           const turn = { ...frame, index: next++ };
           const from = { ...before, halt: group.halt, around: [...outer, turn] };
-          const mark = begin(node, pathOf(outer));
+          const mark = begin(node, pathOf(outer), undefined, budget);
           turn.step = mark.base.step;
           const lane = createLane(from);
           const changes = lane.watch();
@@ -730,7 +757,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       await slots.take();
       while (waited !== 'stopped' && (halt.paused || stepElsewhere(family)) && !halt.stopped) { slots.give(); await new Promise((resolve) => setTimeout(resolve, 50)); await slots.take(); }
       heldMs += ranFor() - from;
-      return !(waited === 'stopped' || halt.stopped || outOfTime());
+      return !(waited === 'stopped' || halt.stopped || budget.outOfTime());
     }
 
     /** The response the next blocks read, and the last one of all. */
@@ -784,12 +811,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
       async request(node) {
         const at = byCollection.get(node.data.collectionId);
         const request = at.requests.get(node.data.requestId);
-        let result = await sendRequest(node, request);
+        const limit = () => (budget.left() === Infinity ? undefined : { maxTimeout: budget.left() }); // a cleanup does not wait for ever
+        let result = await sendRequest(node, request, limit());
         let attempts = 0;
         while (attempts < node.data.retries && !succeeded(result) && !result.domainBlocked && !result.certificateRefused) {
           if (!(await waitToSendAgain(node.data.retryDelay))) break;
           attempts++;
-          result = await sendRequest(node, request);
+          result = await sendRequest(node, request, limit());
         }
         result._retryAttempts = attempts;
         keepResponse(node, result);
@@ -813,7 +841,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         let answered = false;
         for (let sent = 1; ; sent++) {
           // the last one, sent when the time is over, still has a second
-          const result = await sendRequest(node, request, { maxTimeout: Math.max(1000, leftOf()), tokens });
+          const result = await sendRequest(node, request, { maxTimeout: Math.max(1000, Math.min(leftOf(), budget.left())), tokens });
           if (result.status === 401) tokens.clear();
           if (result.grpcCode === 4 && !result.error && !(result.grpcMessageCount > 0)) result.error = 'No answer in the time left'; // its body only says so
           result._retryAttempts = sent - 1;
@@ -846,12 +874,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const untrustedSink = new Map();
         const writtenSink = newSink(); // for the requests it sends
         const cookieJar = { cookies };
-        const over = () => (halt.stopped || outOfTime() ? 'The flow ended before the script did' : null);
+        const over = () => (halt.stopped || budget.outOfTime() ? 'The flow ended before the script did' : null);
         const { schemaRegistry: registry, schemaCheck: check, secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, iteration, collectionItems } = context;
         const from = Date.now();
         const r = await runScript(script, last ? response(last) : null, vars, {
           collectionItems, executeRequestFn: executeRequest, context, requestId: node.id, iteration, schemaRegistry: registry, schemaCheck: check,
-          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, signal: options.signal, ...scriptLimits(),
+          secretKeys, allowedDomains, dbQueryFn, dbMongoQueryFn, dbRedisCommandFn, dbDynamoOperationFn, untrustedSink, writtenSink, cookieJar, over, signal: budget.signal, ...scriptLimits(),
           flowResponses: [...responses].map(([key, result]) => ({ id: key, label: nodeLabel(graph.nodes.get(key)), response: response(result) })),
         });
         takeEnvironment({ ...without(environment, r.removed.environment), ...r.updatedEnvMutations }, kept);
@@ -904,6 +932,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           call: { inputs, trail: [...pathOf(allFrames()), { nodeId: node.id, flow: inner.name, step }], finish: (status, message, at, values) => { if (!result) result = { status, message, step: at, values }; } },
         });
         const ended = await lane.walk(inner.start);
+        const cleaned = await lane.clean(result ? result.status : ended.status === 'done' ? 'passed' : ended.status);
         const known = lane.snapshot();
         environment = known.environment; globals = known.globals; cookies = known.cookies;
         for (const [key, vars] of known.collectionVariables) collectionVariables.set(key, vars);
@@ -917,6 +946,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const v of values) setVariable(v.name, v.value, v.secret, v.quiet);
         const returned = values.map((v) => ({ name: v.name, text: v.secret || v.quiet ? DOTS : shown(v.value) }));
         const more = returned.length > 0 ? { returned } : {};
+        const dirty = cleaned && cleaned.status !== 'passed' ? cleaned : null;
+        if (dirty && status === 'passed') return { out: 'failure', ok: false, ...more, message: dirty.message, cause: dirty.step };
+        if (dirty) more.notes = [dirty.message];
         if (status === 'passed') return { out: 'success', ...more, ...(message ? { message } : {}) };
         return { out: 'failure', ok: false, ...more, message: message || `the flow "${inner.name}" ended as a failure`, cause: at };
       },
@@ -995,6 +1027,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
         setVariable(d.name, value, secret, untoldToo);
         return { out: 'next', value: { name: d.name, text: secret || untoldToo ? DOTS : shown(value) } };
       },
+      cleanup() {
+        return { out: 'next' };
+      },
       async delay(node) {
         await awaitDelay(halt, node.data.ms);
         return { out: 'next' };
@@ -1017,17 +1052,18 @@ async function executePreparedFlowRun(prepared, options = {}) {
       let node = first;
       while (node && !inside.has(node.id)) {
         if (options.breathe) await options.breathe(); // web version: the page draws and answers between two blocks
-        const at = pathOf(allFrames().filter((f) => f.nodeId !== node.id));
+        const at = pathOf(allFrames().filter((f) => f.nodeId !== node.id)).slice(0, node.type === 'cleanup' ? -1 : undefined);
         visit ??= { node, seen: false };
         if ((await gate({ family, halt, graph }, visit, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
-        if (halt.stopped || atLimit()) return { status: 'stopped' };
+        if (halt.stopped || budget.atLimit()) return { status: 'stopped' };
         const sends = sendsRequest(node) || node.type === 'script';
         if (sends) {
           await slots.take();
-          if (halt.stopped || atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
+          if (halt.stopped || budget.atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
         } else if (!mayGo({ family, halt })) continue;
         visit = null;
-        const step = begin(node, at, node.type === 'parallel' ? branchesOf(node) : undefined);
+        const step = begin(node, at, node.type === 'parallel' ? branchesOf(node) : undefined, budget);
+        began = true;
         const { label } = step.base;
         const changes = watch();
         let done;
@@ -1036,7 +1072,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
         } finally { if (sends) slots.give(); }
         end(step, done, changes());
 
-        if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
+        if (call.cleanup && (done.failed || ((done.out === 'failure' || done.out === 'timeout') && !nextOf(node, done.out)))) {
+          call.cleanup.fail(`"${label}": ${done.message}`, step.base.step);
+          done.out = ONWARD[node.type];
+        } else if (done.failed) return done.cause || { status: 'failed', message: `"${label}": ${done.message}`, step: step.base.step };
         if (done.end === 'success' && halt.failure) { call.finish('failed', halt.failure.message, halt.failure.step, done.values); return { status: 'stopped' }; } // a branch that failed meanwhile is not forgotten
         if (done.end) { call.finish(done.end === 'success' ? 'passed' : 'failed', done.message || '', step.base.step, done.values); return { status: 'stopped' }; }
         if (halt.stopped) return { status: 'stopped' };
@@ -1049,7 +1088,40 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { status: 'done', ...(node ? { at: node.id } : {}) };
     }
 
-    return { walk, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
+    /**
+     * What hangs from the Cleanup block of this flow, once the lane is over: null when there is nothing to do.
+     * @param {'passed'|'failed'|'stopped'} status  How the flow ended.
+     */
+    async function clean(status) {
+      const first = graph.cleanup;
+      if (!first || !began || runState.cut || !nextOf(first, 'next')) return null;
+      if (runState.stopped) { runState.paused = false; runState.step = null; orphan = false; } // the Stop also ends the pause
+      let closed = false; // by an End block, or a limit
+      const failures = [];
+      const fail = (message, step) => { failures.push({ message, step }); };
+      frames.length = 0;
+      budget = createBudget({
+        maxMs: options.maxCleanupMs || MAX_CLEANUP_MS, maxSteps: MAX_CLEANUP_STEPS, maxAll: Math.min(MAX_CLEANUP_ALL_STEPS, MAX_CLEANUPS_STEPS - cleanupSteps), limitsRequests: true, signal: options.cutSignal,
+        isOver: () => closed, end: (why) => { closed = true; fail(why); },
+        tooLong: `it ran for more than ${MAX_CLEANUP_MS / 60000} minutes`, tooMany: (n) => `it was stopped after ${n} steps`,
+      });
+      const { step } = budget;
+      budget.step = (node) => { cleanupSteps++; step(node); };
+      const { outOfTime } = budget;
+      halt = { get paused() { return pausedNow(); }, get stopped() { return !!runState.cut || outOfTime(); } };
+      call = {
+        inputs: new Map(), trail: [...call.trail, { nodeId: first.id, cleanup: true }], cleanup: { fail },
+        finish: (ended, message, at) => { if (closed) return; closed = true; if (ended === 'failed') fail(message || 'it ended as a failure', at); },
+      };
+      setVariable('flowStatus', status, false, false);
+      await walk(first);
+      if (runState.cut) return { status: 'stopped', message: 'The cleanup was stopped' };
+      if (failures.length === 0) return { status: 'passed' };
+      const { message, step: at } = failures[0];
+      return { status: 'failed', message: `The cleanup failed: ${message}${failures.length > 1 ? ` (${failures.length} failures)` : ''}`, step: at };
+    }
+
+    return { walk, clean, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
   send('run-id', { runId });
@@ -1057,7 +1129,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const given = isObject(payload.inputs) ? payload.inputs : {};
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
-    flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, around: [], graph,
+    flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph,
     call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
   });
   const ended = await lane.walk(graph.start);
@@ -1065,7 +1137,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
     if (ended.status === 'failed') finish('failed', ended.message, ended.step);
     else finish(ended.status === 'done' ? 'passed' : 'stopped', ended.status === 'done' ? '' : 'Stopped');
   }
-  const outcome = { runId, ...over, stepCount: count, durationMs: Date.now() - startedAt };
+  runState.cleaning = true;
+  const cleaned = await lane.clean(over.status);
+  runState.cleaning = false;
+  // what the flow failed for stays what is said first
+  if (cleaned && cleaned.status !== 'passed' && over.status === 'passed') over = { status: cleaned.status, message: cleaned.message, ...(cleaned.step ? { failedStep: cleaned.step } : {}) };
+  const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, durationMs: Date.now() - startedAt };
   send('flow-end', outcome);
   return { ...outcome, steps: steps.sort((a, b) => a.step - b.step) };
 }

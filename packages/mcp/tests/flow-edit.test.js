@@ -44,6 +44,8 @@ test('a flow is created with resolved requests and placed blocks; what cannot ru
   refused(one([start(), { id: 'a b', type: 'delay' }]), /cannot be the id/);
   refused(one([start(), { id: 'a', type: 'delay', flow: 'x' }]), /"flow" does not go with a delay/);
   refused(one([start({ next: 's' })]), /nothing can lead to the Start/);
+  refused(one([start({ next: 'k' }), { id: 'k', type: 'cleanup' }]), /nothing can lead to the Cleanup/);
+  assert.deepEqual(create(doc, { name: 'K', blocks: [start(), request('a'), { id: 'k', type: 'cleanup', outputs: { next: 'b' } }, request('b')] }).problems, []);
   refused(() => create(r.doc, { name: 'Checkout', blocks: [start({})] }), /already exists/);
   assert.equal(Object.prototype.polluted, undefined);
   create(doc, { name: 'P', blocks: JSON.parse('[{"id":"s","type":"start","settings":{"__proto__":{"polluted":1}},"outputs":{}}]') });

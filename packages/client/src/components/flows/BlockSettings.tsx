@@ -116,6 +116,12 @@ export default function BlockSettings(props: BlockSettingsProps) {
           <ValueRows title="Outputs" help="What a flow that runs this one gets back: the only values it sees." what="output" valueLabel="Value given back" rows={list(node.data.values)} suggestions={props.suggestions} onChange={(values, key) => onPatch({ values }, key)} />
         </>
       )}
+      {node.type === 'cleanup' && (
+        <>
+          <p className="text-[11px] text-slate-500">Link to it what must always run: after a success, a failure, an End block, a limit or a Stop. A block that fails here does not keep the next ones from running, but a flow that had succeeded then fails.</p>
+          <p className="text-[11px] text-slate-500">It knows the variables of the flow at its end, and <code>{'{{flowStatus}}'}</code>: passed, failed or stopped. It has 2 minutes and 100 steps of its own. A second Stop cuts it.</p>
+        </>
+      )}
       <Field label="Note"><textarea className={`${fieldClass} resize-y`} rows={str(node.note) ? 4 : 2} maxLength={MAX_NOTE} value={str(node.note)} placeholder="What to know about this block" onChange={e => onNote(e.target.value)} /></Field>
     </fieldset>
   );

@@ -8,7 +8,7 @@
  * Values flagged secret (`options.secretValues`) are always masked; literal credentials are redacted unless `includeCredentials`.
  */
 
-const { caseLabel, checkFlow, outputsOf, nodeLabel, sendsRequest, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
+const { caseLabel, checkFlow, isEntry, outputsOf, nodeLabel, sendsRequest, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
 const { COLUMN, ROW, arrange } = require('../flow-layout');
 const { describeAssertion } = require('../assertions');
 const { encodedForms } = require('../script-secrets');
@@ -82,14 +82,15 @@ function findRequests(collections, wanted) {
   return found;
 }
 
-/** The blocks in the order they are read: from the start, a branch to its end before the next one. */
+/** The blocks in the order they are read: from the start, a branch to its end before the next one, then the cleanup. */
 function walk(flow) {
   const start = flow.nodes.find((n) => n.type === 'start');
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const next = new Map(flow.nodes.map((n) => [n.id, new Map()]));
   for (const e of flow.edges) next.get(e.from).set(e.out, e.to);
   const order = new Set();
-  const stack = start ? [start.id] : [];
+  const cleanup = flow.nodes.find((n) => n.type === 'cleanup');
+  const stack = [cleanup, start].filter(Boolean).map((n) => n.id);
   while (stack.length > 0) {
     const at = stack.pop();
     if (order.has(at)) continue;
@@ -173,27 +174,30 @@ function buildFlowDoc(raw, context, options) {
     variable: (d) => (d.mode === 'response' ? ['Sets ', variable(d.name), ' to ', ...read(d), '.'] : ['Sets ', variable(d.name), ' to ', ...(d.value === '' ? ['an empty text'] : [{ code: named([d.name], d.value) }]), '.']),
     delay: (d) => [`Waits ${seconds(d.ms)}.`],
     end: (d) => [`Ends the flow as a ${d.status}${d.message ? `: ${text(d.message)}` : '.'}`],
+    cleanup: () => ['What comes next runs when the flow is over, whether it succeeded, failed or was stopped. A step that fails here does not keep the next ones from running.'],
   };
 
   const label = (n) => text(nodeLabel(n));
   // in a branch of a Parallel block, a failure that is not linked ends the branch: the Parallel block says what comes next
   const inBranch = new Set();
+  const inCleanup = new Set();
   const entered = new Set();
   // as the runner goes: a link to a block it is in ends the turn or the branch
-  const enter = [{ id: flow.nodes.find((n) => n.type === 'start')?.id, around: [], branch: false }];
+  const enter = flow.nodes.filter(isEntry).sort((a, b) => Number(a.type === 'cleanup') - Number(b.type === 'cleanup')).map((n) => ({ id: n.id, around: [], branch: false, last: n.type === 'cleanup' }));
   while (enter.length > 0) {
-    const { id, around, branch } = enter.shift();
+    const { id, around, branch, last } = enter.shift();
     if (!next.has(id) || entered.has(id) || around.includes(id)) continue;
     entered.add(id);
     if (branch) inBranch.add(id);
+    if (last) inCleanup.add(id);
     for (const [out, to] of next.get(id)) {
       const inside = out === 'each' || /^b\d$/.test(out);
-      enter.push({ id: to, around: inside ? [...around, id] : around, branch: branch || /^b\d$/.test(out) });
+      enter.push({ id: to, around: inside ? [...around, id] : around, branch: branch || /^b\d$/.test(out), last });
     }
   }
   const steps = order.map((n) => {
     const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(n, out), to: next.get(n.id).get(out) }));
-    const failsAlone = outputsOf(n).filter((out) => (out === 'failure' || out === 'timeout') && !next.get(n.id).has(out)).map((out) => `${out} → ${inBranch.has(n.id) ? 'the branch fails' : 'the flow fails'}`);
+    const failsAlone = outputsOf(n).filter((out) => (out === 'failure' || out === 'timeout') && !next.get(n.id).has(out)).map((out) => `${out} → ${inCleanup.has(n.id) ? 'the cleanup goes on' : inBranch.has(n.id) ? 'the branch fails' : 'the flow fails'}`);
     return {
       id: n.id, number: number.get(n.id), label: label(n), type: n.type, kind: TYPE_LABEL[n.type], ...(n.note ? { note: text(n.note) } : {}),
       sentence: tell[n.type](n.data), rules: n.type === 'switch' ? n.data.cases.map(caseOf) : (n.data.rules || []).map((r) => rule(r, n.type === 'wait')),
@@ -228,7 +232,7 @@ function buildFlowDoc(raw, context, options) {
 
 // ─── HTML ────────────────────────────────────────────────────────────────────
 
-const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', switch: '#84cc16', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444' };
+const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', switch: '#84cc16', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444', cleanup: '#06b6d4' };
 const WIDTH = 208;
 const HEAD = 42;
 const LINE = 18;
@@ -324,7 +328,7 @@ ${parts.map((p) => p.html).join('\n')}
 
 /** A text in a Mermaid label: written with codes, so that it cannot end the label, the line or the diagram. */
 const mermaidText = (s) => short(s.replace(/\s+/g, ' ').trim(), 60).replace(/["#<>&`\\;{}[\]()|]/g, (c) => `#${c.charCodeAt(0)};`);
-const SHAPE = { start: ['([', '])'], end: ['([', '])'], condition: ['{', '}'], switch: ['{', '}'], loop: ['{{', '}}'], flow: ['[[', ']]'] };
+const SHAPE = { start: ['([', '])'], end: ['([', '])'], cleanup: ['([', '])'], condition: ['{', '}'], switch: ['{', '}'], loop: ['{{', '}}'], flow: ['[[', ']]'] };
 
 function mermaid(doc) {
   const ids = new Map(doc.flow.nodes.map((n, i) => [n.id, `n${i + 1}`]));

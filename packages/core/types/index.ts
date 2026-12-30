@@ -1171,7 +1171,7 @@ export interface WorkspaceData {
   flows?: ApilixFlow[];
 }
 
-export type FlowNodeType = 'start' | 'request' | 'wait' | 'condition' | 'switch' | 'loop' | 'parallel' | 'flow' | 'script' | 'variable' | 'delay' | 'end';
+export type FlowNodeType = 'start' | 'request' | 'wait' | 'condition' | 'switch' | 'loop' | 'parallel' | 'flow' | 'script' | 'variable' | 'delay' | 'end' | 'cleanup';
 
 /** A block of a flow. `data` depends on the type: see `@apilix/core/flow-model`, which checks it before any use. */
 export interface FlowNode {

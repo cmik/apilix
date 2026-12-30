@@ -192,3 +192,19 @@ test('names that are not texts are refused; a wait sends something', async (t) =
   assert.match(text, /\n\n: heartbeat\n\n/);
   assert.match(text, /event: flow-end/);
 });
+
+test('a stop, or a page that goes away, starts the cleanup; a second stop cuts it', async () => {
+  const f = flow([n('d', 'delay', { ms: 5000 }), n('k', 'cleanup'), req('slow'), req('list')], [e('s', 'next', 'd'), e('k', 'next', 'slow'), e('slow', 'success', 'list')]);
+  const stops = async (at) => { let id; return run(f, {}, async (event, data) => { if (event === 'run-id') id = data.runId; if (event === 'step-start' && at.includes(data.nodeId)) await post(`/run/${id}/stop`); }); };
+  assert.deepEqual([outcome(await stops(['d'])).cleanup, hits], [{ status: 'passed' }, ['/slow', '/list']]);
+  hits = [];
+  assert.deepEqual([outcome(await stops(['d', 'slow'])).cleanup.status, hits], ['stopped', ['/slow']]);
+  hits = [];
+  const gone = new AbortController();
+  const res = await post('/flow/run', { flow: f, collections: collections() }, undefined, gone.signal);
+  await res.body.getReader().read();
+  await new Promise((r) => setTimeout(r, 200));
+  gone.abort();
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.deepEqual(hits, ['/slow', '/list']);
+});
