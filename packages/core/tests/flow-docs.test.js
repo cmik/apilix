@@ -200,3 +200,15 @@ test('flow docs: a variable is one word, a plain word is not masked everywhere, 
   assert.match(content, /Lists the customers\. Needs a password\.[\s\S]*exists\n\nThen:\n\n- true → 3\. End/);
   assert.match(content, /\| password \| &lt;redacted&gt; \|/);
 });
+
+test('flow docs: the cases of a switch, whose names cannot add anything to the page', () => {
+  const cases = [{ id: 'c1', op: 'equals', value: 'hunter2hunter2' }, { id: 'c2', op: 'gt', value: '5', name: '<img src=x> |"]; click n1 "javascript:alert(1)"' }, { id: 'c3', op: 'contains', value: 'z' }];
+  const f = { ...flow, nodes: [n('s', 'start'), n('w', 'switch', { value: '{{password}}', cases }), n('y', 'end'), n('z', 'end')], edges: [e('s', 'next', 'w'), e('w', 'c2', 'y'), e('w', 'other', 'z')] };
+  const md = make('markdown', f).content;
+  assert.match(md, /Takes the way of the first case that is true for `{{password}}`, or “other”:\n\n- equals "[^"]*"\n- /);
+  assert.match(md, /- contains "[^"]*"\n\nThen:/);
+  assert.match(md, /n2 -->\|"[^"\n]*"\| n3\n {2}n2 -->\|other\| n4/);
+  const html = make('html', f).content;
+  assert.match(html, />other<\/text>/);
+  for (const out of [md, html]) assert.doesNotMatch(out, /hunter2|<img/);
+});

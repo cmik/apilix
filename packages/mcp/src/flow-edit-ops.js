@@ -15,7 +15,7 @@ const { arrange, placeAfter } = require('@apilix/core/flow-layout');
 const coreRedact = require('@apilix/core/redact');
 const { internals } = require('./ops');
 const { findNode } = require('./model');
-const { publicFlow, maskFlow, cleanMessage } = require('./flow-ops');
+const { publicFlow, maskFlow, cleanMessage, comparedNames } = require('./flow-ops');
 
 const { begin, fail, isPlain, cleanName, newId, PLACEHOLDER } = internals;
 const { checkFlow, readFlows, findFlow, subFlows, flowContent, outputsOf, nodeLabel } = model;
@@ -81,8 +81,14 @@ function restore(given, shown, real, where, merge) {
       return row;
     });
   }
+  // a case is masked for what the block compares: something else there would show it
+  if (hidden(list(isPlain(shown) ? shown.cases : undefined)) && (has(given, 'cases') ? hidden(given.cases) : merge)
+    && COMPARED.some((key) => (has(given, key) || !merge) && !same(given[key], shown[key]))) refuse();
   return out;
 }
+
+/** What the cases of a Switch block are compared with. */
+const COMPARED = ['mode', 'value', 'pick', 'path', 'header'];
 
 /** Names that say a value is a credential. Others ("code", "key") are masked when read, but a condition must be able to compare them. */
 const CREDENTIAL_NAME = /pass(word|wd|phrase)|secret|token|authori[sz]ation|api[-_]?key|pwd|jwt|session[-_]?(id|key)|access[-_ ]?key|(client|sign(ing)?|encryption)[-_ ]?key|credential|cookie|private[-_]?key/i;
@@ -128,13 +134,17 @@ function noCredential(data, known, redactor, where) {
   const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
   const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
-    if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name).slice(0, 80)}"`);
+    if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name ?? 'value').slice(0, 80)}"`);
   }
   for (const { name, description } of [...fresh('inputs'), ...fresh('values')]) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
   for (const r of fresh('rules')) {
     const check = isPlain(r.assertion) ? r.assertion : r;
     const names = [r.name, check.name, check.path].filter((n) => typeof n === 'string');
     if ((!ORDER.test(check.op) && !isKind(check) && names.some((n) => underName(n, check.value))) || holdsCredential(check.value, redactor, { body: true })) refuse('a rule');
+  }
+  // the same case can be a credential once the block compares something else
+  for (const c of kept(...COMPARED) ? fresh('cases') : list(data.cases)) {
+    if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
@@ -266,7 +276,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const lost = altered(mine, data);
   if (lost.changed.length > 0) fail(`${where}: ${lost.changed.slice(0, 5).join('; ')}. Nothing was changed`);
   ignored.push(...lost.ignored.map((key) => `${block.id}.${key}`));
-  for (const key of ['rules', 'inputs', 'values']) {
+  for (const key of ['rules', 'cases', 'inputs', 'values']) {
     const gone = Array.isArray(raw[key]) && touched(key) ? raw[key].length - list(cleaned[key]).length : 0;
     if (gone > 0) ignored.push(`${block.id}.${key}: ${gone} that could not be read before ${gone === 1 ? 'is' : 'are'} gone`);
   }

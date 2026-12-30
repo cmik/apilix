@@ -25,7 +25,7 @@ const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
-const { checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
+const { caseLabel, checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -758,6 +758,20 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { rules, passed: match === 'any' ? rules.some((r) => r.passed) : rules.every((r) => r.passed) };
     }
 
+    /** A case of a Switch block, with the comparisons of a Condition: on a part of a response, on the whole body, or on a text. */
+    function isCase(d, { op, value: against }, text, found) {
+      const passes = (assertion, res) => evaluateAssertions([{ ...assertion, value: against }], res, { resolve })[0].passed;
+      const response = d.mode === 'response';
+      if (response && d.pick === 'body' && (op === 'equals' || op === 'not-equals')) return passes({ type: 'body', op: 'equals' }, { body: text }) === (op === 'equals');
+      let asList = Array.isArray(found);
+      if (!response) { try { asList = Array.isArray(JSON.parse(text)); } catch { /* a plain text */ } }
+      // what a list has is looked for as an item, the rest in its text
+      if (op === 'contains' && !asList) return passes({ type: 'body', op }, { body: text });
+      // a number, an object...: not by the way it is written. A text stays one, a long id too
+      if (response && typeof found !== 'string') return passes({ type: 'json', path: '$', op }, { body: asText(found) });
+      return checkVariable({ name: 'value', op, value: against }, { value: text }, resolve).passed;
+    }
+
     const run = {
       start(node) {
         for (const input of node.data.inputs) {
@@ -950,6 +964,28 @@ async function executePreparedFlowRun(prepared, options = {}) {
         }
         startTurn(d, frame);
         return { out: 'each', notes, message: `turn ${frame.index + 1} of ${frame.items.length}` };
+      },
+      /** The first case that is true. No value (a field that is not there, a variable that is not set) is no failure: it goes to "other". */
+      switch(node) {
+        const d = node.data;
+        const template = d.mode === 'response' ? '' : d.value;
+        let value;
+        let found; // before it is made a text
+        let missing = null;
+        if (d.mode === 'response') {
+          try { found = pickValue(d, responseOf(d.from)); value = asText(found); } catch (e) {
+            if (!(e instanceof BlockError)) throw e;
+            missing = withoutSecret(e.message, '', 'the response has no such value');
+          }
+        } else {
+          value = resolve(template);
+          if (value === template && /^\s*\{\{[^{}]*\}\}\s*$/.test(template)) missing = `${template.trim()} is not set`;
+        }
+        const untold = missing === null && (holdsSecret(template, value) || isQuiet(template, value));
+        const chosen = missing === null ? d.cases.find((c) => isCase(d, c, value, found)) : undefined;
+        // without a name, a case says what the value is
+        const way = !chosen ? 'other' : untold && !chosen.name ? `case ${d.cases.indexOf(chosen) + 1}` : withoutSecret(caseLabel(chosen), '', `case ${d.cases.indexOf(chosen) + 1}`);
+        return { out: chosen ? chosen.id : 'other', message: `${missing ?? (untold ? DOTS : value === '' ? '(empty)' : shown(value))} → ${way}` };
       },
       variable(node) {
         const d = node.data;

@@ -56,6 +56,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Request** | Sends a request of a collection, with its authentication, scripts, assertions and schemas. | success, failure |
 | **Wait until** | Sends a request again and again until its response is the one expected. See [Wait Until Something Is Ready](#wait-until-something-is-ready). | ready, timeout, failure |
 | **Condition** | Checks one or more rules on a response (status, header, JSON field, body, time: the same checks as the Assertions tab) or on a variable. | true, false |
+| **Switch** | Goes one of several ways after a value: a variable, a text with `{{variables}}`, or a part of a response. See [One of Several Ways](#one-of-several-ways). | one for each case, other |
 | **Loop** | Repeats what follows **each item**: for a list in a response, a list in a variable, or a number of times. Then goes on by **when done**. | each item, when done |
 | **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
 | **Flow** | Runs another flow of the workspace. See [A Flow in a Flow](#a-flow-in-a-flow). | success, failure |
@@ -82,6 +83,17 @@ In a loop named `item`:
 | `{{index}}` | Its position, from 0 |
 
 In scripts, read them with `apx.variables.get("token")`.
+
+## One of Several Ways
+
+A **Switch** block takes the place of a chain of conditions. It reads one value, then goes through its **cases** from top to bottom: the first one that is true decides where the flow goes.
+
+- A case is equal, not equal, contains, greater than, at least, less than or at most. What it compares with can use `{{variables}}`. *Greater* and *less* are for numbers.
+- Give a case a name to show it on its output; without one, the output shows the comparison.
+- **other** is taken when no case is true, and also when there is no value: the field is not in the response, or the variable is not set. The step says which.
+- An output without a link ends the path there, without a failure.
+- Links follow their case when you move it. Removing a case removes its link.
+- The step says which case was chosen. A secret value is shown as dots.
 
 ## Several Things at the Same Time
 
@@ -270,6 +282,7 @@ A workspace export holds its flows; the export of a single collection does not.
 |---|---|
 | Blocks in a flow | 200 |
 | Turns of a loop | 100 by default, 500 at most |
+| Cases of a Switch block | 10 |
 | Branches of a Parallel block | 2 to 8 |
 | Requests sent and scripts run at the same time | 10 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |

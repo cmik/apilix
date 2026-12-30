@@ -33,17 +33,20 @@ const MAX_LOOP = 500; // a flow stops after 1000 steps (see flow-runner.js), the
 const DEFAULT_LOOP = 100;
 const MAX_TOGETHER = 10; // turns of a loop at the same time
 const MAX_BRANCHES = 8;
+const MAX_CASES = 10; // of a Switch block
+const MAX_CASE_NAME = 60;
 const MAX_SCRIPT = 100000;
 const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
   request: ['success', 'failure'],
   wait: ['ready', 'timeout', 'failure'],
   condition: ['true', 'false'],
+  switch: [...Array.from({ length: MAX_CASES }, (_, i) => `c${i + 1}`), 'other'],
   loop: ['each', 'done'],
   parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
   flow: ['success', 'failure'],
@@ -52,9 +55,15 @@ const OUTPUTS = {
   delay: ['next'],
   end: [],
 };
-/** The outputs of one block: those of its kind, less the branches it does not have. */
+/** The ids of the cases of a Switch block as it is stored, in order: each names an output, so that a link follows its case. */
+function caseIds(data) {
+  const cases = isObject(data) && Array.isArray(data.cases) ? data.cases.slice(0, MAX_CASES) : [];
+  return [...new Set(cases.map((c) => (isObject(c) ? c.id : undefined)).filter((c) => c !== 'other' && OUTPUTS.switch.includes(c)))];
+}
+/** The outputs of one block: those of its kind, less the branches and the cases it does not have. */
 function outputsOf(node) {
   if (!node || !Object.prototype.hasOwnProperty.call(OUTPUTS, node.type)) return [];
+  if (node.type === 'switch') return [...caseIds(node.data), 'other'];
   if (node.type !== 'parallel') return OUTPUTS[node.type];
   const count = whole(isObject(node.data) ? node.data.branches : undefined, 2, MAX_BRANCHES, 2);
   return OUTPUTS.parallel.filter((out) => !out.startsWith('b') || Number(out.slice(1)) <= count);
@@ -64,6 +73,9 @@ const sendsRequest = (node) => !!node && (node.type === 'request' || node.type =
 /** Where a value is read in a response. */
 const PICKS = ['json', 'header', 'status', 'body'];
 const VALUELESS = new Set(['exists', 'not-exists']);
+/** How a case of a Switch block compares, and how it is written on its output. */
+const CASE_SIGN = { equals: '=', 'not-equals': '≠', contains: 'contains', gt: '>', gte: '≥', lt: '<', lte: '≤' };
+const CASE_OPS = Object.keys(CASE_SIGN);
 /** Names that would reach the prototype of an object used as a dictionary. */
 const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -198,6 +210,39 @@ function cleanRequest(d, say, ctx) {
   return { collectionId, requestId, name: text(d.name, 200) };
 }
 
+/** What stands on the output of a case: its name, or what it compares with. */
+function caseLabel(c) {
+  if (!isObject(c)) return '';
+  const name = text(c.name, MAX_CASE_NAME).trim();
+  if (name) return name;
+  const against = text(c.value, 200).replace(/\s+/g, ' ').trim();
+  if (!against) return c.op === 'not-equals' ? 'not empty' : 'empty';
+  return `${Object.prototype.hasOwnProperty.call(CASE_SIGN, c.op) ? CASE_SIGN[c.op] : '='} ${against.length > 40 ? `${against.slice(0, 40)}…` : against}`;
+}
+
+/** A case that is wrong stays, with its output: its link is not wrong too. */
+function cleanCases(list, say) {
+  const cases = Array.isArray(list) ? list : [];
+  if (cases.length === 0) say('has no case');
+  if (cases.length > MAX_CASES) say(`has more than ${MAX_CASES} cases`);
+  const seen = new Set();
+  const out = [];
+  for (const [i, raw] of cases.slice(0, MAX_CASES).entries()) {
+    const c = isObject(raw) ? raw : {};
+    const n = i + 1;
+    if (c.id === 'other' || !OUTPUTS.switch.includes(c.id)) { say(`case ${n} needs an id from c1 to c${MAX_CASES}`); continue; }
+    if (seen.has(c.id)) { say(`has two cases with the id ${c.id}`); continue; }
+    seen.add(c.id);
+    if (!CASE_OPS.includes(c.op)) say(`case ${n} has no comparison`);
+    const op = CASE_OPS.includes(c.op) ? c.op : 'equals';
+    const name = text(c.name, MAX_CASE_NAME).trim();
+    const against = value(c.value, MAX_TEXT, say, `case ${n} has a value`);
+    if (valueForgotten('json', op, against)) say(`case ${n} has no value to compare with`);
+    out.push({ id: c.id, ...(name ? { name } : {}), op, value: against });
+  }
+  return out;
+}
+
 function cleanRules(d, say) {
   const list = Array.isArray(d.rules) ? d.rules.slice(0, MAX_RULES) : [];
   if (list.length === 0) say('has no rule');
@@ -236,6 +281,13 @@ const CLEAN = {
   condition(d, say) {
     return cleanRules(d, say);
   },
+  // what is compared: a text with variables, or a part of a response; the first case that is true gives the way out
+  switch(d, say) {
+    if (d.mode !== undefined && d.mode !== 'value' && d.mode !== 'response') say('does not say what to compare');
+    const compared = d.mode === 'response' ? { mode: 'response', ...cleanSource(d, say) } : { mode: 'value', value: value(d.value, MAX_TEXT, say, 'has a value') };
+    if (compared.mode === 'value' && !compared.value.trim()) say('has nothing to compare');
+    return { ...compared, cases: cleanCases(d.cases, say) };
+  },
   loop(d, say) {
     if (d.mode !== undefined && !['list', 'count', 'variable'].includes(d.mode)) say('does not say what to go through');
     const out = { mode: ['count', 'variable'].includes(d.mode) ? d.mode : 'list', max: whole(d.max, 1, MAX_LOOP, DEFAULT_LOOP), together: whole(d.together, 1, MAX_TOGETHER, 1) };
@@ -273,7 +325,7 @@ const CLEAN = {
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', switch: 'Switch', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
 
 /** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
@@ -481,7 +533,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
-  NODE_TYPES, OUTPUTS, outputsOf, sendsRequest, PICKS, TYPE_LABEL,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
+  NODE_TYPES, OUTPUTS, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
   readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests,
 };

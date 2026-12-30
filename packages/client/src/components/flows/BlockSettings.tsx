@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { MAX_BRANCHES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
+import { CASE_OPS, MAX_BRANCHES, MAX_CASE_NAME, MAX_CASES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
@@ -96,6 +96,7 @@ export default function BlockSettings(props: BlockSettingsProps) {
         </>
       )}
       {node.type === 'condition' && <ConditionFields {...props} />}
+      {node.type === 'switch' && <SwitchFields {...props} />}
       {node.type === 'loop' && <LoopFields {...props} />}
       {node.type === 'parallel' && (
         <>
@@ -277,21 +278,65 @@ function PathField({ label, value, from, bodyOf, listsOnly, onChange }: { label:
   );
 }
 
+/** What to read, and in which response. */
+function ReadFields({ node: { data: d }, requestBlocks, bodyOf, onPatch }: Pick<BlockSettingsProps, 'node' | 'requestBlocks' | 'bodyOf' | 'onPatch'>) {
+  const pick = str(d.pick) || 'json';
+  return (
+    <>
+      <SourceField value={d.from} requestBlocks={requestBlocks} onChange={from => onPatch({ from }, 'from')} />
+      <Field label="Take"><select className={fieldClass} value={pick} onChange={e => onPatch({ pick: e.target.value }, 'pick')}><option value="json">a field of the body</option><option value="header">a header</option><option value="status">the status</option><option value="body">the whole body</option></select></Field>
+      {pick === 'json' && <PathField label="Field" value={d.path} from={d.from} bodyOf={bodyOf} onChange={path => onPatch({ path }, 'path')} />}
+      {pick === 'header' && <Field label="Header"><input className={fieldClass} value={str(d.header)} placeholder="location" onChange={e => onPatch({ header: e.target.value }, 'header')} /></Field>}
+    </>
+  );
+}
+
+const CASE_WORDS: Record<string, string> = { equals: 'is equal to', 'not-equals': 'is not equal to', contains: 'contains', gt: 'is greater than', gte: 'is at least', lt: 'is less than', lte: 'is at most' };
+
+/** A case keeps its id, which is its output, wherever it goes in the list: its link goes with it. */
+function SwitchFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: BlockSettingsProps) {
+  const d = node.data;
+  const cases = list(d.cases);
+  const put = (next: Data[], key = '') => onPatch({ cases: next }, key);
+  const patch = (i: number, change: Data, key: string) => put(cases.map((c, n) => (n === i ? { ...c, ...change } : c)), key && `case ${i} ${key}`);
+  const move = (i: number, to: number) => { const next = [...cases]; next.splice(to, 0, ...next.splice(i, 1)); put(next); };
+  const free = Array.from({ length: MAX_CASES }, (_, i) => `c${i + 1}`).find(id => !cases.some(c => c.id === id));
+  const small = 'shrink-0 rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-100 disabled:opacity-30';
+  return (
+    <div className="space-y-2">
+      <Field label="Compare"><select className={fieldClass} value={d.mode === 'response' ? 'response' : 'value'} onChange={e => onPatch({ mode: e.target.value }, 'mode')}><option value="value">a variable or a text</option><option value="response">a part of a response</option></select></Field>
+      {d.mode === 'response' ? <ReadFields node={node} requestBlocks={requestBlocks} bodyOf={bodyOf} onPatch={onPatch} />
+        : <Field label="Value"><VarInput className={fieldClass} value={str(d.value)} variableSuggestions={suggestions} placeholder="{{status}}" onChange={value => onPatch({ value }, 'value')} /></Field>}
+      {cases.map((c, i) => (
+        <div key={str(c.id) || i} className="space-y-1.5 rounded border border-slate-700 bg-slate-900/40 p-2" role="group" aria-label={`Case ${i + 1}`}>
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 text-[11px] font-medium text-slate-300">Case {i + 1}</span>
+            <button type="button" aria-label={`Move case ${i + 1} up`} title="Move up" className={small} disabled={i === 0} onClick={() => move(i, i - 1)}><Svg d="M6 15l6-6 6 6" className="h-3.5 w-3.5" /></button>
+            <button type="button" aria-label={`Move case ${i + 1} down`} title="Move down" className={small} disabled={i === cases.length - 1} onClick={() => move(i, i + 1)}><Svg d="M6 9l6 6 6-6" className="h-3.5 w-3.5" /></button>
+            <button type="button" aria-label={`Remove case ${i + 1}`} title="Remove" className={`${small} hover:text-red-400`} onClick={() => put(cases.filter((_, n) => n !== i))}><Svg d={ICON.trash} className="h-3.5 w-3.5" /></button>
+          </div>
+          <select aria-label="Comparison" className={fieldClass} value={str(c.op)} onChange={e => patch(i, { op: e.target.value }, '')}>
+            {!CASE_OPS.includes(str(c.op)) && <option value={str(c.op)}>Choose…</option>}
+            {CASE_OPS.map(op => <option key={op} value={op}>{CASE_WORDS[op] ?? op}</option>)}
+          </select>
+          <VarInput aria-label="Value of the case" className={fieldClass} placeholder="value or {{variable}}" value={str(c.value)} variableSuggestions={suggestions} onChange={value => patch(i, { value }, 'value')} />
+          <input aria-label="Name of the case" className={fieldClass} placeholder="Name on the output (optional)" maxLength={MAX_CASE_NAME} value={str(c.name)} onChange={e => patch(i, { name: e.target.value }, 'name')} />
+        </div>
+      ))}
+      <button type="button" className={buttonClass} disabled={!free || cases.length >= MAX_CASES} onClick={() => put([...cases, { id: free, op: 'equals', value: '' }])}>Add a case</button>
+      <p className="text-[11px] text-slate-500">The first case that is true wins. When none is, or when there is no value, the flow goes on by “other”; without a link there, this path ends. A link follows its case when it is moved.</p>
+    </div>
+  );
+}
+
 function VariableFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: BlockSettingsProps) {
   const d = node.data;
-  const pick = str(d.pick) || 'json';
   return (
     <>
       <Field label="Variable name" hint="Used in the next blocks as {{name}}"><input className={`${fieldClass} font-mono`} value={str(d.name)} placeholder="token" onChange={e => onPatch({ name: e.target.value }, 'name')} /></Field>
       <Field label="Value"><select className={fieldClass} value={d.mode === 'response' ? 'response' : 'value'} onChange={e => onPatch({ mode: e.target.value }, 'mode')}><option value="response">Read in a response</option><option value="value">A text</option></select></Field>
-      {d.mode === 'response' ? (
-        <>
-          <SourceField value={d.from} requestBlocks={requestBlocks} onChange={from => onPatch({ from }, 'from')} />
-          <Field label="Take"><select className={fieldClass} value={pick} onChange={e => onPatch({ pick: e.target.value }, 'pick')}><option value="json">a field of the body</option><option value="header">a header</option><option value="status">the status</option><option value="body">the whole body</option></select></Field>
-          {pick === 'json' && <PathField label="Field" value={d.path} from={d.from} bodyOf={bodyOf} onChange={path => onPatch({ path }, 'path')} />}
-          {pick === 'header' && <Field label="Header"><input className={fieldClass} value={str(d.header)} placeholder="location" onChange={e => onPatch({ header: e.target.value }, 'header')} /></Field>}
-        </>
-      ) : <Field label="Text"><VarInput className={fieldClass} value={str(d.value)} variableSuggestions={suggestions} placeholder="May hold {{variables}}" onChange={value => onPatch({ value }, 'value')} /></Field>}
+      {d.mode === 'response' ? <ReadFields node={node} requestBlocks={requestBlocks} bodyOf={bodyOf} onPatch={onPatch} />
+        : <Field label="Text"><VarInput className={fieldClass} value={str(d.value)} variableSuggestions={suggestions} placeholder="May hold {{variables}}" onChange={value => onPatch({ value }, 'value')} /></Field>}
     </>
   );
 }

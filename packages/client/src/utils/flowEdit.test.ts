@@ -20,6 +20,15 @@ describe('flow editing', () => {
     }
   });
 
+  it('a case of a switch keeps its link when it is moved, and takes it away with it', () => {
+    const cases = [{ id: 'c1', op: 'equals', value: 'a' }, { id: 'c2', op: 'equals', value: 'b' }];
+    let g: FlowGraph = { nodes: [n('s', 'start'), n('w', 'switch', { value: 'x', cases }), n('y', 'end'), n('z', 'end')], edges: [] };
+    g = connect(connect(connect(g, 'w', 'c1', 'y'), 'w', 'c2', 'z'), 'w', 'other', 'y');
+    expect(links(patchData(g, 'w', { cases: [cases[1], cases[0]] }))).toEqual(['w.c1>y', 'w.c2>z', 'w.other>y']);
+    expect(links(patchData(g, 'w', { cases: [cases[1]] }))).toEqual(['w.c2>z', 'w.other>y']);
+    expect(connect(g, 'w', 'c3', 'z')).toBe(g);
+  });
+
   it('an output has one link; nothing goes to the start, to itself or from an output that is not there', () => {
     let g = graph();
     g = connect(g, 'a', 'success', 'b');

@@ -8,7 +8,7 @@
  * Values flagged secret (`options.secretValues`) are always masked; literal credentials are redacted unless `includeCredentials`.
  */
 
-const { checkFlow, outputsOf, nodeLabel, sendsRequest, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
+const { caseLabel, checkFlow, outputsOf, nodeLabel, sendsRequest, readFlows, firstWords, TYPE_LABEL } = require('../flow-model');
 const { COLUMN, ROW, arrange } = require('../flow-layout');
 const { describeAssertion } = require('../assertions');
 const { encodedForms } = require('../script-secrets');
@@ -100,7 +100,8 @@ function walk(flow) {
   return { order: [...order].map((id) => byId.get(id)), next };
 }
 
-const outputLabel = (out) => ({ next: '', each: 'each item', done: 'when done' }[out] ?? out.replace(/^b(\d)$/, 'branch $1'));
+/** What stands on an output. The name of a case is a text of the user: to be escaped. */
+const outputLabel = (node, out) => ({ next: '', each: 'each item', done: 'when done' }[out] ?? (node.type === 'switch' && out !== 'other' ? caseLabel(node.data.cases.find((c) => c.id === out)) : out.replace(/^b(\d)$/, 'branch $1')));
 
 /**
  * What the renderers show. A sentence is a list of texts, `{ code }` and `{ step }` (a block, by its id).
@@ -144,6 +145,10 @@ function buildFlowDoc(raw, context, options) {
     const value = typeof a.value === 'string' ? compared(a.op, [a.name, ...namesOf(a.path)], a.value) : a.value;
     return [text(describeAssertion({ ...a, ...(value === undefined ? {} : { value }) })), ...(own ? [] : [', in ', ...response(r.from)])];
   };
+  /** What a case compares with, hidden when what is compared goes by the name of a credential. */
+  const caseNames = (d) => (d.mode === 'response' ? [d.header, ...namesOf(d.path)] : [...d.value.matchAll(/\{\{([^{}]*)\}\}/g)].flatMap((m) => namesOf(m[1])));
+  for (const n of flow.nodes) if (n.type === 'switch') n.data.cases = n.data.cases.map((c) => ({ ...c, ...(c.name ? { name: text(c.name) } : {}), value: compared(c.op, caseNames(n.data), c.value) }));
+  const caseOf = (c) => [...(c.name ? [`${c.name}: `] : []), describeAssertion({ type: 'json', path: '$', op: c.op, value: c.value }).slice('JSON $ '.length)];
   const valuesOf = (values) => values.map((v) => ({ name: text(v.name), value: named([v.name], v.value), description: text(v.description) }));
 
   const sends = (d) => {
@@ -158,6 +163,7 @@ function buildFlowDoc(raw, context, options) {
     request: (d) => [...sends(d),
       ...(d.retries > 0 ? [` When it fails, it is sent again up to ${count(d.retries, 'time')}, ${seconds(d.retryDelay)} apart.`] : [])],
     condition: (d) => [d.rules.length === 1 ? 'Checks that this is true:' : `Checks that ${d.match === 'any' ? 'one' : 'all'} of these ${d.match === 'any' ? 'is' : 'are'} true:`],
+    switch: (d) => ['Takes the way of the first case that is true for ', ...(d.mode === 'response' ? read(d) : [{ code: text(d.value) }]), ', or “other”:'],
     loop: (d) => [
       ...(d.mode === 'count' ? ['Repeats the steps of its first link ', { code: text(d.count) }, ' times'] : ['Repeats the steps of its first link for each item of ', ...(d.mode === 'variable' ? [variable(d.variable)] : read({ ...d, pick: 'json' }))]),
       `, ${d.max} turns at most${d.together > 1 ? `, ${d.together} at the same time` : ''}. The item is in `, variable(d.itemVar), ' and its position in ', variable(d.indexVar), '.'],
@@ -186,11 +192,11 @@ function buildFlowDoc(raw, context, options) {
     }
   }
   const steps = order.map((n) => {
-    const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(out), to: next.get(n.id).get(out) }));
+    const links = outputsOf(n).filter((out) => next.get(n.id).has(out)).map((out) => ({ label: outputLabel(n, out), to: next.get(n.id).get(out) }));
     const failsAlone = outputsOf(n).filter((out) => (out === 'failure' || out === 'timeout') && !next.get(n.id).has(out)).map((out) => `${out} → ${inBranch.has(n.id) ? 'the branch fails' : 'the flow fails'}`);
     return {
       id: n.id, number: number.get(n.id), label: label(n), type: n.type, kind: TYPE_LABEL[n.type], ...(n.note ? { note: text(n.note) } : {}),
-      sentence: tell[n.type](n.data), rules: (n.data.rules || []).map((r) => rule(r, n.type === 'wait')),
+      sentence: tell[n.type](n.data), rules: n.type === 'switch' ? n.data.cases.map(caseOf) : (n.data.rules || []).map((r) => rule(r, n.type === 'wait')),
       values: n.type === 'flow' ? valuesOf(n.data.inputs) : n.type === 'end' ? valuesOf(n.data.values) : [], links, failsAlone,
     };
   });
@@ -222,7 +228,7 @@ function buildFlowDoc(raw, context, options) {
 
 // ─── HTML ────────────────────────────────────────────────────────────────────
 
-const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444' };
+const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', switch: '#84cc16', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444' };
 const WIDTH = 208;
 const HEAD = 42;
 const LINE = 18;
@@ -258,7 +264,7 @@ function diagram(doc) {
     const outs = outputsOf(n);
     const drawn = `<title>${esc(label)}</title><rect class="b" x="${x}" y="${y}" width="${WIDTH}" height="${HEAD + LINE * outs.length}" rx="8"/><rect x="${x}" y="${y + 8}" width="4" height="22" rx="2" fill="${COLOR[n.type]}"/>`
       + `<text class="t" x="${x + 14}" y="${y + 18}">${step ? `${step}. ` : ''}${esc(short(label, 24))}</text><text class="k" x="${x + 14}" y="${y + 32}">${label === TYPE_LABEL[n.type] ? '' : TYPE_LABEL[n.type]}</text>`
-      + outs.map((out, i) => `<text class="o" text-anchor="end" x="${x + WIDTH - 10}" y="${y + HEAD + LINE * i + 7}">${outputLabel(out)}</text><circle cx="${x + WIDTH}" cy="${y + HEAD + LINE * i + 4}" r="3.5" fill="${COLOR[n.type]}"/>`).join('');
+      + outs.map((out, i) => `<text class="o" text-anchor="end" x="${x + WIDTH - 10}" y="${y + HEAD + LINE * i + 7}">${esc(short(outputLabel(n, out), 30))}</text><circle cx="${x + WIDTH}" cy="${y + HEAD + LINE * i + 4}" r="3.5" fill="${COLOR[n.type]}"/>`).join('');
     return step ? `<a href="#s${step}">${drawn}</a>` : `<g class="off">${drawn}</g>`;
   });
   const width = b.right - b.x + 60;
@@ -281,7 +287,7 @@ function renderFlowHtml(doc, options) {
     part('outputs', 'Outputs', doc.outputs.length > 0 && grid(['Name', 'Value', 'Description', 'Given by'], doc.outputs.map((v) => [`<code>${esc(v.name)}</code>`, esc(v.value), esc(v.description), step(v.step)]))),
     part('steps', 'Steps', doc.steps.map((s) => `<section class="req" id="s${s.number}"><h3>${s.number}. ${esc(s.label)}${s.label === s.kind ? '' : ` <span class="muted">${s.kind}</span>`}</h3>${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}<p>${say(s.sentence)}</p>`
       + (s.rules.length > 0 ? `<ul>${s.rules.map((r) => `<li>${say(r)}</li>`).join('')}</ul>` : '') + (s.values.length > 0 ? values(s.values, 'Value') : '')
-      + (s.links.length > 0 || s.failsAlone.length > 0 ? `<p class="muted">${[...s.links.map((l) => `${l.label ? `${l.label}` : 'then'} → ${step(l.to)}`), ...s.failsAlone].join('<br>')}</p>` : '') + '</section>').join('\n')),
+      + (s.links.length > 0 || s.failsAlone.length > 0 ? `<p class="muted">${[...s.links.map((l) => `${l.label ? esc(l.label) : 'then'} → ${step(l.to)}`), ...s.failsAlone].join('<br>')}</p>` : '') + '</section>').join('\n')),
     part('apart', 'Not linked to the start', doc.apart.length > 0 && `<p>These blocks do not run: ${doc.apart.map(esc).join(', ')}.</p>`),
     part('requests', 'Requests', doc.used.requests.length > 0 && grid(['Request', 'Collection', 'Used by'], doc.used.requests.map((r) => [`${esc(r.name)}<br><code>${esc(`${r.method} ${r.url}`.trim())}</code>`, esc(r.collection), steps(r.steps)]))),
     part('flows', 'Flows', doc.used.flows.length > 0 && grid(['Flow', 'About', 'Used by'], doc.used.flows.map((f) => [esc(f.name), esc(f.about), steps(f.steps)]))),
@@ -318,7 +324,7 @@ ${parts.map((p) => p.html).join('\n')}
 
 /** A text in a Mermaid label: written with codes, so that it cannot end the label, the line or the diagram. */
 const mermaidText = (s) => short(s.replace(/\s+/g, ' ').trim(), 60).replace(/["#<>&`\\;{}[\]()|]/g, (c) => `#${c.charCodeAt(0)};`);
-const SHAPE = { start: ['([', '])'], end: ['([', '])'], condition: ['{', '}'], loop: ['{{', '}}'], flow: ['[[', ']]'] };
+const SHAPE = { start: ['([', '])'], end: ['([', '])'], condition: ['{', '}'], switch: ['{', '}'], loop: ['{{', '}}'], flow: ['[[', ']]'] };
 
 function mermaid(doc) {
   const ids = new Map(doc.flow.nodes.map((n, i) => [n.id, `n${i + 1}`]));
@@ -328,7 +334,11 @@ function mermaid(doc) {
     // "1." would be read as a Markdown list
     return `  ${ids.get(n.id)}${open}"${step ? `${step} · ` : ''}${mermaidText(doc.labels.get(n.id))}"${close}`;
   });
-  for (const e of doc.flow.edges) lines.push(`  ${ids.get(e.from)} -->${outputLabel(e.out) ? `|${outputLabel(e.out)}|` : ''} ${ids.get(e.to)}`);
+  const byId = new Map(doc.flow.nodes.map((n) => [n.id, n]));
+  for (const e of doc.flow.edges) {
+    const said = outputLabel(byId.get(e.from), e.out);
+    lines.push(`  ${ids.get(e.from)} -->${said ? `|${/^[a-z0-9 ]+$/.test(said) ? said : `"${mermaidText(said)}"`}|` : ''} ${ids.get(e.to)}`);
+  }
   return ['```mermaid', 'flowchart LR', ...lines, '```'].join('\n');
 }
 
@@ -354,7 +364,7 @@ function renderFlowMarkdown(doc) {
     out.push(say(s.sentence));
     if (s.rules.length > 0) out.push(s.rules.map((r) => `- ${say(r)}`).join('\n'));
     if (s.values.length > 0) out.push(values(s.values, 'Value'));
-    const after = [...s.links.map((l) => `- ${l.label || 'then'} → ${inline(step(l.to))}`), ...s.failsAlone.map((x) => `- ${x}`)];
+    const after = [...s.links.map((l) => `- ${l.label ? inline(l.label) : 'then'} → ${inline(step(l.to))}`), ...s.failsAlone.map((x) => `- ${x}`)];
     if (after.length > 0) out.push(...(s.rules.length > 0 ? ['Then:'] : []), after.join('\n')); // or it would go on with the list of the rules
   }
   if (doc.apart.length > 0) out.push('## Not linked to the start', `These blocks do not run: ${doc.apart.map(inline).join(', ')}.`);

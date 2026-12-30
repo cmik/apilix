@@ -30,11 +30,11 @@ import FlowHistoryDialog from './FlowHistoryDialog';
 import FlowRunPanel from './FlowRunPanel';
 import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
-import { BLOCKS, BlockIcon, buttonClass, ICON, OUTPUT_LABEL, primaryClass, Svg } from './flowUi';
+import { BLOCKS, BlockIcon, buttonClass, ICON, outputLabel, primaryClass, Svg } from './flowUi';
 
 const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
 const SET_BY_FLOW = '(set by the flow)';
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
@@ -379,7 +379,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     <>
       {linkingFrom && (
         <div className="flex items-center gap-2 border-t border-orange-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200" role="status">
-          <span className="min-w-0 flex-1">Tap the block that comes after <strong>{nodeLabel(linkingFrom)}</strong>{OUTPUT_LABEL[linking!.out] ? ` (${OUTPUT_LABEL[linking!.out]})` : ''}</span>
+          <span className="min-w-0 flex-1">Tap the block that comes after <strong>{nodeLabel(linkingFrom)}</strong>{outputLabel(linkingFrom, linking!.out) ? ` (${outputLabel(linkingFrom, linking!.out)})` : ''}</span>
           {taken.has(`${linking!.out} ${linking!.id}`) && <button type="button" className={`${buttonClass} min-h-9`} onClick={() => { change(g => ({ ...g, edges: g.edges.filter(e => !(e.from === linking!.id && e.out === linking!.out)) })); setLinking(null); }}>Unlink</button>}
           <button type="button" className={`${buttonClass} min-h-9`} onClick={() => setLinking(null)}>Cancel</button>
         </div>

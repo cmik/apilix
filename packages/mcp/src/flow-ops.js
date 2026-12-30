@@ -87,6 +87,12 @@ function cleanTexts(v, redactor, scriptMax = MAX_SCRIPT_SHOWN, depth = 0, isScri
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanTexts(x, redactor, scriptMax, depth + 1, k === 'script')]));
 }
 
+/** What the value of a Switch block goes by: its variables, or the names in its path. */
+function comparedNames(d) {
+  const from = d.mode === 'response' ? [d.header, d.path] : [...String(d.value ?? '').matchAll(/\{\{([^{}]*)\}\}/g)].map((m) => m[1]);
+  return ['value', ...from.flatMap((name) => String(name ?? '').split(/[.[\]'"]+/))].filter(Boolean);
+}
+
 /**
  * The answer without credentials: what stands under a name that looks like one, whatever its length, and the passwords in
  * URLs. Done on this answer only: a value of a flow ("CARD_DECLINED" under `error.code`) must not be masked elsewhere.
@@ -108,6 +114,8 @@ function maskFlow(flow, redactor) {
     if (d.value !== undefined) out.value = named(d.name, d.value);
     for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value), ...(x.description ? { description: text(redactor.body(x.description)) } : {}) }));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
+    // a case compares with what the block reads: {{password}}, or a field of this name
+    if (Array.isArray(d.cases)) out.cases = d.cases.map((c) => ({ ...c, value: comparedNames(d).reduce((v, name) => named(name, v), c.value) }));
     return out;
   };
   /** The short ones are shown whole; the long ones share what is left. */
@@ -146,4 +154,4 @@ function sharedVariables(doc) {
   return rows;
 }
 
-module.exports = { cleanMessage, publicFlows, publicFlow, maskFlow, maskList, sharedVariables };
+module.exports = { cleanMessage, comparedNames, publicFlows, publicFlow, maskFlow, maskList, sharedVariables };
