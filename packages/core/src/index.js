@@ -48,6 +48,7 @@ const runPresets = require('./run-presets');
 const flowModel = require('./flow-model');
 const flowRunner = require('./flow-runner');
 const flowData = require('./flow-data');
+const flowDataRunner = require('./flow-data-runner');
 const runTags = require('./run-tags');
 const runReportHtml = require('./run-report-html');
 const inheritAuth = require('./inherit-auth');
@@ -88,7 +89,7 @@ module.exports = {
   prepareFlowRun: flowRunner.prepareFlowRun,
   executePreparedFlowRun: flowRunner.executePreparedFlowRun,
   readFlowData: flowData.readFlowData,
-  executeFlowDataRun: flowData.executeFlowDataRun,
+  executeFlowDataRun: flowDataRunner.executeFlowDataRun,
   checkFlow: flowModel.checkFlow,
   findFlow: flowModel.findFlow,
   readFlows: flowModel.readFlows,

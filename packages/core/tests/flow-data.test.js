@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { prepareFlowRun } = require('../src/flow-runner');
 const { stopFlow } = require('../src/flow-model');
-const { readFlowData, matchColumns, executeFlowDataRun, MAX_ROWS } = require('../src/flow-data');
+const { readFlowData, matchColumns, MAX_ROWS } = require('../src/flow-data');
+const { executeFlowDataRun } = require('../src/flow-data-runner');
 const { buildFlowJUnitReport } = require('../src/runner-reporters');
 
 let base; let server; let hits = [];

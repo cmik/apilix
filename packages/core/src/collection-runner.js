@@ -14,21 +14,11 @@ const {
   SCHEMA_MODES, normalizeSchemaMode, effectiveSchemaMode, resolveSchemaLink, buildSchemaTest, createSchemaChecker,
 } = require('./schema-link');
 const { applyInheritedAuth } = require('./inherit-auth');
+const { InputError } = require('./input-error');
 const { isResultFailed, collectFailedPairs } = require('./rerun-select');
 const { BudgetError, normalizeBudgets, buildBudgetTest } = require('./budgets');
 
 const MAX_RUN_RUNTIME_MS = 1800 * 1000;
-
-/**
- * Represents a client input error that should map to HTTP 400.
- * Thrown by prepareCollectionRun for missing/invalid payload fields.
- */
-class InputError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'InputError';
-  }
-}
 
 function generateRunId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2);

@@ -192,7 +192,7 @@ function prepareFlowRun(payload, options = {}) {
  *   With `options.tellVariables`, a step also has `variables`: those of the flow after it, and what it changed elsewhere
  *   (`{ name, scope, text?, change?: 'added'|'changed'|'removed', was? }`), or `variablesCut` once the run told too many.
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
- *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data.js).
+ *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data-runner.js).
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
  *   these blocks; `step: 'asked'` with `paused: false`: do one block, then pause again. Each of these pauses sends a `paused`

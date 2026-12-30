@@ -1,8 +1,7 @@
 'use strict';
 
-// A flow run once per row of a data file (CSV or JSON). Each column gives its value to the input of the Start block that
-// has its name; the others are variables of the flow. A row starts from the same variables and cookies as the first one:
-// nothing goes from a row to the next. Rows run one after the other, each with its own cleanup.
+// The data file (CSV or JSON) of a flow that runs once per row: see flow-data-runner.js. Without the engine, for the app to
+// show the file before the run.
 
 let parseCsv;
 try {
@@ -10,15 +9,12 @@ try {
 } catch (_) {
   parseCsv = require('csv-parse/dist/cjs/sync.cjs').parse; // the standalone binary, see collection-runner.js
 }
-const { InputError } = require('./collection-runner');
+const { InputError } = require('./input-error');
 const { variableNameError } = require('./flow-model');
-const { executePreparedFlowRun } = require('./flow-runner');
 
 const MAX_ROWS = 500;
 const MAX_COLUMNS = 100;
 const MAX_DATA_CHARS = 5_000_000;
-/** For all the rows, without the pauses. */
-const MAX_DATA_MS = 30 * 60 * 1000;
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -102,73 +98,4 @@ function matchColumns(flow, columns) {
   return columns.map((name) => ({ name, input: inputs.has(name) }));
 }
 
-/** The values of a row, of the columns to keep. */
-const valuesOf = (columns, row, keep) => Object.fromEntries(columns.map((c, i) => [c, row[i]]).filter(([c, value], i) => value !== null && keep(c, i)));
-
-/**
- * Run a flow once per row.
- * @param {object} prepared  Of `prepareFlowRun`.
- * @param {{ columns: string[], rows: Array<Array<string|null>> }} data
- * @param {object} [options]  Those of `executePreparedFlowRun`, and:
- *   `only`: the numbers of the rows to run (from 1); `bail`: stop at the first row that fails.
- *   Events: `run-id`, `data-start` (`{ rows, columns }`), then for each row `row-start` (`{ row, index, of }`), the events of the
- *   flow, `row-end` (`{ row, status, message, ... }`, as `flow-end`), and at the end `flow-end` with the whole.
- * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, total, passed, failed, skipped, durationMs, rows: object[] }>}
- *   `rows`: those that ran, `{ row, ...outcome, steps }`. `skipped`: those that did not, or were stopped.
- */
-async function executeFlowDataRun(prepared, data, options = {}) {
-  const { columns, rows } = checkFlowData(data);
-  const wanted = options.only === undefined ? rows.map((_, i) => i + 1) : [...new Set(options.only)].sort((a, b) => a - b);
-  if (wanted.length === 0 || !wanted.every((n) => Number.isInteger(n) && n >= 1 && n <= rows.length)) throw new InputError('The rows to run are not in the data');
-  const from = Date.now();
-  const { payload, runId } = prepared;
-  const isInput = matchColumns(prepared.flow, columns).map((c) => c.input);
-  const runState = options.runState || { paused: false, stopped: false };
-  const tell = (event, value) => { if (typeof options.onEvent === 'function') options.onEvent(event, value); };
-  const maxMs = options.maxDataMs || MAX_DATA_MS;
-  let left = maxMs;
-  const done = [];
-  let why = '';
-
-  tell('run-id', { runId });
-  tell('data-start', { rows: wanted.length, columns });
-  for (const [index, row] of wanted.entries()) {
-    // a Stop, a pause or a page that goes away gets its turn between rows that send nothing
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (runState.stopped) break;
-    const values = rows[row - 1];
-    tell('row-start', { row, index, of: wanted.length });
-    const { ranMs, ...outcome } = await executePreparedFlowRun({
-      ...prepared,
-      payload: {
-        ...payload,
-        inputs: { ...payload.inputs, ...valuesOf(columns, values, (_, i) => isInput[i]) },
-        variables: valuesOf(columns, values, (_, i) => !isInput[i]),
-      },
-    }, {
-      ...options,
-      runState,
-      maxRuntimeMs: Math.min(left, options.maxRuntimeMs || Infinity),
-      onEvent: (event, value) => { if (event !== 'run-id' && event !== 'flow-end') tell(event, value); },
-    });
-    done.push({ row, ...outcome });
-    const { steps: _steps, runId: _runId, ...told } = outcome;
-    void [_steps, _runId];
-    tell('row-end', { row, ...told });
-    left -= ranMs;
-    if (runState.stopped || index === wanted.length - 1) break;
-    if (left <= 0) { why = `the rows ran for more than ${Math.round(maxMs / 60000)} minutes`; break; }
-    if (options.bail && outcome.status === 'failed') { why = `stopped at row ${row}`; break; }
-  }
-
-  const count = (status) => done.filter((r) => r.status === status).length;
-  const [passed, failed] = [count('passed'), count('failed')];
-  const skipped = wanted.length - passed - failed;
-  const status = runState.stopped && skipped > 0 ? 'stopped' : failed > 0 || skipped > 0 ? 'failed' : 'passed';
-  const parts = [`${passed} of ${wanted.length} row${wanted.length === 1 ? '' : 's'} passed`, failed > 0 && `${failed} failed`, skipped > 0 && `${skipped} did not run to the end`].filter(Boolean);
-  const summary = { runId, status, message: `${parts.join(', ')}${why ? ` (${why})` : ''}`, total: wanted.length, passed, failed, skipped, durationMs: Date.now() - from };
-  tell('flow-end', summary);
-  return { ...summary, rows: done };
-}
-
-module.exports = { MAX_ROWS, MAX_COLUMNS, MAX_DATA_CHARS, readFlowData, checkFlowData, matchColumns, executeFlowDataRun };
+module.exports = { MAX_ROWS, MAX_COLUMNS, MAX_DATA_CHARS, readFlowData, checkFlowData, matchColumns };
