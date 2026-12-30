@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchWsdl } from '../api';
 import { parseWsdl, buildEnvelope, defaultEnvelope } from '../utils/wsdlUtils';
 import type { WsdlOperation } from '../utils/wsdlUtils';
@@ -56,6 +56,13 @@ export default function SoapPanel({
   onWsdlUrlChange,
 }: SoapPanelProps) {
   const [wsdlInput, setWsdlInput] = useState(wsdlUrl);
+  useEffect(() => setWsdlInput(wsdlUrl), [wsdlUrl]);
+  // The answer to a fetch must not reach the request opened meanwhile
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState('');
   const [operations, setOperations] = useState<WsdlOperation[]>([]);
@@ -71,6 +78,7 @@ export default function SoapPanel({
     setSelectedOp('');
     try {
       const xml = await fetchWsdl(url);
+      if (!shown.current) return;
       const ops = parseWsdl(xml);
       if (ops.length === 0) {
         setFetchError('No operations found in WSDL (or unsupported WSDL format).');
@@ -87,7 +95,7 @@ export default function SoapPanel({
 
   function labelOf(op: WsdlOperation): string {
     const alone = operations.filter(o => o.name === op.name).length === 1;
-    return alone ? op.name : `${op.name} (${op.soapAction || op.endpoint || op.namespace})`;
+    return alone ? op.name : `${op.name} (${[op.soapAction, op.endpoint].filter(Boolean).join(', ') || op.namespace})`;
   }
 
   // The selection is a position: two services can have an operation with the same name.

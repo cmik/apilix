@@ -246,4 +246,24 @@ describe('WSDL import: ports, namespaces and references', () => {
     const node = `<xs:complexType name="Node"><xs:sequence>${ID}<xs:element name="child"><xs:complexType><xs:complexContent><xs:extension base="t:Node"><xs:sequence><xs:element name="x" type="xs:int"/></xs:sequence></xs:extension></xs:complexContent></xs:complexType></xs:element></xs:sequence></xs:complexType>`;
     expect(flat(envelope(schema(node + get('<xs:element name="n" type="t:Node"/>'))))).toMatch(/<n><id>int<\/id><child><id>int<\/id><child>.*<\/child><x>int<\/x><\/child><\/n>/);
   });
+
+  it('does not mix a binding whose portType is in another file', () => {
+    const xml = file(schema(get(ID)), binding('B', 'soap', 'users') + binding('B2', 'soap12', 'orders').replace('tns:P', 'o:P2') + binding('B3', 'soap12', 'bills').replace('tns:P', 'o:P3'));
+    expect(parseWsdl(xml).map(o => [o.bodyElement, o.actions])).toEqual([['Get', { '1.1': 'users' }], [undefined, { '1.2': 'orders' }], [undefined, { '1.2': 'bills' }]]);
+  });
+
+  it('imports each service that offers the same portType', () => {
+    const xml = file(schema(get(ID)), binding('B', 'soap', 'a') + ['prod', 'test'].map(n => `<service name="${n}">${port('B', 'soap', `https://${n}.test/`)}</service>`).join(''));
+    expect(parseWsdl(xml).map(o => o.endpoint)).toEqual(['https://prod.test/', 'https://test.test/']);
+  });
+
+  it('uses the address of the WSDL when the port has an empty one', () => {
+    const xml = file(schema(get(ID)), binding('B', 'soap', 'a') + service(port('B', 'soap', '')));
+    expect(parseWsdlToCollection(xml, 'https://x.test/svc?wsdl').items[0].request?.url).toEqual({ raw: 'https://x.test/svc' });
+  });
+
+  it('writes no prefix for a reference to an element without a namespace', () => {
+    const text = envelope(schema(get('<xs:element ref="Foo"/>')).replace('<xs:schema', '<xs:schema xmlns=""') + schema('<xs:element name="Foo" type="xs:int"/>', ''));
+    expect(flat(text)).toContain('<tns:Get><Foo>int</Foo></tns:Get>');
+  });
 });

@@ -152,7 +152,7 @@ function parseSchemas(doc: Document): Schemas {
     if (ref) {
       const target = find(topElements, ref);
       if (!target) return { name: ref.local, type: '', namespace: ref.ns };
-      return { name: ref.local, namespace: ref.ns || target.ns, ...typeOf(target.el, target.ns, isQualified(target.el.parentElement)) };
+      return { name: ref.local, namespace: ref.ns || target.ns || (ns ? undefined : ''), ...typeOf(target.el, target.ns, isQualified(target.el.parentElement)) };
     }
     const name = el.getAttribute('name');
     if (!name) return null;
@@ -215,7 +215,7 @@ function parseSchemas(doc: Document): Schemas {
 
 const isQualified = (schema: Element | null): boolean => schema?.getAttribute('elementFormDefault') === 'qualified';
 
-interface WsdlBinding { el: Element; version?: SoapVersion; endpoint?: string; }
+interface WsdlBinding { el: Element; version?: SoapVersion; endpoint?: string; /** The service of its port. */ service?: Element; }
 
 /** The bindings to read, those of the service ports first and in their order. HTTP bindings only when there is no SOAP one. */
 function listBindings(doc: Document): WsdlBinding[] {
@@ -231,7 +231,7 @@ function listBindings(doc: Document): WsdlBinding[] {
     const el = byName.get(qname(port, port.getAttribute('binding'))?.local ?? '');
     if (!el) continue;
     used.add(el);
-    found.push({ el, version: versionOf(el), endpoint: childrenNamed(port, 'address').find(isSoapAddress)?.getAttribute('location') ?? undefined });
+    found.push({ el, service: port.parentElement ?? undefined, version: versionOf(el), endpoint: childrenNamed(port, 'address').find(isSoapAddress)?.getAttribute('location') ?? undefined });
   }
   for (const el of all) if (!used.has(el)) found.push({ el, version: versionOf(el) });
   const soap = found.filter(b => b.version);
@@ -239,7 +239,7 @@ function listBindings(doc: Document): WsdlBinding[] {
 }
 
 function isSoapAddress(el: Element): boolean {
-  return el.localName === 'address' && el.hasAttribute('location')
+  return el.localName === 'address' && !!el.getAttribute('location')?.trim()
     && (el.namespaceURI === WSDL_SOAP11_NS || el.namespaceURI === WSDL_SOAP12_NS);
 }
 
@@ -293,16 +293,18 @@ function readOperations(doc: Document): WsdlOperation[] {
     portTypes.set(pt.getAttribute('name') ?? '', own);
   }
 
-  const ops = new Map<Element | string, WsdlOperation>();
-  for (const { el: binding, version, endpoint } of listBindings(doc)) {
-    const portType = portTypes.get(qname(binding, binding.getAttribute('type'))?.local ?? '');
+  const ops: WsdlOperation[] = [];
+  const byPortType = new Map<Element | string, Array<{ op: WsdlOperation; service?: Element }>>();
+  for (const { el: binding, version, endpoint, service } of listBindings(doc)) {
+    const type = qname(binding, binding.getAttribute('type'));
+    const portType = type ? portTypes.get(type.local) : anyPortType;
     for (const op of childrenNamed(binding, 'operation')) {
       const name = op.getAttribute('name') ?? '';
       if (!name) continue;
       const soapAction = allDescendants(op).find(el => el.hasAttribute('soapAction'))?.getAttribute('soapAction') ?? '';
       // Operations with the same name are told apart by the name of their input
       const inputName = childrenNamed(op, 'input')[0]?.getAttribute('name');
-      const offered = portType?.get(name) ?? anyPortType.get(name) ?? [];
+      const offered = portType?.get(name) ?? [];
       const ptOp = offered.find(o => childrenNamed(o, 'input')[0]?.getAttribute('name') === inputName) ?? offered[0];
       const input = ptOp && childrenNamed(ptOp, 'input')[0];
       const message = (input && qname(input, input.getAttribute('message'))?.local) ?? '';
@@ -325,14 +327,20 @@ function readOperations(doc: Document): WsdlOperation[] {
         namespace = body?.getAttribute('namespace') ?? targetNs;
         inputParts = parts.map(p => ({ name: p.name, type: p.type }));
       }
-      // An operation of a portType is kept once, whatever the number of bindings that offer it
-      const key = ptOp ?? name;
-      const known = ops.get(key);
-      if (!known) ops.set(key, { name, soapAction, namespace, inputParts, bodyElement, complexTypes, version, endpoint, actions: version ? { [version]: soapAction } : {} });
-      else if (version && known.actions![version] === undefined) known.actions![version] = soapAction;
+      // An operation of a portType is kept once per service, whatever the number of bindings that offer it
+      const key = ptOp ?? `${type ? keyOf(type) : ''} ${name}`;
+      const same = byPortType.get(key) ?? [];
+      const known = same.find(o => !service || o.service === service)?.op;
+      if (known) {
+        if (version && known.actions![version] === undefined) known.actions![version] = soapAction;
+        continue;
+      }
+      const added: WsdlOperation = { name, soapAction, namespace, inputParts, bodyElement, complexTypes, version, endpoint, actions: version ? { [version]: soapAction } : {} };
+      ops.push(added);
+      byPortType.set(key, [...same, { op: added, service }]);
     }
   }
-  return [...ops.values()];
+  return ops;
 }
 
 // ─── Envelope builder ─────────────────────────────────────────────────────────
