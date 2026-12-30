@@ -466,6 +466,17 @@ test('sub-flow: it sees its inputs and gives back what its End block returns; th
   assert.deepEqual(out.steps.find((s) => s.type === 'request').path, [{ nodeId: 'a', flow: 'Sub in', step: 3 }]);
 });
 
+test('the message of a run does not quote what an input with the name of a secret was given', async () => {
+  const main = (message) => withInputs(flow([n('e', 'end', { status: 'failure', message })], 's>e'), { password: '', postal_code: '' });
+  const inputs = { password: 'hunter 22', postal_code: '75001' };
+  const said = async (message, more = {}) => (await run(main(message), { inputs, ...more })).message;
+  assert.equal(await said('refused with {{password}}'), 'refused with {{password}}');
+  assert.equal(await said('refused in {{postal_code}}'), 'refused in 75001');
+  const outer = flow([f_('a', 'in', { password: 'hunter 22' })], 's>a');
+  const inner = withInputs(sub('in', [n('e', 'end', { status: 'failure', message: 'no {{password}}' })], 's>e'), { password: '' });
+  assert.ok(!(await run(outer, { flows: [inner, outer] })).message.includes('hunter'));
+});
+
 test('sub-flow: its failure takes the failure output; an End block ends only the flow it is in', async () => {
   const bad = sub('bad', [r('x', 'missing')], 's>x');
   const says = sub('says', [par('p'), n('e', 'end', { status: 'failure', message: 'no stock', values: [{ name: 'why', value: 'empty' }] }), n('d', 'delay', { ms: 20 })], 's>p p.b1>d d>e');

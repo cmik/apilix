@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useApp } from '../../store';
 import type { ApilixFlow } from '../../types';
 import { flowScheduleReason } from '../../utils/scheduleFromFlow';
@@ -15,7 +15,9 @@ export default function FlowScheduleButton({ flow, compact }: { flow: ApilixFlow
   const [choosing, setChoosing] = useState(false);
   const own = all.filter(s => s.flowId === flow.id);
   const running = own.filter(s => s.enabled);
-  const reason = flowScheduleReason(flow, state, all);
+  const { collections, environments, flows } = state;
+  // the editor renders at each move of a block: the flow is not checked again for that
+  const reason = useMemo(() => flowScheduleReason(flow, { collections, environments, flows }, all), [flow, collections, environments, flows, all]);
   const blocked = webOnly ? 'Schedules need the local agent or the desktop app' : own.length === 0 ? reason : null;
   const title = blocked ?? (running.length > 0 ? `Scheduled every ${running.map(s => s.every).join(', ')}` : own.length > 0 ? 'Scheduled, paused' : 'Run this flow on an interval');
   const go = (scheduleId?: string) => dispatch({ type: 'SCHEDULE_FLOW', payload: { flowId: flow.id, ...(scheduleId ? { scheduleId } : {}) } });

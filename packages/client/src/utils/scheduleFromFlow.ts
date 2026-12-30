@@ -1,5 +1,4 @@
 import { checkFlow, sendsRequest, subFlows } from '@apilix/core/flow-model';
-import { isVarRefOnly } from '@apilix/core/redact';
 import type { ApilixFlow, AppState, CookieJar } from '../types';
 import { drawable } from './flowEdit';
 import { isSecretInput } from './flowInputs';
@@ -46,15 +45,16 @@ export function flowScheduleReason(flow: ApilixFlow, sources: Pick<Sources, 'col
 
 /**
  * `last`: the values typed for the last run (without the secret ones, which are not kept). `withData`: that run read a data file.
+ * `dropped`: the inputs whose value was not kept.
  */
-export function scheduleFromFlow(flow: ApilixFlow, sources: Sources, schedules: readonly Schedule[], last: Record<string, string> = {}, withData = false): FlowScheduleDraft {
+export function scheduleFromFlow(flow: ApilixFlow, sources: Sources, schedules: readonly Schedule[], last: Record<string, string> = {}, withData = false, dropped: readonly string[] = []): FlowScheduleDraft {
   const notes: FlowScheduleNote[] = [];
   const inputs: Array<[string, string]> = [];
   for (const { name, value } of flowInputs(flow)) {
     const typed = Object.prototype.hasOwnProperty.call(last, name) ? last[name] : '';
     // the same as in the Start block: left empty, it follows the block when it changes
     if (typed !== '') { if (typed !== value) inputs.push([name, typed]); }
-    else if (isSecretInput(name) && !isVarRefOnly(value)) notes.push({ input: name, text: `“${name}” looks like a secret: what you type for a run is not kept. Give its value below, or a {{variable}} of the environment${value === '' ? '' : ', unless the one of the Start block is right'}.` });
+    else if (dropped.includes(name) || (value === '' && isSecretInput(name))) notes.push({ input: name, text: `The value of “${name}” is not kept from a run: it may be a secret. Give it below, or a {{variable}} of the environment${value === '' ? '' : '; empty, the value of the Start block is used'}.` });
     else if (value === '') notes.push({ input: name, text: `“${name}” has no value: give one below, or it will be empty.` });
   }
   if (withData) notes.push({ text: 'The last run read a data file. A schedule cannot: the flow runs once each time, with the values below.' });

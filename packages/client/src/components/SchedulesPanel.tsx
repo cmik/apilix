@@ -8,7 +8,7 @@ import { addPreset, freePresetName, scheduleFromRun } from '../utils/scheduleFro
 import type { ScheduleDraft } from '../utils/scheduleFromRun';
 import { scheduleFromFlow } from '../utils/scheduleFromFlow';
 import type { FlowScheduleDraft } from '../utils/scheduleFromFlow';
-import { isSecretInput, lastInputs } from '../utils/flowInputs';
+import { droppedInputs, isSecretInput, lastInputs } from '../utils/flowInputs';
 import { getLaunch } from '../utils/flowData';
 import { flowRunKey } from '../utils/flowRun';
 import { useIsMobile } from '../utils/useIsMobile';
@@ -337,7 +337,7 @@ export default function SchedulesPanel() {
     if (!flow) { toast.warning('This flow no longer exists.'); return; }
     if (snap.schedules.length >= MAX_SCHEDULES) { toast.warning(`A workspace holds at most ${MAX_SCHEDULES} schedules: delete one first.`); return; }
     const workspaceId = state.activeWorkspaceId;
-    const flowDraft = scheduleFromFlow(flow, state, snap.schedules, lastInputs(workspaceId, flow.id), !!getLaunch(flowRunKey(workspaceId, flow.id)));
+    const flowDraft = scheduleFromFlow(flow, state, snap.schedules, lastInputs(workspaceId, flow.id), !!getLaunch(flowRunKey(workspaceId, flow.id)), droppedInputs(workspaceId, flow.id));
     const { name, environmentId, inputs } = flowDraft;
     setEditing({ schedule: { ...blank('', flow.id), name, ...(environmentId ? { environmentId } : {}), ...(inputs ? { inputs } : {}) }, isNew: true, flowDraft });
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -25,6 +25,7 @@ const { normalizeSchemaMode, schemaStatus, buildSchemaTest, createSchemaChecker 
 const { untrustedList } = require('./tls-trust');
 const { runScript, without } = require('./script-runtime');
 const { encodedForms } = require('./script-secrets');
+const { isSecretInput } = require('./docs/doc-redact');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
@@ -260,6 +261,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
   };
   /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
   let quietNoted = 0;
+  /** What the inputs with the name of a secret were given: not in the messages of the run, which alerts repeat. */
+  const askedSecrets = new Set();
+  const quotesInput = (text) => [...askedSecrets].some((value) => text.includes(value));
   const noteQuiet = (value) => {
     if (!options.tellVariables || quietNoted >= MAX_QUIET || value.length > 2000 || untold.has(value)) return;
     if (value.length < 20 && !(value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value))) return;
@@ -449,7 +453,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const withoutSecret = (text, template, instead) => {
       const asked = String(template ?? '');
       const names = [...protectedNames(), ...(options.tellVariables ? [...secretNames, ...quietNow()] : [])];
-      return holdsSecret('', text) || isQuiet('', text) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
+      return holdsSecret('', text) || isQuiet('', text) || quotesInput(text) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
@@ -808,6 +812,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const input of node.data.inputs) {
           const given = call.inputs.get(input.name);
           const value = given ? given.value : resolve(input.value);
+          if (isSecretInput(input.name) && String(value).trim().length >= 4) for (const form of encodedForms(String(value))) askedSecrets.add(form);
           setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value), (given && given.quiet) || isQuiet(input.value, value));
         }
         return { out: 'next' };
@@ -1044,7 +1049,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       },
       end(node) {
         const text = resolve(node.data.message);
-        const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) ? node.data.message : text;
+        const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) || quotesInput(text) ? node.data.message : text;
         const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value), quiet: isQuiet(v.value, value) }; });
         return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
       },
