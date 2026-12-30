@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isActive, type FlowRun, type RowRun } from '../../utils/flowRun';
-import { isSecretInput } from '../../utils/flowInputs';
-import { SECRET_MASK } from '../../utils/secretMask';
+import { rowTexts } from '../../utils/flowData';
 import { buttonClass, fieldClass, ICON, Svg } from './flowUi';
 
 /** More would not be read next to the steps. */
@@ -36,10 +35,11 @@ export default function FlowRows({ run, shown, phone, mask, onRow, onRerun }: {
     if (line.offsetTop - head < box.scrollTop) box.scrollTop = line.offsetTop - head;
     else if (line.offsetTop + line.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = line.offsetTop + line.offsetHeight - box.clientHeight;
   }, [shown, active, onlyFailed]);
+  const known = useMemo(() => new Map<RowRun['values'], string[]>(), [mask, data.columns]); // eslint-disable-line react-hooks/exhaustive-deps
   const cell = (r: RowRun, c: number): string => {
-    const value = r.values[c];
-    if (value === null || value === undefined) return '';
-    return mask && value && isSecretInput(data.columns[c]) ? SECRET_MASK : (mask ? mask(value.slice(0, 200)) : value.slice(0, 200));
+    let texts = known.get(r.values);
+    if (!texts) known.set(r.values, texts = rowTexts(data.columns, r.values.slice(0, data.columns.length), !!mask, mask));
+    return texts[c] ?? '';
   };
   const now = active && run.row !== undefined ? run.row : undefined;
   const again = !active && onRerun && failed.length > 0 && (

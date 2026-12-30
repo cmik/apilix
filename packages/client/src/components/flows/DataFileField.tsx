@@ -1,30 +1,37 @@
 import { useRef, useState } from 'react';
-import type { DataFile } from '../../utils/flowData';
-import { isSecretInput } from '../../utils/flowInputs';
-import { SECRET_MASK } from '../../utils/secretMask';
+import { rowTexts, type DataFile } from '../../utils/flowData';
 import { buttonClass, ICON, Svg } from './flowUi';
 
 const ROWS_SHOWN = 5;
 
 /** The data file of a run: chosen here, with its first rows and what the flow does with each column. */
-export default function DataFileField({ file, inputs, bail, onChange, onBail }: {
+export default function DataFileField({ file, inputs, bail, reading, onReading, onChange, onBail }: {
   file: DataFile | null;
   /** The names of the inputs of the flow. */
   inputs: string[];
   bail: boolean;
+  /** A file is being read: the run has to wait for it. */
+  reading: boolean;
+  onReading: (on: boolean) => void;
   onChange: (file: DataFile | null) => void;
   onBail: (on: boolean) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState('');
+  const latest = useRef(0);
   async function choose(chosen: File | undefined) {
     if (!chosen) return;
     setProblem('');
+    const mine = ++latest.current;
+    onReading(true);
     try {
       const { readDataFile } = await import('../../utils/flowDataFile');
-      onChange(await readDataFile(chosen));
+      const read = await readDataFile(chosen);
+      if (mine === latest.current) onChange(read);
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : String(e));
+      if (mine === latest.current) setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mine === latest.current) onReading(false);
     }
   }
   const count = file ? `${file.rows.length} row${file.rows.length === 1 ? '' : 's'}` : '';
@@ -35,8 +42,9 @@ export default function DataFileField({ file, inputs, bail, onChange, onBail }: 
       <div className="flex items-center gap-2">
         {file && <span className="min-w-0 truncate text-xs text-slate-200" title={file.name}>{file.name} <span className="text-slate-400">· {count}</span></span>}
         <button type="button" className={`${buttonClass} shrink-0`} onClick={() => picker.current?.click()}>{file ? 'Change' : 'Choose a CSV or JSON file'}</button>
-        {file && <button type="button" aria-label="Remove the data file" title="Remove" className="shrink-0 p-1 text-slate-300 hover:text-red-400" onClick={() => { setProblem(''); onChange(null); }}><Svg d={ICON.trash} className="h-4 w-4" /></button>}
+        {file && <button type="button" aria-label="Remove the data file" title="Remove" className="shrink-0 p-1 text-slate-300 hover:text-red-400" onClick={() => { latest.current++; onReading(false); setProblem(''); onChange(null); }}><Svg d={ICON.trash} className="h-4 w-4" /></button>}
       </div>
+      {reading && <p role="status" className="text-[11px] text-slate-400">Reading the file…</p>}
       {problem && <p role="alert" className="break-words text-xs text-red-300">{problem}</p>}
       {!file && <p className="text-[11px] text-slate-400">The flow runs once per row. A column gives its value to the input of the same name; any other is a variable of the flow.</p>}
       {file && (
@@ -53,7 +61,7 @@ export default function DataFileField({ file, inputs, bail, onChange, onBail }: 
               </thead>
               <tbody>
                 {file.rows.slice(0, ROWS_SHOWN).map((row, i) => (
-                  <tr key={i} className="border-t border-slate-800">{row.map((value, c) => <td key={c} className="max-w-[14rem] truncate whitespace-nowrap px-2 py-1 text-slate-300">{value === null ? <span className="text-slate-500">none</span> : isSecretInput(file.columns[c]) && value ? SECRET_MASK : value.slice(0, 200)}</td>)}</tr>
+                  <tr key={i} className="border-t border-slate-800">{rowTexts(file.columns, row).map((text, c) => <td key={c} className="max-w-[14rem] truncate whitespace-nowrap px-2 py-1 text-slate-300">{row[c] === null ? <span className="text-slate-500">none</span> : text}</td>)}</tr>
                 ))}
               </tbody>
             </table>

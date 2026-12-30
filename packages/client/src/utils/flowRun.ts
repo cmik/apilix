@@ -217,6 +217,10 @@ const endedRow = (run: FlowRun, status: RowRun['status'], message: string, durat
   row: run.row!, status, message, durationMs, failedStep, steps: run.steps, count: run.steps.length, nodes: run.nodes, taken: run.taken, values: run.data!.source?.[run.row! - 1] ?? [],
 });
 
+/** The row it was at when it was interrupted is not forgotten. */
+const withRunningRow = (run: FlowRun, status: RowRun['status'], message: string): FlowRun => (run.data && run.row !== undefined && !run.data.rows.some(r => r.row === run.row)
+  ? { ...run, data: { ...run.data, rows: [...run.data.rows, endedRow(run, status, message, 0)] } } : run);
+
 /** A run with one more event of the server. */
 export function applyFlowEvent(run: FlowRun, event: string, data: unknown): FlowRun {
   const now = { ...run, durationMs: Date.now() - run.startedAt };
@@ -255,7 +259,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
     const message = endMessage(end);
     return { ...now, at: undefined, cleaning: undefined, stoppedAt: undefined, failedStep: end.failedStep, status: end.status, message, durationMs: end.durationMs };
   }
-  if (event === 'error') return { ...now, at: undefined, status: 'failed', message: (data as { error: string }).error };
+  if (event === 'error') { const { error } = data as { error: string }; return { ...withRunningRow(now, 'failed', error), at: undefined, cleaning: undefined, stoppedAt: undefined, status: 'failed', message: error }; }
   return run;
 }
 
@@ -282,11 +286,9 @@ export async function startFlowRun(key: string, payload: Record<string, unknown>
   put(key, { status: 'running', message: '', runId: null, startedAt: Date.now(), durationMs: 0, steps: [], nodes: new Map(), taken: new Set(), secrets, ...(data ? { data: { ...data, rows: [] } } : {}) });
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
     if (ended) return;
-    let run = runs.get(key)!;
+    const run = runs.get(key)!;
     const nodes = new Map([...run.nodes].filter(([, n]) => n.state !== 'running'));
-    // the row it was at is not forgotten
-    if (run.data && run.row !== undefined && !run.data.rows.some(r => r.row === run.row)) run = { ...run, data: { ...run.data, rows: [...run.data.rows, endedRow({ ...run, nodes }, 'stopped', message, 0)] } };
-    put(key, { ...run, at: undefined, cleaning: undefined, stoppedAt: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes });
+    put(key, { ...withRunningRow({ ...run, nodes }, 'stopped', message), at: undefined, cleaning: undefined, stoppedAt: undefined, status, message, durationMs: Date.now() - run.startedAt });
     ended = runs.get(key);
   };
   try {

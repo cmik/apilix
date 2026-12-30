@@ -139,6 +139,8 @@ describe('a run', () => {
     const run = getFlowRun('rows')!;
     expect(run.data!.rows.map(r => [r.row, r.status, r.values[0], r.count])).toEqual([[1, 'passed', 'ada', 1], [2, 'failed', 'bob', 1], [3, 'stopped', 'eve', 0]]);
     expect([run.status, shown().row, shown().message]).toEqual(['failed', 2, 'no']);
+    const cut = applyFlowEvent({ ...run, status: 'running', data: { ...run.data!, rows: run.data!.rows.slice(0, 2) } }, 'error', { error: 'broken' });
+    expect(cut.data!.rows.map(r => [r.row, r.status, r.message])).toEqual([[1, 'passed', ''], [2, 'failed', 'no'], [3, 'failed', 'broken']]);
     // too much is kept: first the rows that passed
     const kept = trimRows([...run.data!.rows, { ...run.data!.rows[0], row: 4, steps: [step()] }], 1100);
     expect(kept.map(r => [r.row, !!r.cut, r.count])).toEqual([[1, true, 1], [2, false, 1], [3, false, 0], [4, false, 1]]);

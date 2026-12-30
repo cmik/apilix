@@ -1,5 +1,5 @@
 import { isSecretInput } from './flowInputs';
-import { encodedForms } from './secretMask';
+import { encodedForms, maskSecrets, SECRET_MASK } from './secretMask';
 
 // The data file a flow runs with, once per row. Kept in memory only: it is not in the workspace, so it is neither synced
 // nor exported, and has to be chosen again once the app is restarted.
@@ -17,4 +17,16 @@ export function setLaunch(key: string, launch: DataLaunch | undefined): void { i
 /** The values of a row that are not shown nor written, in each form a request can send them. */
 export function rowSecrets(columns: readonly string[], values: ReadonlyArray<string | null>): string[] {
   return [...new Set(columns.flatMap((name, i) => { const value = values[i] ?? ''; return isSecretInput(name) && value.trim().length >= 4 ? encodedForms(value) : []; }))];
+}
+
+const CELL_SHOWN = 200;
+/** The values of a row as a table shows them: a secret one is hidden, in the other columns too. */
+export function rowTexts(columns: readonly string[], values: ReadonlyArray<string | null>, masked = true, mask: (text: string) => string = t => t): string[] {
+  const own = new Set(masked ? rowSecrets(columns, values) : []);
+  return values.map((value, i) => {
+    if (!value) return '';
+    if (masked && isSecretInput(columns[i])) return SECRET_MASK;
+    // hidden before it is cut: the end of what is shown can be in the middle of a secret
+    return (masked ? mask(maskSecrets(value.slice(0, 20_000), own)) : value).slice(0, CELL_SHOWN);
+  });
 }
