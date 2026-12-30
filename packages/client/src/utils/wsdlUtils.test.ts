@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
-import { buildEnvelope, parseWsdl, parseWsdlToCollection } from './wsdlUtils';
+import { buildEnvelope, parseWsdl, parseWsdlToCollection, type WsdlOperation } from './wsdlUtils';
 
 const SOAP11 = 'http://schemas.xmlsoap.org/wsdl/soap/';
 const SOAP12 = 'http://schemas.xmlsoap.org/wsdl/soap12/';
 
-function wsdl({ prefix = 'soap', ns = SOAP11, extraNs = '', types = '', targetNs = 'urn:x', field = '<xs:element name="id" type="xs:int"/>' } = {}): string {
+function wsdl({ prefix = 'soap', ns = SOAP11, extraNs = '', field = '<xs:element name="id" type="xs:int"/>' } = {}): string {
   return `<?xml version="1.0"?>
-<definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:${prefix}="${ns}" ${extraNs} xmlns:tns="urn:x" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="${targetNs}">
-  <types><xs:schema>${types}<xs:element name="GetUser"><xs:complexType><xs:sequence>${field}</xs:sequence></xs:complexType></xs:element></xs:schema></types>
+<definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:${prefix}="${ns}" ${extraNs} xmlns:tns="urn:x" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:x">
+  <types><xs:schema><xs:element name="GetUser"><xs:complexType><xs:sequence>${field}</xs:sequence></xs:complexType></xs:element></xs:schema></types>
   <message name="In"><part name="p" element="tns:GetUser"/></message>
   <portType name="P"><operation name="GetUser"><input message="tns:In"/></operation></portType>
   <binding name="B" type="tns:P"><${prefix}:binding transport="http"/><operation name="GetUser"><${prefix}:operation soapAction="urn:get"/></operation></binding>
@@ -17,6 +17,8 @@ function wsdl({ prefix = 'soap', ns = SOAP11, extraNs = '', types = '', targetNs
 }
 
 const versionOf = (xml: string) => parseWsdlToCollection(xml).items[0].request?.body?.soap?.version;
+const operation = (over: Partial<WsdlOperation>): WsdlOperation =>
+  ({ name: 'GetUser', soapAction: '', namespace: 'urn:x', bodyElement: 'GetUser', inputParts: [], ...over });
 const isXml = (text: string) => !new DOMParser().parseFromString(text, 'text/xml').querySelector('parsererror');
 
 describe('WSDL import', () => {
@@ -39,7 +41,7 @@ describe('WSDL import', () => {
   });
 
   it('writes a valid envelope from a namespace with special characters', () => {
-    const [op] = parseWsdl(wsdl({ targetNs: 'http://x.test/?a=1&amp;b=&quot;2&quot;' }));
+    const op = operation({ namespace: 'http://x.test/?a=1&b="2"' });
     for (const v of ['1.1', '1.2'] as const) {
       const text = buildEnvelope(op, v);
       expect(text).toContain('xmlns:tns="http://x.test/?a=1&amp;b=&quot;2&quot;"');
@@ -48,7 +50,7 @@ describe('WSDL import', () => {
   });
 
   it('does not let a name of the file add elements', () => {
-    const [op] = parseWsdl(wsdl({ field: '<xs:element name="a&gt;&lt;b" type="x&lt;y"/>' }));
+    const op = operation({ inputParts: [{ name: 'a><b', type: 'x<y' }] });
     const text = buildEnvelope(op, '1.1');
     expect(text).toContain('<a__b>x&lt;y</a__b>');
     expect(isXml(text)).toBe(true);
@@ -57,7 +59,7 @@ describe('WSDL import', () => {
   it('keeps every valid name and repairs the others', () => {
     const cases = [['col\u00b7lecci\u00f3', 'col\u00b7lecci\u00f3'], ['a\u200cb', 'a\u200cb'], ['x-1.y', 'x-1.y'], ['1a', '_1a'], ['a:b', 'a_b'], ['a\u00bd', 'a_']];
     for (const [name, expected] of cases) {
-      const text = buildEnvelope(parseWsdl(wsdl({ field: `<xs:element name="${name}" type="xs:int"/>` }))[0], '1.1');
+      const text = buildEnvelope(operation({ inputParts: [{ name, type: 'int' }] }), '1.1');
       expect(text).toContain(`<${expected}>int</${expected}>`);
       expect(isXml(text)).toBe(true);
     }
@@ -71,9 +73,9 @@ describe('WSDL import', () => {
   });
 
   it('bounds the envelope when types multiply', () => {
-    const types = Array.from({ length: 40 }, (_, i) =>
-      `<xs:complexType name="T${i}"><xs:sequence><xs:element name="a" type="tns:T${i + 1}"/><xs:element name="b" type="tns:T${i + 1}"/></xs:sequence></xs:complexType>`).join('');
-    const [op] = parseWsdl(wsdl({ types, field: '<xs:element name="r" type="tns:T0"/>' }));
+    const complexTypes = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
+      [`T${i}`, [{ name: 'a', type: `T${i + 1}` }, { name: 'b', type: `T${i + 1}` }]]));
+    const op = operation({ complexTypes, inputParts: [{ name: 'r', type: 'T0' }] });
     const text = buildEnvelope(op, '1.1');
     expect(text.split('\n').length).toBeLessThan(5000);
     expect(text).toContain('not expanded, the envelope is too large');
