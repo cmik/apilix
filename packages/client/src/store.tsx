@@ -21,6 +21,7 @@ import { ensureIds as assignIds } from './utils/loadedShape';
 import { quarantineCollection, approveCollection, approveFlow, approveItem, approveRoutes, allReviewed, pendingScripts } from './utils/scriptQuarantine';
 import { setItemTagsInTree, withItemTags } from './utils/itemTags';
 import { setItemAssertionsInTree, withItemAssertions } from './utils/itemAssertions';
+import { forgetLostRuns } from './utils/flowRunHistory';
 import { onlyTokensChanged, renewCollections, renewItem } from './utils/oauthTokens';
 import { addToHistory, historyModeOf } from './utils/runHistory';
 import { createAiConfigPusher } from './utils/aiConfigPush';
@@ -1506,6 +1507,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  appStateNow.current = state;
+
+  // ── The past runs of flows that are no longer there ──────────────────────
+  // when a workspace is opened, not at once: what an agent deleted can still be undone
+  const cleaned = useRef('');
+  const flowsSeen = useRef<{ id: string; flows: unknown } | null>(null);
+  useEffect(() => {
+    if (!state.storageReady || !state.activeWorkspaceId || cleaned.current === state.activeWorkspaceId) return;
+    if (flowsSeen.current?.id !== state.activeWorkspaceId && flowsSeen.current?.flows === state.flows) return; // those of the workspace that was left
+    cleaned.current = state.activeWorkspaceId;
+    if (state.flows.length === 0) return; // it may be that the workspace could not be read
+    forgetLostRuns(state.activeWorkspaceId, new Set(state.flows.map(f => f.id))).catch(() => { /* the next time */ });
+  }, [state.flows, state.activeWorkspaceId, state.storageReady]);
+  useEffect(() => { flowsSeen.current = { id: state.activeWorkspaceId, flows: state.flows }; }); // after the one above
+
   // ── Debounced workspace persistence ──────────────────────────────────────
   const lastSavedRef = useRef<{ id: string; data: WorkspaceData } | null>(null);
   useEffect(() => {
@@ -1894,6 +1910,9 @@ export function useDatabases(): Array<{ id: string; name: string; type: string }
   const databases = ctx?.state.databases;
   return useMemo(() => (databases ?? []).map(d => ({ id: d._id, name: d.name, type: d.type })), [databases]);
 }
+
+/** The state as it is now, for what goes on after its page was left (the run of a flow). */
+export const appStateNow: { current: AppState | null } = { current: null };
 
 export function useApp() {
   const ctx = useContext(AppContext);

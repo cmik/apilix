@@ -7,6 +7,7 @@ import { firstWords } from '../utils/flowDocs';
 import { forgetInputs } from '../utils/flowInputs';
 import { duplicateFlow, freeName, newFlow } from '../utils/flowEdit';
 import { flowRunKey, getFlowRun, isActive, stopFlowRun, subscribeFlowRuns } from '../utils/flowRun';
+import { forgetRunsOf } from '../utils/flowRunHistory';
 import { listRequests } from '../utils/flowRequests';
 import { flowsUsing, getAskedRequest, searchFlows, showFlowsUsing, subscribeAskedRequest, withCallers } from '../utils/flowUse';
 import { getScheduleSnapshot } from '../utils/scheduleStore';
@@ -19,7 +20,7 @@ const FlowEditor = lazy(() => import('./flows/FlowEditor'));
 const opened = new Map<string, string>();
 
 function RunState({ runKey }: { runKey: string }) {
-  const status = useSyncExternalStore(subscribeFlowRuns, () => getFlowRun(runKey)?.status);
+  const status = useSyncExternalStore(subscribeFlowRuns, () => { const run = getFlowRun(runKey); return run?.past ? run.live?.status : run?.status; });
   if (!status) return null;
   return <span className={`shrink-0 text-[11px] font-medium ${status === 'passed' ? 'text-emerald-400' : status === 'failed' ? 'text-red-400' : status === 'stopped' ? 'text-slate-400' : 'text-orange-400'}`}>{status}</span>;
 }
@@ -90,7 +91,7 @@ export default function FlowsPanel() {
       </div>
       {deleting && (
         <ConfirmModal title="Delete the flow" message={`Delete "${deleting.name}"? Its requests stay in their collections.${isActive(getFlowRun(flowRunKey(workspaceId, deleting.id))) ? ' Its run is stopped.' : ''}${callers.length > 0 ? ` ${callers.length === 1 ? 'A flow runs it and will not start any more' : `${callers.length} flows run it and will not start any more`}: ${callers.slice(0, 5).map(f => `"${f.name}"`).join(', ')}${callers.length > 5 ? '…' : ''}.` : ''}${scheduled.length > 0 ? ` No longer run by the schedule${scheduled.length === 1 ? '' : 's'} ${scheduled.map(s => `"${s.name}"`).join(', ')}.` : ''}`} confirmLabel="Delete"
-          onConfirm={() => { void stopFlowRun(flowRunKey(workspaceId, deleting.id)); forgetInputs(workspaceId, deleting.id); forgetBreakpoints(workspaceId, deleting.id); dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
+          onConfirm={() => { void stopFlowRun(flowRunKey(workspaceId, deleting.id)); forgetInputs(workspaceId, deleting.id); forgetBreakpoints(workspaceId, deleting.id); forgetRunsOf(workspaceId, deleting.id, true).catch(() => { /* not readable */ }); dispatch({ type: 'FLOW_DELETE', payload: deleting.id }); setDeleting(null); }} onCancel={() => setDeleting(null)} />
       )}
     </div>
   );

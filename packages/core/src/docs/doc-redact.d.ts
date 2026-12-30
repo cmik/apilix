@@ -11,5 +11,5 @@ export function redactHeaderValue(name: string, value: unknown, includeCredentia
 export function redactUrlUserinfo(url: string, includeCredentials?: boolean): string;
 export function redactUrlQuery(url: string, includeCredentials?: boolean): string;
 export function redactUrl(url: string, includeCredentials?: boolean): string;
-export function redactUrlsInText(text: string, includeCredentials?: boolean): string;
+export function redactUrlsInText(text: string, includeCredentials?: boolean, prose?: boolean): string;
 export function redactBodyText(text: string, includeCredentials?: boolean): string;

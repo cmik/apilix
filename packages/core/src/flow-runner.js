@@ -191,7 +191,17 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const runState = options.runState || { paused: false, stopped: false };
   const collectSteps = options.collectSteps !== false;
   const maxSteps = Math.min(MAX_STEPS, options.maxSteps || MAX_STEPS);
-  const send = (event, data) => { if (typeof options.onEvent === 'function') options.onEvent(event, data); };
+  /** With `tellVariables`, the secret values seen so far come before the step: whoever keeps the results has to hide them. */
+  let secretsSent = 0;
+  const send = (event, data) => {
+    if (typeof options.onEvent !== 'function') return;
+    if ((event === 'step-end' || event === 'flow-end') && untold.size > secretsSent) {
+      const values = [...untold].slice(secretsSent).filter((value) => value.length >= 4);
+      secretsSent = untold.size;
+      if (values.length > 0) options.onEvent('secrets', { values });
+    }
+    options.onEvent(event, data);
+  };
 
   const graphOf = (f) => {
     const nodes = new Map(f.nodes.map((n) => [n.id, n]));

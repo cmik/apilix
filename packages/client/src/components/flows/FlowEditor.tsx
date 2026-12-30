@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { Background, Controls, MarkerType, ReactFlow, ReactFlowProvider, useOnViewportChange, useReactFlow, type Connection, type Edge, type NodeChangeset, type EdgeChangeset, type OnConnectEnd } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { checkFlow, MAX_NODES, nodeLabel, outputsOf, sendsRequest, subFlows } from '@apilix/core/flow-model';
-import { useApp } from '../../store';
+import { appStateNow, useApp } from '../../store';
 import type { ApilixFlow, FlowNode, FlowNodeType, RequestResponse } from '../../types';
 import { addBlock, arrange, BLOCK_DRAG_TYPE, canConnect, connect, copyBlocks, drawable, drawableEdges, freeOutput, moveBlocks, newNode, pasteBlocks, patchData, placeAfter, removeFrom, requestBefore, REQUEST_DRAG_TYPE, setLabel, setNote, wellFormed, type FlowGraph, type Point } from '../../utils/flowEdit';
 import { useFlowHistory } from '../../utils/flowHistory';
@@ -13,8 +13,9 @@ import { breakpointsOf, getBreakpoints, setBreakpoint, subscribeBreakpoints } fr
 import { knownSecrets, lastInputs, rememberInputs, secretInputNames, secretInputValues, withInputs } from '../../utils/flowInputs';
 import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
-import { blockOf, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
-import { maskDeep } from '../../utils/secretMask';
+import { blockOf, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, showPastRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
+import { historyOn, keepRun, readPastRun, type PastRun } from '../../utils/flowRunHistory';
+import { buildAllSecretValues, maskDeep, maskSecrets } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
 import { pendingFlowScripts, pendingScripts } from '../../utils/scriptQuarantine';
 import { findItemInTree } from '../../utils/treeHelpers';
@@ -25,6 +26,7 @@ import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
 import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
 import FlowDocsDialog from './FlowDocsDialog';
+import FlowHistoryDialog from './FlowHistoryDialog';
 import FlowRunPanel from './FlowRunPanel';
 import InputsDialog from './InputsDialog';
 import RequestPicker from './RequestPicker';
@@ -68,6 +70,9 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [writing, setWriting] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const latest = useRef(state);
+  latest.current = state;
   const [name, setName] = useState<string | null>(null);
   const [runHeight, setRunHeight] = useState(260);
   // phone: what the sheet under the canvas shows, the output being linked, the block to bring into view
@@ -227,7 +232,21 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       secrets,
       // read again during the run: a breakpoint can be set meanwhile, also in a flow it runs
       breakpoints: () => breakpointsOf(workspaceId, toRun, state.flows),
+      // with the secrets of before and of after: the run can have set one
+      onEnd: ended => {
+        const now = appStateNow.current ?? latest.current; // the editor can be closed since
+        if (!historyOn(now.settings) || (now.activeWorkspaceId === workspaceId && !now.flows.some(f => f.id === flow.id))) return;
+        keepRun(workspaceId, flow.id, ended, [...secrets, ...[state, latest.current, now].flatMap(s => [...knownSecrets(s)])]).catch(() => toast.error('This run could not be kept in the history.'));
+      },
     });
+  }
+  async function openPast(past: PastRun) {
+    const kept = await readPastRun(state.activeWorkspaceId, past.id);
+    if (!kept) { toast.error('The steps of this run are no longer there.'); return; }
+    if (!showPastRun(runKey, past, kept)) return;
+    setBrowsing(false);
+    setMenu(null);
+    setSheet('run');
   }
   const control = (act: (key: string) => Promise<void>) => () => { act(runKey).catch(e => toast.error((e as Error).message)); };
 
@@ -282,7 +301,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     return buildAllVariableSuggestions(vars);
   };
   const suggestions = useMemo(() => suggest('blocks'), [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(run?.steps ?? [])].reverse().find(s => s.result && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
+  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...((run?.live ?? run)?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
 
   function resizeRun(e: ReactMouseEvent) {
     e.preventDefault();
@@ -299,7 +318,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onNote={note => change(g => setNote(g, only.id, note), `${only.id} note`)} onOpenRequest={openRequest} />
   );
   const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
-  const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped ? null : step.result as unknown as RequestResponse);
+  const openStep = (collectionId: string, requestId: string, step: FlowStep) => openRequest(collectionId, requestId, step.bodyDropped || step.bodyCut ? null : step.result as unknown as RequestResponse);
 
   const blockItems = (id: string): Array<[string, () => void]> => [
     ...(breakpoints[id] === undefined ? [['Add a breakpoint', () => setPause(id, true)]] : [[breakpoints[id] ? 'Disable the breakpoint' : 'Enable the breakpoint', () => setPause(id, !breakpoints[id])], ['Remove the breakpoint', () => setPause(id, null)]]) as Array<[string, () => void]>,
@@ -409,6 +428,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         <span className="hidden truncate text-[11px] text-slate-500 md:inline" title="The environment of this flow: change it in the Start block">{environment ? environment.name : 'No environment'}</span>
         <div className="ml-auto flex items-center gap-1.5">
           <button type="button" className={buttonClass} title="What this flow is for" onClick={() => setWriting(true)}><Svg d={ICON.docs} className="h-3.5 w-3.5" />{phone ? 'Docs' : 'Documentation'}</button>
+          <button type="button" className={buttonClass} title="Past runs" aria-label="Past runs" onClick={() => setBrowsing(true)}><Svg d={ICON.history} className="h-3.5 w-3.5" />{!phone && 'History'}</button>
           {issues.length > 0 && (
             <div className="relative">
               <button type="button" aria-expanded={showProblems} className={`${buttonClass} ${errors.length > 0 ? '!border-amber-700 !text-amber-300' : ''}`} onClick={() => setShowProblems(s => !s)}>{errors.length > 0 ? `${errors.length} problem${errors.length > 1 ? 's' : ''}` : `${issues.length} warning${issues.length > 1 ? 's' : ''}`}</button>
@@ -517,6 +537,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       {exporting && <Suspense fallback={null}><FlowDocsExport flow={flow} onClose={() => setExporting(false)} /></Suspense>}
       {writing && <FlowDocsDialog name={flow.name} onExport={() => { setWriting(false); setExporting(true); }} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}
         onSave={text => { dispatch({ type: 'FLOW_UPDATE', payload: { id: flow.id, patch: { description: text || undefined, updatedAt: new Date().toISOString() } } }); setWriting(false); }} />}
+      {browsing && <FlowHistoryDialog workspaceId={state.activeWorkspaceId} flowId={flow.id} name={flow.name} on={historyOn(state.settings)} busy={active} shown={run?.past} onOpen={past => void openPast(past)} onClose={() => setBrowsing(false)}
+        mask={text => (state.settings?.maskSecrets === false ? text : maskSecrets(text, buildAllSecretValues(state.environments, state.globalVariables, state.globalVariableMeta)))} />}
       {asking && <InputsDialog name={flow.name} inputs={inputs} last={lastInputs(state.activeWorkspaceId, flow.id)} suggestions={suggest('inputs')} onRun={values => start(values)} onCancel={() => setAsking(false)} />}
       {run && !phone && (
         <>
