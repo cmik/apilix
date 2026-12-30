@@ -112,7 +112,7 @@ describe('WSDL import: ports, namespaces and references', () => {
     const xml = file(schema(get(ID)), '<portType name="H"><operation name="Get"/></portType>' + binding('BH', 'http', '', 'H') + binding('B', 'soap', 'a')
       + service(port('BH', 'http', 'https://x.test/http') + port('B', 'soap', 'https://x.test/soap')));
     expect(parseWsdlToCollection(xml).items[0].request?.url).toEqual({ raw: 'https://x.test/soap' });
-    expect(parseWsdl(xml)).toMatchObject([{ bodyElement: 'Get', versions: ['1.1'] }]);
+    expect(parseWsdl(xml)).toMatchObject([{ bodyElement: 'Get', actions: { '1.1': 'a' } }]);
   });
 
   it('uses the namespace of the schema that declares the body element', () => {
@@ -162,5 +162,58 @@ describe('WSDL import: ports, namespaces and references', () => {
     const text = buildEnvelope(parseWsdl(xml)[0], '1.1');
     expect(text).toContain('xmlns:tns="urn:rpc"');
     expect(text).toContain('<tns:Get>\n      <id/>');
+  });
+
+  const flat = (text: string) => text.replace(/\s+/g, '');
+
+  it('gives the action of each version', () => {
+    const [op] = parseWsdl(file(schema(get(ID)), binding('B11', 'soap', 'a11') + binding('B12', 'soap12', 'a12') + service(port('B12', 'soap12', 'https://x.test/ws') + port('B11', 'soap', 'https://x.test/basic'))));
+    expect(op).toMatchObject({ version: '1.2', soapAction: 'a12', actions: { '1.1': 'a11', '1.2': 'a12' } });
+  });
+
+  it('does not take an element or a type of another namespace', () => {
+    // t:Get is in a file that is not loaded; o:Get is another element
+    const text = envelope(schema(get(ID), 'targetNamespace="urn:other"'));
+    expect(text).toContain('xmlns:tns="urn:types"');
+    expect(text).toContain('<!-- parameters -->');
+    // a schema without a targetNamespace takes the one of the reference
+    expect(flat(envelope(schema(get(ID), '')))).toContain('xmlns:tns="urn:types"><soap:Header/><soap:Body><tns:Get><id>int</id>');
+  });
+
+  it('uses the target namespace for an element without a prefix', () => {
+    const xml = file('', binding('B', 'soap', 'a')).replace('element="t:Get"', 'element="Get"');
+    expect(buildEnvelope(parseWsdl(xml)[0], '1.1')).toContain('xmlns:tns="urn:svc"');
+  });
+
+  it('writes the fields of the base type first', () => {
+    const type = (name: string, base: string, field: string) => `<xs:complexType name="${name}"><xs:complexContent><xs:extension base="t:${base}"><xs:sequence>${field}</xs:sequence></xs:extension></xs:complexContent></xs:complexType>`;
+    const animal = `<xs:complexType name="Animal"><xs:sequence>${ID}</xs:sequence></xs:complexType>`;
+    expect(flat(envelope(schema(type('Dog', 'Animal', '<xs:element name="breed" type="xs:int"/>') + type('Puppy', 'Dog', '') + animal + get('<xs:element name="a" type="t:Puppy"/>'))))).toContain('<a><id>int</id><breed>int</breed></a>');
+    expect(flat(envelope(schema(type('Loop', 'Loop', ID) + get('<xs:element name="a" type="t:Loop"/>'))))).toContain('<a><id>int</id></a>');
+  });
+
+  it('reads nested choices and groups', () => {
+    const group = '<xs:group name="G"><xs:sequence><xs:element name="g" type="xs:int"/><xs:group ref="t:G"/></xs:sequence></xs:group>';
+    expect(flat(envelope(schema(group + get(ID + '<xs:choice><xs:element name="b" type="xs:int"/></xs:choice><xs:group ref="t:G"/><xs:element name="z" type="xs:int"/>'))))).toContain('<id>int</id><b>int</b><g>int</g><z>int</z>');
+  });
+
+  it('bounds groups that multiply', () => {
+    const groups = Array.from({ length: 60 }, (_, i) => `<xs:group name="G${i}"><xs:sequence><xs:group ref="t:G${i + 1}"/><xs:group ref="t:G${i + 1}"/></xs:sequence></xs:group>`).join('');
+    expect(envelope(schema(groups + get('<xs:group ref="t:G0"/>')))).toContain('<!-- parameters -->');
+  });
+
+  it('leaves the header parts out of the body', () => {
+    const op = (input: string) => file(schema(get(ID)), `<binding name="B" type="tns:P"><soap:binding/><operation name="Get"><soap:operation soapAction="a"/><input>${input}</input></operation></binding>`)
+      .replace('element="t:Get"/>', 'element="t:Get"/><part name="auth" element="t:Auth"/>');
+    for (const input of ['<soap:body parts="p"/>', '<soap:header message="tns:In" part="auth"/><soap:body/>']) {
+      expect(flat(buildEnvelope(parseWsdl(op(input))[0], '1.1'))).toContain('<tns:Get><id>int</id></tns:Get>');
+    }
+  });
+
+  it('keeps two different operations with the same name', () => {
+    const xml = file(schema(get(ID)), `<message name="In2"><part name="p" element="o:Get"/></message><portType name="P2"><operation name="Get"><input message="tns:In2"/></operation></portType>`
+      + binding('B', 'soap', 'a') + binding('B2', 'soap12', 'b', 'P2') + service(port('B', 'soap', 'https://x.test/users') + port('B2', 'soap12', 'https://x.test/orders')));
+    expect(parseWsdl(xml)).toMatchObject([{ namespace: 'urn:types', actions: { '1.1': 'a' } }, { namespace: 'urn:other', actions: { '1.2': 'b' } }]);
+    expect(parseWsdlToCollection(xml).items.map(i => (i.request?.url as { raw: string }).raw)).toEqual(['https://x.test/users', 'https://x.test/orders']);
   });
 });

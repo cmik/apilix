@@ -27,10 +27,11 @@ export interface WsdlOperation {
   /** SOAP version and address of the port that `soapAction` comes from: the first one that offers the operation. */
   version?: SoapVersion;
   endpoint?: string;
-  /** All the SOAP versions that offer the operation. */
-  versions?: SoapVersion[];
+  /** SOAPAction for each SOAP version that offers the operation. */
+  actions?: Partial<Record<SoapVersion, string>>;
 }
 
+const WSDL_NS = 'http://schemas.xmlsoap.org/wsdl/';
 const WSDL_SOAP11_NS = 'http://schemas.xmlsoap.org/wsdl/soap/';
 const WSDL_SOAP12_NS = 'http://schemas.xmlsoap.org/wsdl/soap12/';
 const XSD_NS = 'http://www.w3.org/2001/XMLSchema';
@@ -41,20 +42,6 @@ function allDescendants(root: Document | Element): Element[] {
 
 function byLocalName(root: Document | Element, localName: string): Element[] {
   return allDescendants(root).filter(el => el.localName === localName);
-}
-
-function findComplexTypeContainer(complexTypeEl: Element): Element | null {
-  const directContainer = Array.from(complexTypeEl.children).find(
-    c => c.localName === 'sequence' || c.localName === 'all' || c.localName === 'choice',
-  );
-  if (directContainer) return directContainer;
-
-  const extensionEl = byLocalName(complexTypeEl, 'extension')[0];
-  if (!extensionEl) return null;
-
-  return Array.from(extensionEl.children).find(
-    c => c.localName === 'sequence' || c.localName === 'all' || c.localName === 'choice',
-  ) ?? null;
 }
 
 // ─── Detection ────────────────────────────────────────────────────────────────
@@ -73,17 +60,32 @@ export function isWsdlContent(text: string, filename?: string): boolean {
 
 // ─── Parser ───────────────────────────────────────────────────────────────────
 
+/** Schema nodes read, and fields kept, for one type: groups that use each other several times multiply. */
+const MAX_TYPE_FIELDS = 2000;
+
 interface QName { ns: string; local: string; }
 
-/** Reads a "prefix:name" value with the prefixes in scope at `el`. */
+/**
+ * Reads a "prefix:name" value with the prefixes in scope at `el`. The namespace is empty when there is none, or when it
+ * is the one of WSDL itself (a name without prefix in a file whose default namespace is WSDL).
+ */
 function qname(el: Element, value: string | null): QName | null {
   if (!value) return null;
   const i = value.indexOf(':');
   const prefix = i < 0 ? null : value.slice(0, i).trim();
-  return { ns: el.lookupNamespaceURI(prefix) ?? '', local: value.slice(i + 1).trim() };
+  const ns = el.lookupNamespaceURI(prefix) ?? '';
+  return { ns: ns === WSDL_NS ? '' : ns, local: value.slice(i + 1).trim() };
 }
 
 const keyOf = (q: QName): string => `{${q.ns}}${q.local}`;
+
+/**
+ * Finds a declaration by "{namespace}name". Another namespace is never used instead: only a name without a namespace
+ * matches any declaration, and a schema without a targetNamespace (made to be included) matches any name.
+ */
+function find<T>(declared: Map<string, T>, q: QName): T | undefined {
+  return declared.get(keyOf(q)) ?? declared.get(q.ns ? keyOf({ ns: '', local: q.local }) : q.local);
+}
 
 const childrenNamed = (el: Element, localName: string): Element[] =>
   Array.from(el.children).filter(c => c.localName === localName);
@@ -105,18 +107,18 @@ function parseSchemas(doc: Document): Schemas {
   const schemas = byLocalName(doc, 'schema').map(el => ({ el, ns: el.getAttribute('targetNamespace') ?? '' }));
 
   // Names first, so that a type or an element can be used before it is declared.
-  const typeKeys = new Map<string, string>();
-  const topElements = new Map<string, { el: Element; ns: string }>();
+  interface Declared { key: string; el: Element; ns: string; }
+  const types = new Map<string, Declared>();
+  const groups = new Map<string, Declared>();
+  const topElements = new Map<string, Declared>();
+  const maps: Record<string, Map<string, Declared> | undefined> = { complexType: types, group: groups, element: topElements };
   for (const { el: schema, ns } of schemas) {
     for (const el of Array.from(schema.children)) {
       const local = el.getAttribute('name');
       if (!local) continue;
+      const declared = maps[el.localName];
       const key = keyOf({ ns, local });
-      if (el.localName === 'complexType') {
-        for (const k of [key, local]) if (!typeKeys.has(k)) typeKeys.set(k, key);
-      } else if (el.localName === 'element') {
-        for (const k of [key, local]) if (!topElements.has(k)) topElements.set(k, { el, ns });
-      }
+      if (declared) for (const k of [key, local]) if (!declared.has(k)) declared.set(k, { key, el, ns });
     }
   }
 
@@ -137,15 +139,15 @@ function parseSchemas(doc: Document): Schemas {
     }
     const q = qname(el, el.getAttribute('type'));
     if (!q) return { type: '' };
-    return { type: q.local, typeKey: q.ns === XSD_NS ? undefined : typeKeys.get(keyOf(q)) ?? typeKeys.get(q.local) };
+    return { type: q.local, typeKey: q.ns === XSD_NS ? undefined : find(types, q)?.key };
   }
 
   function readField(el: Element, ns: string, qualified: boolean): WsdlField | null {
     const ref = qname(el, el.getAttribute('ref'));
     if (ref) {
-      const target = topElements.get(keyOf(ref)) ?? topElements.get(ref.local);
+      const target = find(topElements, ref);
       if (!target) return { name: ref.local, type: '', namespace: ref.ns };
-      return { name: ref.local, namespace: target.ns, ...typeOf(target.el, target.ns, isQualified(target.el.parentElement)) };
+      return { name: ref.local, namespace: ref.ns || target.ns, ...typeOf(target.el, target.ns, isQualified(target.el.parentElement)) };
     }
     const name = el.getAttribute('name');
     if (!name) return null;
@@ -154,12 +156,43 @@ function parseSchemas(doc: Document): Schemas {
     return { name, namespace: hasNs ? ns : undefined, ...typeOf(el, ns, qualified) };
   }
 
+  /** The fields under a sequence, choice, all or group, at any depth and in their order. */
+  function collect(parent: Element, ns: string, qualified: boolean, out: WsdlField[], steps: { left: number }): void {
+    for (const c of Array.from(parent.children)) {
+      if (steps.left-- <= 0) return;
+      if (c.localName === 'element') {
+        const field = readField(c, ns, qualified);
+        if (field) out.push(field);
+      } else if (c.localName === 'sequence' || c.localName === 'choice' || c.localName === 'all') {
+        collect(c, ns, qualified, out, steps);
+      } else if (c.localName === 'group') {
+        const ref = qname(c, c.getAttribute('ref'));
+        const group = ref && find(groups, ref);
+        if (!group || openGroups.has(group.el)) continue;
+        openGroups.add(group.el);
+        collect(group.el, group.ns, isQualified(group.el.parentElement), out, steps);
+        openGroups.delete(group.el);
+      }
+    }
+  }
+  const openGroups = new Set<Element>();
+
+  const read = new Set<string>();
   function readType(typeEl: Element, key: string, ns: string, qualified: boolean): void {
-    if (complexTypes[key]) return;
-    const container = findComplexTypeContainer(typeEl);
-    if (!container) return;
-    const fields = childrenNamed(container, 'element').map(c => readField(c, ns, qualified)).filter(f => f !== null);
-    if (fields.length > 0) complexTypes[key] = fields;
+    if (read.has(key)) return; // also stops a type that extends itself
+    read.add(key);
+    const fields: WsdlField[] = [];
+    const content = childrenNamed(typeEl, 'complexContent')[0];
+    const extension = content && childrenNamed(content, 'extension')[0];
+    const base = extension && qname(extension, extension.getAttribute('base'));
+    const parent = base && find(types, base);
+    if (parent) {
+      // The fields of the base type come first
+      readType(parent.el, parent.key, parent.ns, isQualified(parent.el.parentElement));
+      fields.push(...(complexTypes[parent.key] ?? []));
+    }
+    collect(extension ?? (content && childrenNamed(content, 'restriction')[0]) ?? typeEl, ns, qualified, fields, { left: MAX_TYPE_FIELDS });
+    if (fields.length > 0) complexTypes[key] = fields.slice(0, MAX_TYPE_FIELDS);
   }
 
   for (const { el: schema, ns } of schemas) {
@@ -210,12 +243,26 @@ export function parseWsdl(xml: string): WsdlOperation[] {
   return doc.querySelector('parsererror') ? [] : readOperations(doc);
 }
 
+interface RawPart { name: string; type: string; element: QName | null; }
+
+/** The message parts that go in the SOAP body: those it lists, or all but those sent as headers. */
+function bodyParts(parts: RawPart[], message: string, body: Element | undefined, soapInput: Element[]): RawPart[] {
+  const listed = body?.getAttribute('parts');
+  if (listed != null) {
+    const names = new Set(listed.split(/\s+/));
+    return parts.filter(p => names.has(p.name));
+  }
+  const headers = new Set(soapInput
+    .filter(el => el.localName === 'header' && qname(el, el.getAttribute('message'))?.local === message)
+    .map(el => el.getAttribute('part')));
+  return parts.filter(p => !headers.has(p.name));
+}
+
 function readOperations(doc: Document): WsdlOperation[] {
   const { complexTypes, elements } = parseSchemas(doc);
   const targetNs = doc.documentElement.getAttribute('targetNamespace') ?? doc.documentElement.getAttribute('xmlns:tns') ?? '';
 
   // Build message-name → parts map (tracking element= vs type= references)
-  interface RawPart { name: string; type: string; element: QName | null; }
   const messages = new Map<string, RawPart[]>();
   for (const msg of byLocalName(doc, 'message')) {
     messages.set(msg.getAttribute('name') ?? '', childrenNamed(msg, 'part').map(p => ({
@@ -244,17 +291,13 @@ function readOperations(doc: Document): WsdlOperation[] {
     for (const op of childrenNamed(binding, 'operation')) {
       const name = op.getAttribute('name') ?? '';
       if (!name) continue;
-      const known = ops.get(name);
-      if (known) {
-        // Several bindings for the same operation: the first one is kept
-        if (version && !known.versions!.includes(version)) known.versions!.push(version);
-        continue;
-      }
-
       const soapAction = allDescendants(op).find(el => el.hasAttribute('soapAction'))?.getAttribute('soapAction') ?? '';
       const ptOp = portType?.get(name) ?? anyPortType.get(name);
       const input = ptOp && childrenNamed(ptOp, 'input')[0];
-      const parts = messages.get((input && qname(input, input.getAttribute('message'))?.local) ?? '') ?? [];
+      const message = (input && qname(input, input.getAttribute('message'))?.local) ?? '';
+      const soapInput = childrenNamed(op, 'input').flatMap(i => Array.from(i.children));
+      const body = soapInput.find(el => el.localName === 'body');
+      const parts = bodyParts(messages.get(message) ?? [], message, body, soapInput);
 
       let namespace: string;
       let inputParts: WsdlField[];
@@ -262,17 +305,20 @@ function readOperations(doc: Document): WsdlOperation[] {
       const elementRef = parts.length === 1 ? parts[0].element : null;
       if (elementRef) {
         // Document-literal: single part with element reference
-        const element = elements.get(keyOf(elementRef)) ?? elements.get(elementRef.local);
+        const element = find(elements, elementRef);
         bodyElement = elementRef.local;
-        namespace = element ? element.namespace ?? '' : elementRef.ns || targetNs;
+        namespace = elementRef.ns || (element ? element.namespace ?? '' : targetNs);
         inputParts = (element?.typeKey && complexTypes[element.typeKey]) || [];
       } else {
         // RPC-style or multi-part: use part names directly
-        const body = childrenNamed(op, 'input').flatMap(i => childrenNamed(i, 'body'))[0];
         namespace = body?.getAttribute('namespace') ?? targetNs;
         inputParts = parts.map(p => ({ name: p.name, type: p.type }));
       }
-      ops.set(name, { name, soapAction, namespace, inputParts, bodyElement, complexTypes, version, endpoint, versions: version ? [version] : [] });
+      // The same operation offered by several bindings is kept once; two services can also have different ones with one name
+      const key = JSON.stringify([name, namespace, bodyElement, inputParts.map(p => p.name)]);
+      const known = ops.get(key);
+      if (!known) ops.set(key, { name, soapAction, namespace, inputParts, bodyElement, complexTypes, version, endpoint, actions: version ? { [version]: soapAction } : {} });
+      else if (version && known.actions![version] === undefined) known.actions![version] = soapAction;
     }
   }
   return [...ops.values()];
