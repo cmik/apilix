@@ -748,6 +748,20 @@ test('variables: what is made from a secret is not told, also when scripts may r
   assert.deepEqual(changesIn(out.steps.find((o) => o.nodeId === 'p')), ['flow b added>••••••', 'flow z added>plain 12']);
 });
 
+test('variables: what a script copies from a secret, also in base64 or in an error, is not told; plain words are', async () => {
+  const environment = { accounts: JSON.stringify([{ key: 'k3y-of-one', active: true }]), pass: 'pa55-word', cvv: '123', flag: 'true' };
+  const f = flow([n('l', 'loop', { mode: 'variable', variable: 'accounts' }), code('x', 'const e = apx.environment; e.set("k", apx.flow.get("item.key")); e.set("basic", "Basic " + btoa("bob:" + e.get("pass"))); apx.flow.set("q", "?cvv=" + e.get("cvv")); e.set("n", "1234");', 'c1'),
+    n('d', 'variable', { name: 'done', mode: 'value', value: '{{flag}}' }), n('k', 'variable', { name: 'k2', mode: 'value', value: '{{k}}' }), n('i', 'condition', { rules: [{ on: 'variable', name: 'item.key', op: 'equals', value: 'zzz' }] }), code('y', 'throw new Error("bad " + apx.flow.get("item.key"))', 'c1'), n('e', 'end', { message: 'Done: {{flag}}' })],
+  's>l l>x x>d d>k k>i i.false>y l.done>e');
+  const out = await run(f, { environment, hiddenKeys: ['accounts', 'pass', 'cvv'] }, { tellVariables: true });
+  const told = JSON.stringify({ ...out, steps: out.steps.map((o) => ({ ...o, result: undefined })) }); // `result` is what the script itself wrote
+  assert.match(told, /quotes a secret/);
+  assert.ok(!/k3y|Ym9i|cvv=123/.test(told), told);
+  assert.deepEqual(changesIn(out.steps.find((o) => o.nodeId === 'd')), ['flow done added>true']);
+  const x = changesIn(out.steps.find((o) => o.nodeId === 'x'));
+  assert.ok(x.includes('environment n added>1234') && x.includes('environment k added>••••••') && x.includes('environment basic added>••••••'), x.join());
+});
+
 test('variables: a large variable does not slow each step down, and a form that holds a secret is not told', async () => {
   const environment = { pass: 'p@ss word!1', ...Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, `secret-number-${i}`])) };
   const f = flow([code('x', 'apx.flow.set("big", "x".repeat(3000000)); apx.flow.set("form", "password=p%40ss+word%211&a=1");', 'c1'), n('l', 'loop', { mode: 'count', count: '300', max: 500 }), n('v', 'variable', { name: 'i', mode: 'value', value: '{{index}}' })], 's>x x>l l>v');

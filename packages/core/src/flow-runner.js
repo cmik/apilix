@@ -38,6 +38,8 @@ const MAX_SHOWN = 200;
 /** Variables told with each step: characters of a value, names in a step, characters in the whole run. */
 const MAX_TOLD_VALUE = 500;
 const MAX_TOLD_NAMES = 200;
+/** Values made from secrets that are recognised wherever they go. */
+const MAX_QUIET = 500;
 const MAX_TOLD = 8_000_000;
 const DOTS = '••••••';
 
@@ -220,16 +222,31 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const secretNames = new Set([...(isObject(payload.secretKeys) ? Object.values(payload.secretKeys).flat() : payload.secretKeys || []), ...(Array.isArray(payload.hiddenKeys) ? payload.hiddenKeys : [])]);
   const untold = new Set();
   let longest = 0; // of these values
+  const note = (secret) => {
+    for (const form of secret.length < 4 ? [secret] : encodedForms(secret)) { untold.add(form); longest = Math.max(longest, form.length); }
+  };
   const noteSecret = (name, value) => {
     const secret = String(value ?? '');
-    if (!options.tellVariables || secret === '' || !secretNames.has(name) || untold.has(secret)) return;
-    for (const form of secret.length < 4 ? [secret] : encodedForms(secret)) { untold.add(form); longest = Math.max(longest, form.length); }
+    if (options.tellVariables && secret !== '' && secretNames.has(name) && !untold.has(secret)) note(secret);
+  };
+  /** What was made from a secret, or taken out of one: known by its value too, unless it can be a plain word or a number. */
+  let quietNoted = 0;
+  const noteQuiet = (value) => {
+    if (!options.tellVariables || quietNoted >= MAX_QUIET || value.length > 2000 || untold.has(value)) return;
+    if (value.length < 20 && !(value.length >= 6 && /\d/.test(value) && /[A-Za-z]/.test(value))) return;
+    quietNoted++;
+    note(value);
   };
   /** A value as it is told. Only what is shown is searched for secrets: a variable can hold a whole response. */
   const asTold = (value) => {
     const full = asText(value);
     const seen = full.length > MAX_TOLD_VALUE + longest ? full.slice(0, MAX_TOLD_VALUE + longest) : full;
-    for (const secret of untold) if (secret.length < 4 ? full === secret : seen.includes(secret)) return DOTS;
+    const words = new Set(seen.split(/[^A-Za-z0-9]+/));
+    // as in "Basic …": what base64 holds is as good as written
+    const decoded = (seen.match(/[A-Za-z0-9+/_-]{8,}/g) || []).map((run) => Buffer.from(run, 'base64').toString('utf8')).join('\n');
+    for (const secret of untold) {
+      if (secret.length < 3 ? full === secret : secret.length === 3 ? full === secret || words.has(secret) : seen.includes(secret) || decoded.includes(secret)) return DOTS;
+    }
     return full.length > MAX_TOLD_VALUE ? `${full.slice(0, MAX_TOLD_VALUE)}…` : full;
   };
   let told = 0;
@@ -315,22 +332,24 @@ async function executePreparedFlowRun(prepared, options = {}) {
     };
     /**
      * Flow variables made from one of `secretNames`: scripts may read them, but they are not shown. Kept apart from
-     * `hidden`, and by name: a plain word taken from a secret list is not a secret in another variable.
+     * `hidden`. A plain word taken from a secret list is not a secret in another variable (see noteQuiet).
      */
     const quiet = new Set(init.quiet);
     const quietNow = () => Object.keys(row()).filter((name) => { const frame = frameOf(name); return (frame ? frame.untold : quiet).has(name); });
     const isQuiet = (template, value) => {
       if (!options.tellVariables || (template && !template.includes('{{'))) return false;
       const vars = variables();
-      return [...secretNames, ...quietNow()].some((name) => {
+      const uses = (name) => template.includes(name) && has(vars, name) && String(vars[name] ?? '') !== '' && value.includes(String(vars[name]));
+      return asTold(value) === DOTS || quietNow().some(uses) || [...secretNames].some((name) => {
         const secret = has(vars, name) ? String(vars[name] ?? '') : '';
-        return secret !== '' && value.includes(secret) && (secret.length >= 4 || template.includes(name));
+        return secret.length >= 4 ? value.includes(secret) : uses(name);
       });
     };
     /** An error quotes the values, sometimes cut: not when one of them is protected. `template` is what was compared or read. */
     const withoutSecret = (text, template, instead) => {
       const asked = String(template ?? '');
-      return holdsSecret('', text) || (asked.includes('{{') && [...protectedNames()].some((name) => asked.includes(name))) ? instead : text;
+      const names = [...protectedNames(), ...(options.tellVariables ? [...secretNames, ...quietNow()] : [])];
+      return holdsSecret('', text) || isQuiet('', text) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
@@ -341,7 +360,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
       const shy = frame ? frame.untold : quiet;
-      if (secret || untoldToo) shy.add(name); else shy.delete(name);
+      if (secret || untoldToo) { shy.add(name); noteQuiet(asText(value)); } else shy.delete(name);
     };
     /** Take away a variable of the flow: the innermost one of this name. */
     const dropVariable = (name) => {
@@ -485,6 +504,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
       const untoldNames = values.filter(([name, value]) => frame.hidden.has(name) || frame.quiet || isQuiet('', value)).map(([name]) => name);
       frame.untold = new Set(untoldNames);
+      for (const [name, value] of values) if (frame.untold.has(name)) noteQuiet(asText(value));
     }
 
     /** What a lane that starts here knows. */
@@ -666,7 +686,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           if (rule.on === 'variable') {
             const checked = checkVariable(rule, variables(), resolve);
             if (!checked.error) return checked;
-            return { ...checked, error: isProtected(rule.name) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
+            return { ...checked, error: isProtected(rule.name) || (options.tellVariables && (secretNames.has(rule.name) || quietNow().includes(rule.name))) ? SECRET_RULE : withoutSecret(checked.error, rule.value, SECRET_RULE) };
           }
           const result = responseOf(rule.from);
           if (!result) return { name: describeAssertion(rule.assertion), passed: false, error: 'There is no response to read yet' };
