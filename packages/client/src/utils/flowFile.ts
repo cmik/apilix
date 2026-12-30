@@ -36,7 +36,7 @@ export function exportFlowToN8n(flow: ApilixFlow, state: Workspace & Pick<AppSta
   const environment = state.environments.find(e => e._id === chosen);
   const app: Partial<AppState['settings']> = state.settings ?? {};
   const leftOut = [app.proxyEnabled && 'the proxy', app.customCAs && 'the certificate authorities', app.clientCertificates?.length && 'the client certificates', app.tlsExceptions?.length && 'the servers trusted without a valid certificate'].filter((x): x is string => !!x);
-  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)], settings: { timeout: app.requestTimeout, followRedirects: app.followRedirects, sslVerification: app.sslVerification, leftOut } });
+  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)], settings: { timeout: app.requestTimeout, followRedirects: app.followRedirects, sslVerification: app.sslVerification, leftOut, checkDomains: app.checkDomains !== false } });
   return { content: JSON.stringify(workflow, null, 2), notes, masked, warnings };
 }
 

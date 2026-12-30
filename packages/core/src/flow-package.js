@@ -327,17 +327,18 @@ function prune(collection, wanted) {
 
 const codeOf = (events) => list(events).map((e) => { const exec = isObject(e.script) ? e.script.exec : ''; return Array.isArray(exec) ? exec.join('\n') : str(exec); });
 
-/** Every request of a collection, in order, with the codes that run with it. */
+/** Every request of a collection, in order, with the codes that run with it; `approved`: without those that wait for a review. */
 function requestsOf(collection) {
   const out = [];
-  const walk = (items, codes) => {
+  const walk = (items, codes, approved) => {
     for (const item of list(items)) {
       const own = [...codes, ...codeOf(item.event), ...codeOf(item.apilixPendingEvent)];
-      if (Array.isArray(item.item)) walk(item.item, own);
-      else out.push({ id: item.id, name: str(item.name), item, codes: own });
+      const live = [...approved, ...codeOf(item.event)];
+      if (Array.isArray(item.item)) walk(item.item, own, live);
+      else out.push({ id: item.id, name: str(item.name), item, codes: own, approved: live });
     }
   };
-  walk(collection.item, [...codeOf(collection.event), ...codeOf(collection.apilixPendingEvent)]);
+  walk(collection.item, [...codeOf(collection.event), ...codeOf(collection.apilixPendingEvent)], codeOf(collection.event));
   return out;
 }
 

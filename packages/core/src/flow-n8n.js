@@ -86,7 +86,7 @@ const code = (template, read) => partsOf(template).map((p) => (p.name === undefi
 
 /** A template as a part of an address or of a form. */
 function encodedPart(template, read) {
-  const safe = (text) => { try { return encodeURIComponent(text); } catch { return text; } };
+  const safe = (text) => { try { return text.split(REDACTED).map(encodeURIComponent).join(REDACTED); } catch { return text; } }; // a masked value is still seen as one
   return partsOf(template).some((p) => p.name !== undefined) ? { code: `encodeURIComponent(${code(template, read)})` } : { text: safe(template) };
 }
 const JSON_OR_NOTHING = '((t) => { try { return JSON.parse(t) } catch (e) { return undefined } })';
@@ -153,15 +153,15 @@ function convertFlow(raw, all, isMain) {
   const note = (block, text, kind = 'todo') => all.note(block ? prefix + nodeLabel(block) : prefix.slice(0, -2), text, kind);
 
   // ── nodes and links ──
-  /** `writes`: the variables it gives a value to (`{ [name]: expression }`); `shared`: in the environment, that all flows see; `response`: the block whose response it is. */
+  /** `writes`: the variables it gives a value to (`{ [name]: expression }`); `scopes`: of those a script keeps outside the flow (name -> 'environment', 'globals' or `collection <id>`); `response`: the block whose response it is. */
   function add(name, type, typeVersion, parameters, more = {}) {
     if (++all.count > MAX_N8N_NODES) throw new Error(`This flow makes more than ${MAX_N8N_NODES} nodes in n8n`);
     const base = name.replace(/[^\p{L}\p{N} .,:;?!()+/_#&-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Block';
     let own = base;
     for (let i = 2; names.has(own.toLowerCase()); i++) own = `${base} ${i}`;
     names.add(own.toLowerCase());
-    const { writes = {}, response, collection, shared = false, ...settings } = more;
-    const node = { name: own, type: `n8n-nodes-base.${type}`, typeVersion, parameters, settings: { executeOnce: true, ...settings }, writes, response, collection, shared, index: nodes.length };
+    const { writes = {}, response, collection, scopes, ...settings } = more;
+    const node = { name: own, type: `n8n-nodes-base.${type}`, typeVersion, parameters, settings: { executeOnce: true, ...settings }, writes, response, collection, scopes, index: nodes.length };
     nodes.push(node);
     return node;
   }
@@ -223,11 +223,10 @@ function convertFlow(raw, all, isMain) {
     note(null, again ? `${what} in several blocks of a loop: n8n can read that of an earlier turn. Correct the expressions that read it` : `${what} in several places: check the expressions that read it`, again ? 'todo' : 'check');
   }
   /**
-   * Reads `{{name}}` for one node. `collectionId`: of the request, whose variables come first. `onlyShared`: not the
-   * variables of the flow itself; `orNothing`: one without a value is not an empty text;
-   * `without`: the code for one that no block gives.
+   * Reads `{{name}}` for one node. `collectionId`: of the request, or that of the last one before; `orNothing`: a
+   * variable without a value is not an empty text.
    */
-  const reader = (node, block, collectionId, { onlyShared = false, orNothing = false, without } = {}) => (name, asWritten) => {
+  const reader = (node, block, collectionId, { orNothing = false } = {}) => (name, asWritten) => {
     if (/[{}]/.test(name)) return literal(asWritten || name);
     if (name.startsWith('$')) {
       const made = dynamicCode(name);
@@ -235,14 +234,26 @@ function convertFlow(raw, all, isMain) {
       note(block, `{{${name}}} has no equivalent: it is left as it is`);
       return literal(asWritten === undefined ? `{{${name}}}` : asWritten);
     }
-    const givesAs = (shared) => (n) => (n.shared !== shared ? undefined : Object.prototype.hasOwnProperty.call(n.writes, name) ? n.writes[name] : n.writesUnder && name.startsWith(n.writesUnder) ? n.reads(name) : undefined);
+    const gives = (n) => (n.scopes ? undefined : Object.prototype.hasOwnProperty.call(n.writes, name) ? n.writes[name] : n.writesUnder && name.startsWith(n.writesUnder) ? n.reads(name) : undefined);
     // a variable of the flow wins over one that a script keeps in the environment, whatever the order
-    const own = onlyShared ? { found: [], open: true } : givers(node, givesAs(false));
-    const kept = own.found.length > 0 && !own.open ? { found: [], open: false } : givers(node, givesAs(true));
-    if ((own.found.length > 1 || kept.found.length > 1) && !several.has(name)) { several.add(name); severalOf(own.found.length > 1 ? own.found : kept.found, `The variable "${name}" is given a value`); }
-    const otherwise = own.found.length > 0 && !own.open ? undefined : latest(kept, givesAs(true), kept.found.length === 0 || kept.open ? (without ? without(name) : valueFor(name, collectionId || collectionBefore(node, name), { onlyShared, orNothing })) : undefined);
-    return own.found.length === 0 ? otherwise : latest(own, givesAs(false), otherwise);
+    const own = givers(node, gives);
+    oneOf(name, own);
+    return latest(own, gives, own.found.length > 0 && !own.open ? undefined : (() => {
+      const from = collectionId || collectionBefore(node, name);
+      return readScopes(node, name, scopesOf(name, from), () => valueFor(name, from, { orNothing }));
+    })());
   };
+  const oneOf = (name, { found }) => { if (found.length > 1 && !several.has(name)) { several.add(name); severalOf(found, `The variable "${name}" is given a value`); } };
+  /** Where a script can keep a variable for the requests of this collection, the one that wins first. */
+  const scopesOf = (name, collectionId) => ['environment', ...(collectionId ? [`collection ${collectionId}`] : []), ...(fromCollections(name, collectionId).value === undefined ? ['globals'] : [])];
+  const inScope = (name, scope) => (n) => (n.scopes && n.scopes.get(name) === scope ? n.writes[name] : undefined);
+  /** Code that reads what a script kept, or `fallback()`. */
+  function readScopes(node, name, [scope, ...others], fallback) {
+    if (!scope) return fallback();
+    const from = givers(node, inScope(name, scope));
+    oneOf(name, from);
+    return latest(from, inScope(name, scope), from.found.length > 0 && !from.open ? undefined : readScopes(node, name, others, fallback));
+  }
   /** What a request node gave: its first output, since a failure can leave by the other. */
   const responseIn = (node) => `$(${literal(node.name)}).last(0)?.json`;
   /** The code that reads the response of a block, or the last one. */
@@ -316,17 +327,20 @@ function convertFlow(raw, all, isMain) {
     // one name can have a value for each collection, also when it has to be filled in: it may be a secret of that one
     const blank = value === '' || value === REDACTED;
     const owner = blank && found !== undefined ? collectionId : null;
+    const from = collectionId || null; // what a script keeps for one collection is not for the others
     let key = name;
-    for (let i = 1; known.has(key) && (known.get(key).input ? onlyShared || !inputs.has(name) || key !== name : known.get(key).text !== value || known.get(key).owner !== owner); i++) key = `${name} (${known.get(name).input && i === 1 ? 'environment' : collection || 'other'}${i > 1 ? ` ${i}` : ''})`;
+    for (let i = 1; known.has(key) && (known.get(key).input ? onlyShared || !inputs.has(name) || key !== name : known.get(key).text !== value || known.get(key).owner !== owner || (!isMain && known.get(key).from !== from)); i++) key = `${name} (${known.get(name).input && i === 1 ? 'environment' : collection || 'other'}${i > 1 ? ` ${i}` : ''})`;
     if (!known.has(key)) {
-      // the environment is common to the flows: the one that runs this one gives what it knows of it
-      if (!isMain) { asks.add(name); if (blank) blanks.set(blankName(name, owner), { name, owner }); }
-      known.set(key, { key, text: value, owner, value: () => (isMain ? emitParts([{ text: value }]) : `={{ ${field('', name)} ?? ${blank ? `${field('', blankName(name, owner))} ?? ` : ''}${literal(value)} }}`) });
+      // the environment is common to the flows: the one that runs this one gives what its scripts kept
+      const wider = scopesOf(name, from).map((scope) => ({ key: askName(name, scope), scope }));
+      if (!isMain) { for (const w of wider) asks.set(w.key, { name, scope: w.scope }); if (blank) blanks.set(blankName(name, owner), { name, owner }); }
+      known.set(key, { key, text: value, owner, from, value: () => (isMain ? emitParts([{ text: value }]) : `={{ ${wider.map((w) => field('', w.key)).join(' ?? ')} ?? ${blank ? `${field('', blankName(name, owner))} ?? ` : ''}${literal(value)} }}`) });
       if (blank) { if (isMain) all.missing.add(key); } else overridden(name);
     }
     return orNothing && found === undefined ? `(${ownValue(key)} || undefined)` : ownValue(key);
   }
-  const asks = new Set(); // what the flow that runs this one can give: a script there may have kept it
+  const asks = new Map(); // what a script of the flow that runs this one may have kept: name in the item -> { name, scope }
+  const askName = (name, scope) => `${name} (${scope})`;
   const blanks = new Map(); // and what has to be filled in there, for one collection or for all: name in the item -> { name, owner }
   const blankName = (name, owner) => `${name} (to fill in${owner ? `, ${owner}` : ''})`;
 
@@ -432,7 +446,8 @@ function convertFlow(raw, all, isMain) {
     const method = (str(r.method) || 'GET').toUpperCase();
     const other = [r.requestType === 'grpc' && 'gRPC', r.requestType === 'websocket' && 'WebSocket', r.mongodb && 'MongoDB', r.sql && 'SQL', r.database && 'database'].find(Boolean);
     if (other || !METHODS.includes(method)) return refuse(`A ${other || method.slice(0, 20)} request: use the node of n8n for it`);
-    if (entry.codes.some((c) => c.trim())) scriptNotes(block, entry);
+    if (entry.approved.some((c) => c.trim())) scriptNotes(block, entry);
+    if (entry.codes.length > entry.approved.length) note(block, 'Its scripts (or those of its folders) that wait for your review are left out');
     if (isObject(r.apilix) && list(r.apilix.schemaLinks).length > 0) note(block, 'The check of its response against a schema is left out');
     const node = add(label, 'httpRequest', 4.2, () => httpParameters(block, node, r, method, soft), { response: block.id, collection: collectionId, ...(stops ? {} : { onError: 'continueErrorOutput' }) });
     if (isObject(r.body) && (r.body.soap || (isObject(r.body.options) && isObject(r.body.options.raw) && r.body.options.raw.language === 'xml'))) note(block, 'n8n does not read a value in an XML response: add its XML node');
@@ -521,8 +536,9 @@ function convertFlow(raw, all, isMain) {
   /** The one thing of a script that is made again: a value of the JSON response kept in a variable. */
   function storedBy(entry) {
     const writes = {};
+    const scopes = new Map();
     let rest = false;
-    for (const codeText of entry.codes) {
+    for (const codeText of entry.approved) {
       const bodies = new Set();
       // a comment goes to the end of its line, whatever it holds
       const pieces = codeText.slice(0, 100000).split(/[\r\n\u2028\u2029]/).flatMap((row) => { const all = row.split(';').map((x) => x.trim()); const end = all.findIndex((x) => x.startsWith('//')); return end < 0 ? all : all.slice(0, end); });
@@ -530,13 +546,17 @@ function convertFlow(raw, all, isMain) {
         if (!line) continue;
         const json = /^(?:const|let|var) (\w{1,60})\s?=\s?(?:apx|pm)\.response\.json\(\)$/.exec(line);
         if (json) { bodies.add(json[1]); continue; }
-        const set = /^(?:apx|pm)\.(?:environment|globals|collectionVariables|variables)\.set\(\s?(["'])([^"'{}\\]{1,200})\1\s?,\s?((?:apx|pm)\.response\.json\(\)|\w{1,60})((?:\??\.[A-Za-z_]\w{0,99}|\[\d{1,9}\]){0,30})\s?\)$/.exec(line);
-        const steps = set && (set[3].endsWith('json()') || bodies.has(set[3])) ? access(parsePath(`$${set[4].replace(/\?/g, '')}`) || []) : null;
-        if (steps === null || set[2].startsWith('$')) { rest = true; break; } // what comes next can depend on it
-        writes[set[2].trim()] = steps;
+        const set = /^(?:apx|pm)\.(environment|globals|collectionVariables|variables)\.set\(\s?(["'])([^"'{}\\]{1,200})\2\s?,\s?((?:apx|pm)\.response\.json\(\)|\w{1,60})((?:\??\.[A-Za-z_]\w{0,99}|\[\d{1,9}\]){0,30})\s?\)$/.exec(line);
+        const steps = set && (set[4].endsWith('json()') || bodies.has(set[4])) ? access(parsePath(`$${set[5].replace(/\?/g, '')}`) || []) : null;
+        const name = set ? set[3].trim() : '';
+        // without a scope: the environment when it has the name, or the collection
+        const scope = !set ? '' : set[1] === 'environment' || set[1] === 'globals' ? set[1] : set[1] === 'variables' && all.elsewhere.has(name) ? 'environment' : 'collection';
+        if (steps === null || name.startsWith('$') || (scopes.has(name) && scopes.get(name) !== scope)) { rest = true; break; } // what comes next can depend on it
+        writes[name] = steps;
+        scopes.set(name, scope);
       }
     }
-    return { writes, rest };
+    return { writes, scopes, rest };
   }
   function scriptNotes(block, entry) {
     if (storedBy(entry).rest) note(block, 'Its scripts (or those of its folders) are not converted, or only their beginning: what they do has to be made again');
@@ -568,10 +588,10 @@ function convertFlow(raw, all, isMain) {
   }
   /** The variables that the script of a request takes out of its response. */
   function keep(block, entry, node, last = node) {
-    const { writes } = entry && node.type.endsWith('.httpRequest') ? storedBy(entry) : { writes: {} };
+    const { writes, scopes } = entry && node.type.endsWith('.httpRequest') ? storedBy(entry) : { writes: {} };
     if (Object.keys(writes).length === 0) return last;
     const set = setNode(`${nodeLabel(block)}: variables`, () => Object.entries(writes).map(([name, steps]) => [name, textOf(`${bodyJson(responseIn(node))}${steps}`)]), Object.keys(writes));
-    set.shared = true;
+    set.scopes = new Map([...scopes].map(([name, scope]) => [name, scope === 'collection' ? `collection ${block.data.collectionId}` : scope]));
     for (const name of Object.keys(writes)) kept.add(name);
     wire(last, 0, at(set));
     return set;
@@ -726,12 +746,10 @@ function convertFlow(raw, all, isMain) {
       if (!called) throw new Error(`${quoted(label)} runs a flow that is not there`);
       const passed = entry(block, setNode(`${label}: inputs`, () => {
         const read = reader(passed, block);
-        // what no script keeps: what this flow was given, or a value to fill in. Never that of a collection of this flow, which the other does not see
+        // under names of their own, never those of the inputs: only the scripts give them, here or in the flow that runs this one
         const received = (name) => field(`$(${literal(trigger.name)}).last()`, name);
-        if (!isMain) { for (const name of inner.asks) asks.add(name); for (const [key, blank] of inner.blanks) blanks.set(key, blank); }
-        const readShared = reader(passed, block, undefined, { onlyShared: true, without: (name) => (isMain ? 'undefined' : received(name)) });
-        const isKept = (name) => givers(passed, (n) => (n.shared && Object.prototype.hasOwnProperty.call(n.writes, name) ? true : undefined)).found.length > 0;
-        return [...d.inputs.map((i) => [i.name, emit(i.value, read)]), ...[...inner.asks].filter((name) => !d.inputs.some((i) => i.name === name) && (!isMain || isKept(name))).map((name) => [name, `={{ ${readShared(name)} }}`]),
+        if (!isMain) { for (const [key, ask] of inner.asks) asks.set(key, ask); for (const [key, blank] of inner.blanks) blanks.set(key, blank); }
+        return [...d.inputs.map((i) => [i.name, emit(i.value, read)]), ...[...inner.asks].filter(([, { name, scope }]) => !isMain || givers(passed, inScope(name, scope)).found.length > 0).map(([key, { name, scope }]) => [key, `={{ ${readScopes(passed, name, [scope], () => (isMain ? 'undefined' : received(key)))} }}`]),
           ...[...inner.blanks].map(([key, { name, owner }]) => [key, `={{ ${isMain ? valueFor(name, owner, { onlyShared: true }) : received(key)} }}`])];
       }, []));
       const failed = lazyIf(block, 'failure', after);
@@ -796,6 +814,7 @@ function convertFlow(raw, all, isMain) {
   if (cleanup) {
     const node = entry(cleanup, add(nodeLabel(cleanup), 'noOp', 1, {}));
     note(cleanup, 'It runs when the flow succeeds, not after an error: n8n has an "error workflow" for that');
+    note(cleanup, 'What fails in it is not reported: the workflow still ends as a success', 'check');
     if (!isMain) note(cleanup, 'What a flow returns is what its last node gives: here, one of the cleanup', 'check');
     cleaning = at(node);
     node.writes.flowStatus = '"passed"';
@@ -860,7 +879,7 @@ function readsText({ flows, collections }) {
 /**
  * @param {object} file  a flow file with its requests: what readFlowPackage() gives
  * @param {{ otherVariables?: Iterable<string> }} [options] the names that the environment and the globals give a value to: it wins over that of the collection;
- *   `settings`: those of the requests in the app (`timeout`, `followRedirects`, `sslVerification`), and the names of those that n8n has to be given (`leftOut`)
+ *   `settings`: those of the requests in the app (`timeout`, `followRedirects`, `sslVerification`), and the names of those that n8n has to be given (`leftOut`); `checkDomains`: are they kept to the allowed domains?
  * @returns {{ workflow: object, notes: Array<{ block: string, text: string, kind: 'todo'|'check' }> }}
  *   `todo`: what is not converted, or has to be filled in; `check`: what does not work quite the same way
  * @throws {Error} with a message for the user
@@ -875,12 +894,13 @@ function flowToN8n(file, { otherVariables = [], settings = {} } = {}) {
   };
   const { workflow } = convertFlow(file.flow, all, true);
   if (readsText(file)) all.note('', 'The text of a JSON response is not kept as it was received: its spaces and line breaks are lost where the whole body is read', 'check');
-  const { leftOut = [] } = settings;
+  const { leftOut = [], checkDomains } = settings;
+  if (checkDomains) all.note('', 'Nothing limits the domains the requests are sent to: the allowed domains of the collections are not in the export', 'check');
   if (leftOut.length > 0) all.note('', `Settings of Apilix that are not in the export, to set in n8n: ${leftOut.join(', ')}`, 'todo');
   if (all.missing.size > 0) all.note('Values', `Fill in: ${[...all.missing].slice(0, 20).join(', ')}${all.missing.size > 20 ? '…' : ''}`, 'todo');
   const masked = JSON.stringify(workflow).split(REDACTED).length - 1;
   if (masked > 0) all.note('', `Replace the ${masked} masked value${masked === 1 ? '' : 's'} (<redacted>), better with credentials of n8n`, 'todo');
-  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'n8n reads a JSON response itself: whole numbers of more than 15 digits are rounded, an empty one becomes an empty object, and one that cannot be read is an error. What comes as a file (application/octet-stream) cannot be read by the next blocks, nor a value in an XML response without the XML node of n8n', 'check');
+  if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'n8n reads a JSON response itself: whole numbers of more than 15 digits are rounded, an empty one becomes an empty object, and so does one that cannot be read when the request has checks or a failure link (it is an error otherwise). What comes as a file (application/octet-stream) cannot be read by the next blocks, nor a value in an XML response without the XML node of n8n', 'check');
   if (JSON.stringify(workflow).includes('n8n-nodes-base.httpRequest')) all.note('', 'The cookies that a response sets are not sent again by the next requests', 'check');
   notes.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'todo' ? -1 : 1));
   const lines = (kind) => notes.filter((n) => n.kind === kind).slice(0, 40).map((n) => `- ${n.block ? `**${plain(n.block)}**: ` : ''}${plain(n.text)}`);

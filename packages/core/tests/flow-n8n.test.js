@@ -97,7 +97,7 @@ test('a flow run by a flow that another one runs keeps the values of its collect
   const m = JSON.parse(w.nodes.find((x) => x.type.endsWith('.executeWorkflow')).parameters.workflowJson);
   assert.ok(!JSON.stringify(m.nodes.find((x) => x.name.endsWith(': inputs'))).includes('Values'));
   const l = JSON.parse(m.nodes.find((x) => x.type.endsWith('.executeWorkflow')).parameters.workflowJson);
-  assert.equal(byName(l, 'Values').parameters.assignments.assignments[0].value, '={{ $json.base ?? "http://two" }}');
+  assert.equal(byName(l, 'Values').parameters.assignments.assignments[0].value, '={{ $json["base (environment)"] ?? $json["base (collection two)"] ?? "http://two" }}');
 });
 
 test('the settings n8n has to be given are named', () => {
@@ -136,6 +136,19 @@ test('a secret to fill in is asked for each collection, and goes to its requests
   assert.match(values.token, /\(to fill in, one\)/);
   assert.match(values['token (two)'], /\(to fill in, two\)/);
   assert.match(byName(l, 'two').parameters.headerParameters.parameters[0].value, /token \(two\)/);
+});
+
+test('a script that waits for a review is not converted', () => {
+  const apilixPendingEvent = [{ listen: 'test', script: { exec: ["pm.environment.set('base', pm.response.json().u)"] } }];
+  const r = convert([R('a'), R('b')], [e('s', 'next', 'a'), e('a', 'success', 'b')], [req('a', {}, { apilixPendingEvent }), req('b')]);
+  assert.equal(byName(r.workflow, 'a: variables'), undefined);
+  assert.match(todo(r), /wait for your review/);
+});
+
+test('a masked value in an address is still counted as one', () => {
+  const r = convert([R('a')], [e('s', 'next', 'a')], [req('a', { url: { raw: 'http://h/:token/x', variable: [{ key: 'token', value: '<redacted>' }] } })]);
+  assert.equal(byName(r.workflow, 'a').parameters.url, 'http://h/<redacted>/x');
+  assert.match(todo(r), /1 masked value/);
 });
 
 test('a name is never an expression', () => {
