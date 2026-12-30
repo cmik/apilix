@@ -114,8 +114,9 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   const masked = state.settings?.maskSecrets !== false;
   const mask = useMemo(() => {
     const secrets = masked ? buildAllSecretValues(environments, globalVariables, globalVariableMeta) : new Set<string>();
+    if (masked) for (const value of run.secrets ?? []) secrets.add(value);
     return (text: string) => maskSecrets(text, secrets);
-  }, [masked, environments, globalVariables, globalVariableMeta]);
+  }, [masked, run.secrets, environments, globalVariables, globalVariableMeta]);
   const [tab, setTab] = useState<'result' | 'variables'>('result');
   const [chosen, setChosen] = useState<number | null>(null);
   const listRef = useRef<HTMLOListElement>(null);

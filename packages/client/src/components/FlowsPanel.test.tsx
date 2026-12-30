@@ -24,14 +24,14 @@ afterEach(cleanup);
 
 const flowOf = (extra: Partial<ApilixFlow> = {}): ApilixFlow => ({ id: 'f', name: 'Checkout', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }], edges: [], ...extra });
 
-function App({ flows }: { flows: ApilixFlow[] }) {
+function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
   const [state, dispatch] = useReducer((s: ApilixFlow[], a: AppAction) => {
     if (a.type === 'FLOW_ADD') return [...s, a.payload];
     if (a.type === 'FLOW_UPDATE') return s.map(f => (f.id === a.payload.id ? { ...f, ...a.payload.patch } : f));
     if (a.type === 'FLOW_DELETE') return s.filter(f => f.id !== a.payload);
     return s;
   }, flows);
-  ctx.current = { dispatch, state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {} } as unknown as AppState };
+  ctx.current = { dispatch, state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
   return <FlowsPanel />;
 }
 
@@ -93,6 +93,17 @@ describe('the list of flows', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Use the default values' }));
     expect(dialog.getByLabelText('user')).toHaveValue('');
     expect(JSON.stringify({ ...localStorage })).not.toContain('hopper');
+  });
+
+  it('an input proposes what its value can use: not the variables of a collection, which it does not see', async () => {
+    const more = { globalVariables: { host: 'g' }, collections: [{ _id: 'c', info: { name: 'C' }, item: [{ id: 'r', name: 'R', request: { method: 'GET', url: { raw: 'x' } } }], variable: [{ key: 'home', value: 'c' }] }] };
+    render(<App more={more} flows={[flowOf({ nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: { inputs: [{ name: 'user', value: '' }] } }, { id: 'r', type: 'request', x: 300, y: 0, data: { collectionId: 'c', requestId: 'r' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'r' }] })]} />);
+    fireEvent.click(screen.getByText('Checkout'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }, { timeout: 5000 }));
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('user'), { target: { value: '{{ho' } });
+    const offered = [...document.querySelectorAll('[data-variable-suggestion]')].map(b => b.textContent);
+    expect(offered.some(t => t!.includes('host'))).toBe(true);
+    expect(offered.some(t => t!.includes('home'))).toBe(false);
   });
 
   it('on a phone: + adds after an output, an output then a block makes a link, and it can be undone', async () => {

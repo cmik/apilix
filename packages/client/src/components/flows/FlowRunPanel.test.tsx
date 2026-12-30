@@ -37,6 +37,9 @@ describe('the results of a run', () => {
     const { container, unmount } = render(page);
     expect(container.innerHTML).not.toContain('s3cret-key');
     unmount();
+    const typed = render(<FlowRunPanel run={{ ...run, secrets: ['hopper'], steps: [step(1, 'body hopper')] }} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />);
+    expect(typed.container.innerHTML).toContain('body ••••••••');
+    typed.unmount();
     ctx.settings = { maskSecrets: false };
     expect(render(page).container.innerHTML).toContain('body s3cret-key');
     ctx.settings = {};
