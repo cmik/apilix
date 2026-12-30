@@ -326,18 +326,21 @@ function prune(collection, wanted) {
 }
 
 const codeOf = (events) => list(events).map((e) => { const exec = isObject(e.script) ? e.script.exec : ''; return Array.isArray(exec) ? exec.join('\n') : str(exec); });
+const testsOf = (events) => codeOf(list(events).filter((e) => e.listen === 'test'));
 
-/** Every request of a collection, in order, with the codes that run with it. */
+/** Every request of a collection, in order, with the codes that run with it; `approved`: without those that wait for a review; `tests`: of these, those that run after the response. */
 function requestsOf(collection) {
   const out = [];
-  const walk = (items, codes) => {
+  const walk = (items, codes, approved, tests) => {
     for (const item of list(items)) {
       const own = [...codes, ...codeOf(item.event), ...codeOf(item.apilixPendingEvent)];
-      if (Array.isArray(item.item)) walk(item.item, own);
-      else out.push({ id: item.id, name: str(item.name), item, codes: own });
+      const live = [...approved, ...codeOf(item.event)];
+      const after = [...tests, ...testsOf(item.event)];
+      if (Array.isArray(item.item)) walk(item.item, own, live, after);
+      else out.push({ id: item.id, name: str(item.name), item, codes: own, approved: live, tests: after });
     }
   };
-  walk(collection.item, [...codeOf(collection.event), ...codeOf(collection.apilixPendingEvent)]);
+  walk(collection.item, [...codeOf(collection.event), ...codeOf(collection.apilixPendingEvent)], codeOf(collection.event), testsOf(collection.event));
   return out;
 }
 

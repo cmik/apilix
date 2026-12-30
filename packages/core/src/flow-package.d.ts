@@ -26,6 +26,6 @@ export function buildFlowPackage(
 export function isFlowPackage(v: unknown): boolean;
 /** @throws {Error} with a message for the user */
 export function readFlowPackage(raw: unknown): FlowPackage;
-export function requestsOf(collection: Pick<AppCollection, 'item'>): Array<{ id?: string; name: string; item: CollectionItem; codes: string[] }>;
+export function requestsOf(collection: Pick<AppCollection, 'item'>): Array<{ id?: string; name: string; item: CollectionItem; codes: string[]; approved: string[]; tests: string[] }>;
 /** The database connections a request uses, by id. */
 export function connectionsOf(request: CollectionRequest | undefined): string[];

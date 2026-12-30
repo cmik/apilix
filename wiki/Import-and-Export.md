@@ -464,6 +464,7 @@ The heading shows a running count: `Collections (3/10)`.
 | cURL | ✅ (single command) | — | Copy from browser DevTools → Apilix |
 | API documentation (HTML / Markdown / OpenAPI 3.0.3 or 3.1) | — (OpenAPI output can be re-imported) | ✅ (Docs format, context menu, `apilix docs`) | Share read-only API docs or feed gateways and SDK generators |
 | **Apilix flow file** (`.flow.json`) | ✅ (via **Flows → Import**) | ✅ (via **Flows → Export**) | [Give one flow](Flows#give-a-flow-to-someone-else), with the requests it sends |
+| **n8n workflow** | — | ✅ (via **Flows → Export**) | [Go on with a flow in n8n](Flows#export-a-flow-to-n8n) |
 | **Apilix Workspace Export** | ✅ (via Manage Workspaces) | ✅ (via Manage Workspaces) | Full workspace backup and transfer between Apilix instances |
 | **Apilix Sync Config Export** | ✅ (via Manage Workspaces) | ✅ (via Sync tab) | Move sync credentials to a new machine |
 
