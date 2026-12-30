@@ -1,6 +1,6 @@
 // Changes of a flow made in the editor, as pure functions. They work on the flow as it is stored: what this version does
 // not know is left alone (see `checkFlow` in @apilix/core/flow-model for what keeps a flow from running).
-import { DEFAULT_LOOP, FLOW_VERSION, MAX_EDGES, MAX_NAME, MAX_NODES, MAX_NOTE, outputsOf, sendsRequest } from '@apilix/core/flow-model';
+import { DEFAULT_LOOP, FLOW_VERSION, isEntry, MAX_EDGES, MAX_NAME, MAX_NODES, MAX_NOTE, outputsOf, sendsRequest } from '@apilix/core/flow-model';
 import { drawable, drawableEdges, type FlowGraph, type Point } from '@apilix/core/flow-layout';
 import type { ApilixFlow, FlowNode, FlowNodeType } from '../types';
 
@@ -31,6 +31,7 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   variable: () => ({ name: '', mode: 'response', from: '', pick: 'json', path: '' }),
   delay: () => ({ ms: 1000 }),
   end: () => ({ status: 'success', message: '', values: [] }),
+  cleanup: () => ({}),
 };
 
 export function newNode(type: FlowNodeType, at: Point, data: Record<string, unknown> = {}): FlowNode {
@@ -64,7 +65,7 @@ const nodeOf = (g: FlowGraph, id: string) => g.nodes.find(n => isObject(n) && n.
 export function canConnect(g: FlowGraph, from: string, out: string, to: string): boolean {
   const a = nodeOf(g, from);
   const b = nodeOf(g, to);
-  return !!a && !!b && from !== to && b.type !== 'start' && outputsOf(a).includes(out);
+  return !!a && !!b && from !== to && !isEntry(b) && outputsOf(a).includes(out);
 }
 
 /** Link an output to a block. An output has one link: the new one takes the place of the old. */
@@ -92,7 +93,7 @@ export function freeOutput(g: FlowGraph, id: string): string | null {
 }
 
 export function addBlock<G extends FlowGraph>(g: G, node: FlowNode, after?: { id: string; out: string } | null): G {
-  if (g.nodes.length >= MAX_NODES || (node.type === 'start' && g.nodes.some(n => n.type === 'start'))) return g;
+  if (g.nodes.length >= MAX_NODES || (isEntry(node) && g.nodes.some(n => n.type === node.type))) return g;
   const next = { ...g, nodes: [...g.nodes, node] };
   return after ? connect(next, after.id, after.out, node.id) : next;
 }
@@ -131,9 +132,9 @@ export function removeFrom<G extends FlowGraph>(g: G, nodeIds: ReadonlySet<strin
   return nodes.length === g.nodes.length && edges.length === g.edges.length ? g : { ...g, nodes, edges };
 }
 
-/** Copies of blocks and of the links between them (never the Start block). */
+/** Copies of blocks and of the links between them (never the Start block, nor the Cleanup block: a flow has one). */
 export function copyBlocks(g: FlowGraph, ids: ReadonlySet<string>): FlowGraph {
-  const nodes = drawable(g.nodes).filter(n => ids.has(n.id) && n.type !== 'start');
+  const nodes = drawable(g.nodes).filter(n => ids.has(n.id) && !isEntry(n));
   const kept = new Set(nodes.map(n => n.id));
   return structuredClone({ nodes, edges: drawableEdges(g.edges, drawable(g.nodes)).filter(e => kept.has(e.from) && kept.has(e.to)) });
 }

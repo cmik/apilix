@@ -13,7 +13,7 @@ export interface FlowStep {
   type: FlowNodeType;
   label: string;
   /** The loops and branches it ran in, outermost first; `step`: what started it, when others ran at the same time. */
-  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; flow?: string; step?: number }>;
+  path: Array<{ nodeId: string; turn?: number; of?: number; branch?: number; flow?: string; /** What hangs from the Cleanup block. */ cleanup?: boolean; step?: number }>;
   out: string | null;
   ok: boolean;
   durationMs: number;
@@ -46,6 +46,10 @@ export interface FlowRun {
   message: string;
   /** None when the user asked for the pause: it can then be anywhere. */
   at?: PausedAt;
+  /** Its cleanup runs. */
+  cleaning?: boolean;
+  /** When the user asked to stop it. */
+  stoppedAt?: number;
   runId: string | null;
   startedAt: number;
   durationMs: number;
@@ -141,6 +145,7 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
   if (event === 'run-id') return { ...now, runId: (data as { runId: string }).runId };
   if (event === 'step-start') {
     if (isInner(data as FlowStep)) return now;
+    if ((data as FlowStep).type === 'cleanup') now.cleaning = true;
     const { nodeId, outs } = data as FlowStep & { outs?: string[] };
     const was = run.nodes.get(nodeId);
     return { ...now, nodes: new Map(run.nodes).set(nodeId, { state: 'running', count: was?.count ?? 0, ms: was?.ms ?? 0, active: (was?.active ?? 0) + 1, ...(was?.active ? { failed: was.failed, status: was.status } : {}) }), taken: outs ? new Set([...run.taken, ...outs.map(out => `${out} ${nodeId}`)]) : run.taken };
@@ -163,8 +168,10 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
   if (event === 'secrets') return { ...now, seen: [...(run.seen ?? []), ...(data as { values: string[] }).values] };
   if (event === 'paused') return { ...now, status: 'paused', at: data as PausedAt };
   if (event === 'flow-end') {
-    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number };
-    return { ...now, at: undefined, failedStep: end.failedStep, status: end.status, message: end.message, durationMs: end.durationMs };
+    const end = data as { status: 'passed' | 'failed' | 'stopped'; message: string; durationMs: number; failedStep?: number; cleanup?: { message?: string } };
+    // what the flow failed for comes first
+    const message = end.cleanup?.message && end.cleanup.message !== end.message ? [end.message, end.cleanup.message].filter(Boolean).join('. ') : end.message;
+    return { ...now, at: undefined, cleaning: undefined, stoppedAt: undefined, failedStep: end.failedStep, status: end.status, message, durationMs: end.durationMs };
   }
   if (event === 'error') return { ...now, at: undefined, status: 'failed', message: (data as { error: string }).error };
   return run;
@@ -194,7 +201,7 @@ export async function startFlowRun(key: string, payload: Record<string, unknown>
   const end = (message: string, status: 'failed' | 'stopped' = 'failed') => {
     if (ended) return;
     const run = runs.get(key)!;
-    put(key, { ...run, at: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
+    put(key, { ...run, at: undefined, cleaning: undefined, stoppedAt: undefined, status, message, durationMs: Date.now() - run.startedAt, nodes: new Map([...run.nodes].filter(([, n]) => n.state !== 'running')) });
     ended = runs.get(key);
   };
   try {
@@ -241,10 +248,14 @@ export const resumeFlowRun = (key: string): Promise<void> => goOn(key, resumeRun
 /** One block, then pause again. */
 export const stepFlowRun = (key: string): Promise<void> => goOn(key, stepRun);
 
-/** Stop a run: the request being sent ends first. When the server does not answer, the connection is cut, which stops it too. */
+/** Asked twice by a double click: the second one would cut the cleanup. */
+const TWICE_MS = 1000;
+
+/** Stop a run: the request being sent ends first, then its cleanup runs; asked again, it is stopped too. When the server does not answer, the connection is cut, which stops it too. */
 export async function stopFlowRun(key: string): Promise<void> {
   const run = runs.get(key);
-  if (!isActive(run)) return;
+  if (!isActive(run) || Date.now() - (run!.stoppedAt ?? 0) < TWICE_MS) return;
+  put(key, { ...run!, status: 'running', at: undefined, stoppedAt: Date.now() });
   try {
     if (!run!.runId) throw new Error('not started');
     await stopRun(run!.runId);

@@ -48,7 +48,7 @@ function StepVariables({ step, mask }: { step: Pick<FlowStep, 'variables' | 'var
   );
 }
 
-const placeOf = (path: FlowStep['path']) => path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ');
+const placeOf = (path: FlowStep['path']) => path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.cleanup ? 'cleanup' : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ');
 
 /** Where the run is paused, with the variables of that moment. */
 function PauseDetail({ at, mask }: { at: PausedAt; mask: (text: string) => string }) {
@@ -166,7 +166,7 @@ export default function FlowRunPanel({ run, focusNode, height, phone = false, on
   return (
     <div className="flex shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-900" style={{ height }} data-testid="flow-run">
       <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5 text-xs">
-        <span role="status" className={`font-semibold capitalize ${TONE[run.status]}`} data-testid="flow-status">{run.status}</span>
+        <span role="status" className={`font-semibold capitalize ${TONE[run.status]}`} data-testid="flow-status">{run.cleaning && run.status === 'running' ? 'cleaning up' : run.stoppedAt && run.status === 'running' ? 'stopping' : run.status}</span>
         {run.past && <span className="shrink-0 text-slate-300" data-testid="flow-past">Run of {new Date(run.startedAt).toLocaleString()}</span>}
         <span className="min-w-0 truncate text-slate-400" title={mask(run.message)}>{run.steps.length} step{run.steps.length === 1 ? '' : 's'} · {run.durationMs} ms{run.message ? ` · ${mask(run.message)}` : ''}</span>
         <button type="button" aria-label="Close the results" disabled={active} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>

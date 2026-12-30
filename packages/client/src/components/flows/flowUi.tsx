@@ -16,6 +16,7 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
   variable: { label: 'Variable', help: 'Keep a value of a response, or any text, for the next blocks', dot: 'bg-amber-500', text: 'text-amber-300', icon: <path d="M8 4c-3 0-1 7-4 8 3 1 1 8 4 8m8-16c3 0 1 7 4 8-3 1-1 8-4 8" /> },
   delay: { label: 'Delay', help: 'Wait before going on', dot: 'bg-slate-500', text: 'text-slate-400', icon: <path d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /> },
   end: { label: 'End', help: 'Stop here, as a success or a failure', dot: 'bg-red-500', text: 'text-red-400', icon: <path d="M6 6h12v12H6z" /> },
+  cleanup: { label: 'Cleanup', help: 'What to run at the end of the flow, whatever happened: delete the test data, sign out…', dot: 'bg-cyan-500', text: 'text-cyan-300', icon: <path d="M19 4 12 12M9 11l5 5M8 10c-1 4-3 6-5 7l6 4c3-1 5-3 6-6z" /> },
 };
 
 export const OUTPUT_LABEL: Record<string, string> = { next: '', success: 'success', failure: 'failure', ready: 'ready', timeout: 'timeout', true: 'true', false: 'false', each: 'each item', done: 'when done', ...Object.fromEntries(Array.from({ length: MAX_BRANCHES }, (_, i) => [`b${i + 1}`, `branch ${i + 1}`])) };

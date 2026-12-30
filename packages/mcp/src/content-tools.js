@@ -21,7 +21,7 @@ const FLOW_BLOCKS = {
     type: 'object', additionalProperties: false, required: ['id'],
     properties: {
       id: { type: 'string', minLength: 1, maxLength: 200, description: 'Yours to choose for a new block: letters, digits, "-", "_".' },
-      type: { type: 'string', enum: ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'] },
+      type: { type: 'string', enum: ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'] },
       label: { type: 'string', maxLength: 200 },
       note: { type: 'string', maxLength: 5000, description: 'What the user should know about this block, 2000 characters at most. Shown by an icon on it. "" takes it away.' },
       name: { type: 'string', maxLength: 200, description: 'From get_flow, ignored: a block takes the name of its request or flow.' },
@@ -35,7 +35,7 @@ const FLOW_BLOCKS = {
   },
 };
 /** What the agent needs to know to write blocks. */
-const FLOW_HELP = 'Exactly one start block. Outputs: start, variable, delay: next; request, flow, script: success, failure; wait: ready, timeout, failure; condition: true, false; switch: the id of each of its cases, other; loop: each, done (the path of `each` comes back by itself: do not link its last block); parallel: b1 to b8, done (do not join the branches); end: none. Settings: '
+const FLOW_HELP = 'Exactly one start block, and one cleanup block at most: nothing leads to them, and what hangs from the cleanup runs when the flow is over, whatever happened ({{flowStatus}} is passed, failed or stopped). Outputs: start, cleanup, variable, delay: next; request, flow, script: success, failure; wait: ready, timeout, failure; condition: true, false; switch: the id of each of its cases, other; loop: each, done (the path of `each` comes back by itself: do not link its last block); parallel: b1 to b8, done (do not join the branches); end: none. Settings: '
   + 'start { inputs: [{ name, value, description }] }; request { retries, retryDelay }; wait (sends its request again until its rules are true; they read its own response) { match, rules (as for condition, without from), interval, timeout } in milliseconds; variable { name, mode: "value", value } or { name, mode: "response", from, pick: "json"|"header"|"status"|"body", path, header }; '
   + 'condition { match: "all"|"any", rules: [{ on: "response", from, assertion: { type: "status"|"time"|"header"|"json"|"body", op, name, path, value } } or { on: "variable", name, path, op, value }] }; '
   + 'switch { mode: "value", value } or { mode: "response", from, pick, path, header }, with cases: [{ id: "c1" to "c10", name, op: "equals"|"not-equals"|"contains"|"gt"|"gte"|"lt"|"lte", value }] (the first that is true wins, else `other`; a case keeps its id when it is moved); '

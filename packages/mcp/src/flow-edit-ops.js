@@ -310,7 +310,7 @@ function linksOf(node, outputs, byId, before, merge) {
     if (!allowed.includes(out)) fail(`${where} has no output "${out.slice(0, 40)}" (it has: ${allowed.join(', ') || 'none'})`);
     if (next === null) continue;
     if (typeof next !== 'string' || !byId.has(next)) fail(`${where}: output "${out}" leads to a block that is not there: ${String(next).slice(0, 80)}`);
-    if (byId.get(next).type === 'start') fail(`${where}: nothing can lead to the Start block`);
+    if (model.isEntry(byId.get(next))) fail(`${where}: nothing can lead to the ${nodeLabel({ type: byId.get(next).type })} block`);
     to.push([out, next]);
   }
   return [...kept, ...to.map(([out, next]) => before.find((e) => e.out === out && e.to === next) || { id: newId(), from: node.id, out, to: next })];

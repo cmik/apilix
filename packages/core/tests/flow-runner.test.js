@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { prepareFlowRun, executePreparedFlowRun } = require('../src/flow-runner');
+const { stopFlow } = require('../src/flow-model');
 
 const calls = [];
 let flaky = 0;
@@ -1113,4 +1114,112 @@ test('switch: a link goes with its case, and a secret is neither shown nor told 
   assert.equal((await run(f, secret)).steps[1].message, '•••••• → case 1');
   f.nodes[1].data = { value: 'x', cases: [{ id: 'c2', op: 'equals', value: '{{apiKey}}' }] };
   assert.equal((await run(f, secret)).message, 'other');
+});
+
+/** The path of the cleanup, next to that of the flow: "k>x" starts it. */
+const cleaned = (nodes, text) => { FIRST.cleanup = 'next'; FIRST.end = 'none'; return flow([n('k', 'cleanup'), ...nodes], text); };
+const said = (name) => n(`say-${name}`, 'variable', { name, value: '{{flowStatus}} {{made}}' });
+
+test('cleanup: runs after a success, a failure, an End block and a limit, with the variables of the flow', async () => {
+  const made = n('v', 'variable', { name: 'made', value: '7' });
+  const after = async (nodes, text, options) => {
+    const out = await run(cleaned([made, said('x'), ...nodes], `s>v k>say-x ${text}`), {}, options);
+    const last = out.steps.at(-1);
+    assert.deepEqual([last.nodeId, last.path, out.cleanup], ['say-x', [{ nodeId: 'k', cleanup: true }], { status: 'passed' }]);
+    assert.deepEqual(out.steps.at(-2).path, []);
+    return [out.status, last.value.text, out.message];
+  };
+  assert.deepEqual(await after([], ''), ['passed', 'passed 7', '']);
+  assert.deepEqual(await after([r('m', 'missing')], 'v>m'), ['failed', 'failed 7', '"missing" failed: status 404']);
+  assert.deepEqual(await after([n('e', 'end', { status: 'failure', message: 'no' })], 'v>e'), ['failed', 'failed 7', 'no']);
+  assert.match((await after([n('c', 'condition', { rules: [{ on: 'variable', name: 'made', op: 'exists' }] })], 'v>c c>v'))[2], /stopped after 1000 steps/);
+  assert.match((await after([n('d', 'delay', { ms: 200 }), n('d2', 'delay', { ms: 1 })], 'v>d d>d2', { maxRuntimeMs: 100 }))[2], /ran for more than/);
+  assert.equal((await run(cleaned([made], 's>v'))).cleanup, undefined);
+});
+
+test('cleanup: a block that fails does not keep the next ones from running, and makes a flow that had passed fail', async () => {
+  const chain = [r('m', 'missing'), n('v', 'variable', { name: 'x', mode: 'response', path: 'nope' }), n('l', 'loop', { mode: 'variable', variable: 'none' }), n('p', 'parallel', { branches: 2 }), r('a', 'missing'), r('b', 'login'), r('z', 'me')];
+  const links = 'k>m m>v v>l l.done>p p.b1>a p.b2>b p.done>z';
+  const out = await run(cleaned([...chain, n('d', 'delay', { ms: 0 })], `s>d ${links}`));
+  assert.deepEqual([out.status, out.cleanup.status, out.message], ['failed', 'failed', 'The cleanup failed: "missing": status 404 (4 failures)']);
+  assert.equal(out.steps.find((x) => x.step === out.failedStep).nodeId, 'm');
+  assert.deepEqual(calls.map((c) => c.split(' ')[1]).sort(), ['/login', '/me', '/missing', '/missing']);
+  // the flow had failed: that is what is said first
+  const before = await run(cleaned([...chain, r('bad', 'missing')], `s>bad ${links}`));
+  assert.deepEqual([before.message, before.cleanup.status], ['"missing" failed: status 404', 'failed']);
+  assert.equal(before.steps.find((x) => x.step === before.failedStep).nodeId, 'bad');
+  // a failure that is taken care of is none; an End block ends the cleanup, not the flow
+  const handled = await run(cleaned([r('m', 'missing'), n('e', 'end', { message: 'ok' }), n('d', 'delay', { ms: 0 })], 's>d k>m m.failure>e'));
+  assert.deepEqual([handled.status, handled.message, handled.cleanup.status], ['passed', '', 'passed']);
+  const ends = await run(cleaned([n('e', 'end', { status: 'failure', message: 'left things' }), n('d', 'delay', { ms: 0 })], 's>d k>e'));
+  assert.deepEqual([ends.status, ends.message], ['failed', 'The cleanup failed: left things']);
+});
+
+test('cleanup: a Stop starts it, even from a pause; a second one cuts it', async () => {
+  const f = cleaned([n('d', 'delay', { ms: 5000 }), said('x'), n('w', 'delay', { ms: 300 }), r('z', 'me')], 's>d k>say-x say-x>w w>z');
+  const go = async (state, on) => { const runState = { paused: false, stopped: false, step: null, ...state }; return run(f, {}, { runState, onEvent: (event, data) => on(runState, event, data) }); };
+  const once = await go({}, (state, event, data) => { if (event === 'step-start' && data.nodeId === 'd') setTimeout(() => stopFlow(state), 20); });
+  assert.deepEqual([once.status, once.cleanup.status, trail(once), once.steps.find((x) => x.nodeId === 'say-x').value.text], ['stopped', 'passed', 's:next d:next k:next say-x:next w:next z:success', 'stopped {{made}}']);
+  const paused = await go({ breakpoints: { f: ['d', 'z'] } }, (state, event) => { if (event === 'paused') setTimeout(() => stopFlow(state), 20); });
+  assert.deepEqual([paused.status, trail(paused)], ['stopped', 's:next k:next say-x:next w:next z:success']);
+  calls.length = 0;
+  const twice = await go({}, (state, event, data) => { if (event === 'step-start' && ['d', 'w'].includes(data.nodeId)) setTimeout(() => stopFlow(state), 20); });
+  assert.deepEqual([twice.status, twice.cleanup, calls], ['stopped', { status: 'stopped', message: 'The cleanup was stopped' }, []]);
+  // the flow had passed: one is enough while the cleanup runs
+  const quick = cleaned([n('d', 'delay', { ms: 0 }), n('w', 'delay', { ms: 5000 })], 's>d k>w');
+  const state = { paused: false, stopped: false };
+  const cut = await run(quick, {}, { runState: state, onEvent: (event, data) => { if (event === 'step-start' && data.nodeId === 'w') setTimeout(() => stopFlow(state), 20); } });
+  assert.deepEqual([cut.status, cut.message], ['stopped', 'The cleanup was stopped']);
+  // stopped before its first block: nothing to clean
+  assert.deepEqual((await run(quick, {}, { runState: { paused: false, stopped: true } })).steps, []);
+});
+
+test('cleanup: its own limits; a request does not outlive them', async () => {
+  const round = cleaned([n('d', 'delay', { ms: 0 }), n('a', 'delay', { ms: 0 }), n('c', 'condition', { rules: [{ on: 'variable', name: 'flowStatus', op: 'exists' }] })], 's>d k>a a>c c>a');
+  assert.equal((await run(round)).message, 'The cleanup failed: it was stopped after 100 steps');
+  const from = Date.now();
+  const late = await run(cleaned([n('d', 'delay', { ms: 0 }), n('w', 'delay', { ms: 5000 })], 's>d k>w'), {}, { maxCleanupMs: 100 });
+  assert.match(late.message, /The cleanup failed: it ran for more than 2 minutes/);
+  assert.ok(Date.now() - from < 2000);
+});
+
+test('cleanup: a Stop ends the step by step in the cleanup of a flow it runs, and what that cleanup left is told', async () => {
+  const inner = { ...cleaned([n('d', 'delay', { ms: 0 }), n('w', 'delay', { ms: 150 }), r('m', 'missing'), r('z', 'me')], 's>d k>w w>m m>z'), id: 'in', name: 'In' };
+  const outer = flow([n('f1', 'flow', { flowId: 'in' })], 's>f1');
+  const state = { paused: false, stopped: false, step: null, breakpoints: { in: ['w'] } };
+  const pauses = [];
+  const out = await run(outer, { flows: [inner] }, { runState: state, onEvent: (event, data) => {
+    if (event === 'paused') { pauses.push(data.nodeId); setTimeout(() => { state.step = 'asked'; state.paused = false; }, 10); }
+    if (event === 'step-start' && data.nodeId === 'w') setTimeout(() => stopFlow(state), 20);
+  } });
+  assert.deepEqual([pauses, out.status, out.message, calls.length], [['w'], 'stopped', 'Stopped', 2]);
+  assert.deepEqual(out.cleanup, { status: 'failed', message: 'The cleanup of "In" failed: "missing": status 404' });
+  assert.equal(out.steps.find((x) => x.nodeId === 'f1').ok, false);
+});
+
+test('cleanup: those of the flows it runs do not use up its own', async () => {
+  const chain = Array.from({ length: 25 }, (_, i) => n(`v${i}`, 'variable', { name: 'x', value: '1' }));
+  const inner = { ...cleaned([n('d', 'delay', { ms: 0 }), ...chain], `s>d k>v0 ${chain.slice(1).map((_, i) => `v${i}>v${i + 1}`).join(' ')}`), id: 'in', name: 'In' };
+  const out = await run(cleaned([n('l', 'loop', { mode: 'count', count: '250', max: 300 }), n('f1', 'flow', { flowId: 'in' }), r('z', 'me')], 's>l l.each>f1 k>z'), { flows: [inner] });
+  assert.match(out.message, /the cleanups of the flows it runs took more than 5000 steps/);
+  assert.deepEqual([out.cleanup, calls.length], [{ status: 'passed' }, 1]);
+});
+
+test('cleanup: a flow that runs another: each has its own, in the order they end', async () => {
+  FIRST.cleanup = 'next';
+  const inner = { ...cleaned([r('m', 'missing'), r('ki', 'login')], 's>m k>ki'), id: 'in', name: 'In' };
+  const outer = (more = [], text = '') => cleaned([n('f1', 'flow', { flowId: 'in' }), r('ko', 'me'), ...more], `s>f1 k>ko ${text}`);
+  const out = await run(outer(), { flows: [inner] });
+  assert.deepEqual([out.status, out.message], ['failed', '"In" failed: "missing" failed: status 404'.replace('In', 'Flow')]);
+  assert.deepEqual(calls.map((c) => c.split(' ')[1]), ['/missing', '/login', '/me']);
+  // stopped inside: both
+  calls.length = 0;
+  const slow = { ...cleaned([n('d', 'delay', { ms: 5000 }), r('ki', 'login')], 's>d k>ki'), id: 'in', name: 'In' };
+  const runState = { paused: false, stopped: false };
+  const stopped = await run(outer(), { flows: [slow] }, { runState, onEvent: (event, data) => { if (event === 'step-start' && data.nodeId === 'd') setTimeout(() => stopFlow(runState), 20); } });
+  assert.deepEqual([stopped.status, calls.map((c) => c.split(' ')[1])], ['stopped', ['/login', '/me']]);
+  // it passed, its cleanup did not: its block fails
+  const dirty = { ...cleaned([n('d', 'delay', { ms: 0 }), r('ki', 'missing')], 's>d k>ki'), id: 'in', name: 'In' };
+  const failed = await run(outer([n('y', 'end', { message: 'handled' })], 'f1.failure>y'), { flows: [dirty] });
+  assert.deepEqual([failed.status, failed.message, failed.steps.find((x) => x.nodeId === 'f1').message], ['passed', 'handled', 'The cleanup failed: "missing": status 404']);
 });

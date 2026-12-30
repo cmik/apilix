@@ -33,6 +33,8 @@ export const CASE_OPS: string[];
 /** What stands on the output of a case: its name, or what it compares with. */
 export function caseLabel(c: unknown): string;
 export function outputsOf(node: { type: string; data?: unknown } | null | undefined): string[];
+/** Start or Cleanup: nothing leads to it, and a flow has one of each at most. */
+export function isEntry(node: { type?: unknown } | null | undefined): boolean;
 /** Does this block send a request of a collection, whose response the next ones can read? */
 export function sendsRequest(node: { type?: unknown } | null | undefined): boolean;
 export const PICKS: Array<'json' | 'header' | 'status' | 'body'>;
@@ -52,3 +54,5 @@ export function workspaceSecrets(workspace: { environments?: unknown; globalVari
 export function nodeLabel(node: Pick<FlowNode, 'type' | 'label' | 'data'>): string;
 export function variableNameError(name: unknown): string | null;
 export function indexRequests(collections: unknown): Map<string, Map<string, string>>;
+/** Stop a run, from the state it reads: its cleanup still runs. Asked again, or while the cleanup runs, it cuts that too. */
+export function stopFlow(runState: { paused?: boolean; stopped?: boolean; cleaning?: boolean; cut?: boolean }): void;

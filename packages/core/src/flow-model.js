@@ -6,7 +6,7 @@
 //   { id, name, description?, version: 1, nodes: [{ id, type, x, y, label?, data }], edges: [{ id, from, out, to }] }
 //
 // An edge leaves a named output of a block (`out`, see OUTPUTS). An output leads to one block at most: blocks run one
-// after the other, but for the branches of a Parallel block. A Flow block runs another flow of the workspace. Flows come
+// after the other, but for the branches of a Parallel block. A Cleanup block starts what runs once the rest is over. A Flow block runs another flow of the workspace. Flows come
 // from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps the sizes. Pure functions, no Node API: the client shares them.
 
 const { sanitizeAssertion, parsePath, OPS } = require('./assertions');
@@ -39,7 +39,7 @@ const MAX_SCRIPT = 100000;
 const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end'];
+const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
@@ -54,7 +54,10 @@ const OUTPUTS = {
   variable: ['next'],
   delay: ['next'],
   end: [],
+  cleanup: ['next'],
 };
+/** The blocks a path begins with: nothing leads to them, and a flow has one of each at most. */
+const isEntry = (node) => !!node && (node.type === 'start' || node.type === 'cleanup');
 /** The ids of the cases of a Switch block as it is stored, in order: each names an output, so that a link follows its case. */
 function caseIds(data) {
   const cases = isObject(data) && Array.isArray(data.cases) ? data.cases.slice(0, MAX_CASES) : [];
@@ -323,9 +326,13 @@ const CLEAN = {
   end(d, say) {
     return { status: d.status === 'failure' ? 'failure' : 'success', message: text(d.message, 500), values: cleanValues(d.values, say, 'output') };
   },
+  // what hangs from it runs when the flow is over, whatever happened
+  cleanup() {
+    return {};
+  },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', switch: 'Switch', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', switch: 'Switch', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End', cleanup: 'Cleanup' };
 
 /** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
@@ -428,7 +435,7 @@ function checkFlow(raw, context = {}) {
   for (const e of raw.edges.slice(0, MAX_EDGES)) {
     const from = isObject(e) ? byId.get(e.from) : undefined;
     const to = isObject(e) ? byId.get(e.to) : undefined;
-    if (!from || !to || !outputsOf(from).includes(e.out) || to.type === 'start') { problem('A link does not join two blocks', from && from.id); continue; }
+    if (!from || !to || !outputsOf(from).includes(e.out) || isEntry(to)) { problem('A link does not join two blocks', from && from.id); continue; }
     const key = `${e.out} ${from.id}`;
     if (taken.has(key)) { problem(`"${nodeLabel(from)}" has two links on the same output`, from.id); continue; }
     taken.add(key);
@@ -437,6 +444,8 @@ function checkFlow(raw, context = {}) {
 
   const starts = nodes.filter((n) => n.type === 'start');
   if (starts.length !== 1) problem(starts.length === 0 ? 'The flow has no Start block' : 'The flow has more than one Start block', starts[1] && starts[1].id);
+  const cleanups = nodes.filter((n) => n.type === 'cleanup');
+  if (cleanups.length > 1) problem('The flow has more than one Cleanup block', cleanups[1].id);
   for (const n of nodes) {
     // a value can only be read in the response of a request block of this flow
     const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
@@ -462,6 +471,9 @@ function checkFlow(raw, context = {}) {
     const next = new Map();
     for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
     for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
+    const alone = reached.size === 1;
+    for (const n of cleanups) { reached.add(n.id); if (!next.has(n.id)) problem(`Nothing is linked to "${nodeLabel(n)}"`, n.id, 'warning'); }
+    for (const at of reached) for (const to of next.get(at) || []) reached.add(to);
     for (const n of nodes) if (!reached.has(n.id)) problem(`"${nodeLabel(n)}" is not linked to the start: it will not run`, n.id, 'warning');
     for (const n of nodes) {
       if (n.type !== 'parallel' || !reached.has(n.id)) continue;
@@ -482,7 +494,7 @@ function checkFlow(raw, context = {}) {
       }
       if (joined) problem(`"${nodeLabel(byId.get(joined))}" is reached by several branches of "${nodeLabel(n)}": it runs once for each. To run it once, link it to "when done" instead`, joined, 'warning');
     }
-    if (reached.size === 1) problem('Nothing is linked to the Start block', starts[0].id, 'warning');
+    if (alone) problem('Nothing is linked to the Start block', starts[0].id, 'warning');
   }
 
   const flow = { id: raw.id, name: text(raw.name, MAX_NAME).trim() || 'Untitled flow', version: FLOW_VERSION, nodes, edges };
@@ -524,6 +536,17 @@ function findFlow(flows, wanted) {
   return { flow: null, error: alike.length > 1 ? `Several flows are named "${wanted}": use the id (${alike.map((f) => f.id).join(', ')})` : `No flow named "${wanted}"` };
 }
 
+/**
+ * Stop a run: its cleanup still runs. Asked again, or while the cleanup runs, it cuts that too.
+ * @param {object} runState  `options.runState` of the run.
+ */
+function stopFlow(runState) {
+  if (runState.stopped || runState.cleaning) runState.cut = true;
+  runState.stopped = true;
+  runState.paused = false;
+  runState.step = null; // no more one block at a time
+}
+
 /** What counts as a change of a flow when two copies are compared: not where the blocks stand, nor the date. */
 function flowContent(flow) {
   if (!isObject(flow)) return flow;
@@ -534,6 +557,6 @@ function flowContent(flow) {
 
 module.exports = {
   FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
-  NODE_TYPES, OUTPUTS, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests,
+  NODE_TYPES, OUTPUTS, isEntry, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
+  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
 };

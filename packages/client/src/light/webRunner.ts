@@ -1,5 +1,6 @@
 import './shims/globals'; // Buffer and process for the runner's CSV reader and schema guard: a page has neither
 import type { RunPayload, RunStreamCallbacks } from '../api';
+import { stopFlow } from '@apilix/core/flow-model';
 import { setRunSignal } from './shims/requestEngine';
 
 /**
@@ -7,16 +8,18 @@ import { setRunSignal } from './shims/requestEngine';
  * setNextRequest, bail, budgets, schema checks), bundled for the browser and fed by the browser engine
  * (see shims/requestEngine.ts). It sends the same events as the server's /run, so the Runner panel is unchanged.
  */
-interface RunState { paused: boolean; stopped: boolean; /** Of a flow only, as `breakpoints`. */ step?: string | null; breakpoints?: unknown }
+interface RunState { paused: boolean; stopped: boolean; /** Of a flow: its cleanup is stopped too. */ cut?: boolean; cleaning?: boolean; /** Of a flow only, as `breakpoints`. */ step?: string | null; breakpoints?: unknown }
 const runStates = new Map<string, RunState>();
 const runAborts = new Map<string, AbortController>();
+/** For the cleanup of a flow, which a first stop leaves alone. */
+const cleanupAborts = new Map<string, AbortController>();
 
 export function pauseWebRun(runId: string) { const s = runStates.get(runId); if (s) s.paused = true; }
 export function resumeWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.paused = false; s.step = null; } }
 /** Of a flow: one block, then pause again. */
 export function stepWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.step = 'asked'; s.paused = false; } }
 export function setWebBreakpoints(runId: string, breakpoints: Record<string, string[]>) { const s = runStates.get(runId); if (s) s.breakpoints = breakpoints; }
-export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) { s.stopped = true; s.paused = false; } runAborts.get(runId)?.abort(); }
+export function stopWebRun(runId: string) { const s = runStates.get(runId); if (s) stopFlow(s); runAborts.get(runId)?.abort(); if (s?.cut) cleanupAborts.get(runId)?.abort(); }
 
 /** Gives control back to the page when the flow kept it for more than a few ms: blocks that send nothing never do. */
 function breather(): () => Promise<void> | undefined {
@@ -38,6 +41,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const { runId } = prepared;
   runStates.set(runId, { paused: false, stopped: false, step: null, breakpoints: payload.breakpoints });
   runAborts.set(runId, new AbortController());
+  cleanupAborts.set(runId, new AbortController());
   const stop = () => stopWebRun(runId);
   if (cancel?.aborted) stop(); else cancel?.addEventListener('abort', stop);
   let waiting: Array<[string, unknown]> = [];
@@ -45,7 +49,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const flush = () => { clearTimeout(timer); timer = undefined; const now = waiting; waiting = []; for (const [event, data] of now) onEvent(event, data); };
   try {
     await executePreparedFlowRun(prepared, {
-      runState: runStates.get(runId), collectSteps: false, tellVariables: true, breathe: breather(), signal: runAborts.get(runId)!.signal,
+      runState: runStates.get(runId), collectSteps: false, tellVariables: true, breathe: breather(), signal: runAborts.get(runId)!.signal, cutSignal: cleanupAborts.get(runId)!.signal,
       onEvent: (event: string, data: unknown) => { waiting.push([event, data]); timer ??= setTimeout(flush, 8); },
     });
   } catch (err) {
@@ -54,6 +58,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
     flush();
     cancel?.removeEventListener('abort', stop);
     runAborts.delete(runId);
+    cleanupAborts.delete(runId);
     runStates.delete(runId);
   }
 }

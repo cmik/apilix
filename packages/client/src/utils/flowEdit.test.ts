@@ -29,6 +29,15 @@ describe('flow editing', () => {
     expect(connect(g, 'w', 'c3', 'z')).toBe(g);
   });
 
+  it('a flow has one Cleanup block: it can be removed, not copied, and nothing leads to it', () => {
+    const g = addBlock(graph(), { ...newNode('cleanup', { x: 0, y: 0 }), id: 'k' }, { id: 'q', out: 'true' });
+    expect(links(g)).toEqual(links(graph()));
+    expect(addBlock(g, newNode('cleanup', { x: 0, y: 0 }))).toBe(g);
+    expect(links(connect(g, 'k', 'next', 'b'))).toContain('k.next>b');
+    expect(copyBlocks(g, new Set(['k', 'a'])).nodes.map(x => x.id)).toEqual(['a']);
+    expect(removeFrom(g, new Set(['k', 's'])).nodes.map(x => x.id)).toEqual(['s', 'a', 'l', 'b', 'q']);
+  });
+
   it('an output has one link; nothing goes to the start, to itself or from an output that is not there', () => {
     let g = graph();
     g = connect(g, 'a', 'success', 'b');

@@ -86,6 +86,30 @@ describe('a flow in the browser', () => {
   });
 });
 
+describe('the cleanup of a flow in the browser', () => {
+  const nodes = [['s', 'start', {}], ['a', 'delay', { ms: 5000 }], ['k', 'cleanup', {}], ['b', 'delay', { ms: 200 }], ['c', 'delay', { ms: 0 }]].map(([id, type, data]) => ({ id, type, x: 0, y: 0, data }));
+  const links = [['s', 'a'], ['k', 'b'], ['b', 'c']].map(([from, to]) => ({ id: from, from, out: 'next', to }));
+  const run = async (stopAt: string[]) => {
+    let id = '';
+    const done: string[] = [];
+    let end: { status: string; cleanup?: { status: string } } | undefined;
+    await runFlowInBrowser({ collections: [], flow: { id: 'f', name: 'F', version: 1, nodes, edges: links } }, (event, data) => {
+      const d = data as { runId: string; nodeId: string };
+      if (event === 'run-id') id = d.runId;
+      if (event === 'step-start' && stopAt.includes(d.nodeId)) stopWebRun(id);
+      if (event === 'step-end') done.push(d.nodeId);
+      if (event === 'flow-end') end = data as typeof end;
+    });
+    return [end!.status, end!.cleanup?.status, done.join('')];
+  };
+
+  // the request being sent is ended by its signal: see a real browser, the engine here is the one of Node
+  it('a stop leads to the cleanup; a second one ends that too', async () => {
+    expect(await run(['a'])).toEqual(['stopped', 'passed', 'sakbc']);
+    expect(await run(['a', 'b'])).toEqual(['stopped', 'stopped', 'sakb']);
+  });
+});
+
 describe('Runner in the browser', () => {
   it('runs every request for every row of a CSV file, with the row in the variables and the same events as the server', async () => {
     const { events, results, callbacks } = record();

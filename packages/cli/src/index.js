@@ -45,7 +45,7 @@ const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
-const { hasLooseScript, workspaceSecrets } = require('@apilix/core/flow-model');
+const { hasLooseScript, stopFlow, subFlows, workspaceSecrets } = require('@apilix/core/flow-model');
 const { looksEncrypted, unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
@@ -1575,9 +1575,19 @@ async function runFlowCommand(args, io) {
   const mongoApi = createCliMongoQueryFn(databases);
   const chalk = new Chalk.Instance({ level: f.color === false || !io.stderr.isTTY ? 0 : 1 });
   const runState = { paused: false, stopped: false };
-  const onSignal = () => { runState.stopped = true; };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
+  const cleans = [flow, ...subFlows(flow, flows).flows].some((x) => (Array.isArray(x.nodes) ? x.nodes : []).some((n) => n && n.type === 'cleanup'));
+  let lastSignal = -Infinity;
+  const onSignal = () => {
+    // npm hands on the signal the terminal already sent: one Ctrl+C comes twice
+    const now = performance.now();
+    if (now - lastSignal < 1000) return;
+    lastSignal = now;
+    if (cleans ? runState.cut : runState.stopped) process.exit(130);
+    stopFlow(runState);
+    if (cleans) io.stderr.write(!runState.cut ? 'Stopping: the cleanup of the flow still runs. Press Ctrl+C again to stop it too.\n' : 'Stopping the cleanup.\n');
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
     const prepared = prepareFlowRun({
       flow,

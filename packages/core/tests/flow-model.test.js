@@ -202,3 +202,12 @@ test('a switch: an output for each case, in order, and "other"; what cannot be c
   assert.match(said({ mode: 'response', from: 'e', path: 'a', cases: [{ id: 'c2', op: 'equals', value: '1' }] }), /reads the response of a block that is not there/);
   assert.deepEqual([{ op: 'gte', value: '5' }, { op: 'equals', value: '' }, { name: 'N' }, { op: '__proto__', value: 'x'.repeat(60) }, null].map(caseLabel), ['≥ 5', 'empty', 'N', `= ${'x'.repeat(40)}…`, '']);
 });
+
+test('a cleanup: one at most, nothing leads to it, and what hangs from it is linked', () => {
+  const check = (nodes, links) => checkFlow(flow([node('s', 'start'), node('d', 'delay'), node('k', 'cleanup', { x: 1 }), ...nodes], [link('s', 'next', 'd'), ...links]));
+  const ok = check([node('e', 'delay')], [link('k', 'next', 'e')]);
+  assert.deepEqual([ok.issues, ok.flow.nodes[2].data], [[], {}]);
+  assert.deepEqual(check([], []).issues.map((i) => [i.level, i.message]), [['warning', 'Nothing is linked to "Cleanup"']]);
+  assert.match(check([node('k2', 'cleanup')], []).issues.map((i) => i.message).join(), /more than one Cleanup/);
+  assert.match(check([], [link('d', 'next', 'k')]).issues.map((i) => i.message).join(), /does not join two blocks/);
+});

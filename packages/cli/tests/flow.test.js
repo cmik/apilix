@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const net = require('node:net');
+const { spawn } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 const { runCli } = require('../src/index');
@@ -222,3 +223,17 @@ test('flow run: the way a switch took is printed, not the value it compared', ()
   const line = formatStep({ type: 'switch', label: 'Which', path: [], ok: true, out: 'c1', message: 's3cret-t0ken → = {{wanted}}' }, { red: (x) => x });
   assert.equal(line, '✓ Which → = {{wanted}}');
 });
+
+// npm hands on the signal: it comes twice
+test('flow run: Ctrl+C still runs the cleanup', { skip: process.platform === 'win32' }, () => setup(async ({ base, hits, dir }) => {
+  const doc = workspace(base);
+  doc.flows = [{ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('d', 'delay', { ms: 20000 }), n('k', 'cleanup'), n('b', 'request', { collectionId: 'c', requestId: 'bad', name: 'Bad' })], edges: [e('s', 'next', 'd'), e('k', 'next', 'b')] }];
+  await fs.writeFile(path.join(dir, 'w.json'), JSON.stringify(doc));
+  const child = spawn(process.execPath, [path.join(__dirname, '../../../bin/apilix.js'), 'flow', 'run', 'w.json'], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  child.stderr.on('data', (c) => { const told = err.includes('Start'); err += c; if (!told && err.includes('Start')) { child.kill('SIGINT'); setTimeout(() => child.kill('SIGINT'), 30); } });
+  const code = await new Promise((done) => child.on('exit', done));
+  assert.deepEqual([code, hits], [1, ['/bad']], err);
+  assert.match(err, /the cleanup of the flow still runs/);
+  assert.match(err, /stopped: 4 steps, \d+ ms\. Stopped\. The cleanup failed: "Bad": status 500/);
+}));

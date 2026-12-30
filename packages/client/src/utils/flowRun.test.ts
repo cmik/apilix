@@ -117,6 +117,28 @@ describe('a run', () => {
     expect(getFlowRun('k')!.status).toBe('stopped');
   });
 
+  it('a second stop, not a double click, stops the cleanup too; the message says what it left', async () => {
+    let on!: (e: string, d: unknown) => void;
+    let end!: () => void;
+    api.runFlowStream.mockImplementation((_p: unknown, cb: typeof on) => new Promise<void>(resolve => { on = cb; end = resolve; }));
+    api.stopRun.mockReset().mockResolvedValue(undefined);
+    const done = startFlowRun('clean', {}, () => {});
+    on('run-id', { runId: 'R' });
+    await stopFlowRun('clean');
+    await stopFlowRun('clean');
+    expect(api.stopRun).toHaveBeenCalledTimes(1);
+    on('step-start', { ...step(), nodeId: 'k', type: 'cleanup' });
+    expect(getFlowRun('clean')).toMatchObject({ status: 'running', cleaning: true });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    await stopFlowRun('clean');
+    now.mockRestore();
+    expect(api.stopRun).toHaveBeenCalledTimes(2);
+    on('flow-end', { status: 'failed', message: 'A failed', durationMs: 1, cleanup: { status: 'failed', message: 'The cleanup failed: B' } });
+    expect(getFlowRun('clean')).toMatchObject({ status: 'failed', message: 'A failed. The cleanup failed: B', cleaning: undefined });
+    end();
+    await done;
+  });
+
   it('breakpoints: the run is paused by the server; a click counts once; those changed meanwhile are sent', async () => {
     localStorage.clear();
     resetBreakpoints();

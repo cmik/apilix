@@ -16,6 +16,7 @@ const {
   resolveVariables,
   makeHttpsAgent, buildProxyOption, redirectingConnections,
 } = require('@apilix/core');
+const { stopFlow } = require('@apilix/core/flow-model');
 const dbManager = require('./database-manager');
 const { createAiRouter, isAiPath } = require('./ai-routes');
 const { createSchemaRouter, isSchemaPath } = require('./schema-routes');
@@ -969,7 +970,8 @@ app.post('/api/run/:runId/resume', (req, res) => {
 
 app.post('/api/run/:runId/stop', (req, res) => {
   const state = runStates.get(req.params.runId);
-  if (state) state.stopped = true;
+  if (state && 'step' in state) stopFlow(state); // a flow: its cleanup still runs
+  else if (state) state.stopped = true;
   res.json({ ok: true });
 });
 

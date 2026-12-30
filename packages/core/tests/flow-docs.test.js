@@ -212,3 +212,13 @@ test('flow docs: the cases of a switch, whose names cannot add anything to the p
   assert.match(html, />other<\/text>/);
   for (const out of [md, html]) assert.doesNotMatch(out, /hunter2|<img/);
 });
+
+test('flow docs: the cleanup comes last, and a failure in it does not stop it', () => {
+  const f = { ...flow, nodes: [n('k', 'cleanup'), n('b', 'request', { collectionId: 'c', requestId: 'login', name: 'Login' }), n('s', 'start'), n('d', 'delay', { ms: 5 })], edges: [e('s', 'next', 'd'), e('k', 'next', 'b')] };
+  const { content, warnings } = make('markdown', f);
+  assert.match(content, /### 1\. Start[\s\S]*### 2\. Delay[\s\S]*### 3\. Cleanup\n\nWhat comes next runs when the flow is over[\s\S]*### 4\. Login[\s\S]*failure → the cleanup goes on/);
+  assert.deepEqual(warnings, []);
+  assert.match(make('html', f).content, /id="s3"/);
+  // one that has lost its Start
+  assert.match(make('markdown', { ...f, nodes: f.nodes.filter((x) => x.id !== 's'), edges: f.edges.slice(1) }).content, /### 1\. Cleanup/);
+});
