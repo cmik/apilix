@@ -51,6 +51,19 @@ describe('the windows of a flow file', () => {
     expect(screen.getByText(/Nothing is masked/)).toBeInTheDocument();
   });
 
+  it('exports to n8n, and says what remains to be done', async () => {
+    render(<FlowExportDialog flow={{ ...flow, nodes: [...flow.nodes, { id: 'x', type: 'script', x: 0, y: 0, data: { collectionId: '', script: 'go()' } }], edges: [{ id: '1', from: 's', out: 'next', to: 'a' }, { id: '2', from: 'a', out: 'success', to: 'x' }] } as unknown as ApilixFlow} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'n8n' } });
+    expect(screen.queryByLabelText(/Include the requests/)).toBeNull();
+    expect(screen.getByTestId('n8n-notes')).toHaveTextContent(/To do in n8n.*Script: Write its script again/);
+    fireEvent.click(screen.getByText('Save…'));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    const [name, content] = save.mock.calls[0];
+    expect(name).toBe('Checkout.n8n.json');
+    expect(content).not.toContain('hunter-22');
+    expect(JSON.parse(content).nodes.map((n: { name: string }) => n.name)).toContain('List');
+  });
+
   it('says why a file cannot be imported', async () => {
     render(<FlowImportDialog onDone={() => {}} onClose={() => {}} />);
     choose('nope');

@@ -1,6 +1,7 @@
 // A flow as a file: what leaves the workspace, and what a file brings to it (see @apilix/core/flow-package for the format).
 import { MAX_FLOWS } from '@apilix/core/flow-model';
 import { buildFlowPackage, connectionsOf, readFlowPackage, requestsOf, type FlowPackage } from '@apilix/core/flow-package';
+import { flowToN8n } from '@apilix/core/flow-n8n';
 import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, CollectionItem, CollectionRequest, CollectionVariable, FlowNode, ResponseSchema } from '../types';
 import { freeName, newId } from './flowEdit';
 import { knownSecrets } from './flowInputs';
@@ -28,6 +29,13 @@ export function exportFlow(flow: ApilixFlow, state: Workspace, options: FlowExpo
   return { ...told, warnings, content: JSON.stringify(file, null, 2) };
 }
 
+/** The same, as a workflow of n8n. `notes`: what is not converted, or not quite the same there. */
+export function exportFlowToN8n(flow: ApilixFlow, state: Workspace, includeCredentials: boolean) {
+  const { content, masked, warnings } = exportFlow(flow, state, { includeRequests: true, includeCredentials });
+  const { workflow, notes } = flowToN8n(readFlowFile(content));
+  return { content: JSON.stringify(workflow, null, 2), notes, masked, warnings };
+}
+
 /** The collection with the values its variables have now: they win over those it was made with. What scripts saved under other names stays here. */
 function withCurrentValues(c: AppCollection, values: AppState['collectionVariables']): AppCollection {
   const now = new Map(Object.entries((Object.hasOwn(values, c._id) && values[c._id]) || {}));
@@ -47,7 +55,7 @@ function withCurrentValues(c: AppCollection, values: AppState['collectionVariabl
 
 const asEvents = (scripts: string[]): CollectionEvent[] => scripts.map(exec => ({ listen: 'test', script: { type: 'text/javascript', exec } }));
 
-export const flowFilename = (name: string): string => `${name.replace(/[^\p{L}\p{N}._ -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'flow'}.flow.json`;
+export const flowFilename = (name: string, ending = 'flow'): string => `${name.replace(/[^\p{L}\p{N}._ -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'flow'}.${ending}.json`;
 
 export function readFlowFile(text: string): FlowPackage {
   let json: unknown;

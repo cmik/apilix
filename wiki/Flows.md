@@ -24,6 +24,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Run a Flow](#run-a-flow)
 - [Command Line](#command-line)
 - [Give a Flow to Someone Else](#give-a-flow-to-someone-else)
+- [Export a Flow to n8n](#export-a-flow-to-n8n)
 - [Run a Flow for Each Row of a File](#run-a-flow-for-each-row-of-a-file)
 - [Run a Flow on a Schedule](#run-a-flow-on-a-schedule)
 - [Find the Flows That Use a Request](#find-the-flows-that-use-a-request)
@@ -288,6 +289,17 @@ The import shows what the file brings before it adds anything:
 - When your workspace already has the requests of the file, the blocks use them. Tick **Add the requests of the file instead of using mine** to get those of the file, in a collection of their own.
 - The environment and the database connections are found by their name. What is not found is listed, with the secret variables to fill in and the number of values to replace.
 - The scripts stay off until you review them.
+
+## Export a Flow to n8n
+
+**Export**, then **Format → n8n**, makes a workflow for [n8n](https://n8n.io). In n8n, open a new workflow and choose **Import from file**. The flow keeps its shape: requests, conditions, switches, loops, variables, waits and the flows it runs become nodes of n8n. There is no import from n8n.
+
+The window lists what remains to be done before you save, and a note on the canvas of n8n repeats it:
+
+- **To do in n8n**: scripts (only a value of the JSON response kept in a variable, such as `apx.environment.set('token', apx.response.json().token)`, is converted), requests to a database, gRPC and WebSocket, checks on the time or the format, credentials of the Basic and OAuth 2.0 authentications, files, and the variables that have no value. A node that is not converted stops the workflow with an error, so that nothing is skipped unseen.
+- **Not quite the same**: n8n runs branches and turns one after the other, does not keep the cookies of a response, and has no equivalent of a **Cleanup** block after an error.
+
+A `{{variable}}` becomes an expression that reads the node which gave its value; those of the collection are in the **Values** node, at the start. Passwords and keys are masked as in a flow file.
 
 ## Run a Flow for Each Row of a File
 

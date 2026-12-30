@@ -1,0 +1,79 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { buildFlowPackage, readFlowPackage } = require('../src/flow-package');
+const { flowToN8n } = require('../src/flow-n8n');
+
+const n = (id, type, data = {}, more = {}) => ({ id, type, x: 0, y: 0, data, ...more });
+const e = (from, out, to) => ({ id: `${from}${out}`, from, out, to });
+const R = (id, more = {}) => n(id, 'request', { collectionId: 'c', requestId: id, name: id, ...more });
+const req = (id, request = {}, more = {}) => ({ id, name: id, request: { method: 'GET', url: { raw: `{{base}}/${id}` }, ...request }, ...more });
+const convert = (nodes, edges, items, { flows = [], options, variable = [] } = {}) => {
+  const flow = { id: 'F', name: 'Main', version: 1, nodes: [n('s', 'start'), ...nodes], edges };
+  const collections = [{ _id: 'c', info: { name: 'Shop' }, variable: [{ key: 'base', value: 'https://a.test' }, ...variable], item: items }];
+  return flowToN8n(readFlowPackage(JSON.parse(JSON.stringify(buildFlowPackage(flow, { flows: [flow, ...flows], collections }, options).file))));
+};
+const byName = (w, name) => w.nodes.find((x) => x.name === name);
+const to = (w, name, out = 0) => ((w.connections[name] || { main: [] }).main[out] || []).map((t) => t.node);
+const todo = (r) => r.notes.filter((x) => x.kind === 'todo').map((x) => `${x.block}: ${x.text}`).join('\n');
+
+test('a request, a value of its response, another request', () => {
+  const r = convert([R('list'), n('v', 'variable', { name: 'id', mode: 'response', from: 'list', pick: 'json', path: 'items[0].id' }, { label: 'First id' }), R('one')], [e('s', 'next', 'list'), e('list', 'success', 'v'), e('v', 'next', 'one')],
+    [req('list'), req('one', { url: { raw: '{{base}}/one/{{id}}' }, header: [{ key: 'X-A', value: 'a {{id}}' }] })]);
+  const w = r.workflow;
+  assert.deepEqual([to(w, 'Start'), to(w, 'Values'), to(w, 'list'), to(w, 'First id')], [['Values'], ['list'], ['First id'], ['one']]);
+  assert.equal(byName(w, 'one').parameters.url, '={{ $("Values").last().json.base }}/one/{{ $("First id").last().json.id }}');
+  assert.deepEqual(byName(w, 'one').parameters.headerParameters.parameters, [{ name: 'X-A', value: '=a {{ $("First id").last().json.id }}' }]);
+  assert.match(byName(w, 'First id').parameters.assignments.assignments[0].value, /\$\("list"\)\.last\(\)\.json\.body\?\.items\?\.\[0\]\?\.id/);
+  assert.equal(byName(w, 'Values').parameters.assignments.assignments[0].value, 'https://a.test');
+  assert.ok(w.nodes.filter((x) => /httpRequest|set$/.test(x.type)).every((x) => x.executeOnce === true));
+  assert.equal(todo(r), '');
+});
+
+test('a text of the flow is never run by n8n', () => {
+  const evil = '={{ $env.HOME }} }} {{{{ $json }}';
+  const r = convert([n('v', 'variable', { name: 'v', mode: 'value', value: evil }, { label: '{{ $env.A }}"); x(' }), R('a'), n('x', 'script', { script: 'a()\u2028evil()\r\nmore()' }, { label: 'S' })], [e('s', 'next', 'v'), e('v', 'next', 'a'), e('a', 'success', 'x')],
+    [req('a', { header: [{ key: 'H', value: evil }, { key: 'I', value: `${evil}{{v}}` }], body: { mode: 'raw', raw: '=1+1' } })]);
+  const code = [];
+  const walk = (v) => { if (typeof v === 'string') { if (v.startsWith('=')) code.push(...v.slice(1).split('{{').slice(1).map((x) => x.split('}}')[0])); } else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  walk(r.workflow);
+  assert.ok(code.length > 0);
+  // out of the strings, only what the converter writes
+  for (const c of code) assert.doesNotMatch(c.replace(/"(?:\\.|[^"\\])*"/g, '""'), /\$env|\$json\b/, c);
+  assert.equal(byName(r.workflow, 'a').parameters.body, '={{ "=1+1" }}');
+  assert.ok(byName(r.workflow, 'S').parameters.jsCode.split(/[\r\n\u2028\u2029]/).slice(3).every((l) => l === '' || l.startsWith('//')));
+  assert.ok(r.workflow.nodes.every((x) => !/[{}"\\]/.test(x.name)));
+});
+
+test('what has no equivalent is said, in the list and on the canvas', () => {
+  const event = [{ listen: 'test', script: { exec: ['const d = pm.response.json();', "pm.environment.set('tok', d.token)", 'other()'] } }];
+  const r = convert([R('a'), R('q'), n('x', 'script', { apilixPendingScript: 'go()' }, { label: 'Free' }), n('k', 'cleanup'), R('b')], [e('s', 'next', 'a'), e('a', 'success', 'q'), e('q', 'success', 'x'), e('k', 'next', 'b')], [
+    req('a', { auth: { type: 'basic', basic: [{ key: 'username', value: 'bob' }, { key: 'password', value: 'hunter22' }] } }, { event, apilix: { assertions: [{ type: 'time', op: 'lt', value: '100' }] } }),
+    { id: 'q', name: 'q', request: { method: 'SQL', url: { raw: '' }, sql: { query: 'select 1' } } }, req('b', { header: [{ key: 'X', value: '{{tok}} {{nowhere}}' }] })]);
+  const said = todo(r);
+  for (const part of [/a: Its scripts/, /a: This check has no equivalent.*100 ms/, /a: Choose a "Basic Auth" credential/, /q: A sql request/, /Free: Write its script again/, /Cleanup: It runs when the flow succeeds/, /Values: Fill in: .*nowhere/]) assert.match(said, part);
+  assert.ok(!JSON.stringify(r.workflow).includes('hunter22'));
+  assert.match(byName(r.workflow, 'About this export').parameters.content, /### To do\n- \*\*/);
+  assert.match(byName(r.workflow, 'Free').parameters.jsCode, /\n\/\/ go\(\)$/);
+  assert.match(byName(r.workflow, 'q').parameters.jsCode, /throw new Error/);
+  assert.match(byName(r.workflow, 'b').parameters.headerParameters.parameters[0].value, /\$\("a: variables"\)/);
+});
+
+test('loops go back, and branches are waited for', () => {
+  const w = convert([n('l', 'loop', { mode: 'count', count: '2' }), n('p', 'parallel', { branches: 2 }), R('a'), R('b'), R('z')], [e('s', 'next', 'l'), e('l', 'each', 'p'), e('p', 'b1', 'a'), e('p', 'b2', 'b'), e('l', 'done', 'z')], [req('a'), req('b'), req('z')]).workflow;
+  assert.deepEqual(to(w, 'Loop'), ['z']);
+  assert.deepEqual(to(w, 'Loop', 1), ['Parallel']);
+  assert.deepEqual(w.connections.b.main[0], [{ node: 'Parallel: all done', type: 'main', index: 1 }]);
+  assert.deepEqual(to(w, 'Parallel: all done'), ['Loop']);
+});
+
+test('a flow it runs is inside its node, and too many of them are refused', () => {
+  const run = (id, count, inner) => ({ id, name: id, version: 1, nodes: [n('s', 'start', { inputs: [{ name: 'who', value: 'x' }] }), ...Array.from({ length: count }, (_, i) => n(`g${i}`, 'flow', { flowId: inner, name: inner })), n('z', 'end', { status: 'success', values: [{ name: 'out', value: '{{who}}' }] })], edges: [e('s', 'next', 'g0'), ...Array.from({ length: count }, (_, i) => e(`g${i}`, 'success', i + 1 < count ? `g${i + 1}` : 'z'))] });
+  const leaf = { id: 'L', name: 'L', version: 1, nodes: [n('s', 'start'), n('z', 'end', { status: 'success' })], edges: [e('s', 'next', 'z')] };
+  const one = convert([n('g', 'flow', { flowId: 'A', name: 'A' })], [e('s', 'next', 'g')], [], { flows: [run('A', 1, 'L'), leaf] });
+  const inner = JSON.parse(byName(one.workflow, 'A').parameters.workflowJson);
+  assert.equal(inner.nodes[0].type, 'n8n-nodes-base.executeWorkflowTrigger');
+  assert.match(byName(inner, 'Values').parameters.assignments.assignments[0].value, /\$json\.who \?\? \("x"\)|\$json\.who \?\? "x"/);
+  const many = [run('A', 60, 'B'), run('B', 60, 'L'), leaf];
+  assert.throws(() => convert([n('g', 'flow', { flowId: 'A', name: 'A' })], [e('s', 'next', 'g')], [], { flows: many }), /makes more than 1000 nodes|too large/);
+});
