@@ -34,7 +34,9 @@ export function exportFlowToN8n(flow: ApilixFlow, state: Workspace & Pick<AppSta
   const { content, masked, warnings } = exportFlow(flow, state, { includeRequests: true, includeCredentials });
   const chosen = flow.nodes.find(n => n?.type === 'start')?.data?.environmentId || state.activeEnvironmentId;
   const environment = state.environments.find(e => e._id === chosen);
-  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)], settings: { timeout: state.settings?.requestTimeout, followRedirects: state.settings?.followRedirects, sslVerification: state.settings?.sslVerification } });
+  const app: Partial<AppState['settings']> = state.settings ?? {};
+  const leftOut = [app.proxyEnabled && 'the proxy', app.customCAs && 'the certificate authorities', app.clientCertificates?.length && 'the client certificates', app.tlsExceptions?.length && 'the servers trusted without a valid certificate'].filter((x): x is string => !!x);
+  const { workflow, notes } = flowToN8n(readFlowFile(content), { otherVariables: [...(environment?.values ?? []).filter(v => v.enabled !== false).map(v => v.key), ...Object.keys(state.globalVariables)], settings: { timeout: app.requestTimeout, followRedirects: app.followRedirects, sslVerification: app.sslVerification, leftOut } });
   return { content: JSON.stringify(workflow, null, 2), notes, masked, warnings };
 }
 

@@ -24,7 +24,7 @@ test('a request, a value of its response, another request', () => {
   assert.deepEqual([to(w, 'Start'), to(w, 'Values'), to(w, 'list'), to(w, 'First id')], [['Values'], ['list'], ['First id'], ['one']]);
   assert.equal(byName(w, 'one').parameters.url, '={{ $("Values").last().json.base }}/one/{{ $("First id").last().json.id }}');
   assert.deepEqual(byName(w, 'one').parameters.headerParameters.parameters, [{ name: 'X-A', value: '=a {{ $("First id").last().json.id }}' }]);
-  assert.match(byName(w, 'First id').parameters.jsCode, /\$\("list"\)\.last\(0\)\?\.json\?\.body .*\)\?\.items\?\.\[0\]\?\.id;\nif \(value === undefined\) throw/);
+  assert.match(byName(w, 'First id').parameters.jsCode, /\$\("list"\)\.last\(0\)\?\.json\)\?\.items\)\?\.id;\nif \(value === undefined\) throw/);
   assert.equal(byName(w, 'Values').parameters.assignments.assignments[0].value, 'https://a.test');
   assert.ok(w.nodes.filter((x) => /httpRequest|set$/.test(x.type)).every((x) => x.executeOnce === true));
   assert.equal(todo(r), '');
@@ -85,6 +85,25 @@ test('the end of a cleanup does not start it again', () => {
   const walk = (name, trail) => { assert.ok(!trail.includes(name), [...trail, name].join(' > ')); seen.add(name); for (const out of (w.connections[name] || { main: [] }).main) for (const t of out) walk(t.node, [...trail, name]); };
   walk('Start', []);
   assert.ok(seen.has('b') && seen.has('End 2'));
+});
+
+test('a flow run by a flow that another one runs keeps the values of its collection', () => {
+  const block = (id, c) => n(id, 'request', { collectionId: c, requestId: id, name: id });
+  const F = { id: 'F', name: 'F', nodes: [n('s', 'start'), n('m', 'flow', { flowId: 'M', name: 'M', inputs: [] })], edges: [e('s', 'next', 'm')] };
+  const M = { id: 'M', name: 'M', nodes: [n('s', 'start'), block('shop', 'one'), n('l', 'flow', { flowId: 'L', name: 'L', inputs: [] })], edges: [e('s', 'next', 'shop'), e('shop', 'success', 'l')] };
+  const L = { id: 'L', name: 'L', nodes: [n('s', 'start'), block('pay', 'two')], edges: [e('s', 'next', 'pay')] };
+  const col = (id, r) => ({ _id: id, info: { name: id }, variable: [{ key: 'base', value: `http://${id}` }], item: [req(r)] });
+  const w = flowToN8n({ flow: F, flows: [F, M, L], collections: [col('one', 'shop'), col('two', 'pay')] }).workflow;
+  const m = JSON.parse(w.nodes.find((x) => x.type.endsWith('.executeWorkflow')).parameters.workflowJson);
+  assert.ok(!JSON.stringify(m.nodes.find((x) => x.name.endsWith(': inputs'))).includes('Values'));
+  const l = JSON.parse(m.nodes.find((x) => x.type.endsWith('.executeWorkflow')).parameters.workflowJson);
+  assert.equal(byName(l, 'Values').parameters.assignments.assignments[0].value, '={{ $json.base ?? "http://two" }}');
+});
+
+test('the settings n8n has to be given are named', () => {
+  const flow = { id: 'F', name: 'F', nodes: [n('s', 'start')], edges: [] };
+  const { notes } = flowToN8n({ flow, flows: [flow], collections: [] }, { settings: { leftOut: ['the proxy'] } });
+  assert.ok(notes.some((x) => x.kind === 'todo' && /the proxy/.test(x.text)));
 });
 
 test('a name is never an expression', () => {

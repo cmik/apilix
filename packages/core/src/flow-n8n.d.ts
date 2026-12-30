@@ -4,4 +4,4 @@ import type { FlowPackage } from './flow-package';
 export interface N8nNote { block: string; text: string; kind: 'todo' | 'check' }
 
 /** @throws {Error} with a message for the user */
-export function flowToN8n(file: Pick<FlowPackage, 'flow' | 'flows' | 'collections'>, options?: { otherVariables?: Iterable<string>; settings?: { timeout?: number; followRedirects?: boolean; sslVerification?: boolean } }): { workflow: Record<string, unknown>; notes: N8nNote[] };
+export function flowToN8n(file: Pick<FlowPackage, 'flow' | 'flows' | 'collections'>, options?: { otherVariables?: Iterable<string>; settings?: { timeout?: number; followRedirects?: boolean; sslVerification?: boolean; leftOut?: string[] } }): { workflow: Record<string, unknown>; notes: N8nNote[] };
