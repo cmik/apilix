@@ -112,10 +112,12 @@ describe('a run', () => {
     on('paused', at);
     expect(getFlowRun('k')).toMatchObject({ status: 'paused', at });
     // the next pause comes before the answer of the server
-    api.stepRun.mockImplementationOnce(async () => { on('paused', { ...at, reason: 'step' }); });
+    api.stepRun.mockImplementationOnce(async () => { await Promise.resolve(); on('paused', { ...at, reason: 'step' }); await Promise.resolve(); });
     const step1 = stepFlowRun('k');
-    await stepFlowRun('k').catch(() => {});
+    expect(getFlowRun('k')).toMatchObject({ status: 'running', at: undefined });
+    await stepFlowRun('k'); // a double click
     await step1;
+    expect(api.stepRun).toHaveBeenCalledTimes(1);
     expect(getFlowRun('k')).toMatchObject({ status: 'paused', at: { reason: 'step' } });
     api.resumeRun.mockRejectedValueOnce(new Error('down'));
     await expect(resumeFlowRun('k')).rejects.toThrow('down');
