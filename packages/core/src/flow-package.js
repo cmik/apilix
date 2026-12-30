@@ -148,7 +148,8 @@ function cleaner(includeCredentials) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
     if (CODE.has(key)) return assigned(spots(redact.redactUrlsInCode(text)), true);
     if (/(?:url|uri|proxy)$/i.test(key)) return spots(address(text));
-    return PROSE.has(key) && text.length <= MAX_SENTENCE ? redactSentence(text) : sent(text);
+    // the message of a gRPC call is a JSON
+    return PROSE.has(key) && text.length <= MAX_SENTENCE && !/^\s*[{[<]/.test(text) ? redactSentence(text) : sent(text);
   }
   /** The names a value goes by: a row, a check of a response or of a variable. */
   const namesOf = (o) => [o.key, o.name, str(o.path).split(/[.[\]]/).filter(Boolean).pop(), o.header].filter((n) => typeof n === 'string' && n);
