@@ -1,13 +1,7 @@
 import type { ApilixFlow } from '../types';
 import { drawable } from './flowEdit';
 
-/** The beginning of a description on one line, without the marks of Markdown. */
-export function firstWords(markdown: unknown, max = 160): string {
-  if (typeof markdown !== 'string') return '';
-  const lines = markdown.slice(0, 2000).split('\n').map(l => l.trim()).filter(l => l && !/^(?:[-=*_ ]{3,}|```.*|<.*|\|.*)$/.test(l));
-  const text = lines.map(l => l.replace(/^(?:#{1,6}|>|[-*+]|\d{1,3}[.)])\s+/, '').replace(/!?\[([^\[\]]{0,300})\]\([^()\s]{0,300}\)/g, '$1').replace(/\*\*|__|`/g, '')).join(' ');
-  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
-}
+export { firstWords } from '@apilix/core/flow-model';
 
 /** What the outputs of a flow are, by name: the first description among its End blocks. */
 export function outputDescriptions(flow: ApilixFlow | undefined): Map<string, string> {

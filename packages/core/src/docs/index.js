@@ -15,6 +15,7 @@ const { renderMarkdown } = require('./doc-markdown');
 const { buildOpenApi } = require('./doc-openapi');
 const { toYaml } = require('./doc-yaml');
 const { neutralizeAiText } = require('./doc-ai-text');
+const { generateFlowDocs } = require('./flow-docs');
 
 const FORMATS = ['html', 'markdown', 'openapi'];
 
@@ -57,4 +58,4 @@ function generateDocs(collection, options, deps) {
   };
 }
 
-module.exports = { generateDocs, buildDocModel, toYaml, neutralizeAiText };
+module.exports = { generateDocs, generateFlowDocs, buildDocModel, toYaml, neutralizeAiText };

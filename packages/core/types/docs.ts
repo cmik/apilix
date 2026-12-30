@@ -160,3 +160,11 @@ export interface DocsResult {
   /** OpenAPI only: the spec object (pre-serialization). */
   spec?: Record<string, unknown>;
 }
+
+/** Options of the documentation of a flow. */
+export interface FlowDocsOptions extends Pick<DocsExportOptions, 'theme' | 'renderImages' | 'includeCredentials'> {
+  /** Default 'html'. */
+  format?: 'html' | 'markdown';
+  /** Values flagged secret in the workspace: masked everywhere, even with `includeCredentials`. */
+  secretValues?: Iterable<string>;
+}

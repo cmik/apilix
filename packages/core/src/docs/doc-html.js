@@ -474,4 +474,4 @@ ${content}
   return { content: html, warnings };
 }
 
-module.exports = { renderHtml, esc, renderMarkdownSafe, sanitizeHtml };
+module.exports = { renderHtml, esc, renderMarkdownSafe, sanitizeHtml, themeCss, BASE_CSS };

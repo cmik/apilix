@@ -418,6 +418,28 @@ function checkFlow(raw, context = {}) {
   return { flow, issues };
 }
 
+/** The beginning of a description on one line, without the marks of Markdown. */
+function firstWords(markdown, max = 160) {
+  if (typeof markdown !== 'string') return '';
+  const lines = markdown.slice(0, 2000).split('\n').map((l) => l.trim()).filter((l) => l && !/^(?:[-=*_ ]{3,}|```.*|<.*|\|.*)$/.test(l));
+  const words = lines.map((l) => l.replace(/^(?:#{1,6}|>|[-*+]|\d{1,3}[.)])\s+/, '').replace(/!?\[([^\[\]]{0,300})\]\([^()\s]{0,300}\)/g, '$1').replace(/\*\*|__|`/g, '')).join(' ');
+  return words.length > max ? `${words.slice(0, max).trimEnd()}…` : words;
+}
+
+/** The values of a workspace that are flagged secret, those of a computer or a session included. The short ones are left out: they would be found everywhere. */
+function workspaceSecrets(workspace) {
+  const secrets = new Set();
+  const add = (v) => { if (typeof v === 'string' && v.length >= 4) secrets.add(v); };
+  const rows = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
+  const own = (o, key) => (isObject(o) && Object.prototype.hasOwnProperty.call(o, key) ? o[key] : undefined);
+  for (const v of rows(workspace.environments).flatMap((e) => rows(e.values))) if (v.secret) add(v.value);
+  for (const [name, meta] of Object.entries(isObject(workspace.globalVariableMeta) ? workspace.globalVariableMeta : {})) if (isObject(meta) && meta.secret) add(own(workspace.globalVariables, name));
+  for (const c of rows(workspace.collections)) {
+    for (const v of rows(c.variable)) if (v.secret || v.type === 'secret') { add(v.value); add(own(own(workspace.collectionVariables, c._id), v.key)); }
+  }
+  return secrets;
+}
+
 /** The flow a user names, by id or by name. Two flows of the same name must be told apart by id. */
 function findFlow(flows, wanted) {
   const list = readFlows(flows);
@@ -440,5 +462,5 @@ function flowContent(flow) {
 module.exports = {
   FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
   NODE_TYPES, OUTPUTS, outputsOf, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, nodeLabel, variableNameError, indexRequests,
+  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests,
 };

@@ -174,5 +174,6 @@ module.exports = {
 
   // API documentation export
   generateDocs: docs.generateDocs,
+  generateFlowDocs: docs.generateFlowDocs,
   buildDocModel: docs.buildDocModel,
 };

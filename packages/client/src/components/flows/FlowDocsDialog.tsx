@@ -4,7 +4,7 @@ import { EMPTY_PREVIEW_HTML, renderMarkdown } from '../../utils/markdown';
 import { buttonClass, primaryClass } from './flowUi';
 
 /** What the user writes about a flow, in Markdown. */
-export default function FlowDocsDialog({ name, text, onSave, onClose }: { name: string; text: string; onSave: (text: string) => void; onClose: () => void }) {
+export default function FlowDocsDialog({ name, text, onSave, onExport, onClose }: { name: string; text: string; onSave: (text: string) => void; onExport: () => void; onClose: () => void }) {
   /** The text the draft started from: a sync or an agent can change the one of the flow meanwhile. */
   const [base, setBase] = useState(text);
   const [draft, setDraft] = useState(text);
@@ -31,6 +31,7 @@ export default function FlowDocsDialog({ name, text, onSave, onClose }: { name: 
         <div className="flex items-center justify-end gap-2 border-t border-slate-700 px-4 py-3">
           <p className="mr-auto text-[11px] text-slate-500">Part of the flow: synced and exported with it.</p>
           <button type="button" className={buttonClass} onClick={onClose}>{changed ? 'Cancel' : 'Close'}</button>
+          {!changed && <button type="button" className={primaryClass} title="A page with the diagram, the steps in sentences and what the flow uses" onClick={onExport}>Export…</button>}
           {changed && <button type="button" className={primaryClass} onClick={() => onSave(draft.trim() ? draft : '')}>Save</button>}
         </div>
       </div>

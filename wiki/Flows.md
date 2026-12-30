@@ -151,6 +151,16 @@ A request with tests or assertions succeeds when they all pass, whatever its sta
 
 These texts are part of the flow: they are synced and exported with it. Do not write a password in them.
 
+**Documentation → Export…** makes a file about the flow, to give to someone else: its diagram, each step in a sentence, its inputs and outputs, and the requests, flows and environment it uses. **HTML** is a page of its own, without any script; **Markdown** draws the diagram with Mermaid, which GitHub and GitLab show. The code of the scripts is not in it.
+
+The passwords and keys written in the flow or in the addresses of its requests are replaced by `<redacted>`, unless **Include credentials** is on. The values of secret variables are always masked.
+
+The same from the [command line](#command-line), with an export of the workspace:
+
+```bash
+apilix docs workspace.json --flow "Checkout" --format md --out checkout.md
+```
+
 ## Run a Flow
 
 **Run** starts the flow; **Pause**, **Resume**, **Step** and **Stop** act between two blocks. The blocks show their state, the number of turns and the time; the links that were followed turn green. Below, each step can be opened with its request, response and tests, and **Open in the request builder**.

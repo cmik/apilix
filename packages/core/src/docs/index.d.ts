@@ -1,4 +1,4 @@
-import type { DocsExportOptions, DocsDeps, DocsResult, DocModel } from '../../types/docs';
+import type { DocsExportOptions, DocsDeps, DocsResult, DocModel, FlowDocsOptions } from '../../types/docs';
 import type { BaseCollection } from '../../types';
 
 /**
@@ -15,3 +15,8 @@ export function buildDocModel(collection: BaseCollection, options?: DocsExportOp
 export function toYaml(value: unknown): string;
 /** Flatten model-written text to plain prose: images, links, URLs and HTML are removed (visible text kept). */
 export function neutralizeAiText(text: unknown): string;
+/**
+ * Generate the documentation of a flow: diagram, steps in sentences, inputs, outputs, requests, flows and environment it uses.
+ * @throws On an unsupported format, or a flow this version cannot read.
+ */
+export function generateFlowDocs(flow: unknown, context: { collections?: unknown[]; environments?: unknown[]; flows?: unknown[] }, options?: FlowDocsOptions): DocsResult;

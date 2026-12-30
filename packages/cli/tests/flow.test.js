@@ -171,3 +171,21 @@ test('flow run: a script without a collection reads no secret, even when every c
   const junit = await cli(dir, doc, ['flow', 'run', 'w.json', '--reporter', 'junit']);
   assert.match(junit.out, /\[script\] Script/);
 }));
+
+test('docs --flow: a page about a flow of a workspace', () => setup(async ({ base, dir }) => {
+  const doc = workspace(base);
+  doc.environments[0].values.push({ key: 'pw', value: 'sw0rdfish-9', secret: true });
+  doc.flows[0].description = 'Signs in with sw0rdfish-9';
+  const md = await cli(dir, doc, ['docs', 'w.json', '--flow', 'Checkout', '--format', 'md']);
+  assert.equal(md.code, 0);
+  assert.match(md.out, /^# Checkout\n\nSigns in with ••••••\n\n```mermaid/);
+  assert.match(md.out, /in the response of \*\*2\. Login\*\*/);
+  const html = await cli(dir, doc, ['docs', 'w.json', '--flow', 'f1', '--out', 'flow.html']);
+  assert.equal(html.code, 0);
+  assert.match(await fs.readFile(path.join(dir, 'flow.html'), 'utf8'), /^<!DOCTYPE html>[\s\S]*<figure class="flow"/);
+  for (const [args, wrong] of [[['--flow', 'Nope'], /No flow named "Nope"/], [['--flow', 'f1', '--format', 'openapi'], /html or md/], [['--flow', 'f1', '--folder', 'x'], /--folder cannot be used with --flow/], [['--flow', 'f1', '--out', 'w.json'], /refusing to overwrite/]]) {
+    const out = await cli(dir, doc, ['docs', 'w.json', ...args]);
+    assert.equal(out.code, 2);
+    assert.match(out.err, wrong);
+  }
+}));

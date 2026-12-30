@@ -33,6 +33,10 @@ export function subFlows(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows:
 export function hasLooseScript(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): boolean;
 export function findFlow(flows: unknown, wanted: string): { flow: ApilixFlow | null; error?: string };
 export function flowContent(flow: unknown): unknown;
+/** The beginning of a description on one line, without the marks of Markdown. */
+export function firstWords(markdown: unknown, max?: number): string;
+/** The values of a workspace that are flagged secret, of 4 characters or more. */
+export function workspaceSecrets(workspace: { environments?: unknown; globalVariables?: unknown; globalVariableMeta?: unknown; collections?: unknown; collectionVariables?: unknown }): Set<string>;
 export function nodeLabel(node: Pick<FlowNode, 'type' | 'label' | 'data'>): string;
 export function variableNameError(name: unknown): string | null;
 export function indexRequests(collections: unknown): Map<string, Map<string, string>>;
