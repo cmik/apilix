@@ -1,6 +1,9 @@
 import { useMemo, useState, useRef, type Dispatch } from 'react';
 import { useApp } from '../store';
 import type { AppAction, AppCollection, SavedRunnerRun } from '../types';
+import { useWebOnly } from './NeedsAgent';
+import { IconSchedule } from './Icons';
+import { scheduleUnavailableReason } from '../utils/scheduleFromRun';
 import { planRerun, rerunUnavailableReason, describeRerun } from '../utils/rerunFailed';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -40,6 +43,8 @@ function RunEntryRow({ run, dispatch, isSaved, collection, onDelete, onRename }:
     const plan = planRerun(run.iterations, collection.item, run.config.executionOrder);
     return { reason: rerunUnavailableReason(plan, plan.only.length + plan.unmapped.length), description: describeRerun(plan) };
   }, [hasFailures, collection, run]);
+  const webOnly = useWebOnly();
+  const scheduleReason = scheduleUnavailableReason(run, collection, webOnly);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,7 +88,7 @@ function RunEntryRow({ run, dispatch, isSaved, collection, onDelete, onRename }:
       tabIndex={0}
       className="px-3 py-2.5 border-b border-slate-800/60 cursor-pointer hover:bg-slate-800/50 transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-inset"
       onClick={handleClick}
-      onKeyDown={e => { if (!editing && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleClick(); } }}
+      onKeyDown={e => { if (!editing && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleClick(); } }}
     >
       <div className="flex items-start gap-1.5">
         <div className="flex-1 min-w-0">
@@ -115,6 +120,16 @@ function RunEntryRow({ run, dispatch, isSaved, collection, onDelete, onRename }:
             {summary.failed > 0 && <span className="text-red-400"> ✗{summary.failed}</span>}
             {summary.errors > 0 && <span className="text-red-400"> !{summary.errors}</span>}
           </span>
+          <div className="flex items-center gap-0.5">
+          <button
+            disabled={!!scheduleReason}
+            onClick={e => { e.stopPropagation(); dispatch({ type: 'SCHEDULE_RUN', payload: run }); }}
+            className="p-0.5 text-slate-500 hover:text-orange-400 disabled:text-slate-700 disabled:hover:text-slate-700 disabled:cursor-not-allowed transition-colors"
+            title={scheduleReason ?? 'Schedule this run'}
+            aria-label="Schedule this run"
+          >
+            <IconSchedule className="w-3.5 h-3.5" />
+          </button>
           {rerun && (
             <button
               disabled={!!rerun.reason}
@@ -128,6 +143,7 @@ function RunEntryRow({ run, dispatch, isSaved, collection, onDelete, onRename }:
               </svg>
             </button>
           )}
+          </div>
           {isSaved && (
             <div className="flex items-center gap-0.5">
               {onRename && (

@@ -1,14 +1,17 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { subFlows } from '@apilix/core/flow-model';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
 import { MAX_PRESETS, presetsOf } from '../utils/runPresets';
+import { addPreset, freePresetName, scheduleFromRun } from '../utils/scheduleFromRun';
+import type { ScheduleDraft } from '../utils/scheduleFromRun';
 import { removePresets } from '../utils/schedulePresetDraft';
 import { buildMonitorBundleTar } from '../utils/monitorBundle';
 import { pendingFlowScripts, pendingScripts } from '../utils/scriptQuarantine';
 import PendingScriptsNotice from './PendingScriptsNotice';
 import { saveResponseToFile } from '../utils/responseFileSave';
 import { EVERY_CHOICES, MAX_SCHEDULES, MAX_WEBHOOKS, everyLabel, scheduleProblems, flowInputs, scheduledCollections, untilLabel } from '../utils/schedules';
+import type { RunPreset } from '../types';
 import type { Schedule, ScheduleStatus, WebhookFormat } from '../utils/schedules';
 import { getScheduleSnapshot, setSchedules, subscribeSchedules } from '../utils/scheduleStore';
 import ConfirmModal from './ConfirmModal';
@@ -40,6 +43,18 @@ function blank(collectionId: string, flowId?: string): Schedule {
   return { id: generateId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'schedule', name: '', collectionId, ...(flowId === undefined ? {} : { flowId }), every: '15m', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true };
 }
 
+/** "3 requests, 2 iterations, retries": what a preset made from a run holds. */
+function runSummary(p: RunPreset): string {
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return [
+    p.requestIds ? count(p.requestIds.length, 'request') : 'Every request',
+    ...((p.iterations ?? 1) > 1 ? [count(p.iterations!, 'iteration')] : []),
+    ...((p.delay ?? 0) > 0 ? [`${p.delay} ms between requests`] : []),
+    ...((p.maxRetries ?? 0) > 0 ? ['with retries'] : []),
+    ...(p.budgetMaxMs || p.budgetP95Ms ? ['time budget'] : []),
+  ].join(', ');
+}
+
 function ago(ms: number, now: number): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
   if (s < 60) return `${s}s ago`;
@@ -48,15 +63,22 @@ function ago(ms: number, now: number): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew: boolean; onSave: (s: Schedule) => void; onCancel: () => void }) {
+/** The value of the preset list for the one that comes from the run, not in the collection yet. */
+const FROM_RUN = ':run';
+
+function Editor({ initial, isNew, draft, onSave, onCancel }: { initial: Schedule; isNew: boolean; /** The run it is made from. */ draft?: ScheduleDraft; onSave: (s: Schedule) => void; onCancel: () => void }) {
   const { state, dispatch } = useApp();
   const [s, setS] = useState<Schedule>(initial);
   const [creatingPreset, setCreatingPreset] = useState(false);
   // presets made in this form: kept when the schedule is saved (the one it uses), removed again on Cancel
   const [made, setMade] = useState<Array<{ collectionId: string; id: string }>>([]);
+  const [fromRun, setFromRun] = useState(!!draft?.newPreset);
   const [reveal, setReveal] = useState(false);
   const collection = state.collections.find(c => c._id === s.collectionId);
   const presets = collection ? presetsOf(collection) : [];
+  const runPreset = draft?.collectionId === s.collectionId && s.flowId === undefined && presets.length < MAX_PRESETS ? draft.newPreset : undefined;
+  const usesRun = fromRun && !!runPreset;
+  const presetName = usesRun && collection ? freePresetName(collection, s.name) : '';
   const set = (patch: Partial<Schedule>) => setS(prev => ({ ...prev, ...patch }));
   const problems = scheduleProblems(s, state.collections, state.flows);
   const flow = state.flows.find(f => f.id === s.flowId);
@@ -78,10 +100,27 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
       if (next !== col) dispatch({ type: 'UPDATE_COLLECTION', payload: next });
     }
   }
+  function submit() {
+    dropMade(s.presetId);
+    const done = { ...s, name: s.name.trim() };
+    if (usesRun && collection) {
+      // The presets made here were not kept: start from the collection without them
+      const kept = removePresets(collection, new Set(made.filter(m => m.collectionId === collection._id).map(m => m.id)));
+      dispatch({ type: 'UPDATE_COLLECTION', payload: addPreset(kept, { ...runPreset, name: presetName }) });
+      done.presetId = runPreset.id;
+    }
+    onSave(done);
+  }
   const err = (m?: string) => (m ? <p className="text-[11px] text-red-400 mt-0.5">{m}</p> : null);
 
   return (
     <div className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3 max-w-3xl" aria-label={isNew ? 'New schedule' : 'Edit schedule'}>
+      {draft && <p className="text-xs text-slate-400">Filled in from the run: choose how often it repeats, and who to alert.</p>}
+      {draft && draft.notes.length > 0 && (
+        <ul className="list-disc pl-5 pr-3 py-2 rounded border border-amber-800 bg-amber-950/30 text-xs text-amber-300 space-y-1" aria-label="Differences with the run">
+          {draft.notes.map(n => <li key={n}>{n}</li>)}
+        </ul>
+      )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3">
         <div>
           <label className={label} htmlFor="sch-name">Name</label>
@@ -125,10 +164,12 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
         </div>}
         {s.flowId === undefined && <div>
           <label className={label} htmlFor="sch-preset">Run preset</label>
-          <select id="sch-preset" className={input} value={s.presetId ?? ''} onChange={e => set({ presetId: e.target.value || undefined })} disabled={presets.length === 0}>
-            <option value="">{presets.length === 0 ? 'No preset (every request)' : 'Every request'}</option>
+          <select id="sch-preset" className={input} value={usesRun ? FROM_RUN : s.presetId ?? ''} onChange={e => { setFromRun(e.target.value === FROM_RUN); set({ presetId: e.target.value === FROM_RUN ? undefined : e.target.value || undefined }); }} disabled={presets.length === 0 && !runPreset}>
+            {runPreset && <option value={FROM_RUN}>Same as the run (new preset)</option>}
+            <option value="">{presets.length === 0 && !runPreset ? 'No preset (every request)' : 'Every request'}</option>
             {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          {usesRun && <p className="text-[11px] text-slate-500 mt-0.5">{runSummary(runPreset)}. Kept in the collection as the preset “{presetName}”.</p>}
           <button type="button" className="mt-1 text-[11px] text-orange-400 hover:text-orange-300 underline underline-offset-2 disabled:opacity-40 disabled:no-underline" disabled={!collection || presets.length >= MAX_PRESETS} title={presets.length >= MAX_PRESETS ? `A collection holds at most ${MAX_PRESETS} presets` : undefined} onClick={() => setCreatingPreset(true)}>
             or create a preset…
           </button>
@@ -142,6 +183,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
               dispatch({ type: 'UPDATE_COLLECTION', payload: updated });
               setMade(prev => [...prev, { collectionId: updated._id, id: preset.id }]);
               set({ presetId: preset.id });
+              setFromRun(false);
               setCreatingPreset(false);
             }}
             onCancel={() => setCreatingPreset(false)}
@@ -219,7 +261,7 @@ function Editor({ initial, isNew, onSave, onCancel }: { initial: Schedule; isNew
 
       <div className="flex justify-end gap-2">
         <button type="button" className={btn} onClick={() => { dropMade(); onCancel(); }}>Cancel</button>
-        <button type="button" className={btnPrimary} disabled={hasProblems || goneInputs.length > 0} onClick={() => { dropMade(s.presetId); onSave({ ...s, name: s.name.trim() }); }}>{isNew ? 'Create' : 'Save'}</button>
+        <button type="button" className={btnPrimary} disabled={hasProblems || goneInputs.length > 0} onClick={submit}>{isNew ? 'Create' : 'Save'}</button>
       </div>
     </div>
   );
@@ -248,11 +290,25 @@ export default function SchedulesPanel() {
   const { state, dispatch } = useApp();
   const toast = useToast();
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
-  const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ schedule: Schedule; isNew: boolean; draft?: ScheduleDraft } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const list = useResizableWidth('apilix_schedules_list_width', 340, 220, 640);
   const [toDelete, setToDelete] = useState<Schedule | null>(null);
   const now = Date.now();
+
+  // "Schedule…" on a run of the Runner: open the form with what the run used
+  const run = state.runToSchedule;
+  useEffect(() => {
+    if (!run) return;
+    dispatch({ type: 'CLEAR_SCHEDULE_RUN' });
+    const collection = state.collections.find(c => c._id === run.config.collectionId);
+    if (!collection) { toast.warning('The collection of this run no longer exists.'); return; }
+    if (snap.schedules.length >= MAX_SCHEDULES) { toast.warning(`A workspace holds at most ${MAX_SCHEDULES} schedules: delete one first.`); return; }
+    const draft = scheduleFromRun(run, collection, state.environments, generateId);
+    const { name, collectionId, presetId, environmentId } = draft;
+    setEditing({ schedule: { ...blank(collectionId), name, ...(presetId ? { presetId } : {}), ...(environmentId ? { environmentId } : {}) }, isNew: true, draft });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run]);
 
   const statusOf = (id: string) => snap.statuses.find(s => s.id === id);
   const nameOf = (s: Schedule) => (s.flowId === undefined ? state.collections.find(c => c._id === s.collectionId)?.info.name : state.flows.find(f => f.id === s.flowId)?.name);
@@ -413,7 +469,7 @@ export default function SchedulesPanel() {
 
         <div className="flex-1 min-w-0 overflow-y-auto p-4">
           {editing
-            ? <Editor key={editing.schedule.id} initial={editing.schedule} isNew={editing.isNew} onSave={save} onCancel={() => setEditing(null)} />
+            ? <Editor key={editing.schedule.id} initial={editing.schedule} isNew={editing.isNew} draft={editing.draft} onSave={save} onCancel={() => setEditing(null)} />
             : selected
               ? renderDetail(selected)
               : <p className="text-xs text-slate-500">Select a schedule to see its state and history, or create one.</p>}

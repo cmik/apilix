@@ -128,6 +128,7 @@ export const initialState: AppState = {
   runHistory: [],
   runnerLoadedRun: null,
   runnerRerunRequest: null,
+  runToSchedule: null,
   terminalSession: {
     connected: false,
     sessionId: null,
@@ -1007,6 +1008,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
+        runToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
 
@@ -1050,6 +1052,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
+        runToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1117,6 +1120,7 @@ function reduce(state: AppState, action: AppAction): AppState {
         runHistory: [],
         runnerLoadedRun: null,
         runnerRerunRequest: null,
+        runToSchedule: null,
         terminalSession: { connected: false, sessionId: null, cwd: null, shell: null, pid: null, exitCode: null },
       };
     }
@@ -1317,6 +1321,12 @@ function reduce(state: AppState, action: AppAction): AppState {
 
     case 'RERUN_FAILED_REQUESTS':
       return { ...state, runnerRerunRequest: action.payload, view: 'runner' };
+
+    case 'SCHEDULE_RUN':
+      return { ...state, runToSchedule: action.payload, view: 'schedules' };
+
+    case 'CLEAR_SCHEDULE_RUN':
+      return { ...state, runToSchedule: null };
 
     case 'CLEAR_RERUN_REQUEST':
       return { ...state, runnerRerunRequest: null };

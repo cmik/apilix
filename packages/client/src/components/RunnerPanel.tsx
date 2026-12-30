@@ -27,7 +27,8 @@ import type { TagFilter } from '../utils/itemTags';
 import type { AppCollection, DataSource, RunnerIteration, RunnerIterationResult, CollectionItem, ConditionalFlowRecord, SavedRunnerRun, RunnerRunSummary, RunnerRunConfig } from '../types';
 import { applyInheritedAuth, getAllRequestIds, exportWorkflowCollection, findItemInTree } from '../utils/treeHelpers';
 import { useToast } from './Toast';
-import { IconDatabase, IconFile } from './Icons';
+import { IconDatabase, IconFile, IconSchedule } from './Icons';
+import { scheduleUnavailableReason } from '../utils/scheduleFromRun';
 import DataSourceDialog from './DataSourceDialog';
 import { consoleEntries } from '../utils/consoleEntries';
 import { allDescendants, countDescendants, directChildren, MAX_DEPTH as MAX_CHILD_DEPTH_SHOWN } from '../utils/childRequests';
@@ -1318,6 +1319,7 @@ export default function RunnerPanel() {
             environmentId: state.activeEnvironmentId ?? null,
             environmentName: environmentName(state.environments, state.activeEnvironmentId),
             ...(rerun ? { rerunOf: rerun.source } : {}),
+            ...(useMockServer && state.mockServerRunning ? { mockServer: true as const } : {}),
           },
           summary: buildRunSummary(streamingResults),
           // Kept with the run so an exported report does not look like a clean, complete run.
@@ -1431,6 +1433,8 @@ export default function RunnerPanel() {
     setIsPaused(false);
     setRunId(null);
   }
+
+  const scheduleReason = shownRun ? scheduleUnavailableReason(shownRun, state.collections.find(c => c._id === shownRun.config.collectionId), webOnly) : null;
 
   // Summary stats
   const summary = results ? buildRunSummary(results) : null;
@@ -2174,7 +2178,7 @@ export default function RunnerPanel() {
 
           {/* Save Run button */}
           {!isRunning && results.length > 0 && (
-            <div className="flex items-center justify-end gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
               {compareCandidates.length > 0 && (
                 <select
                   value={compareWithId ?? ''}
@@ -2218,6 +2222,15 @@ export default function RunnerPanel() {
               >
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" /></svg>
                 Save Run
+              </button>
+              <button
+                disabled={!shownRun || !!scheduleReason}
+                onClick={() => { if (shownRun) dispatch({ type: 'SCHEDULE_RUN', payload: shownRun }); }}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 disabled:hover:bg-slate-700 border border-slate-600 text-slate-300 hover:text-slate-100 disabled:text-slate-500 text-xs rounded font-medium transition-colors disabled:cursor-not-allowed"
+                title={scheduleReason ?? 'Repeat this run on an interval, with the same requests, options and environment'}
+              >
+                <IconSchedule className="w-3.5 h-3.5" />
+                Schedule…
               </button>
               <RunReportMenu disabled={!shownRun} onExport={handleExportReport} />
               <button

@@ -5,6 +5,7 @@ import { render, screen, cleanup, fireEvent, within, act } from '@testing-librar
 import '@testing-library/jest-dom/vitest';
 
 const state = {
+  runToSchedule: null as unknown,
   collections: [{ _id: 'c1', info: { name: 'Shop' }, item: [{ id: 'a', name: 'A', request: { method: 'GET', url: { raw: 'http://x' } } }], apilix: { presets: [{ id: 'p1', name: 'Smoke', requestIds: ['a'] }] } }],
   environments: [{ _id: 'e1', name: 'Prod', values: [] }],
   globalVariables: {}, collectionVariables: {}, databases: [], responseSchemas: [], schemaRunMode: 'warn',
@@ -28,6 +29,7 @@ const initialCollections = JSON.parse(JSON.stringify(state.collections));
 beforeEach(() => {
   // a store that applies UPDATE_COLLECTION, so what the panel changes in the collection can be read back
   state.collections = JSON.parse(JSON.stringify(initialCollections));
+  state.runToSchedule = null;
   dispatch.mockReset();
   dispatch.mockImplementation((a: { type: string; payload: typeof state.collections[number] }) => {
     if (a.type === 'UPDATE_COLLECTION') state.collections = state.collections.map(c => (c._id === a.payload._id ? a.payload : c));
@@ -345,6 +347,58 @@ describe('SchedulesPanel', () => {
       fireEvent.click(within(screen.getByText('Delete this schedule?').closest('div')!.parentElement!).getByText('Delete'));
       expect(rows()).toHaveLength(1);
       expect(detail().getByRole('heading', { name: 'Alpha' })).toBeInTheDocument();
+    });
+  });
+
+  describe('from a run', () => {
+    const run = (config = {}) => ({
+      id: 'r1', summary: { requests: 1, passed: 1, failed: 0, errors: 0 }, iterations: [{ iteration: 1, dataRow: {}, results: [] }],
+      config: { collectionId: 'c1', selectedRequestIds: ['a'], executionOrder: ['a'], iterations: 3, delay: 0, executeChildRequests: false, conditionalExecution: true, environmentId: 'e1', ...config },
+    });
+
+    it('opens the form filled in, and keeps the options as a preset only when the schedule is created', () => {
+      state.runToSchedule = run();
+      const { rerender } = render(<SchedulesPanel />);
+      expect(dispatch).toHaveBeenCalledWith({ type: 'CLEAR_SCHEDULE_RUN' });
+      expect(screen.getByLabelText('Name')).toHaveValue('Shop (Prod)');
+      expect(screen.getByLabelText('Environment')).toHaveValue('e1');
+      expect(screen.getByLabelText('Run preset')).toHaveDisplayValue('Same as the run (new preset)');
+      expect(state.collections[0].apilix.presets).toHaveLength(1);
+
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'smoke' } }); // a preset has this name
+      expect(screen.getByText(/3 iterations.*smoke 2/)).toBeInTheDocument();
+      fireEvent.click(screen.getByText('Create'));
+      rerender(<SchedulesPanel />);
+      const added = state.collections[0].apilix.presets[1] as unknown as { id: string; name: string; iterations: number };
+      expect(added).toMatchObject({ name: 'smoke 2', iterations: 3 });
+      expect(stored()).toMatchObject([{ name: 'smoke', collectionId: 'c1', environmentId: 'e1', presetId: added.id }]);
+    });
+
+    it('leaves the collection alone on Cancel, or with another preset', () => {
+      state.runToSchedule = run();
+      render(<SchedulesPanel />);
+      fireEvent.change(screen.getByLabelText('Run preset'), { target: { value: 'p1' } });
+      fireEvent.click(screen.getByText('Create'));
+      expect(stored()).toMatchObject([{ presetId: 'p1' }]);
+      cleanup();
+      render(<SchedulesPanel />);
+      fireEvent.click(screen.getByText('Cancel'));
+      expect(stored()).toHaveLength(1);
+      expect(state.collections).toEqual(initialCollections);
+    });
+
+    it('says what the schedule will not do like the run', () => {
+      state.runToSchedule = run({ mockServer: true });
+      render(<SchedulesPanel />);
+      expect(within(screen.getByLabelText('Differences with the run')).getByText(/mock server/)).toBeInTheDocument();
+    });
+
+    it('opens nothing when the workspace is full', () => {
+      setSchedules(Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, name: `S${i}`, collectionId: 'c1', every: '1h', enabled: true, webhooks: [], alertAfter: 1, onRecovery: true })));
+      state.runToSchedule = run();
+      render(<SchedulesPanel />);
+      expect(screen.queryByLabelText('Name')).toBeNull();
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('at most 20'));
     });
   });
 });
