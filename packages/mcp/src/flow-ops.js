@@ -115,8 +115,8 @@ function maskFlow(flow, redactor) {
     if (d.value !== undefined) out.value = named(d.name, d.value);
     for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value), ...(x.description ? { description: text(redactor.body(x.description)) } : {}) }));
     for (const key of ['prompt', 'system', 'saved']) if (typeof d[key] === 'string') out[key] = text(redactAnyText(redactor.body(d[key])));
-    if (d.saved && d.output !== 'json') out.saved = named(d.name, d.saved);
-    if (Array.isArray(d.fields)) out.fields = d.fields.map((f) => (f.description ? { ...f, description: text(redactor.body(f.description)) } : f));
+    if (d.saved && d.output !== 'json') out.saved = named(d.name, out.saved);
+    if (Array.isArray(d.fields)) out.fields = d.fields.map((f) => (f.description ? { ...f, description: text(redactAnyText(redactor.body(f.description))) } : f));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     // a case compares with what the block reads: {{password}}, or a field of this name
     if (Array.isArray(d.cases)) out.cases = d.cases.map((c) => ({ ...c, value: comparedNames(d).reduce((v, name) => named(name, v), c.value) }));

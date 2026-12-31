@@ -99,13 +99,15 @@ const MAX_NESTED = 3; // a JSON in a text of a JSON...
  * The texts of a JSON, or of the beginning of one: each read as a sentence or as a JSON, and the value of a row by its
  * label (`{ "name": "X-Api-Key", "value": "abc" }`). One pass; what is not changed stays as it was written.
  */
-function redactJsonTexts(text, depth) {
+function redactJsonTexts(text, depth, parent = '') {
   if (typeof text !== 'string') return '';
   const edits = new Map(); // where they begin: one by the label of a row takes the place of the one of its text
   const hide = ({ from, to }) => edits.set(from, [to, `"${REDACTED}"`]);
   const newRow = (under = '', above = '') => ({ under, above, prop: null, labels: [], values: [] });
   // the objects and the lists it is in. A list goes by the name it stands under: `"value": ["a", "b"]`
-  const stack = [newRow()];
+  const root = newRow();
+  const stack = [root];
+  const nameOver = (top) => top.prop || (top === root || top.row === root ? parent : '');
   const close = ({ labels, values }) => {
     for (const v of values) if (labels.some((l) => isCredentialIn(l.text, v.text))) hide(v);
     // `{ "key": "secret_9f8a" }` without a value beside it is a key, not a label
@@ -125,7 +127,7 @@ function redactJsonTexts(text, depth) {
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const top = stack[stack.length - 1];
-    if (c === '{') stack.push(newRow(top.prop || '', top.under || ''));
+    if (c === '{') stack.push(newRow(nameOver(top), top.under || ''));
     else if (c === '[') stack.push(top.row ? { row: top.row, prop: top.prop } : { row: top, prop: top.prop });
     else if (c === '}' && !top.row) { close(top); if (stack.length > 1) stack.pop(); else stack[0] = newRow(); } else if (c === ']' && top.row) stack.pop();
     else if (c === ',' && !top.row) top.prop = null;
@@ -236,14 +238,14 @@ function byParts(text, depth) {
  * A text of any kind (a sentence, a JSON or a part of one, XML) without its credentials, the rest as it was written: the
  * words of a sentence, and the digits of a long id, are left alone.
  */
-function redactAnyText(text, depth = 0) {
+function redactAnyText(text, depth = 0, parent = '') {
   if (!readsAsJson(text)) return byParts(text, depth);
   let last = ''; // the name the value that is asked about stands under
   const names = (name) => { const yes = redact.isSensitiveName(name) && !PLAIN_NAME.test(name); if (yes) last = name; return yes; };
   // in `{ "key": "X-Api-Key", "value": … }` the key is a label: the row is read below
   // so is a `code`, by what it stands under
   const keep = (value) => /^code$/i.test(last) || (LABEL.test(last) && redact.isSensitiveName(value)) || !isCredentialIn(last, value);
-  return redactJsonTexts(redact.redactJsonLike(text, names, keep), depth);
+  return redactJsonTexts(redact.redactJsonLike(text, names, keep), depth, parent);
 }
 
 /** The name of a setting, not the beginning of a sentence ("Question about my password: …"). */
@@ -253,7 +255,7 @@ const EMPTY = /^(?:null|~|none|true|false)$/i;
  * `password: supersecret` or `password = supersecret` alone on its line, in a YAML, an INI or a log: what is there is the
  * credential, whatever it looks like. So are the lines further in than a `password: |` or a `password:`.
  */
-function maskLines(text) {
+function maskLines(text, parent = '') {
   if (typeof text !== 'string') return '';
   let under = null; // of such a line: { indent, block }
   const parents = []; // the names that lead to a line: `error:` for the `code:` in it
@@ -285,12 +287,12 @@ function maskLines(text) {
       else parents.push({ indent, name });
       return line;
     }
-    return !/^[[{&*]/.test(value) && isCredentialIn(name, value, parents.length > 0 ? parents[parents.length - 1].name : '') ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
+    return !/^[[{&*]/.test(value) && isCredentialIn(name, value, parents.length > 0 ? parents[parents.length - 1].name : parent) ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
   }).join('\n');
 }
 
-/** What was received, a body or a part of one: `redactAnyText`, and line by line when it is no JSON. */
-const redactReceived = (text) => (readsAsJson(text) ? redactAnyText(text) : maskLines(redactAnyText(text)));
+/** What was received, a body or a part of one (`parent`: the name it stood under): `redactAnyText`, and line by line when it is no JSON. */
+const redactReceived = (text, parent = '') => (readsAsJson(text) ? redactAnyText(text, 0, parent) : maskLines(redactAnyText(text), parent));
 
 /** `'password': 'abc'`, `{password: "abc"}`: as Python and JavaScript write it. */
 const QUOTED_PAIR = /(?:(["'])([^"'\\\n]{1,100})\1|(?<=[{,]\s{0,20})([A-Za-z_$][\w$-]{0,60}))(\s{0,5}:\s{0,5})(["'])((?:(?!\5)[^\\\n]|\\.){1,2000})\5/g;
@@ -304,8 +306,9 @@ const labelOf = (attributes) => {
 };
 const maskAttributes = (text) => text.replace(/<([A-Za-z_][\w.:-]{0,100})(\s[^<>]*)>/g, (m, tag, attributes) => {
   const label = labelOf(attributes);
-  if (label === null) return m;
-  return `<${tag}${attributes.replace(XML_ATTRIBUTE, (all, name, sign, quoted) => (/^(?:value|val|content)$/i.test(name) && isCredentialIn(label, quoted.slice(1, -1)) ? `${name}${sign}${quoted[0]}${REDACTED}${quoted[0]}` : all))}>`;
+  // `password="abc"`; a `key` is most often a label
+  const own = (name) => !isCodeOrKey(name) && name.split(':').pop();
+  return `<${tag}${attributes.replace(XML_ATTRIBUTE, (all, name, sign, quoted) => ((label !== null && /^(?:value|val|content)$/i.test(name) && isCredentialIn(label, quoted.slice(1, -1))) || (own(name) && quoted.length > 2 && isCredentialIn(own(name), quoted.slice(1, -1))) ? `${name}${sign}${quoted[0]}${REDACTED}${quoted[0]}` : all))}>`;
 });
 
 const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');

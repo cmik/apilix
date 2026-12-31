@@ -316,3 +316,27 @@ test('a value goes by the name it was read under, not only by its variable', asy
   await run(flow([n('l', 'loop', { mode: 'variable', variable: 'tokens' }), ai('a', { prompt: '{{item}}' })], 's>l l>a', [{ name: 'tokens', value: '["kx9f8a7b6c5d"]' }]), { aiFn });
   assert.equal(asked[2].prompt, '<redacted>');
 });
+
+test('what is copied from a value that sounds secret is not told either', async () => {
+  const { asked, aiFn } = fake();
+  const environment = { password: 'abcdefghijkl' };
+  const inner = flow([ai('x', { prompt: 'use {{given}}' })], 's>x', [{ name: 'given', value: '' }], 'inner');
+  const f = flow([n('v', 'variable', { name: 'y', value: '{{password}}' }), n('w', 'variable', { name: 'z', value: '{{y}}' }), n('c', 'script', { script: "apx.flow.set('copy', apx.environment.get('password'))" }), ai('a', { prompt: 'use {{y}} {{z}} {{copy}}' }), n('r', 'flow', { flowId: 'inner', inputs: [{ name: 'given', value: '{{y}}' }] })], 's>v v>w w>c c>a a>r');
+  const out = await run(f, { aiFn, environment, flows: [f, inner] });
+  assert.equal(out.status, 'passed', out.message);
+  assert.deepEqual(asked.map((i) => i.prompt), ['use <redacted> <redacted> <redacted>', 'use <redacted>']);
+});
+
+test('an input that is a common word is not cut out of the rest', async () => {
+  const { asked, aiFn } = fake();
+  await run(flow([ai('a', { prompt: 'The admin asks: {{password}}' })], 's>a', [{ name: 'password', value: 'admin' }]), { aiFn });
+  assert.deepEqual([asked[0].prompt, asked[0].secretValues], ['The admin asks: <redacted>', []]);
+});
+
+test('an answer kept under a longer name stays; a saved answer needs no response', async () => {
+  const { aiFn } = fake();
+  const f = flow([ai('a', { name: 't' }), ai('b', { name: 't.sum' }), ai('c', { name: 't' }), n('v', 'variable', { name: 'x', value: '{{t.sum}}' })], 's>a a>b b>c c>v');
+  assert.equal(step(await run(f, { aiFn }), 'v').value.text, 'ok');
+  assert.deepEqual(checkFlow(flow([ai('a', { mode: 'saved', saved: 'x', attach: true, from: 'gone', pick: 'header' })], 's>a')).issues, []);
+  assert.equal(checkFlow(flow([ai('a', { attach: true, from: 'gone' })], 's>a')).issues.length, 1);
+});

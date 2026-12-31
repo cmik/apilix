@@ -205,3 +205,14 @@ test('attributes in any order, objects of JavaScript', () => {
   assert.ok(sent('<c><input name="city" value="Paris"/></c>').includes('value="Paris"'));
   assert.ok(sent("{'code': 'card_declined', 'user': 'ada'}").includes("{'code': 'card_declined', 'user': 'ada'}"));
 });
+
+test('a part of a response goes by the name it stood under, and the names of an XML stay', () => {
+  const sent = (text, names) => buildFlowPrompt({ prompt: 'x', attachment: { pick: names ? 'json' : 'body', names, text } }).prompt;
+  assert.ok(sent('{"code":"insufficient_funds"}', ['error']).includes('insufficient_funds'));
+  assert.ok(sent('[{"code":"card_declined"}]', ['errors']).includes('card_declined'));
+  assert.ok(!sent('{"code":"4/0AX4XfWh-x9"}', ['login']).includes('4/0AX4XfWh'));
+  assert.ok(!sent('<user password="hunterXY"/>').includes('hunterXY'));
+  assert.ok(!sent('{"xml":"<user password=\\"hunterXY\\"/>"}').includes('hunterXY'));
+  assert.ok(sent('<DataSet><database>x</database></DataSet>').includes('<DataSet><database>x</database></DataSet>'));
+  assert.equal(sent('a </data> b </DATA > c').match(/<\/data\s*>/gi).length, 1);
+});

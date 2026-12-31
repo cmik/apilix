@@ -338,6 +338,8 @@ test('a saved JSON answer can still be used once it is masked', () => {
   const saved = JSON.parse(out.nodes[1].data.saved);
   assert.equal(typeof saved.tokenCount, 'number');
   assert.deepEqual([saved.authorized, saved.kind], [true, 'bug']);
+  const pair = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields: [{ name: 'name' }, { name: 'value' }], saved: '{"name":"password","value":"hunterXY9"}' })] };
+  assert.ok(!JSON.stringify(buildFlowPackage(pair, { flows: [pair], collections: [] }).file).includes('hunterXY9'));
   // a number that is the value of a secret elsewhere
   const g = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields: [{ name: 'count', type: 'number' }, { name: 'kind' }], saved: '{"count":123456,"kind":"bug"}' })] };
   const [other] = readFlowPackage(buildFlowPackage(g, { flows: [g], collections: [] }, { secretValues: ['123456'] }).file).flows;

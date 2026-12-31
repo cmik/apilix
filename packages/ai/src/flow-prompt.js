@@ -74,12 +74,12 @@ function buildFlowPrompt(input, settings = {}) {
     else if (secretName !== undefined) {
       data = REDACTED;
       notes.push(`The part of the response was not sent: "${secretName.slice(0, 80)}" is the name of a secret`);
-    } else data = cleanWith(redactReceived)(text);
+    } else data = cleanWith((t) => redactReceived(t, names[names.length - 1]))(text);
     if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);
     // the data cannot close its own mark
-    prompt += `\n\n<data>\n${cut.text.replace(/<(\/?)data/gi, '<$1_data')}\n</data>`;
+    prompt += `\n\n<data>\n${cut.text.replace(/<(\/?)(data)(?=[\s>/]|$)/gi, '<$1_$2')}\n</data>`;
   }
   return { system, prompt, ...(schema ? { schema } : {}), notes };
 }

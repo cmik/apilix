@@ -135,6 +135,8 @@ function holdsCredential(value, redactor, { body = false, code = false } = {}) {
 function noCredential(data, known, redactor, where) {
   const refuse = (name) => fail(`${where}: ${name} would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
   const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
+  /** The texts of an AI block: also in the middle of a sentence. */
+  const inProse = (v) => holdsCredential(v, redactor, { body: true }) || (typeof v === 'string' && !v.includes(PLACEHOLDER) && redactAnyText(v) !== v);
   const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
     if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name ?? 'value').slice(0, 80)}"`);
@@ -149,9 +151,9 @@ function noCredential(data, known, redactor, where) {
   for (const c of kept(...COMPARED) ? fresh('cases') : list(data.cases)) {
     if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
-  for (const { name, description } of fresh('fields')) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
+  for (const { name, description } of fresh('fields')) if (inProse(description)) refuse(`the description of "${String(name).slice(0, 80)}"`);
   if (!kept('name', 'saved') && data.output !== 'json' && underName(data.name, data.saved)) refuse('"saved"');
-  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && (holdsCredential(data[key], redactor, { body: true }) || (typeof data[key] === 'string' && !data[key].includes(PLACEHOLDER) && redactAnyText(data[key]) !== data[key]))) refuse(`"${key}"`);
+  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && inProse(data[key])) refuse(`"${key}"`);
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
 

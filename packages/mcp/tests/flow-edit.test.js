@@ -178,6 +178,7 @@ test('a literal credential is refused wherever it is', () => {
   refused(add('end', { message: 'https://bob:pass1234@h/' }), /literal credential/);
   for (const key of ['prompt', 'system', 'saved']) refused(add('ai', { name: 'k', prompt: 'x', [key]: 'see https://bob:pass1234@h/' }), /literal credential/);
   refused(add('ai', { name: 'k', prompt: 'Log in with password: hunter22x' }), /literal credential/);
+  refused(add('ai', { name: 'k', prompt: 'x', output: 'json', fields: [{ name: 'a', description: 'like password: hunter22x' }] }), /literal credential/);
   refused(add('ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' }), /literal credential/);
   refused(add('ai', { name: 'k', prompt: 'x', output: 'json', fields: [{ name: 'a', description: 'https://bob:pass1234@h/' }] }), /literal credential/);
   refused(add('variable', { name: 'payload', mode: 'value', value: '{"password":"hunter2-hunter2"}' }), /literal credential/);
@@ -411,7 +412,7 @@ test('an AI block: its credentials are masked and kept, and it goes on waiting f
   assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine' } }] }), 'i').apilixPendingImport, 'x'); // its saved answer and the description of its field are still those it came with
   assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine', saved: '', fields: [{ name: 'a' }] } }] }), 'i').apilixPendingImport, undefined);
   const named = { ...data, output: 'text', mode: 'saved', name: 'apiKey', saved: 'letmein-please-99', prompt: '' };
-  const prose = workspace([stored([{ id: 'i', type: 'ai', data: { ...data, prompt: 'Log in with password: hunter22x', saved: 'token: tok-1234567' } }])]);
+  const prose = workspace([stored([{ id: 'i', type: 'ai', data: { ...data, output: 'text', fields: [{ name: 'a', description: 'like password: hunter22x' }], prompt: 'Log in with password: hunter22x', saved: 'token: tok-1234567' } }])]);
   assert.ok(!/hunter22x|tok-1234567/.test(JSON.stringify(show(prose, 'f'))));
   const kept = workspace([stored([{ id: 'i', type: 'ai', data: named }])]);
   assert.ok(!JSON.stringify(show(kept, 'f')).includes('letmein'));

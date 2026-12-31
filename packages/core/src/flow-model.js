@@ -317,7 +317,7 @@ const CLEAN = {
     const out = {
       mode: d.mode === 'saved' ? 'saved' : 'live',
       system: value(d.system, MAX_VALUE, say, 'has instructions'), prompt: value(d.prompt, MAX_VALUE, say, 'has a message'),
-      attach: d.attach === true, ...(d.attach === true ? cleanSource(d, say) : {}),
+      attach: d.attach === true, ...(d.attach === true ? cleanSource(d, d.mode === 'saved' ? () => {} : say) : {}),
       name: text(d.name, 200).trim(), output: d.output === 'json' ? 'json' : 'text',
       maxTokens: whole(d.maxTokens, 16, MAX_ANSWER_TOKENS, 1024), timeout: whole(d.timeout, MIN_AI_MS, MAX_AI_MS, 60000),
       saved: value(d.saved, MAX_VALUE, say, 'has a saved answer'),
@@ -512,7 +512,7 @@ function checkFlow(raw, context = {}) {
   if (cleanups.length > 1) problem('The flow has more than one Cleanup block', cleanups[1].id);
   for (const n of nodes) {
     // a value can only be read in the response of a request block of this flow
-    const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
+    const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : n.type === 'ai' && n.data.mode === 'saved' ? [] : [n.data.from];
     if (sources.some((s) => s && !sendsRequest(byId.get(s)))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
   }
   if (Array.isArray(context.flows) && nodes.some((n) => n.type === 'flow')) {

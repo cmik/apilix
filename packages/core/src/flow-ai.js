@@ -49,10 +49,19 @@ function maskAnswer(rawFields, saved, mask) {
   try { data = JSON.parse(saved); } catch { return mask(saved); }
   if (answerProblem(fields, data) !== null) return mask(saved);
   const stand = { number: () => 0, boolean: (v) => v, list: () => ['<redacted>'], text: () => '<redacted>' };
+  // a `value` next to the `name` of a credential shows in the whole only
+  let whole = {};
+  const all = JSON.stringify(data);
+  try { whole = JSON.parse(mask(all)); } catch { /* a number that became a mark: seen below */ }
   let changed = false;
   const out = fields.map((f) => {
     const alone = JSON.stringify({ [f.name]: data[f.name] });
     const clean = mask(alone);
+    const together = whole && Object.prototype.hasOwnProperty.call(whole, f.name) ? whole[f.name] : data[f.name];
+    if (clean === alone && JSON.stringify(together) !== JSON.stringify(data[f.name])) {
+      changed = true;
+      return [f.name, IS[f.type](together) ? together : stand[f.type](data[f.name])];
+    }
     if (clean === alone) return [f.name, data[f.name]];
     changed = true;
     let value;
