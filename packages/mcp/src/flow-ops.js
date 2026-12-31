@@ -3,6 +3,7 @@
 /** The flows of a workspace document, as the agent reads them (flow-edit-ops.js changes them). */
 
 const { readFlows, checkFlow, subFlows, findFlow, nodeLabel, sendsRequest, indexRequests, MAX_FLOWS } = require('@apilix/core/flow-model');
+const { redactAnyText } = require('@apilix/core/flow-text');
 const { WorkspaceError } = require('./workspace');
 
 const MAX_TEXT_SHOWN = 4000;
@@ -113,6 +114,9 @@ function maskFlow(flow, redactor) {
     const out = { ...d };
     if (d.value !== undefined) out.value = named(d.name, d.value);
     for (const key of ['inputs', 'values']) if (Array.isArray(d[key])) out[key] = d[key].map((x) => ({ ...x, value: named(x.name, x.value), ...(x.description ? { description: text(redactor.body(x.description)) } : {}) }));
+    for (const key of ['prompt', 'system', 'saved']) if (typeof d[key] === 'string') out[key] = text(redactAnyText(redactor.body(d[key])));
+    if (d.saved && d.output !== 'json') out.saved = named(d.name, out.saved);
+    if (Array.isArray(d.fields)) out.fields = d.fields.map((f) => (f.description ? { ...f, description: text(redactAnyText(redactor.body(f.description))) } : f));
     if (Array.isArray(d.rules)) out.rules = d.rules.map(rule);
     // a case compares with what the block reads: {{password}}, or a field of this name
     if (Array.isArray(d.cases)) out.cases = d.cases.map((c) => ({ ...c, value: comparedNames(d).reduce((v, name) => named(name, v), c.value) }));

@@ -312,6 +312,15 @@ describe('a schedule that runs a flow', () => {
     assert.throws(at({}), /collection or .*flow is required/);
   });
 
+  it('does not call the AI, but uses a saved answer', async () => {
+    const execute = createCoreExecutor({ executePreparedFlowRun: core.executePreparedFlowRun });
+    const f = (data) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', prompt: 'x', ...data })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] });
+    const live = await execute({ flow: f({}), collections: [] }, { runState: {} });
+    assert.equal(live.exitCode, 2);
+    assert.match(live.message, /A schedule does not call it/);
+    assert.equal((await execute({ flow: f({ mode: 'saved', saved: 'yes' }), collections: [] }, { runState: {} })).exitCode, 0);
+  });
+
   it('passes or fails as the flow does, with its inputs', async () => {
     const hits = [];
     const srv = http.createServer((q, r) => { hits.push(q.url); r.end('{}'); });

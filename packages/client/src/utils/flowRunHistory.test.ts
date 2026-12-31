@@ -24,6 +24,13 @@ beforeEach(() => { files.clear(); locked.clear(); localStorage.clear(); resetPas
 afterEach(() => { delete (window as unknown as { electronAPI?: unknown }).electronAPI; vi.restoreAllMocks(); });
 
 describe('past runs of the flows', () => {
+  it('what was sent to the AI is cut and masked like the rest', async () => {
+    const [kept] = await compactSteps([step({ type: 'ai', ai: { model: 'm', calls: 1, inputTokens: 2, outputTokens: 3, sent: { system: '', prompt: `k3y-value ${'x'.repeat(MAX_TEXT_KEPT * 2)}` } } })], ['k3y-value']);
+    expect(kept.ai).toMatchObject({ model: 'm', calls: 1 });
+    expect(kept.ai!.sent!.prompt).not.toContain('k3y-value');
+    expect(kept.ai!.sent!.prompt.length).toBeLessThanOrEqual(MAX_TEXT_KEPT);
+  });
+
   it('the desktop app keeps the last 20 runs of each flow, each in its file, and opens one again', async () => {
     desktop();
     await keepRun('w', 'other', run(1), []);

@@ -28,6 +28,7 @@ const DEFAULTS: Record<FlowNodeType, () => Record<string, unknown>> = {
   parallel: () => ({ branches: 2, onFailure: 'stop' }),
   flow: () => ({ flowId: '', name: '', inputs: [] }),
   script: () => ({ collectionId: '', script: '' }),
+  ai: () => ({ mode: 'live', system: '', prompt: '', attach: false, output: 'text', name: 'answer', maxTokens: 1024, timeout: 60000, saved: '' }),
   variable: () => ({ name: '', mode: 'response', from: '', pick: 'json', path: '' }),
   delay: () => ({ ms: 1000 }),
   end: () => ({ status: 'success', message: '', values: [] }),

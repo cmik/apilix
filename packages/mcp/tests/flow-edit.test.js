@@ -176,6 +176,11 @@ test('a literal credential is refused wherever it is', () => {
   refused(add('condition', rules({ on: 'variable', name: 'password', op: 'equals', value: 'hunter2-hunter2' })), /literal credential/);
   refused(add('condition', rules({ on: 'response', assertion: { type: 'header', name: 'Authorization', op: 'equals', value: 'Bearer abcdef123456' } })), /literal credential/);
   refused(add('end', { message: 'https://bob:pass1234@h/' }), /literal credential/);
+  for (const key of ['prompt', 'system', 'saved']) refused(add('ai', { name: 'k', prompt: 'x', [key]: 'see https://bob:pass1234@h/' }), /literal credential/);
+  refused(add('ai', { name: 'k', prompt: 'Log in with password: hunter22x' }), /literal credential/);
+  refused(add('ai', { name: 'k', prompt: 'x', output: 'json', fields: [{ name: 'a', description: 'like password: hunter22x' }] }), /literal credential/);
+  refused(add('ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' }), /literal credential/);
+  refused(add('ai', { name: 'k', prompt: 'x', output: 'json', fields: [{ name: 'a', description: 'https://bob:pass1234@h/' }] }), /literal credential/);
   refused(add('variable', { name: 'payload', mode: 'value', value: '{"password":"hunter2-hunter2"}' }), /literal credential/);
   refused(add('delay', { ms: 1 }, { label: 'https://bob:pass1234@h/' }), /literal credential/);
   refused(() => patch(doc, { flow: 'F', description: 'see https://bob:pass1234@h/' }), /literal credential/);
@@ -395,4 +400,22 @@ test('a switch: its cases are outputs; a masked case comes back whole, a literal
   refused(() => upsertFlow(kept, { flow: held.id, blocks: show(kept, held.id).blocks.map((b) => (b.id === 'w' ? { ...b, settings: { ...b.settings, path: 'user.state' } } : b)) }, ctxOf(kept)), /can only be sent back unchanged/);
   const plain = create(doc, { name: 'P', blocks: blocks({ value: '{{state}}', cases: [{ ...cases[0], value: 'hunter2-hunter2' }] }, {}) }).doc;
   refused(() => patch(plain, { flow: 'P', blocks: [{ id: 'w', settings: { value: '{{password}}' } }] }), /a case would hold a literal credential/);
+});
+
+test('an AI block: its credentials are masked and kept, and it goes on waiting for a review until its message is another one', () => {
+  const data = { mode: 'live', system: '', prompt: 'Read {"password":"hunter2-hunter2"}', attach: false, name: 'k', output: 'json', maxTokens: 1024, timeout: 60000, saved: '{"token":"abcd-1234-efgh-5678"}', fields: [{ name: 'a', type: 'text', description: 'as {"password":"hunter3-hunter3"}' }], apilixPendingImport: 'x' };
+  const doc = workspace([stored([{ id: 'i', type: 'ai', data }])]);
+  const seen = show(doc, 'f');
+  assert.ok(!/hunter|abcd-1234/.test(JSON.stringify(seen)));
+  const block = seen.blocks.find((b) => b.id === 'i');
+  assert.deepEqual(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { ...block.settings, maxTokens: 50 } }] }), 'i'), { ...data, maxTokens: 50 });
+  assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine' } }] }), 'i').apilixPendingImport, 'x'); // its saved answer and the description of its field are still those it came with
+  assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine', saved: '', fields: [{ name: 'a' }] } }] }), 'i').apilixPendingImport, undefined);
+  const named = { ...data, output: 'text', mode: 'saved', name: 'apiKey', saved: 'letmein-please-99', prompt: '' };
+  const prose = workspace([stored([{ id: 'i', type: 'ai', data: { ...data, output: 'text', fields: [{ name: 'a', description: 'like password: hunter22x' }], prompt: 'Log in with password: hunter22x', saved: 'token: tok-1234567' } }])]);
+  assert.ok(!/hunter22x|tok-1234567/.test(JSON.stringify(show(prose, 'f'))));
+  const kept = workspace([stored([{ id: 'i', type: 'ai', data: named }])]);
+  assert.ok(!JSON.stringify(show(kept, 'f')).includes('letmein'));
+  for (const settings of [{ name: 'k' }, { output: 'json', fields: [{ name: 'a' }] }]) refused(() => patch(kept, { flow: 'f', blocks: [{ id: 'i', settings }] }), /can only be sent back unchanged/);
+  assert.equal(dataOf(patch(kept, { flow: 'f', blocks: [{ id: 'i', settings: { maxTokens: 50 } }] }), 'i').saved, 'letmein-please-99');
 });

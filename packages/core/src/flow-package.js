@@ -9,10 +9,11 @@
  * a credential is masked too unless `includeCredentials`. A file that is read is untrusted: it is rebuilt from known pieces.
  */
 
+const { maskAnswer } = require('./flow-ai');
 const { MAX_FLOWS, readFlows, sendsRequest, subFlows } = require('./flow-model');
 const { encodedForms } = require('./script-secrets');
 const redact = require('./docs/doc-redact');
-const { isCredential, redactSentence } = require('./docs/flow-text');
+const { isCredential, redactSentence, redactAnyText, withoutPrivateKeys } = require('./docs/flow-text');
 
 const { REDACTED } = redact;
 const FLOW_FILE_VERSION = 1;
@@ -37,6 +38,8 @@ const NAMES = new Set(['name', 'key', 'path', 'variable', 'header', 'itemVar', '
 const CODE = new Set(['exec', 'script', 'apilixPendingScript', 'apilixPendingImport']);
 /** What the user writes for others to read. */
 const PROSE = new Set(['description', 'note', 'message', 'label']);
+/** Of an AI block: a sentence, with a JSON in it or not. */
+const AI_TEXTS = new Set(['prompt', 'system', 'saved']);
 /** Under `auth`, all is taken for a credential but these. */
 const PLAIN_AUTH = new Set(['key', 'in', 'username', 'clientId', 'scopes', 'authSource', 'headerPrefix', 'addTokenTo', 'algorithm', 'signatureMethod', 'version', 'realm', 'region', 'service', 'domain', 'workstation']);
 /** Of an OAuth session, not of a configuration. */
@@ -76,8 +79,10 @@ function mapTexts(v, fn, key = '', depth = 0) {
   if (!v || typeof v !== 'object') return v;
   if (depth > MAX_DEPTH) return undefined;
   if (Array.isArray(v)) return v.map((x) => mapTexts(x, fn, key, depth + 1));
-  return Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, mapTexts(x, fn, k, depth + 1)]));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, isSavedJson(v, k) ? maskAnswer(v.fields, x, (t) => fn(t, k)) : mapTexts(x, fn, k, depth + 1)]));
 }
+/** The saved answer of an AI block, when it is a JSON: it has to stay one. */
+const isSavedJson = (o, key) => key === 'saved' && o.output === 'json' && typeof o.saved === 'string' && Array.isArray(o.fields);
 
 /** Kinds of keys that are known by how they begin. */
 const KNOWN_KEY = /(?<![\w-])(?:eyJ[\w-]{8,4000}(?:\.[\w-]{1,8000}){1,2}|(?:sk|pk|rk)_(?:live|test)_\w{8,300}|sk-[\w-]{16,300}|gh[a-z]_\w{16,300}|github_pat_\w{16,300}|glpat-[\w-]{16,300}|xox[a-z]-[\w-]{10,300}|AKIA[0-9A-Z]{12,40}|AIza[\w-]{16,100})/g;
@@ -106,23 +111,6 @@ function isSecretValue(name, value) {
   if (v === '' || v === REDACTED || isFlag(v) || redact.isVarRefOnly(v)) return false;
   if (!isSecretName(name)) return redact.isSensitiveKey(String(name)) && looksLikeKey(v) && isCredential(name, v);
   return !(/tokens$/i.test(name) && /^\d+$/.test(v)); // how many
-}
-
-/** Up to its end, or to the end of the text it is in. */
-function withoutPrivateKeys(text) {
-  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/g;
-  let out = '';
-  let at = 0;
-  for (let m = begin.exec(text); m; m = begin.exec(text)) {
-    const from = begin.lastIndex;
-    const end = /-----END [A-Z ]{0,40}PRIVATE KEY-----|["'`]|$/g;
-    end.lastIndex = from;
-    const stop = end.exec(text);
-    out += text.slice(at, m.index) + REDACTED;
-    at = stop[0].startsWith('-') ? end.lastIndex : stop.index;
-    begin.lastIndex = Math.max(at, from);
-  }
-  return out + text.slice(at);
 }
 
 /** What a file must not hold of a request, a collection or a flow. `found`: the credentials it masked, to look for elsewhere. */
@@ -213,6 +201,7 @@ function cleaner(includeCredentials) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
     if (CODE.has(key)) return assigned(stored(escaped(redact.redactUrlsInCode(spots(text)))), true);
     if (/(?:url|uri|proxy)$/i.test(key)) return spots(address(text));
+    if (AI_TEXTS.has(key)) return spots(redactAnyText(withoutPrivateKeys(text)));
     // the message of a gRPC call is a JSON
     return PROSE.has(key) && text.length <= MAX_SENTENCE && !/^\s*[{[<]/.test(text) ? redactSentence(withoutPrivateKeys(text)) : sent(text, key);
   }
@@ -240,6 +229,9 @@ function cleaner(includeCredentials) {
       if (k === '__proto__' || (at === 'auth' && SESSION.has(k))) continue;
       if (k === 'value' && secret) out[k] = '';
       else if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = !includeCredentials && isHidden(names, x, v.type === 'header' ? 'header' : at, compared) ? hide(x) : walk(x, 'value', 'row', depth + 1);
+      // the saved answer of an AI block, kept in a variable of this name
+      else if (k === 'saved' && typeof x === 'string' && v.output !== 'json' && !includeCredentials && typeof v.name === 'string' && isHidden([v.name], x, at, false)) out[k] = hide(x);
+      else if (isSavedJson(v, k)) out[k] = maskAnswer(v.fields, x, (t) => plain(t, k));
       else if (k === 'key' || (k === 'name' && 'value' in v)) out[k] = x;
       // what the cases of a Switch block are compared with: a field of a response, or a variable
       else if (k === 'cases') out[k] = walk(x, k, at, depth + 1, [...namesOf(v), ...(str(v.value).match(/[^{}]{1,200}(?=\}\})/g) ?? [])]);

@@ -10,6 +10,7 @@
 // from files, imports and remotes: untrusted, so `checkFlow` rebuilds every value and caps the sizes. Pure functions, no Node API: the client shares them.
 
 const { sanitizeAssertion, parsePath, OPS } = require('./assertions');
+const { FIELD_TYPES, answerProblem } = require('./flow-ai');
 
 const FLOW_VERSION = 1;
 const MAX_FLOWS = 200;
@@ -36,10 +37,14 @@ const MAX_BRANCHES = 8;
 const MAX_CASES = 10; // of a Switch block
 const MAX_CASE_NAME = 60;
 const MAX_SCRIPT = 100000;
+const MAX_FIELDS = 20; // of the answer of an AI block
+const MIN_AI_MS = 5000;
+const MAX_AI_MS = 5 * 60 * 1000;
+const MAX_ANSWER_TOKENS = 8000;
 const MAX_FLOW_LEVELS = 5; // a flow that runs a flow that runs a flow...
 const MAX_POSITION = 1e6;
 
-const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'];
+const NODE_TYPES = ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'ai', 'variable', 'delay', 'end', 'cleanup'];
 /** The outputs of each kind of block, in the order they are drawn. */
 const OUTPUTS = {
   start: ['next'],
@@ -51,6 +56,7 @@ const OUTPUTS = {
   parallel: [...Array.from({ length: MAX_BRANCHES }, (_, i) => `b${i + 1}`), 'done', 'failure'],
   flow: ['success', 'failure'],
   script: ['success', 'failure'],
+  ai: ['success', 'failure'],
   variable: ['next'],
   delay: ['next'],
   end: [],
@@ -253,6 +259,26 @@ function cleanRules(d, say) {
   return { match: d.match === 'any' ? 'any' : 'all', rules: list.map((r, i) => cleanRule(r, say, i + 1)).filter(Boolean) };
 }
 
+/** What came with an import or a sync, and was not read yet. */
+const pendingReview = (d) => [d.apilixPendingScript, d.apilixPendingImport].some((s) => typeof s === 'string' && s.trim());
+
+/** The fields of the answer of an AI block. Providers take plain names only. */
+function cleanFields(list, say) {
+  const all = Array.isArray(list) ? list.filter((f) => isObject(f) && (f.name || f.description)) : []; // not the empty line of a form
+  if (all.length === 0) say('has no field to ask for');
+  if (all.length > MAX_FIELDS) say(`has more than ${MAX_FIELDS} fields`);
+  const out = [];
+  for (const [i, f] of all.slice(0, MAX_FIELDS).entries()) {
+    const name = typeof f.name === 'string' ? f.name.trim() : '';
+    if (!/^[A-Za-z_][A-Za-z0-9_-]{0,59}$/.test(name) || FORBIDDEN_NAMES.has(name)) { say(`field ${i + 1} needs a name made of letters, digits, "_" and "-"`); continue; }
+    if (out.some((o) => o.name === name)) { say(`the field "${name}" is there twice`); continue; }
+    if (f.type !== undefined && !FIELD_TYPES.includes(f.type)) say(`the field "${name}" is of an unknown kind`);
+    const description = text(f.description, MAX_VALUE_NOTE).trim();
+    out.push({ name, type: FIELD_TYPES.includes(f.type) ? f.type : 'text', ...(description ? { description } : {}) });
+  }
+  return out;
+}
+
 const CLEAN = {
   start(d, say) {
     return { inputs: cleanValues(d.inputs, say, 'input'), environmentId: id(d.environmentId) || '' };
@@ -275,11 +301,37 @@ const CLEAN = {
     const collectionId = id(d.collectionId) || '';
     if (collectionId && ctx.requests && !ctx.requests.has(collectionId)) say('uses a collection that no longer exists');
     // one that came with an import or a sync does not run before it was read (see scriptQuarantine.ts in the client)
-    const waits = [d.apilixPendingScript, d.apilixPendingImport].some((s) => typeof s === 'string' && s.trim());
+    const waits = pendingReview(d);
     const script = value(d.script, MAX_SCRIPT, say, 'has a script');
     if (waits) say('has a script that waits for your review');
     else if (!script.trim()) say('has no script');
     return { collectionId, script };
+  },
+  // a message to the AI of the settings: the model and the key are never in the flow. `saved`: an answer that is used without calling it
+  ai(d, say) {
+    if (d.mode !== undefined && d.mode !== 'live' && d.mode !== 'saved') say('does not say where its answer comes from');
+    if (d.output !== undefined && d.output !== 'text' && d.output !== 'json') say('does not say what kind of answer it wants');
+    if (pendingReview(d)) say('waits for your review');
+    const nameError = variableNameError(d.name);
+    if (nameError) say(nameError);
+    const out = {
+      mode: d.mode === 'saved' ? 'saved' : 'live',
+      system: value(d.system, MAX_VALUE, say, 'has instructions'), prompt: value(d.prompt, MAX_VALUE, say, 'has a message'),
+      attach: d.attach === true, ...(d.attach === true ? cleanSource(d, d.mode === 'saved' ? () => {} : say) : {}),
+      name: text(d.name, 200).trim(), output: d.output === 'json' ? 'json' : 'text',
+      maxTokens: whole(d.maxTokens, 16, MAX_ANSWER_TOKENS, 1024), timeout: whole(d.timeout, MIN_AI_MS, MAX_AI_MS, 60000),
+      saved: value(d.saved, MAX_VALUE, say, 'has a saved answer'),
+    };
+    if (out.output === 'json') out.fields = cleanFields(d.fields, say);
+    if (out.mode === 'live') { if (!out.prompt.trim()) say('has no message'); return out; }
+    if (!out.saved.trim()) say('has no saved answer');
+    else if (out.output === 'json') {
+      let data;
+      try { data = JSON.parse(out.saved); } catch { /* said below */ }
+      const wrong = answerProblem(out.fields, data);
+      if (wrong) say(`has a saved answer that cannot be used: ${wrong}`);
+    }
+    return out;
   },
   condition(d, say) {
     return cleanRules(d, say);
@@ -332,7 +384,7 @@ const CLEAN = {
   },
 };
 
-const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', switch: 'Switch', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', variable: 'Variable', delay: 'Delay', end: 'End', cleanup: 'Cleanup' };
+const TYPE_LABEL = { start: 'Start', request: 'Request', wait: 'Wait until', condition: 'Condition', switch: 'Switch', loop: 'Loop', parallel: 'Parallel', flow: 'Flow', script: 'Script', ai: 'AI', variable: 'Variable', delay: 'Delay', end: 'End', cleanup: 'Cleanup' };
 
 /** The name a block goes by: its label, the name of its request or flow, or its kind. */
 function nodeLabel(node) {
@@ -389,6 +441,18 @@ function subFlows(flow, flows) {
   }
   const seen = new Set();
   return { flows: [...via.keys()].map((key) => byId.get(key)), via, problems: problems.filter((p) => { const key = `${p.nodeId} ${p.message}`; return !seen.has(key) && seen.add(key); }).slice(0, 20) };
+}
+
+/** The ids of the blocks that can run: those the Start and Cleanup blocks lead to. `alone`: Start leads to none. */
+function reachedNodes({ nodes, edges }) {
+  const next = new Map();
+  for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
+  const reached = new Set(nodes.filter((n) => n.type === 'start').map((n) => n.id));
+  for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
+  const alone = reached.size === 1;
+  for (const n of nodes) if (n.type === 'cleanup') reached.add(n.id);
+  for (const at of reached) for (const to of next.get(at) || []) reached.add(to);
+  return { reached, next, alone };
 }
 
 /**
@@ -448,7 +512,7 @@ function checkFlow(raw, context = {}) {
   if (cleanups.length > 1) problem('The flow has more than one Cleanup block', cleanups[1].id);
   for (const n of nodes) {
     // a value can only be read in the response of a request block of this flow
-    const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : [n.data.from];
+    const sources = n.type === 'condition' ? n.data.rules.map((r) => r.from) : n.type === 'ai' && n.data.mode === 'saved' ? [] : [n.data.from];
     if (sources.some((s) => s && !sendsRequest(byId.get(s)))) problem(`"${nodeLabel(n)}" reads the response of a block that is not there`, n.id);
   }
   if (Array.isArray(context.flows) && nodes.some((n) => n.type === 'flow')) {
@@ -467,13 +531,8 @@ function checkFlow(raw, context = {}) {
     if (environmentId && Array.isArray(context.environments) && !context.environments.some((e) => e && e._id === environmentId)) {
       problem(`"${nodeLabel(starts[0])}" uses an environment that no longer exists`, starts[0].id);
     }
-    const reached = new Set([starts[0].id]);
-    const next = new Map();
-    for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
-    for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
-    const alone = reached.size === 1;
-    for (const n of cleanups) { reached.add(n.id); if (!next.has(n.id)) problem(`Nothing is linked to "${nodeLabel(n)}"`, n.id, 'warning'); }
-    for (const at of reached) for (const to of next.get(at) || []) reached.add(to);
+    const { reached, next, alone } = reachedNodes({ nodes, edges });
+    for (const n of cleanups) if (!next.has(n.id)) problem(`Nothing is linked to "${nodeLabel(n)}"`, n.id, 'warning');
     for (const n of nodes) if (!reached.has(n.id)) problem(`"${nodeLabel(n)}" is not linked to the start: it will not run`, n.id, 'warning');
     for (const n of nodes) {
       if (n.type !== 'parallel' || !reached.has(n.id)) continue;
@@ -557,7 +616,7 @@ function flowContent(flow) {
 }
 
 module.exports = {
-  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE,
+  FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE, MAX_FIELDS, MIN_AI_MS, MAX_AI_MS, MAX_ANSWER_TOKENS, FIELD_TYPES,
   NODE_TYPES, OUTPUTS, isEntry, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
+  readFlows, reachedNodes, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
 };

@@ -20,8 +20,11 @@ function flowPayloadProblem(body) {
   return null;
 }
 
-/** `prepareFlowRun` with the databases of the payload. */
-function prepareFlow(body, databaseFns) {
+/**
+ * `prepareFlowRun` with the databases of the payload.
+ * @param {{ aiFn?: Function, aiUnavailable?: string }} ai  What the AI blocks may do: never what the payload says.
+ */
+function prepareFlow(body, databaseFns, ai = {}) {
   const databases = body.databases || [];
   return prepareFlowRun({
     ...body,
@@ -29,6 +32,8 @@ function prepareFlow(body, databaseFns) {
     mongoConnections: body.mongoConnections || {},
     // no variables here: each query brings those of the moment, and one a script removed must stay removed
     ...databaseFns(databases, {}),
+    aiFn: ai.aiFn,
+    aiUnavailable: ai.aiUnavailable,
   });
 }
 
@@ -37,9 +42,10 @@ function prepareFlow(body, databaseFns) {
  * With `data` (`{ columns, rows }`), once per row: `only` (numbers of rows) and `bail` are those of `executeFlowDataRun`, and so are the events.
  * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop. Of a flow only: `step` does one
  * block then pauses again, `breakpoints` replaces those of the run (`{ [flowId]: [nodeId] }`).
- * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object }} deps
+ * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object, flowAi: (req: object) => object }} deps
+ *   `flowAi`: what the AI blocks may do for this request (see ai-routes.js).
  */
-function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }) {
+function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), heartbeatMs = 15000 }) {
   /** The state of a run of a flow (those of the Runner have no steps), or a 404. */
   const flowState = (req, res) => { const state = runStates.get(req.params.runId); if (state && 'step' in state) return state; res.status(404).json({ error: 'This flow is not running' }); return null; };
   app.post('/api/run/:runId/step', (req, res) => {
@@ -65,7 +71,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, heartbeatMs = 15000 }
     let prepared;
     try {
       if (body.data !== undefined) checkFlowData(body.data);
-      prepared = prepareFlow(body, databaseFns);
+      prepared = prepareFlow(body, databaseFns, flowAi(req));
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
       console.error('Flow error:', err);

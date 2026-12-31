@@ -21,7 +21,7 @@ const FLOW_BLOCKS = {
     type: 'object', additionalProperties: false, required: ['id'],
     properties: {
       id: { type: 'string', minLength: 1, maxLength: 200, description: 'Yours to choose for a new block: letters, digits, "-", "_".' },
-      type: { type: 'string', enum: ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'] },
+      type: { type: 'string', enum: ['start', 'request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'ai', 'variable', 'delay', 'end', 'cleanup'] },
       label: { type: 'string', maxLength: 200 },
       note: { type: 'string', maxLength: 5000, description: 'What the user should know about this block, 2000 characters at most. Shown by an icon on it. "" takes it away.' },
       name: { type: 'string', maxLength: 200, description: 'From get_flow, ignored: a block takes the name of its request or flow.' },

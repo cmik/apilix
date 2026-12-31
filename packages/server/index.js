@@ -115,7 +115,8 @@ function getAiTransport(targetUrl) {
 
 app.use('/api/schemas', createSchemaRouter());
 app.use('/api/conformance', createConformanceRouter());
-app.use('/api/ai', createAiRouter({ getTransport: getAiTransport, dataDir: process.env.APILIX_DATA_DIR }));
+const aiRouter = createAiRouter({ getTransport: getAiTransport, dataDir: process.env.APILIX_DATA_DIR });
+app.use('/api/ai', aiRouter);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, fieldSize: 50 * 1024 * 1024, fields: 1, files: 1 } }); // `data` holds the whole run: same limit as the JSON routes
 registerLoadRoutes(app, { upload });
@@ -1081,7 +1082,7 @@ const databaseFns = (databases, vars) => ({
   dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
   dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
 });
-registerFlowRoutes(app, { runStates, databaseFns });
+registerFlowRoutes(app, { runStates, databaseFns, flowAi: aiRouter.flowAi });
 
 // ─── Mock Server ───────────────────────────────────────────────────────────────
 

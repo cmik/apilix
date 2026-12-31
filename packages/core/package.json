@@ -198,6 +198,10 @@
       "require": "./src/schema-guard.js",
       "default": "./src/schema-guard.js"
     },
+    "./flow-text": {
+      "require": "./src/docs/flow-text.js",
+      "default": "./src/docs/flow-text.js"
+    },
     "./redact": {
       "require": "./src/docs/doc-redact.js",
       "default": "./src/docs/doc-redact.js"

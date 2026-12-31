@@ -316,3 +316,35 @@ test('long texts are read in a bounded time', () => {
   build({}, ws);
   assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);
 });
+
+test('the texts of an AI block leave without the credentials written in them', () => {
+  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', system: 'Log in with password: hunter22x', prompt: 'curl -u bob:pass12345 then sort: urgent or not', saved: 'token: tok-1234567 {"password":{"value":"hunterXY"},"tokens":["abcdefgh"]}' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
+  const text = JSON.stringify(buildFlowPackage(f, { flows: [f], collections: [] }).file);
+  assert.ok(!/hunter22x|pass12345|tok-1234567|hunterXY|abcdefgh/.test(text), text);
+  assert.ok(text.includes('then sort: urgent or not'));
+  const named = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' })] };
+  assert.ok(!JSON.stringify(buildFlowPackage(named, { flows: [named], collections: [] }).file).includes('letmein'));
+});
+
+test('a saved JSON answer can still be used once it is masked', () => {
+  const fields = [{ name: 'tokenCount', type: 'number' }, { name: 'authorized', type: 'boolean' }, { name: 'tokens', type: 'list' }, { name: 'password' }, { name: ' kind ' }, { name: '' }];
+  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields, saved: '{"tokenCount":123456,"authorized":true,"tokens":["abcdefgh1"],"password":"hunter22x","kind":"bug"}' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
+  assert.deepEqual(checkFlow(f).issues, []);
+  const { file } = buildFlowPackage(f, { flows: [f], collections: [] });
+  const text = JSON.stringify(file);
+  assert.ok(!/hunter22x|abcdefgh1/.test(text), text);
+  const [out] = readFlowPackage(file).flows;
+  assert.deepEqual(checkFlow(out).issues, []);
+  const saved = JSON.parse(out.nodes[1].data.saved);
+  assert.equal(typeof saved.tokenCount, 'number');
+  assert.deepEqual([saved.authorized, saved.kind], [true, 'bug']);
+  const pair = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields: [{ name: 'name' }, { name: 'value' }], saved: '{"name":"password","value":"hunterXY9"}' })] };
+  assert.ok(!JSON.stringify(buildFlowPackage(pair, { flows: [pair], collections: [] }).file).includes('hunterXY9'));
+  const left = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'summary', mode: 'saved', attach: true, from: 's', pick: 'json', path: 'token', saved: 'All is good 12' })] };
+  assert.ok(JSON.stringify(buildFlowPackage(left, { flows: [left], collections: [] }).file).includes('All is good 12'));
+  // a number that is the value of a secret elsewhere
+  const g = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields: [{ name: 'count', type: 'number' }, { name: 'kind' }], saved: '{"count":123456,"kind":"bug"}' })] };
+  const [other] = readFlowPackage(buildFlowPackage(g, { flows: [g], collections: [] }, { secretValues: ['123456'] }).file).flows;
+  assert.deepEqual(checkFlow(other).issues, []);
+  assert.deepEqual(JSON.parse(other.nodes[1].data.saved), { count: 0, kind: 'bug' });
+});

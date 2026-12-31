@@ -13,6 +13,7 @@
 const model = require('@apilix/core/flow-model');
 const { arrange, placeAfter } = require('@apilix/core/flow-layout');
 const coreRedact = require('@apilix/core/redact');
+const { redactAnyText } = require('@apilix/core/flow-text');
 const { internals } = require('./ops');
 const { findNode } = require('./model');
 const { publicFlow, maskFlow, cleanMessage, comparedNames } = require('./flow-ops');
@@ -57,6 +58,8 @@ function restore(given, shown, real, where, merge) {
       out[key] = hidden(v) ? real[key] : v;
     }
     const keepsValue = hidden(shown.value) && (own.value === undefined || hidden(own.value)) && out.mode !== 'response';
+    // the saved answer of an AI block is masked for the name of its variable, when it is a text
+    if (hidden(shown.saved) && (own.saved === undefined || hidden(own.saved)) && ['name', 'output'].some((key) => own[key] !== undefined && own[key] !== shown[key])) refuse();
     if (keepsValue && own.name !== undefined && own.name !== shown.name) refuse();
   } else {
     const kept = hidden(own);
@@ -132,6 +135,8 @@ function holdsCredential(value, redactor, { body = false, code = false } = {}) {
 function noCredential(data, known, redactor, where) {
   const refuse = (name) => fail(`${where}: ${name} would hold a literal credential. Use a {{variable}}: the user types its value in the app`);
   const fresh = (key) => list(data[key]).filter((r) => !known.some((k) => list(k[key]).some((b) => same(b, r))));
+  /** The texts of an AI block: also in the middle of a sentence. */
+  const inProse = (v) => holdsCredential(v, redactor, { body: true }) || (typeof v === 'string' && !v.includes(PLACEHOLDER) && redactAnyText(v) !== v);
   const kept = (...keys) => known.some((k) => keys.every((key) => k[key] === data[key]));
   for (const { name, value } of [...fresh('inputs'), ...fresh('values'), ...(data.mode === 'value' && !kept('name', 'value') ? [data] : [])]) {
     if (underName(name, value) || holdsCredential(value, redactor, { body: true })) refuse(`"${String(name ?? 'value').slice(0, 80)}"`);
@@ -146,6 +151,9 @@ function noCredential(data, known, redactor, where) {
   for (const c of kept(...COMPARED) ? fresh('cases') : list(data.cases)) {
     if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
+  for (const { name, description } of fresh('fields')) if (inProse(description)) refuse(`the description of "${String(name).slice(0, 80)}"`);
+  if (!kept('name', 'saved') && data.output !== 'json' && underName(data.name, data.saved)) refuse('"saved"');
+  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && inProse(data[key])) refuse(`"${key}"`);
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
 
@@ -266,7 +274,10 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const { data } = cleanBlock(node);
   for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
-  if (type === 'script' && old && String(data.script || '') === String(raw.script || '')) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
+  // so does an AI block, until each text it came with is another one
+  const textsOf = (d) => (type === 'ai' ? [d.prompt, d.system, d.saved, ...list(d.fields).map((f) => f && f.description)] : type === 'script' ? [d.script] : []).map((v) => String(v || ''));
+  const [before, now] = [textsOf(raw), textsOf(data)];
+  if (old && before.length > 0 && (before.some((v) => v && now.includes(v)) || before.every((v) => !v) && now.every((v) => !v))) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
   // an error that was there is no reason to refuse, unless it is in what the agent wrote
   const rest = cleanBlock({ ...node, data: Object.fromEntries(Object.entries(node.data).filter(([key]) => !touched(key))) }).errors;
   const left = knownErrors.filter((e) => rest.includes(e));

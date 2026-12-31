@@ -235,3 +235,45 @@ test('a data file: the flow once per row, some rows only; bad data is refused', 
     assert.equal(res.status, 400);
   }
 });
+
+test('an AI block: off until the settings turn it on, then the provider gets the masked message', async () => {
+  const asked = [];
+  const provider = http.createServer((q, res) => { let body = ''; q.on('data', (d) => { body += d; }); q.on('end', () => {
+    asked.push({ auth: q.headers.authorization, ...JSON.parse(body) });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: 'bug' } }], usage: { prompt_tokens: 9, completion_tokens: 1 } }));
+  }); });
+  await new Promise((r) => provider.listen(0, '127.0.0.1', r));
+  const configure = (features, enabled = true, model = 'm') => fetch(`${api}/ai/config`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-apilix-token': TOKEN }, body: JSON.stringify({ apiKey: 'K-123456', settings: { enabled, provider: 'openai-compat', baseUrl: `http://127.0.0.1:${provider.address().port}`, model, features } }) });
+  const f = flow([n('i', 'ai', { name: 'kind', prompt: 'Sort {{title}} {{pin}}' }), n('v', 'variable', { name: 'x', value: '{{kind}}!' })], [e('s', 'next', 'i'), e('i', 'success', 'v')]);
+  const payload = { environment: { title: 'It broke', pin: 'S3cretPin' }, secretKeys: ['pin'] };
+  // what the payload says about the AI counts for nothing
+  const refused = async (why, headers) => {
+    const res = await post('/flow/run', { flow: f, collections: [], ...payload, aiFn: true, aiUnavailable: 'mine' }, { 'x-apilix-token': TOKEN, ...headers });
+    assert.equal(res.status, 400);
+    const { error, issues } = await res.json();
+    assert.match(error, why);
+    assert.equal(issues[0].nodeId, 'i');
+  };
+  try {
+    await refused(/AI features are off/);
+    assert.equal((await configure({})).status, 200);
+    await refused(/AI blocks of flows are off/);
+    await configure({ flowAi: true }, true, '');
+    await refused(/No model is chosen/);
+    await configure({ flowAi: true });
+    await refused(/Only the computer that runs/, { 'x-forwarded-for': '10.0.0.1' });
+    assert.equal(asked.length, 0);
+    const events = await run(f, payload);
+    assert.deepEqual([outcome(events).status, outcome(events).ai], ['passed', { calls: 1, inputTokens: 9, outputTokens: 1 }]);
+    const steps = events.filter(([k]) => k === 'step-end').map(([, d]) => d);
+    assert.equal(steps.at(-1).value.text, 'bug!');
+    assert.equal(steps[1].ai.sent.prompt, 'Sort It broke <redacted>');
+    assert.equal(asked[0].auth, 'Bearer K-123456');
+    // the "secrets" event tells the app what to hide
+    assert.ok(!JSON.stringify([asked[0].messages, events.filter(([k]) => k !== 'secrets')]).match(/S3cretPin|K-123456/));
+  } finally {
+    await fetch(`${api}/ai/config`, { method: 'DELETE', headers: { 'x-apilix-token': TOKEN } });
+    provider.closeAllConnections(); provider.close();
+  }
+});

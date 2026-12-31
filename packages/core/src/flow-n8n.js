@@ -783,6 +783,9 @@ function convertFlow(raw, all, isMain) {
       wire(node, 0, lazy(block, 'success', after));
       if (failed) wire(node, 1, failed);
     },
+    ai(block) {
+      throw new Error(`${quoted(nodeLabel(block))} is an AI block: it cannot be exported to n8n yet`);
+    },
     variable(block, after) {
       const d = block.data;
       const label = nodeLabel(block);

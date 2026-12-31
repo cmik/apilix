@@ -17,6 +17,7 @@ const { summarizeRun, describeRunSummary } = require('./summarize-run');
 const { dryRunScript } = require('./dry-run');
 const { screenScript } = require('./script-screen');
 const { generateData, describeDataGen } = require('./data-gen');
+const { buildFlowPrompt, runFlowPrompt } = require('./flow-prompt');
 const { importDocs, describeImportDocs, endpointKey } = require('./import-docs');
 
 module.exports = {
@@ -47,6 +48,8 @@ module.exports = {
   screenScript,
   generateData,
   describeDataGen,
+  buildFlowPrompt,
+  runFlowPrompt,
   importDocs,
   describeImportDocs,
   endpointKey,
