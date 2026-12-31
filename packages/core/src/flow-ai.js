@@ -44,7 +44,7 @@ function answerProblem(fields, data) {
  * @param {unknown} rawFields  as they are stored
  */
 function maskAnswer(rawFields, saved, mask) {
-  const fields = (Array.isArray(rawFields) ? rawFields : []).filter((f) => f && typeof f === 'object' && typeof f.name === 'string').map((f) => ({ name: f.name, type: FIELD_TYPES.includes(f.type) ? f.type : 'text' }));
+  const fields = (Array.isArray(rawFields) ? rawFields : []).filter((f) => f && typeof f === 'object' && typeof f.name === 'string' && f.name.trim()).map((f) => ({ name: f.name.trim(), type: FIELD_TYPES.includes(f.type) ? f.type : 'text' }));
   let data;
   try { data = JSON.parse(saved); } catch { return mask(saved); }
   if (answerProblem(fields, data) !== null) return mask(saved);

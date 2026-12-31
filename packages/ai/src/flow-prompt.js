@@ -6,7 +6,7 @@
  */
 
 const { REDACTED } = require('@apilix/core/redact');
-const { isCredentialIn, maskLines, redactAnyText } = require('@apilix/core/flow-text');
+const { isCredentialIn, redactAnyText, redactReceived } = require('@apilix/core/flow-text');
 const { AiError } = require('./errors');
 const { redactContext, scrubSecretValues, scrubTokenPatterns } = require('./redact');
 const { estimateTokens, truncateText } = require('./budget');
@@ -36,7 +36,8 @@ const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), {
  */
 function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
-  const clean = (text) => (text ? scrubSecretValues(scrubTokenPatterns(redactAnyText(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
+  const cleanWith = (redact) => (text) => (text ? scrubSecretValues(scrubTokenPatterns(redact(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
+  const clean = cleanWith(redactAnyText);
   const answers = input.answers || {};
   // the names of the answers are out of the way while the rest is masked: a secret can be a piece of one
   const marks = new Map(Object.keys(answers).slice(0, MAX_MARKS).map((name, i) => [name, `{{${String.fromCharCode(FIRST_MARK + i)}}}`]));
@@ -73,7 +74,7 @@ function buildFlowPrompt(input, settings = {}) {
     else if (secretName !== undefined) {
       data = REDACTED;
       notes.push(`The part of the response was not sent: "${secretName.slice(0, 80)}" is the name of a secret`);
-    } else data = maskLines(clean(text));
+    } else data = cleanWith(redactReceived)(text);
     if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);

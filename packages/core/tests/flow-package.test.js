@@ -327,7 +327,7 @@ test('the texts of an AI block leave without the credentials written in them', (
 });
 
 test('a saved JSON answer can still be used once it is masked', () => {
-  const fields = [{ name: 'tokenCount', type: 'number' }, { name: 'authorized', type: 'boolean' }, { name: 'tokens', type: 'list' }, { name: 'password' }, { name: 'kind' }];
+  const fields = [{ name: 'tokenCount', type: 'number' }, { name: 'authorized', type: 'boolean' }, { name: 'tokens', type: 'list' }, { name: 'password' }, { name: ' kind ' }, { name: '' }];
   const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields, saved: '{"tokenCount":123456,"authorized":true,"tokens":["abcdefgh1"],"password":"hunter22x","kind":"bug"}' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
   assert.deepEqual(checkFlow(f).issues, []);
   const { file } = buildFlowPackage(f, { flows: [f], collections: [] });

@@ -301,3 +301,18 @@ test('an AI block nothing leads to does not keep the flow from running', async (
   assert.throws(() => outer('s>d d.next>r'), /calls the AI/);
   assert.throws(() => prepare(flow([ai('a'), n('c', 'cleanup'), n('d', 'delay', { ms: 1 })], 's>d c>a')), /calls the AI/);
 });
+
+test('a value goes by the name it was read under, not only by its variable', async () => {
+  const { asked, aiFn } = fake();
+  const f = flow([get, n('v', 'variable', { name: 'x', mode: 'response', pick: 'json', path: 'access_token' }), ai('a', { prompt: '{{x}}' })], 's>g g>v v>a');
+  const out = await run(f, { aiFn });
+  assert.equal(asked[0].prompt, '<redacted>');
+  assert.ok(asked[0].secretValues.includes('abcdefgh12'));
+  assert.match(step(out, 'a').notes[0], /\{\{x\}\}/);
+  const errors = [{ name: 'errors', value: '[{"code":"insufficient_funds"}]' }];
+  const loop = flow([n('l', 'loop', { mode: 'variable', variable: 'errors' }), n('k', 'variable', { name: 'kind', value: '{{item.code}}' }), ai('a', { prompt: '{{item.code}} {{kind}}' })], 's>l l>k k>a', errors);
+  await run(loop, { aiFn });
+  assert.deepEqual([asked[1].prompt, asked[1].secretValues], ['insufficient_funds insufficient_funds', []]);
+  await run(flow([n('l', 'loop', { mode: 'variable', variable: 'tokens' }), ai('a', { prompt: '{{item}}' })], 's>l l>a', [{ name: 'tokens', value: '["kx9f8a7b6c5d"]' }]), { aiFn });
+  assert.equal(asked[2].prompt, '<redacted>');
+});

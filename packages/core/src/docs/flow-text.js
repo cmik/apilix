@@ -190,7 +190,9 @@ function maskElements(text) {
   const tags = /<(\/?)([A-Za-z_][\w.:-]{0,100})(?=[\s/>])([^<>]*)>/g;
   let out = '';
   let last = 0;
-  let open = null; // the outermost of these elements: { name, depth, texts }
+  let open = null; // the outermost of these elements: { name, label, depth, texts }
+  const closed = new Map(); // where each name is closed for the last time: an element that is not has no end
+  for (const m of text.matchAll(/<\/([A-Za-z_][\w.:-]{0,100})\s{0,20}>/g)) closed.set(m[1], m.index);
   let from = 0; // where the text before the next tag begins
   for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {
     const [all, closing, name, rest] = tag;
@@ -199,11 +201,15 @@ function maskElements(text) {
       if (text.slice(from, tag.index).trim() !== '') open.texts.push([from, tag.index]);
       if (name === open.name && !rest.endsWith('/')) open.depth += closing ? -1 : 1;
       if (open.depth === 0) {
-        for (const [a, b] of open.texts) { const value = text.slice(a, b); if (isCredentialIn(open.name.split(':').pop(), value.trim()) && value.trim() !== REDACTED) { out += text.slice(last, a) + REDACTED; last = b; } }
+        for (const [a, b] of open.texts) { const value = text.slice(a, b); if (isCredentialIn(open.label, value.trim()) && value.trim() !== REDACTED) { out += text.slice(last, a) + REDACTED; last = b; } }
         open = null;
       }
-    // `<code>` is a piece of program in an HTML
-    } else if (!closing && !rest.endsWith('/') && !/(?:^|:)code$/i.test(name) && isCredential(name.split(':').pop(), 'x-0')) open = { name, depth: 1, texts: [] };
+    } else if (!closing && !rest.endsWith('/') && closed.get(name) > tag.index) {
+      // `<code>` is a piece of program in an HTML; `<param name="password">abc</param>` goes by its label
+      const own = name.split(':').pop();
+      const label = !/^code$/i.test(own) && isCredential(own, 'x-0') ? own : rest.includes('=') ? labelOf(rest) : null;
+      if (label !== null) open = { name, label, depth: 1, texts: [] };
+    }
     from = tag.index + all.length;
   }
   return out + text.slice(last);
@@ -216,9 +222,8 @@ function byParts(text, depth) {
     let whole = '';
     let at = 0;
     for (const [from, to] of objects) { whole += text.slice(at, from) + redactAnyText(text.slice(from, to), depth + 1); at = to; }
-    const rows = (whole + text.slice(at))
-      .replace(XML_ROW, (m, tag, name, space, box, value) => (isCredentialIn(name.trim(), value.trim()) ? `<${tag}>${name}</${tag}>${space}<${box}>${REDACTED}</${box}>` : m))
-      .replace(XML_ATTRIBUTES, (m, before, name, sign, value) => (isCredentialIn(name.trim(), value) ? `${before}${name}${sign}${REDACTED}"` : m));
+    const rows = maskAttributes(whole + text.slice(at))
+      .replace(XML_ROW, (m, tag, name, space, box, value) => (isCredentialIn(name.trim(), value.trim()) ? `<${tag}>${name}</${tag}>${space}<${box}>${REDACTED}</${box}>` : m));
     return redactSentence(maskElements(rows));
   }
   let out = '';
@@ -241,6 +246,9 @@ function redactAnyText(text, depth = 0) {
   return redactJsonTexts(redact.redactJsonLike(text, names, keep), depth);
 }
 
+/** The name of a setting, not the beginning of a sentence ("Question about my password: …"). */
+const SETTING = /^(?:[\w.-]+|(?:api|access|secret|private|client|auth|session|refresh|bearer) (?:key|token|password|secret))$/i;
+const EMPTY = /^(?:null|~|none|true|false)$/i;
 /**
  * `password: supersecret` or `password = supersecret` alone on its line, in a YAML, an INI or a log: what is there is the
  * credential, whatever it looks like. So are the lines further in than a `password: |` or a `password:`.
@@ -248,34 +256,57 @@ function redactAnyText(text, depth = 0) {
 function maskLines(text) {
   if (typeof text !== 'string') return '';
   let under = null; // of such a line: { indent, block }
+  const parents = []; // the names that lead to a line: `error:` for the `code:` in it
   return text.split('\n').map((line) => {
     const indent = line.length - line.trimStart().length;
     if (under !== null && line.trim() !== '') {
-      if (indent > under.indent || (!under.block && indent === under.indent && line.startsWith('- ', indent))) {
-        const at = under.block ? -1 : line.indexOf(': ');
-        const from = at >= 0 ? at + 2 : line.startsWith('- ', indent) && !under.block ? indent + 2 : indent;
-        return !under.block && line.trimEnd().endsWith(':') ? line : `${line.slice(0, from)}${REDACTED}`;
+      const item = line.startsWith('- ', indent);
+      if (indent > under.indent || (!under.block && indent === under.indent && item)) {
+        if (under.block) return `${line.slice(0, indent)}${REDACTED}`;
+        const at = line.indexOf(': ');
+        const from = at >= 0 ? at + 2 : item ? indent + 2 : indent;
+        const value = line.slice(from).trim();
+        // more than a word is a sentence under a title
+        return value === '' || value.endsWith(':') || /\s/.test(value) || EMPTY.test(value) ? line : `${line.slice(0, from)}${REDACTED}`;
       }
       under = null;
     }
     const at = line.slice(0, 101).search(/[:=]/);
     if (at < 1 || (line[at] === ':' && at + 1 < line.length && !/\s/.test(line[at + 1]))) return line;
-    const name = line.slice(0, at).trim().replace(/^- */, '').replace(/^(["'])(.*)\1$/, '$2');
-    if (!/^[\w .-]+$/.test(name)) return line;
+    const label = line.slice(0, at).trim().replace(/^- */, '');
+    const name = label.replace(/^(["'])(.*)\1$/, '$2');
+    if (!SETTING.test(name)) return line;
     const value = line.slice(at + 1).trim();
+    // a line of a JSON: it is read as one
+    if (EMPTY.test(value) || (label !== name && /^["']|,$/.test(value))) return line;
+    while (parents.length > 0 && parents[parents.length - 1].indent >= indent) parents.pop();
     if (value === '' || /^[|>][+-]?\d?[+-]?$/.test(value)) {
       if (line[at] === ':' && !isCodeOrKey(name) && isCredential(name, 'x-0')) under = { indent, block: value !== '' };
+      else parents.push({ indent, name });
       return line;
     }
-    return !/^[[{&*]/.test(value) && isCredentialIn(name, value) ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
+    return !/^[[{&*]/.test(value) && isCredentialIn(name, value, parents.length > 0 ? parents[parents.length - 1].name : '') ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
   }).join('\n');
 }
 
-/** `'password': 'abc'`, as Python writes it. */
-const QUOTED_PAIR = /'([^'\\\n]{1,100})'(\s{0,5}:\s{0,5})'([^'\\\n]{1,2000})'/g;
-/** `<name>password</name><value>abc</value>` and `<add key="password" value="abc"/>`. */
+/** What was received, a body or a part of one: `redactAnyText`, and line by line when it is no JSON. */
+const redactReceived = (text) => (readsAsJson(text) ? redactAnyText(text) : maskLines(redactAnyText(text)));
+
+/** `'password': 'abc'`, `{password: "abc"}`: as Python and JavaScript write it. */
+const QUOTED_PAIR = /(?:(["'])([^"'\\\n]{1,100})\1|(?<=[{,]\s{0,20})([A-Za-z_$][\w$-]{0,60}))(\s{0,5}:\s{0,5})(["'])((?:(?!\5)[^\\\n]|\\.){1,2000})\5/g;
+/** `<name>password</name><value>abc</value>`. */
 const XML_ROW = /<(name|key|header|field|param|parameter)>([^<>]{1,200})<\/\1>(\s{0,200})<(value|val)>([^<>]{1,20000})<\/\4>/gi;
-const XML_ATTRIBUTES = /(\s(?:name|key)=")([^"<>]{1,200})("\s{1,20}value=")([^"<>]{1,20000})"/gi;
+/** `<add key="password" value="abc"/>`, `<meta content="abc" name="csrf-token">`: in any order. */
+const XML_ATTRIBUTE = /([\w:.-]{1,60})(\s{0,3}=\s{0,3})("[^"]*"|'[^']*')/g;
+const labelOf = (attributes) => {
+  for (const [, name, , quoted] of attributes.matchAll(XML_ATTRIBUTE)) if (/^(?:name|key|property)$/i.test(name) && isCredential(quoted.slice(1, -1).trim(), 'x-0')) return quoted.slice(1, -1).trim();
+  return null;
+};
+const maskAttributes = (text) => text.replace(/<([A-Za-z_][\w.:-]{0,100})(\s[^<>]*)>/g, (m, tag, attributes) => {
+  const label = labelOf(attributes);
+  if (label === null) return m;
+  return `<${tag}${attributes.replace(XML_ATTRIBUTE, (all, name, sign, quoted) => (/^(?:value|val|content)$/i.test(name) && isCredentialIn(label, quoted.slice(1, -1)) ? `${name}${sign}${quoted[0]}${REDACTED}${quoted[0]}` : all))}>`;
+});
 
 const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');
 
@@ -283,7 +314,7 @@ function redactWords(text) {
   const whole = isJson(text) || (/^\s*</.test(text) && text.includes('</')) ? redact.redactBodyText(text, false) : text;
   return whole
     .replace(JSON_PAIR, (m, name, sign, value, number) => (isCredential(name, value ?? number) && (value ?? number) !== REDACTED ? `"${name}"${sign}"${REDACTED}"` : m))
-    .replace(QUOTED_PAIR, (m, name, sign, value) => (isCredential(name, value) && value !== REDACTED ? `'${name}'${sign}'${REDACTED}'` : m))
+    .replace(QUOTED_PAIR, (m, q, quoted, bare, sign, q2, value) => { const name = quoted ?? bare; return !/^code$/i.test(name) && isCredentialIn(name, value) && value !== REDACTED ? `${m.slice(0, m.length - value.length - 1)}${REDACTED}${q2}` : m; })
     .replace(SCHEME, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
     .replace(USER_OPTION, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
     .replace(OPTION, (m, before, name, value) => (isCredential(name, value) ? before + REDACTED : m))
@@ -357,4 +388,4 @@ function closed(text) {
   return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
 }
 
-module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, maskLines, flowProse, closed };
+module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, redactReceived, flowProse, closed };

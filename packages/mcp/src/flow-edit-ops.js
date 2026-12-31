@@ -13,6 +13,7 @@
 const model = require('@apilix/core/flow-model');
 const { arrange, placeAfter } = require('@apilix/core/flow-layout');
 const coreRedact = require('@apilix/core/redact');
+const { redactAnyText } = require('@apilix/core/flow-text');
 const { internals } = require('./ops');
 const { findNode } = require('./model');
 const { publicFlow, maskFlow, cleanMessage, comparedNames } = require('./flow-ops');
@@ -150,7 +151,7 @@ function noCredential(data, known, redactor, where) {
   }
   for (const { name, description } of fresh('fields')) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
   if (!kept('name', 'saved') && data.output !== 'json' && underName(data.name, data.saved)) refuse('"saved"');
-  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && holdsCredential(data[key], redactor, { body: true })) refuse(`"${key}"`);
+  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && (holdsCredential(data[key], redactor, { body: true }) || (typeof data[key] === 'string' && !data[key].includes(PLACEHOLDER) && redactAnyText(data[key]) !== data[key]))) refuse(`"${key}"`);
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
 

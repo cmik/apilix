@@ -25,8 +25,8 @@ const { normalizeSchemaMode, schemaStatus, buildSchemaTest, createSchemaChecker 
 const { untrustedList } = require('./tls-trust');
 const { runScript, without } = require('./script-runtime');
 const { encodedForms } = require('./script-secrets');
-const { isSecretInput } = require('./docs/doc-redact');
-const { isCredentialIn, maskLines, redactAnyText } = require('./docs/flow-text');
+const { isSecretInput, isSensitiveHeader } = require('./docs/doc-redact');
+const { isCredentialIn, redactReceived } = require('./docs/flow-text');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
@@ -291,7 +291,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** An answer copied as it is in another variable, or given to another flow, is still one. */
   const copiesAnswer = (name, value) => { if (!answeredValues.has(value)) return false; noteAnswer(name, value); return true; };
   /** By its name: `password`, `login.token`; not `ticket.key` with PROJ-12. */
-  const soundsSecret = (name, value) => !isAnswer(name, value) && !SETTING_NAME.test(name) && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
+  const byName = (name, value) => !SETTING_NAME.test(name) && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
+  /** Where a value was read tells more than the variable it is kept in: `access_token` in `x`, the `code` of one of the `errors` in `item.code`. */
+  const judged = new Map(); // variable -> value -> is it a secret? Only when its own name says otherwise
+  const judge = (name, value, secret) => {
+    if (!callsAi) return;
+    if (!judged.has(name)) judged.set(name, new Map());
+    if (secret === byName(name, value)) judged.get(name).delete(value); else judged.get(name).set(value, secret);
+  };
+  const soundsSecret = (name, value) => !isAnswer(name, value) && (judged.get(name)?.get(value) ?? byName(name, value));
   const keepForAi = (name, value, secret = secretNames.has(name)) => {
     if (!callsAi || forTheAi.size > MAX_AI_SECRETS) return;
     const text = asText(value);
@@ -527,7 +535,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const asked = new Set(texts.flatMap((text) => (text.match(/\{\{[^{}]*\}\}/g) || []).map((ref) => ref.slice(2, -2).trim())));
       const leftOut = [];
       const answers = {}; // put in place once the rest is masked: `key: {{answer.key}}` is not a credential
-      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name) && isAnswer(name, vars[name])) { answers[name] = vars[name]; delete vars[name]; } else if (asked.has(name)) vars[name] = maskLines(redactAnyText(asText(vars[name]))); // a JSON, a YAML or an XML is read alone, not in the middle of a sentence
+      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name) && isAnswer(name, vars[name])) { answers[name] = vars[name]; delete vars[name]; } else if (asked.has(name)) vars[name] = redactReceived(asText(vars[name])); // a JSON, a YAML or an XML is read alone, not in the middle of a sentence
       return { resolved: texts.map((text) => resolveVariables(text, vars)), leftOut, answers, secretValues: [...forTheAi] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
@@ -693,6 +701,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
       // {{item.id}}: the plain fields of an item
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
       const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
+      const from = frame.from || []; // the names that lead to the list
+      if (from.length > 0) for (const [name, value] of values) {
+        const own = name === d.itemVar ? null : name.slice(d.itemVar.length + 1);
+        judge(name, value, own === null ? !isObject(item) && isCredentialIn(from[from.length - 1], value, from[from.length - 2]) : isCredentialIn(own, value, from[from.length - 1]));
+      }
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
       const untoldNames = values.filter(([name, value]) => frame.hidden.has(name) || frame.quiet || isQuiet('', value)).map(([name]) => name);
       frame.untold = new Set(untoldNames);
@@ -1153,7 +1166,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
             items = list.slice(0, d.max);
           }
           if (total > items.length) notes.push(`${total} turns asked, limited to ${items.length} by the block`);
-          frame = { nodeId: node.id, index: 0, items, vars: {}, hidden: new Set(), untold: new Set(), secret: d.mode === 'variable' && isProtected(d.variable), quiet: d.mode === 'variable' && (secretNames.has(d.variable) || quietNow().includes(d.variable)) };
+          const from = d.mode === 'variable' ? d.variable.split('.') : d.mode === 'count' ? [] : parsePath(d.path).filter((k) => typeof k === 'string');
+          frame = { nodeId: node.id, from, index: 0, items, vars: {}, hidden: new Set(), untold: new Set(), secret: d.mode === 'variable' && isProtected(d.variable), quiet: d.mode === 'variable' && (secretNames.has(d.variable) || quietNow().includes(d.variable)) };
           frames.push(frame);
         }
         if (frame.index === 0 && d.together > 1 && frame.items.length > 1 && nextOf(node, 'each')) {
@@ -1194,6 +1208,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const value = d.mode === 'response' ? asText(pickValue(d, responseOf(d.from))) : resolve(d.value);
         const secret = holdsSecret(d.mode === 'response' ? '' : d.value, value);
         const untoldToo = isQuiet(d.mode === 'response' ? '' : d.value, value);
+        if (d.mode === 'response') {
+          const names = d.pick === 'header' ? [d.header] : d.pick === 'json' ? parsePath(d.path).filter((k) => typeof k === 'string') : [];
+          // its own name counts too: a response read in `password`
+          judge(d.name, value, byName(d.name, value) || names.some((name, i) => isCredentialIn(name, value, names[i - 1])) || (d.pick === 'header' && isSensitiveHeader(d.header)));
+        }
         setVariable(d.name, value, secret, untoldToo);
         return { out: 'next', value: { name: d.name, text: secret || untoldToo ? DOTS : shown(value) } };
       },

@@ -99,7 +99,7 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
 });
 
 test('a hostile response is read in a short time', () => {
-  for (const s of ['<password>', '<name>key</name><value>', '\'a\':\'', 'password:\n ', ' key="token" value="',  '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+  for (const s of ['<a name="key" ', '<a>', '<param name="key">', '{a:"', ',a:\'b', 'token:\n', '<password>', '<name>key</name><value>', '\'a\':\'', 'password:\n ', ' key="token" value="',  '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
     const from = Date.now();
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
@@ -184,4 +184,24 @@ test('the structure of a long response is still told', () => {
   const text = JSON.stringify(Array.from({ length: 60000 }, (_, id) => ({ id, title: 'a title that is long enough' })));
   assert.ok(text.length > 2_000_000);
   assert.ok(buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }, { sendResponseBodies: false }).prompt.includes('title'));
+});
+
+test('an indented JSON stays one, a code goes by its parent in a YAML, a sentence is no setting', () => {
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  const same = (text) => assert.ok(sent(text).includes(`<data>\n${text}\n</data>`), sent(text));
+  same(JSON.stringify({ error: { code: 'insufficient_funds', message: 'no' }, page_token: null }, null, 2));
+  same('error:\n  code: insufficient_funds\ntoken: null');
+  same('Question about my password: I cannot log in since Monday');
+  same('Problem with the session: it closes after 5 minutes');
+  same('Tokens:\n  they are explained in the guide');
+  assert.ok(!sent('API key: supersecretvalue').includes('supersecret'));
+  assert.ok(!sent(JSON.stringify({ a: { password: 'hunterXY' } }, null, 2)).includes('hunterXY'));
+});
+
+test('attributes in any order, objects of JavaScript', () => {
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  for (const text of ['<input name="csrf_token" type="hidden" value="hunterXY">', '<c><add value="hunterXY" key="password"/></c>', "<c><add key='password' value='hunterXY'/></c>",
+    '<c><param name="password">hunterXY</param></c>', '<a><token>open<password>hunterXY</password></a>', '<script>var c={password: "hunterXY"}</script>', `{'password': "hunterXY's"}`]) assert.ok(!sent(text).includes('hunterXY'), sent(text));
+  assert.ok(sent('<c><input name="city" value="Paris"/></c>').includes('value="Paris"'));
+  assert.ok(sent("{'code': 'card_declined', 'user': 'ada'}").includes("{'code': 'card_declined', 'user': 'ada'}"));
 });
