@@ -380,6 +380,7 @@ export default function SchedulesPanel() {
     const waiting = state.collections.filter(c => snap.schedules.some(s => s.enabled && uses(s, c._id)) && pendingScripts(c, '').length > 0);
     if (waiting.length > 0) { toast.warning(`Review the disabled scripts of ${waiting.map(c => `"${c.info.name}"`).join(', ')} before exporting.`); return; }
     const { tar, bundle } = buildMonitorBundleTar(snap.schedules, {
+      ai: state.ai.settings,
       flows: state.flows,
       collections: state.collections,
       environments: state.environments,
@@ -405,7 +406,7 @@ export default function SchedulesPanel() {
       toast.success(`"${s.name}" is running.`);
     } catch (e) {
       const status = (e as { response?: { status?: number } }).response?.status;
-      toast.warning(status === 409 ? 'This schedule is already running.' : status === 429 ? 'Too many runs at once, try again in a few seconds.' : status === 404 ? 'The server does not know this schedule yet, give it a moment.' : 'The server could not be reached.');
+      toast.warning(status === 403 ? 'This schedule calls the AI: only the computer that runs the Apilix server can start it.' : status === 409 ? 'This schedule is already running.' : status === 429 ? 'Too many runs at once, try again in a few seconds.' : status === 404 ? 'The server does not know this schedule yet, give it a moment.' : 'The server could not be reached.');
     }
   }
 

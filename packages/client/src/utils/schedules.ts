@@ -1,6 +1,6 @@
 import { parseInterval, checkWebhookUrl } from '@apilix/core/monitor-alerts';
 import { checkFlow, liveAiBlock, nodeLabel } from '@apilix/core/flow-model';
-import type { ApilixFlow, AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
+import type { AiSettings, ApilixFlow, AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
 import { scriptSecretKeys } from './scriptSecrets';
 import { allowedDomainsFor } from './domains';
 import { applyInheritedAuth } from './treeHelpers';
@@ -98,6 +98,8 @@ export function readSchedules(raw: unknown): Schedule[] {
 }
 
 export interface ScheduleContext {
+  /** What the AI settings let out: for a bundle, the server has its own copy. */
+  ai?: Pick<AiSettings, 'sendResponseBodies' | 'maxContextTokens'>;
   flows?: ApilixFlow[];
   collections: AppCollection[];
   environments: AppEnvironment[];

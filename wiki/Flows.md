@@ -286,12 +286,13 @@ apilix flow run Checkout.flow.json --environment staging.json
 | `--globals <file>` | Globals, over those of the workspace |
 | `--reporter table`, `json` or `junit`, `--out <file>` | |
 | `--no-ai` | Never calls the AI: a flow that needs it does not start |
+| `--ai-shape-only` | Sends the AI only the structure of the responses its blocks attach |
 
 The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` for a mistake in the command or the flow. `apilix flow run --help` lists the other options (domains, certificates, proxy, schemas), which are those of `apilix run`.
 
 - Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
 - A [flow file](#give-a-flow-to-someone-else) holds neither the values of the environment nor the database connections, and its credentials are masked: the command says what is missing. Its scripts run, as those of a workspace file: read them when the file is not yours.
-- An [AI block](#ask-an-ai) calls the AI given by the variables `APILIX_AI_PROVIDER` (`anthropic` by default, or `openai-compat`), `APILIX_AI_MODEL`, `APILIX_AI_API_KEY` and `APILIX_AI_BASE_URL`, not the one of the app. Without them the flow does not start, unless its answer is saved. The proxy and certificate options of the command are not used for these calls.
+- An [AI block](#ask-an-ai) calls the AI given by the variables `APILIX_AI_PROVIDER` (`anthropic` by default, or `openai-compat`), `APILIX_AI_MODEL`, `APILIX_AI_API_KEY`, `APILIX_AI_BASE_URL` and `APILIX_AI_MAX_CONTEXT_TOKENS` (8000 by default), not the one of the app. Without them the flow does not start, unless its answer is saved. The proxy and certificate options of the command are not used for these calls.
 - Of the database requests, the command line runs those of MySQL, PostgreSQL and MongoDB only, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
 
@@ -361,7 +362,7 @@ From the **Schedules** page, choose **Run: A flow**. The schedule has its own va
 - The **end of the flow** decides: a request that fails and goes on by its failure path sends no alert. The alert gives the message of the flow and its failed requests.
 - Your cookies are not sent. Without an environment in the schedule or in the Start block, none is used: not the one you have open.
 - A flow that has a problem, or lost an input the schedule gives, does not run, and the schedule says why.
-- A flow with an [AI block](#ask-an-ai) runs only when you tick **Let the AI blocks of this flow call the AI** in the schedule: each run may cost something, and sends its messages while nobody is there to read them. On a server, the target needs `allowAi: true` and the `APILIX_AI_*` variables.
+- A flow with an [AI block](#ask-an-ai) runs only when you tick **Let the AI blocks of this flow call the AI** in the schedule: each run may cost something, and sends its messages while nobody is there to read them. The box can only be ticked, and the schedule started by hand, on the computer that runs the Apilix server. On a server, the target needs `allowAi: true` and the `APILIX_AI_*` variables.
 - **Export for a server** also takes flows: see [monitoring](Collection-Runner#monitoring-scheduled-runs-and-alerts).
 
 ## Find the Flows That Use a Request

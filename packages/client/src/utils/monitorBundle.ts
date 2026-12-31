@@ -143,7 +143,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       const { name, webhooks } = named(s);
       const target: Record<string, unknown> = { name, flow: found.flow.id, workspace: flowFile(found.flow, collections), every: s.every, schemaMode: ctx.schemaMode };
       if (Object.keys(found.inputs).length > 0) target.inputs = found.inputs;
-      if (s.allowAi) { target.allowAi = true; callsAi ||= liveAiBlock(found.flow, ctx.flows ?? []) !== null; }
+      if (s.allowAi && liveAiBlock(found.flow, ctx.flows ?? [])) { callsAi = true; target.allowAi = true; if (ctx.ai?.sendResponseBodies === false) target.aiShapeOnly = true; }
       if (found.environment) target.environment = envFile(found.environment);
       const readers = collections.filter(c => scriptsReadSecrets([c]));
       if (ctx.settings?.protectScriptSecrets === false) target.allowScriptSecrets = true; // a script without a collection reads them too
@@ -192,7 +192,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     '# One variable per webhook: the URL the alert is posted to (a secret, which is why it is not in monitor.json).',
     '# Copy this file to .env, fill it in, and keep it out of version control.',
     ...(webhookVariables.length > 0 ? webhookVariables.map(v => `${v}=`) : ['# This bundle has no webhook: failures are only kept in the reports.']),
-    ...(callsAi ? ['', '# The AI the AI blocks call (anthropic or openai-compat; the address is for openai-compat). The key is not exported.', 'APILIX_AI_PROVIDER=', 'APILIX_AI_MODEL=', 'APILIX_AI_API_KEY=', 'APILIX_AI_BASE_URL='] : []),
+    ...(callsAi ? ['', '# The AI the AI blocks call (anthropic or openai-compat; the address is for openai-compat). The key is not exported.', 'APILIX_AI_PROVIDER=', 'APILIX_AI_MODEL=', 'APILIX_AI_API_KEY=', 'APILIX_AI_BASE_URL=', `APILIX_AI_MAX_CONTEXT_TOKENS=${ctx.ai?.maxContextTokens ?? ''}`] : []),
     '',
   ].join('\n'));
   add('README.txt', [

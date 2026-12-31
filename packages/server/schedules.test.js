@@ -338,7 +338,14 @@ describe('a schedule that runs a flow', () => {
       h.scheduler.runNow('s1');
       await new Promise((r) => setTimeout(r, 10));
     }
-    assert.deepEqual(seen, [true, false]);
+    assert.deepEqual(seen, [true, 'remote']);
+    assert.match((await execute(p, { runState: {}, allowAi: 'remote' })).message, /Only the computer that runs/);
+    // nor may another one start it
+    h.scheduler.sync([sched({ allowAi: true })], { mayAllowAi: true });
+    assert.equal(h.scheduler.runNow('s1', { mayCallAi: false }), 'refused');
+    assert.equal(seen.length, 2);
+    h.scheduler.sync([sched()]);
+    assert.equal(h.scheduler.runNow('s1', { mayCallAi: false }), 'started');
     h.scheduler.stop();
   });
 

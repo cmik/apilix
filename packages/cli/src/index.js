@@ -953,6 +953,7 @@ function createProgram(io) {
     .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one, nor for a flow file)')
     .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
     .option('--no-ai', 'Do not let the AI blocks call the AI: only their saved answers are used (they call it with the APILIX_AI_* variables, see apilix docs)')
+    .option('--ai-shape-only', 'Send the AI only the structure of the responses its blocks attach, not their values')
     .addOption(new Option('--hide-secret-inputs').hideHelp()) // for `apilix monitor`: its alerts quote the report
     .option('--csv <file>', 'Run the flow once per row of this CSV file: a column is the input of the same name, or a variable')
     .option('--data <file>', 'The same with a JSON file: a list of objects')
@@ -1179,7 +1180,10 @@ function readAiEnv(env, who = '--ai-describe') {
   if (baseUrl && /^http:\/\//i.test(baseUrl) && !isLocalHost(baseUrl)) {
     warnings.push('APILIX_AI_BASE_URL uses plain http:// to a non-local host: the API key and the (redacted) data travel unencrypted. Use https://.');
   }
-  return { provider, model, apiKey, baseUrl, warnings };
+  const context = String(env.APILIX_AI_MAX_CONTEXT_TOKENS || '').trim();
+  const maxContextTokens = context ? Number(context) : undefined;
+  if (context && !(Number.isInteger(maxContextTokens) && maxContextTokens >= 500 && maxContextTokens <= 200000)) throw new Error('APILIX_AI_MAX_CONTEXT_TOKENS must be a whole number between 500 and 200000');
+  return { provider, model, apiKey, baseUrl, maxContextTokens, warnings };
 }
 
 /** True for localhost, 127.0.0.0/8 and ::1 (where plain http does not cross the network). */
@@ -1216,7 +1220,7 @@ async function describeWithAi({ collection, folder, includeExamples, language, s
 }
 
 /** What the AI blocks of a flow may do, for `prepareFlowRun`: `{ aiFn }`, or `{ aiUnavailable }` with the reason. */
-function flowAi(allowed, io) {
+function flowAi({ ai: allowed, aiShapeOnly }, io) {
   if (allowed === false) return { aiUnavailable: 'It is not allowed to (--no-ai, or a monitor target without "allowAi": true)' };
   let cfg;
   try { cfg = readAiEnv(io.env || {}, 'It'); } catch (e) { return { aiUnavailable: e.message }; }
@@ -1227,7 +1231,7 @@ function flowAi(allowed, io) {
   const aiFn = async ({ timeoutMs, ...input }) => {
     try {
       const provider = ai.createProvider({ kind: cfg.provider, baseUrl: cfg.baseUrl || undefined, model: cfg.model, apiKey: cfg.apiKey, ...(timeoutMs ? { timeoutMs } : {}) });
-      return await ai.runFlowPrompt({ ...input, provider, settings: {} });
+      return await ai.runFlowPrompt({ ...input, provider, settings: { maxContextTokens: cfg.maxContextTokens, ...(aiShapeOnly ? { sendResponseBodies: false } : {}) } });
     } catch (err) {
       if (err instanceof ai.AiError) throw err;
       throw new Error('the AI could not be called');
@@ -1639,7 +1643,7 @@ async function runFlowCommand(args, io) {
       schemas: workspace.responseSchemas || [],
       schemaMode: f.schemaMode,
       secretKeys,
-      ...(callsAi ? { hiddenKeys, ...flowAi(f.ai, io) } : {}),
+      ...(callsAi ? { hiddenKeys, ...flowAi(f, io) } : {}),
       allowedDomains: flowDomains(workspace, parseHostPatterns(f.allowDomain, '--allow-domain')),
       databases,
       dbQueryFn: sqlApi.query,

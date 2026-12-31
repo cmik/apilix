@@ -240,6 +240,7 @@ targets:
     inputs: { user: "ada" }    # optional: values for the inputs of the Start block, always in quotes
     environment: ./prod.json   # optional: instead of the one of the Start block
     allowAi: true              # optional: its AI blocks may call the AI of the APILIX_AI_* variables
+    aiShapeOnly: true          # optional: send it only the structure of the responses
     every: 15m
 ```
 

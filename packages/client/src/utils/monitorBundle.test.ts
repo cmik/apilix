@@ -131,8 +131,9 @@ describe('a schedule that runs a flow', () => {
     expect([secretsOf({ protectScriptSecrets: false }), secretsOf({})]).toEqual([true, undefined]);
     // allowed to call the AI: said to the server, which is told what to fill in
     const asks = { id: 'a', name: 'Asks', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'ai', x: 0, y: 0, data: { name: 'k', prompt: 'x' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
-    const ai = buildMonitorBundle([sched({ collectionId: '', flowId: 'a', allowAi: true })], ctx({ flows: [asks] }));
-    expect(config(ai).targets[0].allowAi).toBe(true);
+    const ai = buildMonitorBundle([sched({ collectionId: '', flowId: 'a', allowAi: true })], ctx({ flows: [asks], ai: { sendResponseBodies: false, maxContextTokens: 50000 } }));
+    expect(config(ai).targets[0]).toMatchObject({ allowAi: true, aiShapeOnly: true });
+    expect(file(ai, '.env.example')).toContain('APILIX_AI_MAX_CONTEXT_TOKENS=50000');
     expect(file(ai, '.env.example')).toContain('APILIX_AI_API_KEY=');
     expect(config(two).targets[0].allowAi).toBeUndefined();
     expect(file(two, '.env.example')).not.toContain('APILIX_AI');
