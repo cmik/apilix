@@ -443,6 +443,18 @@ function subFlows(flow, flows) {
   return { flows: [...via.keys()].map((key) => byId.get(key)), via, problems: problems.filter((p) => { const key = `${p.nodeId} ${p.message}`; return !seen.has(key) && seen.add(key); }).slice(0, 20) };
 }
 
+/** The ids of the blocks that can run: those the Start and Cleanup blocks lead to. `alone`: Start leads to none. */
+function reachedNodes({ nodes, edges }) {
+  const next = new Map();
+  for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
+  const reached = new Set(nodes.filter((n) => n.type === 'start').map((n) => n.id));
+  for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
+  const alone = reached.size === 1;
+  for (const n of nodes) if (n.type === 'cleanup') reached.add(n.id);
+  for (const at of reached) for (const to of next.get(at) || []) reached.add(to);
+  return { reached, next, alone };
+}
+
 /**
  * A flow rebuilt from trusted pieces, and what keeps it from running.
  * @param {unknown} raw
@@ -519,13 +531,8 @@ function checkFlow(raw, context = {}) {
     if (environmentId && Array.isArray(context.environments) && !context.environments.some((e) => e && e._id === environmentId)) {
       problem(`"${nodeLabel(starts[0])}" uses an environment that no longer exists`, starts[0].id);
     }
-    const reached = new Set([starts[0].id]);
-    const next = new Map();
-    for (const e of edges) next.set(e.from, [...(next.get(e.from) || []), e.to]);
-    for (const at of reached) for (const to of next.get(at) || []) reached.add(to); // a Set is walked while it grows
-    const alone = reached.size === 1;
-    for (const n of cleanups) { reached.add(n.id); if (!next.has(n.id)) problem(`Nothing is linked to "${nodeLabel(n)}"`, n.id, 'warning'); }
-    for (const at of reached) for (const to of next.get(at) || []) reached.add(to);
+    const { reached, next, alone } = reachedNodes({ nodes, edges });
+    for (const n of cleanups) if (!next.has(n.id)) problem(`Nothing is linked to "${nodeLabel(n)}"`, n.id, 'warning');
     for (const n of nodes) if (!reached.has(n.id)) problem(`"${nodeLabel(n)}" is not linked to the start: it will not run`, n.id, 'warning');
     for (const n of nodes) {
       if (n.type !== 'parallel' || !reached.has(n.id)) continue;
@@ -611,5 +618,5 @@ function flowContent(flow) {
 module.exports = {
   FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE_NOTE, MAX_FIELDS, MIN_AI_MS, MAX_AI_MS, MAX_ANSWER_TOKENS, FIELD_TYPES,
   NODE_TYPES, OUTPUTS, isEntry, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
-  readFlows, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
+  readFlows, reachedNodes, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
 };

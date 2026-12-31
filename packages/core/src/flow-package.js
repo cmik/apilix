@@ -9,6 +9,7 @@
  * a credential is masked too unless `includeCredentials`. A file that is read is untrusted: it is rebuilt from known pieces.
  */
 
+const { FIELD_TYPES, sameTypes } = require('./flow-ai');
 const { MAX_FLOWS, readFlows, sendsRequest, subFlows } = require('./flow-model');
 const { encodedForms } = require('./script-secrets');
 const redact = require('./docs/doc-redact');
@@ -245,6 +246,7 @@ function cleaner(includeCredentials) {
       else if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = !includeCredentials && isHidden(names, x, v.type === 'header' ? 'header' : at, compared) ? hide(x) : walk(x, 'value', 'row', depth + 1);
       // the saved answer of an AI block, kept in a variable of this name
       else if (k === 'saved' && typeof x === 'string' && v.output !== 'json' && !includeCredentials && isHidden(names, x, at, false)) out[k] = hide(x);
+      else if (k === 'saved' && v.output === 'json' && typeof x === 'string' && Array.isArray(v.fields)) out[k] = sameTypes(v.fields.filter(isObject).map((f) => ({ name: f.name, type: FIELD_TYPES.includes(f.type) ? f.type : 'text' })), plain(x, k), x);
       else if (k === 'key' || (k === 'name' && 'value' in v)) out[k] = x;
       // what the cases of a Switch block are compared with: a field of a response, or a variable
       else if (k === 'cases') out[k] = walk(x, k, at, depth + 1, [...namesOf(v), ...(str(v.value).match(/[^{}]{1,200}(?=\}\})/g) ?? [])]);

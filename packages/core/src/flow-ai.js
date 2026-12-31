@@ -38,4 +38,14 @@ function answerProblem(fields, data) {
   return Object.keys(data).length > fields.length ? 'it has fields that were not asked for' : null;
 }
 
-module.exports = { FIELD_TYPES, MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem };
+/** A saved answer once masked (`clean`): what took the place of a number, a boolean or a list is of that type again, or the block could not use it. */
+function sameTypes(fields, clean, saved) {
+  let now; let was;
+  try { now = JSON.parse(clean); was = JSON.parse(saved); } catch { return clean; }
+  if (answerProblem(fields, was) !== null || answerProblem(fields, now) === null) return clean;
+  const stand = { number: () => 0, boolean: (v) => v, list: () => ['<redacted>'], text: () => '<redacted>' };
+  for (const f of fields) if (!IS[f.type](now[f.name])) now[f.name] = stand[f.type](was[f.name]);
+  return JSON.stringify(now, null, 2);
+}
+
+module.exports = { sameTypes, FIELD_TYPES, MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem };

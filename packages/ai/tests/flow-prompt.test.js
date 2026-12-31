@@ -99,7 +99,7 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
 });
 
 test('a hostile response is read in a short time', () => {
-  for (const s of ['x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+  for (const s of ['<password>', '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
     const from = Date.now();
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
@@ -152,4 +152,12 @@ test('the answers of earlier blocks are put in place, their fields are not taken
   const answers = { answer: '{"key":"category-12x"}', 'answer.key': 'category-12x', bad: 'has S3cretValue' };
   const { prompt } = buildFlowPrompt({ prompt: 'All {{answer}} key: {{ answer.key }} {{bad}} {{other}} {{constructor}}', answers, secretValues: ['S3cretValue'] });
   assert.equal(prompt, 'All {"key":"category-12x"} key: category-12x has <redacted> {{other}} {{constructor}}');
+});
+
+test('credentials one level deeper: the value of a code, the elements of an XML', () => {
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  assert.ok(!sent('{"code":{"value":"4/0AX4XfWh-x9"}}').includes('4/0AX4XfWh'));
+  assert.ok(sent('{"error":{"code":{"value":"insufficient_funds"}}}').includes('insufficient_funds'));
+  assert.ok(sent('<r><password a="1"><v>supersecret</v><v><![CDATA[other]]></v></password><user>ada</user></r>').includes('<r><password a="1"><v><redacted></v><v><redacted></v></password><user>ada</user></r>'));
+  assert.ok(sent('<html><code><b>npm install</b></code><p>Hello</p></html>').includes('<b>npm install</b></code><p>Hello</p>'));
 });

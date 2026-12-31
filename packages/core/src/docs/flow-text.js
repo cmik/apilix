@@ -101,7 +101,7 @@ function redactJsonTexts(text, depth) {
   if (typeof text !== 'string') return '';
   const edits = new Map(); // where they begin: one by the label of a row takes the place of the one of its text
   const hide = ({ from, to }) => edits.set(from, [to, `"${REDACTED}"`]);
-  const newRow = (under = '') => ({ under, prop: null, labels: [], values: [] });
+  const newRow = (under = '', above = '') => ({ under, above, prop: null, labels: [], values: [] });
   // the objects and the lists it is in. A list goes by the name it stands under: `"value": ["a", "b"]`
   const stack = [newRow()];
   const close = ({ labels, values }) => {
@@ -115,13 +115,15 @@ function redactJsonTexts(text, depth) {
     const { row, prop } = top.row ? top : { row: top, prop: top.prop };
     if (prop === null) return;
     if (/^code$/i.test(prop) && isCredentialIn(prop, content, row.under)) { hide({ from, to }); return; }
+    // `{ "code": { "value": "4/0AX" } }`
+    if (VALUE.test(prop) && /^code$/i.test(row.under) && isCredentialIn(row.under, content, row.above)) { hide({ from, to }); return; }
     if (VALUE.test(prop)) row.values.push({ from, to, text: content });
     else if (LABEL.test(prop)) row.labels.push({ name: prop, from, to, text: content });
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const top = stack[stack.length - 1];
-    if (c === '{') stack.push(newRow(top.prop || ''));
+    if (c === '{') stack.push(newRow(top.prop || '', top.under || ''));
     else if (c === '[') stack.push(top.row ? { row: top.row, prop: top.prop } : { row: top, prop: top.prop });
     else if (c === '}' && !top.row) { close(top); if (stack.length > 1) stack.pop(); else stack[0] = newRow(); } else if (c === ']' && top.row) stack.pop();
     else if (c === ',' && !top.row) top.prop = null;
@@ -181,6 +183,30 @@ function objectsIn(text) {
   return found;
 }
 
+/** `<password><value>abc</value></password>`: every text of an element that has the name of a credential. One pass. */
+function maskElements(text) {
+  const tags = /<(\/?)([A-Za-z_][\w.:-]{0,100})(?=[\s/>])([^<>]*)>/g;
+  let out = '';
+  let last = 0;
+  let open = null; // the outermost of these elements: { name, depth, texts }
+  let from = 0; // where the text before the next tag begins
+  for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {
+    const [all, closing, name, rest] = tag;
+    if (name === 'redacted') continue; // our own mark
+    if (open) {
+      if (text.slice(from, tag.index).trim() !== '') open.texts.push([from, tag.index]);
+      if (name === open.name && !rest.endsWith('/')) open.depth += closing ? -1 : 1;
+      if (open.depth === 0) {
+        for (const [a, b] of open.texts) { const value = text.slice(a, b); if (isCredentialIn(open.name.split(':').pop(), value.trim()) && value.trim() !== REDACTED) { out += text.slice(last, a) + REDACTED; last = b; } }
+        open = null;
+      }
+    // `<code>` is a piece of program in an HTML
+    } else if (!closing && !rest.endsWith('/') && !/(?:^|:)code$/i.test(name) && isCredential(name.split(':').pop(), 'x-0')) open = { name, depth: 1, texts: [] };
+    from = tag.index + all.length;
+  }
+  return out + text.slice(last);
+}
+
 function byParts(text, depth) {
   const objects = depth >= MAX_NESTED ? [] : objectsIn(text);
   if (/^\s*<(?!redacted>)/.test(text)) {
@@ -188,7 +214,7 @@ function byParts(text, depth) {
     let whole = '';
     let at = 0;
     for (const [from, to] of objects) { whole += text.slice(at, from) + redactAnyText(text.slice(from, to), depth + 1); at = to; }
-    return redactSentence(whole + text.slice(at));
+    return redactSentence(maskElements(whole + text.slice(at)));
   }
   let out = '';
   let last = 0;
@@ -209,6 +235,15 @@ function redactAnyText(text, depth = 0) {
   const keep = (value) => /^code$/i.test(last) || (LABEL.test(last) && redact.isSensitiveName(value)) || !isCredentialIn(last, value);
   return redactJsonTexts(redact.redactJsonLike(text, names, keep), depth);
 }
+
+/** `password: supersecret` alone on its line, in a YAML or a log: what is there is the credential, whatever it looks like. */
+const maskLines = (text) => text.split('\n').map((line) => {
+  const at = line.indexOf(':');
+  if (at < 1 || at > 100 || !/\s/.test(line[at + 1] || '')) return line;
+  const name = line.slice(0, at).trim().replace(/^- */, '');
+  const value = line.slice(at + 1).trim();
+  return /^[\w .-]+$/.test(name) && value !== '' && !/^[|>[{&*]/.test(value) && isCredentialIn(name, value) ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
+}).join('\n');
 
 const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');
 
@@ -289,4 +324,4 @@ function closed(text) {
   return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
 }
 
-module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, flowProse, closed };
+module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, maskLines, flowProse, closed };

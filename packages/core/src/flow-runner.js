@@ -26,13 +26,13 @@ const { untrustedList } = require('./tls-trust');
 const { runScript, without } = require('./script-runtime');
 const { encodedForms } = require('./script-secrets');
 const { isSecretInput } = require('./docs/doc-redact');
-const { isCredentialIn, redactAnyText } = require('./docs/flow-text');
+const { isCredentialIn, maskLines, redactAnyText } = require('./docs/flow-text');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
 const { MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem } = require('./flow-ai');
-const { caseLabel, checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
+const { caseLabel, checkFlow, reachedNodes, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -193,7 +193,8 @@ function prepareFlowRun(payload, options = {}) {
   if (typeof payload.aiFn !== 'function') {
     // said before anything is sent, not halfway
     for (const f of [flow, ...subs]) {
-      const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live');
+      const { reached } = reachedNodes(f);
+      const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live' && reached.has(n.id));
       if (!node) continue;
       const error = new InputError(`The flow cannot run: "${nodeLabel(node)}" calls the AI. ${typeof payload.aiUnavailable === 'string' ? payload.aiUnavailable : 'It cannot be called from here'}`);
       error.issues = [{ level: 'error', ...(f === flow ? { nodeId: node.id } : {}), message: error.message }];
@@ -282,6 +283,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** What an AI block answered is no secret, whatever its fields are called: it was not given any. The values, by variable. */
   const answered = new Map();
   const isAnswer = (name, value) => answered.has(name) && answered.get(name).has(value);
+  const answeredValues = new Set();
+  const noteAnswer = (name, value) => { if (!answered.has(name)) answered.set(name, new Set()); answered.get(name).add(value); answeredValues.add(value); };
+  /** An answer copied as it is in another variable, or given to another flow, is still one. */
+  const copiesAnswer = (name, value) => { if (!answeredValues.has(value)) return false; noteAnswer(name, value); return true; };
   /** By its name: `password`, `login.token`; not `ticket.key` with PROJ-12. */
   const soundsSecret = (name, value) => !isAnswer(name, value) && !SETTING_NAME.test(name) && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
   const keepForAi = (name, value, secret = secretNames.has(name)) => {
@@ -303,7 +308,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const text = asText(value);
     if (text === '' || !isSecretInput(name)) return;
     askedNames.add(name);
-    keepForAi(name, value, !SETTING_NAME.test(name) && !ORDINARY.test(text));
+    if (!copiesAnswer(name, value)) keepForAi(name, value, !SETTING_NAME.test(name) && !ORDINARY.test(text));
     if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form).add(form.toLowerCase()); // a host is told in lower case
   };
   /** By its name in the template (a value can be short, or cut), or by its value, unless that is a word the author wrote. */
@@ -514,12 +519,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
      */
     const forAi = (...texts) => {
       const vars = { ...variables() };
-      const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...[...askedNames].filter((name) => !SETTING_NAME.test(name))]);
+      const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...[...askedNames].filter((name) => !SETTING_NAME.test(name) && !isAnswer(name, vars[name]))]);
       for (const name of Object.keys(vars)) if (secret.has(name)) keepForAi(name, vars[name], true);
       const asked = new Set(texts.flatMap((text) => (text.match(/\{\{[^{}]*\}\}/g) || []).map((ref) => ref.slice(2, -2).trim())));
       const leftOut = [];
       const answers = {}; // put in place once the rest is masked: `key: {{answer.key}}` is not a credential
-      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name) && isAnswer(name, vars[name])) { answers[name] = vars[name]; delete vars[name]; } else if (asked.has(name)) vars[name] = redactAnyText(asText(vars[name])); // a JSON or an XML is read alone, not in the middle of a sentence
+      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name) && isAnswer(name, vars[name])) { answers[name] = vars[name]; delete vars[name]; } else if (asked.has(name)) vars[name] = maskLines(redactAnyText(asText(vars[name]))); // a JSON, a YAML or an XML is read alone, not in the middle of a sentence
       return { resolved: texts.map((text) => resolveVariables(text, vars)), leftOut, answers, secretValues: [...forTheAi] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
@@ -527,7 +532,9 @@ async function executePreparedFlowRun(prepared, options = {}) {
       // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
       const frame = frameOf(name);
       (frame ? frame.vars : flowVars)[name] = value;
-      keepForAi(name, value, secret || untoldToo || secretNames.has(name));
+      const kept = secret || untoldToo || secretNames.has(name);
+      if (!kept) copiesAnswer(name, value);
+      keepForAi(name, value, kept);
       (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
@@ -1068,8 +1075,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const show = [[d.name, text], ...(d.fields || []).map((f) => [`${d.name}.${f.name}`, asText(answer[f.name])])].map(([name, value]) => {
           const secret = holdsSecret('', value);
           const untoldToo = isQuiet('', value);
-          if (!answered.has(name)) answered.set(name, new Set());
-          answered.get(name).add(value);
+          noteAnswer(name, value);
           setVariable(name, value, secret, untoldToo);
           return { name, text: secret || untoldToo || quotesInput(value, '') ? DOTS : shown(value) };
         });

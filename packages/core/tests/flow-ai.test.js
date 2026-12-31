@@ -274,3 +274,26 @@ test('only what an AI block gave is taken away with its answer', async () => {
   assert.equal(step(out, 'w').value.text, 'ok mine {{item}}');
   assert.equal(step(out, 'z').value.text, '{{r}} mine');
 });
+
+test('a password on a line of a variable is masked, as in a response', async () => {
+  const { asked, aiFn } = fake();
+  await run(flow([ai('a', { prompt: 'Explain {{config}}' })], 's>a', [{ name: 'config', value: 'db:\n  password: supersecret\n  user: ada' }]), { aiFn });
+  assert.equal(asked[0].prompt, 'Explain db:\n  password: <redacted>\n  user: ada');
+});
+
+test('an answer copied in another variable, or given to another flow, is not a secret', async () => {
+  const { asked, aiFn } = fake((i) => (i.schema ? { key: 'K-12345678' } : 'ok'));
+  const inner = flow([ai('x', { prompt: '{{key}}' })], 's>x', [{ name: 'key', value: '' }], 'inner');
+  const f = flow([ai('a', { output: 'json', fields: [{ name: 'key' }] }), n('v', 'variable', { name: 'ticketKey', value: '{{answer.key}}' }), ai('b', { name: 'other', prompt: '{{ticketKey}} {{answer.key}}' }), n('r', 'flow', { flowId: 'inner', inputs: [{ name: 'key', value: '{{answer.key}}' }] })], 's>a a>v v>b b>r');
+  const out = await run(f, { aiFn, flows: [f, inner] });
+  assert.equal(out.status, 'passed', out.message);
+  assert.deepEqual(asked[1].answers, { ticketKey: 'K-12345678', 'answer.key': 'K-12345678' });
+  assert.deepEqual(asked[2].answers, { key: 'K-12345678' });
+  assert.deepEqual([asked[1].secretValues, asked[2].secretValues], [[], []]);
+});
+
+test('an AI block nothing leads to does not keep the flow from running', async () => {
+  const out = await run(flow([ai('a'), n('d', 'delay', { ms: 1 })], 's>d'));
+  assert.equal(out.status, 'passed');
+  assert.throws(() => prepare(flow([ai('a'), n('c', 'cleanup'), n('d', 'delay', { ms: 1 })], 's>d c>a')), /calls the AI/);
+});

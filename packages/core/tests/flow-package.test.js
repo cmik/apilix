@@ -325,3 +325,17 @@ test('the texts of an AI block leave without the credentials written in them', (
   const named = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' })] };
   assert.ok(!JSON.stringify(buildFlowPackage(named, { flows: [named], collections: [] }).file).includes('letmein'));
 });
+
+test('a saved JSON answer can still be used once it is masked', () => {
+  const fields = [{ name: 'tokenCount', type: 'number' }, { name: 'authorized', type: 'boolean' }, { name: 'tokens', type: 'list' }, { name: 'password' }, { name: 'kind' }];
+  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', mode: 'saved', output: 'json', fields, saved: '{"tokenCount":123456,"authorized":true,"tokens":["abcdefgh1"],"password":"hunter22x","kind":"bug"}' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
+  assert.deepEqual(checkFlow(f).issues, []);
+  const { file } = buildFlowPackage(f, { flows: [f], collections: [] });
+  const text = JSON.stringify(file);
+  assert.ok(!/hunter22x|abcdefgh1/.test(text), text);
+  const [out] = readFlowPackage(file).flows;
+  assert.deepEqual(checkFlow(out).issues, []);
+  const saved = JSON.parse(out.nodes[1].data.saved);
+  assert.equal(typeof saved.tokenCount, 'number');
+  assert.deepEqual([saved.authorized, saved.kind], [true, 'bug']);
+});

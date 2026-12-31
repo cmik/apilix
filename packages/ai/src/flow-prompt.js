@@ -6,7 +6,7 @@
  */
 
 const { REDACTED } = require('@apilix/core/redact');
-const { isCredentialIn, redactAnyText } = require('@apilix/core/flow-text');
+const { isCredentialIn, maskLines, redactAnyText } = require('@apilix/core/flow-text');
 const { AiError } = require('./errors');
 const { redactContext, scrubSecretValues, scrubTokenPatterns } = require('./redact');
 const { estimateTokens, truncateText } = require('./budget');
@@ -16,15 +16,6 @@ const RULES = 'You are one step of an automated workflow: your answer is read by
 /** Above what the largest context holds: what is cut here would be cut later anyway. */
 const MAX_DATA_CHARS = 2_000_000;
 const MIN_DATA_TOKENS = 50;
-
-/** `password: supersecret` alone on its line, in a YAML or a log: what is there is the credential, whatever it looks like. */
-const maskLines = (text) => text.split('\n').map((line) => {
-  const at = line.indexOf(':');
-  if (at < 1 || at > 100 || !/\s/.test(line[at + 1] || '')) return line;
-  const name = line.slice(0, at).trim().replace(/^- */, '');
-  const value = line.slice(at + 1).trim();
-  return /^[\w .-]+$/.test(name) && value !== '' && !/^[|>[{&*]/.test(value) && isCredentialIn(name, value) ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
-}).join('\n');
 
 /** `notSent`: the provider was not called. */
 const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), { notSent: true });
