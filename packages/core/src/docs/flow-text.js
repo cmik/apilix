@@ -100,13 +100,16 @@ function redactJsonTexts(text, depth) {
   let last = 0;
   let prop = null; // the name before the value that comes
   const rows = [{}];
-  const edits = [];
+  const edits = new Map(); // where they begin: one by the label of a row takes the place of the one of its text
+  const hide = ({ from, to }) => edits.set(from, [to, `"${REDACTED}"`]);
   const label = (row) => {
-    if (row.value && row.label !== undefined && !row.done && isCredentialIn(row.label, row.value.text)) { row.done = true; edits.push([row.value.from, row.value.to, `"${REDACTED}"`]); }
+    if (row.value && row.label && !row.done && isCredentialIn(row.label.text, row.value.text)) { row.done = true; hide(row.value); }
   };
+  /** `{ "key": "secret_9f8a" }` without a value beside it is a key, not a label. */
+  const close = (row) => { if (row.label && !row.value && isCredentialIn(row.label.name, row.label.text)) hide(row.label); };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '{') { rows.push({}); prop = null; } else if (c === '}') { if (rows.length > 1) rows.pop(); prop = null; } else if (c === ',') prop = null;
+    if (c === '{') { rows.push({}); prop = null; } else if (c === '}') { close(rows[rows.length - 1]); if (rows.length > 1) rows.pop(); else rows[0] = {}; prop = null; } else if (c === ',') prop = null;
     const row = rows[rows.length - 1];
     if (c !== '"') {
       if (prop !== null && VALUE.test(prop) && /[\d-]/.test(c)) {
@@ -128,17 +131,18 @@ function redactJsonTexts(text, depth) {
     if (!cut && text[after] === ':') { prop = content; i = after; continue; }
     const span = [i, cut ? text.length : end + 1];
     if (prop !== null && VALUE.test(prop)) row.value = { from: span[0], to: span[1], text: content };
-    if (prop !== null && LABEL.test(prop)) row.label = content;
+    if (prop !== null && LABEL.test(prop)) row.label = { name: prop, from: span[0], to: span[1], text: content };
     label(row);
     // nothing to find in a plain word
     if (!(row.done && row.value.from === i) && content.length >= 6 && /[\s:=@/"'\\-]/.test(content)) {
       const clean = depth < MAX_NESTED ? redactAnyText(content, depth + 1) : redactSentence(content);
-      if (clean !== content) edits.push([span[0], span[1], cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
+      if (clean !== content) edits.set(span[0], [span[1], cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
     }
     prop = null;
     i = span[1] - 1;
   }
-  for (const [from, to, by] of edits.sort((a, b) => a[0] - b[0] || a[1] - b[1])) { if (from < last) continue; out += text.slice(last, from) + by; last = to; }
+  for (const row of rows) close(row); // those of a JSON that was cut
+  for (const [from, [to, by]] of [...edits].sort((a, b) => a[0] - b[0])) { out += text.slice(last, from) + by; last = to; }
   return out + text.slice(last);
 }
 
@@ -149,12 +153,38 @@ function readsAsJson(text) {
   try { JSON.parse(text); return true; } catch { return false; }
 }
 
+/** Where the JSON objects of a sentence stand ("Sort this: {…}"), one that is cut to the end of the text. One pass. */
+function objectsIn(text) {
+  const found = [];
+  const start = /\{\s*"/g;
+  for (let hit = start.exec(text); hit; hit = start.exec(text)) {
+    let depth = 0;
+    let i = hit.index;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"') { i++; while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1; } else if (c === '{') depth++; else if (c === '}' && --depth === 0) break;
+    }
+    const end = Math.min(i + 1, text.length);
+    found.push([hit.index, end]);
+    start.lastIndex = end;
+  }
+  return found;
+}
+
+function byParts(text, depth) {
+  const objects = /^\s*</.test(text) || depth >= MAX_NESTED ? [] : objectsIn(text);
+  let out = '';
+  let last = 0;
+  for (const [from, to] of objects) { out += redactSentence(text.slice(last, from)) + redactAnyText(text.slice(from, to), depth + 1); last = to; }
+  return out + redactSentence(text.slice(last));
+}
+
 /**
  * A text of any kind (a sentence, a JSON or a part of one, XML) without its credentials, the rest as it was written: the
  * words of a sentence, and the digits of a long id, are left alone.
  */
 function redactAnyText(text, depth = 0) {
-  if (!readsAsJson(text)) return redactSentence(text);
+  if (!readsAsJson(text)) return byParts(text, depth);
   let last = ''; // the name the value that is asked about stands under
   const names = (name) => { const yes = redact.isSensitiveName(name) && !PLAIN_NAME.test(name); if (yes) last = name; return yes; };
   // in `{ "key": "X-Api-Key", "value": … }` the key is a label: the row is read below

@@ -322,4 +322,6 @@ test('the texts of an AI block leave without the credentials written in them', (
   const text = JSON.stringify(buildFlowPackage(f, { flows: [f], collections: [] }).file);
   assert.ok(!/hunter22x|pass12345|tok-1234567/.test(text), text);
   assert.ok(text.includes('then sort: urgent or not'));
+  const named = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' })] };
+  assert.ok(!JSON.stringify(buildFlowPackage(named, { flows: [named], collections: [] }).file).includes('letmein'));
 });

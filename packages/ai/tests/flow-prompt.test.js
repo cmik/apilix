@@ -99,7 +99,7 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
 });
 
 test('a hostile response is read in a short time', () => {
-  for (const s of ['"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+  for (const s of ['x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
     const from = Date.now();
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
@@ -113,4 +113,15 @@ test('a credential in a text of a JSON, or under a label, is masked too', () => 
   assert.ok(!sent('{"a":"cut password: hunter22x').includes('hunter22x'));
   const rows = sent('[{"key":"X-Api-Key","value":"k-123456789"},{"value":987654321,"name":"pin_token"},{"name":"city","value":"Paris"}]');
   assert.ok(!/k-123456789|987654321/.test(rows) && rows.includes('Paris') && rows.includes('X-Api-Key'));
+});
+
+test('a JSON in the middle of a message, a key without a label, a value before its label', () => {
+  const body = '{"password":{"value":"hunterXY"},"tokens":["abcdefgh","ijkl"],"pin":123,"rows":[{"key":"X-Api-Key","value":"k-123456789"}],"error":{"code":"CARD-51"}}';
+  const { prompt } = buildFlowPrompt({ prompt: `Sort this: ${body} and say {why}, then ${body}` });
+  assert.ok(!/hunterXY|abcdefgh|ijkl|123/.test(prompt), prompt);
+  assert.ok(prompt.startsWith('Sort this: {') && prompt.includes(' and say {why}, then {') && prompt.includes('X-Api-Key') && prompt.includes('CARD-51'));
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  assert.ok(!sent('{"id":1,"key":"secret_9f8a7b6c5d4e3f2a1b0c"}').includes('secret_9f8a'));
+  assert.ok(!sent('{"id":1,"key":"apikey-live-9a8b7c6d5e4f').includes('9a8b7c'));
+  assert.ok(!sent('{"value":"sid=abc123def; token=xyz987654","name":"Cookie"}').includes('abc123def'));
 });

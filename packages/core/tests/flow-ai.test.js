@@ -233,3 +233,14 @@ test('an id too long for a number is refused rather than changed', () => {
   assert.match(answerProblem([{ name: 'id', type: 'number' }], JSON.parse('{"id":12345678901234567890}')), /too long for a number/);
   assert.equal(answerProblem([{ name: 'id', type: 'number' }], { id: 1.5 }), null);
 });
+
+test('a credential known by its name is masked, also when an AI block will use this name; the keys of tickets are not', async () => {
+  const { asked, aiFn } = fake('done');
+  const list = n('t', 'variable', { name: 'tickets', value: '[{"key":"PROJ-1234","code":"bug","title":"It broke PROJ-1234","token":"abcdefgh9999"}]' });
+  const f = flow([ai('a', { prompt: 'Hi {{token}}' }), list, n('l', 'loop', { mode: 'variable', variable: 'tickets', itemVar: 'ticket' }), ai('b', { name: 'token', prompt: '{{ticket.key}} {{ticket.code}}: {{ticket.title}} {{ticket.token}}' }), ai('c', { prompt: '{{token}} {{tickets}}' })], 's>a a>t t>l l>b b>c');
+  await run(f, { aiFn, environment: { token: 'abcdefgh1234' } });
+  assert.equal(asked[0].prompt, 'Hi <redacted>');
+  assert.ok(asked[0].secretValues.includes('abcdefgh1234'));
+  assert.equal(asked[1].prompt, 'PROJ-1234 bug: It broke PROJ-1234 <redacted>');
+  assert.equal(asked[2].prompt, 'done [{"key":"PROJ-1234","code":"bug","title":"It broke PROJ-1234","token":"<redacted>"}]');
+});

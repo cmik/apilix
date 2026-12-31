@@ -26,7 +26,7 @@ const { untrustedList } = require('./tls-trust');
 const { runScript, without } = require('./script-runtime');
 const { encodedForms } = require('./script-secrets');
 const { isSecretInput } = require('./docs/doc-redact');
-const { isCredential } = require('./docs/flow-text');
+const { isCredentialIn, redactAnyText } = require('./docs/flow-text');
 const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
@@ -275,9 +275,10 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** For the AI blocks: every value the secrets have, or had before a script renewed them. A response can still hold an old one. */
   const forTheAi = new Set();
   const callsAi = typeof payload.aiFn === 'function' && [flow, ...subs].some((f) => f.nodes.some((n) => n.type === 'ai'));
-  /** What an AI block answers is no secret, whatever its fields are called: it was not given any. */
-  const answers = new Set([flow, ...subs].flatMap((f) => f.nodes).filter((n) => n.type === 'ai').flatMap((n) => [n.data.name, ...(n.data.fields || []).map((x) => `${n.data.name}.${x.name}`)]));
-  const soundsSecret = (name, value) => !answers.has(name) && isCredential(name, value);
+  /** What an AI block answered is no secret, whatever its fields are called: it was not given any. The last values, by variable. */
+  const answered = new Map();
+  /** By its name: `password`, `login.token`; not `ticket.key` with PROJ-12. */
+  const soundsSecret = (name, value) => answered.get(name) !== value && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
   const keepForAi = (name, value, secret = secretNames.has(name)) => {
     if (!callsAi || forTheAi.size > MAX_AI_SECRETS) return;
     const text = asText(value);
@@ -511,7 +512,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       for (const name of Object.keys(vars)) if (secret.has(name)) keepForAi(name, vars[name], true);
       const asked = new Set(texts.flatMap((text) => (text.match(/\{\{[^{}]*\}\}/g) || []).map((ref) => ref.slice(2, -2).trim())));
       const leftOut = [];
-      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); }
+      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name)) vars[name] = redactAnyText(asText(vars[name])); // a JSON or an XML is read alone, not in the middle of a sentence
       return { resolved: texts.map((text) => resolveVariables(text, vars)), leftOut, secretValues: [...new Set([...askedSecrets, ...forTheAi])] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
@@ -1060,6 +1061,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const show = [[d.name, text], ...(d.fields || []).map((f) => [`${d.name}.${f.name}`, asText(answer[f.name])])].map(([name, value]) => {
           const secret = holdsSecret('', value);
           const untoldToo = isQuiet('', value);
+          answered.set(name, value);
           setVariable(name, value, secret, untoldToo);
           return { name, text: secret || untoldToo || quotesInput(value, '') ? DOTS : shown(value) };
         });

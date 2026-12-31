@@ -270,7 +270,7 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
   // so does an AI block, until each text it came with is another one
-  const textsOf = (d) => (type === 'ai' ? [d.prompt, d.system, ...list(d.fields).map((f) => f && f.description)] : type === 'script' ? [d.script] : []).map((v) => String(v || ''));
+  const textsOf = (d) => (type === 'ai' ? [d.prompt, d.system, d.saved, ...list(d.fields).map((f) => f && f.description)] : type === 'script' ? [d.script] : []).map((v) => String(v || ''));
   const [before, now] = [textsOf(raw), textsOf(data)];
   if (old && before.length > 0 && (before.some((v) => v && now.includes(v)) || before.every((v) => !v) && now.every((v) => !v))) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
   // an error that was there is no reason to refuse, unless it is in what the agent wrote
