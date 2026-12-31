@@ -218,7 +218,8 @@ test('the fields of an answer are not taken for secrets by their names; what is 
   const { asked, aiFn } = fake((i) => (i.schema ? { key: 'category', code: 'bug' } : 'ok'));
   const f = flow([ai('a', { output: 'json', fields: [{ name: 'key' }, { name: 'code' }] }), ai('b', { prompt: '{{answer.key}} {{answer.code}} {{myPassword}}', name: 'other' })], 's>a a>b');
   const out = await run(f, { aiFn, environment: { myPassword: 'long-password-1' } });
-  assert.equal(asked[1].prompt, 'category bug <redacted>');
+  assert.equal(asked[1].prompt, '{{answer.key}} {{answer.code}} <redacted>'); // put in place by buildFlowPrompt
+  assert.deepEqual(asked[1].answers, { 'answer.key': 'category', 'answer.code': 'bug' });
   assert.ok(!asked[1].secretValues.includes('category'));
   assert.deepEqual(step(out, 'b').notes, ['Not sent, as a secret or by its name: {{myPassword}}']);
 });
@@ -242,19 +243,25 @@ test('a credential known by its name is masked, also when an AI block will use t
   assert.equal(asked[0].prompt, 'Hi <redacted>');
   assert.ok(asked[0].secretValues.includes('abcdefgh1234'));
   assert.equal(asked[1].prompt, 'PROJ-1234 bug: It broke PROJ-1234 <redacted>');
-  assert.equal(asked[2].prompt, 'done [{"key":"PROJ-1234","code":"bug","title":"It broke PROJ-1234","token":"<redacted>"}]');
+  assert.equal(asked[2].prompt, '{{token}} [{"key":"PROJ-1234","code":"bug","title":"It broke PROJ-1234","token":"<redacted>"}]');
 });
 
 test('turns at the same time do not take the answers of each other for secrets', async () => {
   const { asked, aiFn } = fake((i, call) => (i.schema ? { key: `category-number-${call}x9` } : 'ok'));
   const f = flow([n('l', 'loop', { mode: 'count', count: '3', together: 3 }), ai('a', { output: 'json', fields: [{ name: 'key' }] }), n('d', 'delay', { ms: 50 }), ai('b', { name: 'other', prompt: 'got {{answer.key}}' })], 's>l l>a a>d d.next>b');
   await run(f, { aiFn });
-  assert.deepEqual(asked.filter((i) => !i.schema).map((i) => i.prompt).sort(), [1, 2, 3].map((k) => `got category-number-${k}x9`));
+  assert.deepEqual(asked.filter((i) => !i.schema).map((i) => i.answers['answer.key']).sort(), [1, 2, 3].map((k) => `category-number-${k}x9`));
 });
 
 test('settings about a credential, and words, are not hidden everywhere', async () => {
   const { asked, aiFn } = fake();
   await run(flow([ai('a', { prompt: 'To the customer about {{tokenUrl}}' })], 's>a'), { aiFn, environment: { authMode: 'customer', tokenUrl: 'https://api.example.com', password: 'administrator' } });
+  const inputs = [{ name: 'authMode', value: 'customer' }, { name: 'tokenUrl', value: 'https://api.example.com' }, { name: 'item', value: 'x' }];
+  await run(flow([ai('a', { prompt: 'To the customer about {{tokenUrl}} {{authMode}}' })], 's>a', inputs), { aiFn });
+  assert.deepEqual([asked[1].prompt, asked[1].secretValues], ['To the customer about https://api.example.com customer', []]);
+  const loop = n('l', 'loop', { mode: 'variable', variable: 'rows' });
+  await run(flow([loop, ai('a', { prompt: 'Check {{item.key}}' })], 's>l l>a', [{ name: 'rows', value: '[{"key":"kx9f8a7b6c5d4e3f"}]' }]), { aiFn });
+  assert.equal(asked[2].prompt, 'Check <redacted>');
   assert.equal(asked[0].prompt, 'To the customer about https://api.example.com');
   assert.deepEqual(asked[0].secretValues, []);
 });

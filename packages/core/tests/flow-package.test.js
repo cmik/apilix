@@ -318,9 +318,9 @@ test('long texts are read in a bounded time', () => {
 });
 
 test('the texts of an AI block leave without the credentials written in them', () => {
-  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', system: 'Log in with password: hunter22x', prompt: 'curl -u bob:pass12345 then sort: urgent or not', saved: 'token: tok-1234567' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
+  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', system: 'Log in with password: hunter22x', prompt: 'curl -u bob:pass12345 then sort: urgent or not', saved: 'token: tok-1234567 {"password":{"value":"hunterXY"},"tokens":["abcdefgh"]}' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
   const text = JSON.stringify(buildFlowPackage(f, { flows: [f], collections: [] }).file);
-  assert.ok(!/hunter22x|pass12345|tok-1234567/.test(text), text);
+  assert.ok(!/hunter22x|pass12345|tok-1234567|hunterXY|abcdefgh/.test(text), text);
   assert.ok(text.includes('then sort: urgent or not'));
   const named = { ...f, nodes: [f.nodes[0], n('i', 'ai', { name: 'apiKey', mode: 'saved', saved: 'letmein-please-99' })] };
   assert.ok(!JSON.stringify(buildFlowPackage(named, { flows: [named], collections: [] }).file).includes('letmein'));

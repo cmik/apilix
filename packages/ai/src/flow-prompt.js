@@ -17,24 +17,36 @@ const RULES = 'You are one step of an automated workflow: your answer is read by
 const MAX_DATA_CHARS = 2_000_000;
 const MIN_DATA_TOKENS = 50;
 
+/** `password: supersecret` alone on its line, in a YAML or a log: what is there is the credential, whatever it looks like. */
+const maskLines = (text) => text.split('\n').map((line) => {
+  const at = line.indexOf(':');
+  if (at < 1 || at > 100 || !/\s/.test(line[at + 1] || '')) return line;
+  const name = line.slice(0, at).trim().replace(/^- */, '');
+  const value = line.slice(at + 1).trim();
+  return /^[\w .-]+$/.test(name) && value !== '' && !/^[|>[{&*]/.test(value) && isCredentialIn(name, value) ? `${line.slice(0, at + 1)} ${REDACTED}` : line;
+}).join('\n');
+
 /** `notSent`: the provider was not called. */
 const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), { notSent: true });
 
 /**
  * What is sent, masked.
  * @param {{ system?: string, prompt: string, secretValues?: string[],
- *   schema?: object, variables?: boolean,
+ *   schema?: object, variables?: boolean, answers?: Record<string, string>,
  *   attachment?: { pick: 'json'|'header'|'status'|'body', names?: string[], text: string } }} input  `names`: the header, or the keys of the path;
  *   `schema`: of the answer, an object whose fields can have a description; `variables`: does the message use some?
+ *   `answers`: those of earlier AI blocks, for the `{{name}}` left in the texts. Their fields are no secret, whatever they are called
  * @param {{ maxContextTokens?: number, sendResponseBodies?: boolean }} settings
  * @returns {{ system: string, prompt: string, schema?: object, notes: string[] }}
  */
 function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
   const clean = (text) => (text ? scrubSecretValues(scrubTokenPatterns(redactAnyText(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
+  const answers = input.answers || {};
+  const fill = (text) => text.replace(/\{\{([^{}]{1,300})\}\}/g, (ref, name) => (Object.prototype.hasOwnProperty.call(answers, name.trim()) ? scrubSecretValues(scrubTokenPatterns(String(answers[name.trim()])), input.secretValues) : ref));
   const max = settings.maxContextTokens > 0 ? settings.maxContextTokens : 8000;
-  const system = clean(input.system);
-  let prompt = clean(input.prompt);
+  const system = fill(clean(input.system));
+  let prompt = fill(clean(input.prompt));
   const notes = [];
   const schema = input.schema && { ...input.schema, properties: Object.fromEntries(Object.entries(input.schema.properties).map(([key, p]) => [key, p.description ? { ...p, description: clean(p.description) } : p])) };
   if (settings.sendResponseBodies === false && input.variables) notes.push('The variables of the message were sent with their values, also those taken from a response');
@@ -55,7 +67,7 @@ function buildFlowPrompt(input, settings = {}) {
     else if (secretName !== undefined) {
       data = REDACTED;
       notes.push(`The part of the response was not sent: "${secretName.slice(0, 80)}" is the name of a secret`);
-    } else data = clean(text);
+    } else data = maskLines(clean(text));
     if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);

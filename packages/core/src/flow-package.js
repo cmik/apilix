@@ -12,7 +12,7 @@
 const { MAX_FLOWS, readFlows, sendsRequest, subFlows } = require('./flow-model');
 const { encodedForms } = require('./script-secrets');
 const redact = require('./docs/doc-redact');
-const { isCredential, redactSentence } = require('./docs/flow-text');
+const { isCredential, redactSentence, redactAnyText } = require('./docs/flow-text');
 
 const { REDACTED } = redact;
 const FLOW_FILE_VERSION = 1;
@@ -36,7 +36,9 @@ const STRUCTURE = new Set(['id', '_id', 'type', 'from', 'to', 'out', 'collection
 const NAMES = new Set(['name', 'key', 'path', 'variable', 'header', 'itemVar', 'indexVar', 'distinctField', 'database', 'collection', 'service', 'tags']);
 const CODE = new Set(['exec', 'script', 'apilixPendingScript', 'apilixPendingImport']);
 /** What the user writes for others to read. */
-const PROSE = new Set(['description', 'note', 'message', 'label', 'prompt', 'system', 'saved']);
+const PROSE = new Set(['description', 'note', 'message', 'label']);
+/** Of an AI block: a sentence, with a JSON in it or not. */
+const AI_TEXTS = new Set(['prompt', 'system', 'saved']);
 /** Under `auth`, all is taken for a credential but these. */
 const PLAIN_AUTH = new Set(['key', 'in', 'username', 'clientId', 'scopes', 'authSource', 'headerPrefix', 'addTokenTo', 'algorithm', 'signatureMethod', 'version', 'realm', 'region', 'service', 'domain', 'workstation']);
 /** Of an OAuth session, not of a configuration. */
@@ -213,6 +215,7 @@ function cleaner(includeCredentials) {
     if (includeCredentials || STRUCTURE.has(key)) return text;
     if (CODE.has(key)) return assigned(stored(escaped(redact.redactUrlsInCode(spots(text)))), true);
     if (/(?:url|uri|proxy)$/i.test(key)) return spots(address(text));
+    if (AI_TEXTS.has(key)) return spots(redactAnyText(withoutPrivateKeys(text)));
     // the message of a gRPC call is a JSON
     return PROSE.has(key) && text.length <= MAX_SENTENCE && !/^\s*[{[<]/.test(text) ? redactSentence(withoutPrivateKeys(text)) : sent(text, key);
   }

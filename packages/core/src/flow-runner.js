@@ -303,6 +303,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const text = asText(value);
     if (text === '' || !isSecretInput(name)) return;
     askedNames.add(name);
+    keepForAi(name, value, !SETTING_NAME.test(name) && !ORDINARY.test(text));
     if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form).add(form.toLowerCase()); // a host is told in lower case
   };
   /** By its name in the template (a value can be short, or cut), or by its value, unless that is a word the author wrote. */
@@ -513,12 +514,13 @@ async function executePreparedFlowRun(prepared, options = {}) {
      */
     const forAi = (...texts) => {
       const vars = { ...variables() };
-      const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...askedNames]);
+      const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...[...askedNames].filter((name) => !SETTING_NAME.test(name))]);
       for (const name of Object.keys(vars)) if (secret.has(name)) keepForAi(name, vars[name], true);
       const asked = new Set(texts.flatMap((text) => (text.match(/\{\{[^{}]*\}\}/g) || []).map((ref) => ref.slice(2, -2).trim())));
       const leftOut = [];
-      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name)) vars[name] = redactAnyText(asText(vars[name])); // a JSON or an XML is read alone, not in the middle of a sentence
-      return { resolved: texts.map((text) => resolveVariables(text, vars)), leftOut, secretValues: [...new Set([...askedSecrets, ...forTheAi])] };
+      const answers = {}; // put in place once the rest is masked: `key: {{answer.key}}` is not a credential
+      for (const name of Object.keys(vars)) if (secret.has(name) || soundsSecret(name, asText(vars[name]))) { vars[name] = '<redacted>'; if (asked.has(name)) leftOut.push(name); } else if (asked.has(name) && isAnswer(name, vars[name])) { answers[name] = vars[name]; delete vars[name]; } else if (asked.has(name)) vars[name] = redactAnyText(asText(vars[name])); // a JSON or an XML is read alone, not in the middle of a sentence
+      return { resolved: texts.map((text) => resolveVariables(text, vars)), leftOut, answers, secretValues: [...forTheAi] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
@@ -1019,7 +1021,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
             }
             attachment = { pick: d.pick, names: d.pick === 'header' ? [d.header] : d.pick === 'json' ? parsePath(d.path).filter((k) => typeof k === 'string') : [], text };
           }
-          const { resolved, leftOut, secretValues } = forAi(d.system, d.prompt);
+          const { resolved, leftOut, answers, secretValues } = forAi(d.system, d.prompt);
           if (leftOut.length > 0) notes.push(`Not sent, as a secret or by its name: ${leftOut.slice(0, 10).map((name) => `{{${shown(name)}}}`).join(', ')}`);
           const count = (usage) => { used.inputTokens += (usage && usage.inputTokens) || 0; used.outputTokens += (usage && usage.outputTokens) || 0; };
           const ac = new AbortController();
@@ -1032,7 +1034,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           if (!take()) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);
           try {
             const calling = payload.aiFn({
-              system: resolved[0], prompt: resolved[1], variables: `${d.system}${d.prompt}`.includes('{{'), attachment, secretValues, maxTokens: d.maxTokens, timeoutMs: d.timeout, mayRetry: take, signal: ac.signal,
+              system: resolved[0], prompt: resolved[1], variables: `${d.system}${d.prompt}`.includes('{{'), attachment, answers, secretValues, maxTokens: d.maxTokens, timeoutMs: d.timeout, mayRetry: take, signal: ac.signal,
               ...(d.output === 'json' ? { schema: answerSchema(d.fields), validate: (data) => answerProblem(d.fields, data) } : {}),
             });
             const r = await Promise.race([calling, new Promise((_, no) => {

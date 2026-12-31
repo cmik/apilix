@@ -139,3 +139,17 @@ test('a JSON among tags, rows with lists or with several labels', () => {
   assert.ok(!sent('{"key":"api_key","name":"Production","value":"k-123456789"}').includes('k-123456789'));
   assert.ok(!sent('{"name":"password","field":"login","value":"hunter22"}').includes('hunter22'));
 });
+
+test('lines of a YAML, codes by what they are under, keys of a list', () => {
+  const sent = (text, names) => buildFlowPrompt({ prompt: 'x', attachment: { pick: names ? 'json' : 'body', names, text } }).prompt;
+  assert.ok(sent('db:\n  password: supersecret\n  api_key: abcdefghijkl\n  user: ada\nstatus: ok').includes('db:\n  password: <redacted>\n  api_key: <redacted>\n  user: ada\nstatus: ok'));
+  assert.ok(sent('{"error":{"code":"insufficient_funds"},"errors":[{"code":"card_declined"}]}').includes('{"error":{"code":"insufficient_funds"},"errors":[{"code":"card_declined"}]}'));
+  assert.ok(!sent('{"state":"x","code":"4/0AX4XfWh-x9"}').includes('4/0AX4XfWh'));
+  assert.ok(!sent('kx9f8a7b6c5d4e3f', ['items', 'key']).includes('kx9f8a'));
+});
+
+test('the answers of earlier blocks are put in place, their fields are not taken for secrets', () => {
+  const answers = { answer: '{"key":"category-12x"}', 'answer.key': 'category-12x', bad: 'has S3cretValue' };
+  const { prompt } = buildFlowPrompt({ prompt: 'All {{answer}} key: {{ answer.key }} {{bad}} {{other}} {{constructor}}', answers, secretValues: ['S3cretValue'] });
+  assert.equal(prompt, 'All {"key":"category-12x"} key: category-12x has <redacted> {{other}} {{constructor}}');
+});

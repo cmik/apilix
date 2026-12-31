@@ -80,11 +80,13 @@ function redactSentence(text) {
 
 /** The code of an error more than one that opens something: E1234, ERR-12, P0001. */
 const SHORT_CODE = /^[A-Z]{1,8}[-_]?\d{1,5}$/;
+/** What a `code` under one of these is: `error.code`, `country.code`. */
+const CODE_OF = /^(?:error|err|fault|failure|reason|status|country|postal|post|zip|area|lang|language|locale|currency|region|city|promo|coupon|discount)s?$/i;
 const isCodeOrKey = (name) => /^(?:code|key)$/i.test(name);
 /** The same as `isCredential`, for what is read in a response. `parent`: the name it stands under, `error` for `error.code`. */
 function isCredentialIn(name, value, parent = '') {
   if (!isCredential(name, value)) return false;
-  return !(isCodeOrKey(name) && (SHORT_CODE.test(value) || PLAIN_NAME.test(`${parent.replace(/s$/i, '')}_${name}`)));
+  return !(isCodeOrKey(name) && (SHORT_CODE.test(value) || (/^code$/i.test(name) && CODE_OF.test(parent))));
 }
 
 const LABEL = /^(?:name|key|header|field|param|parameter)$/i;
@@ -99,7 +101,7 @@ function redactJsonTexts(text, depth) {
   if (typeof text !== 'string') return '';
   const edits = new Map(); // where they begin: one by the label of a row takes the place of the one of its text
   const hide = ({ from, to }) => edits.set(from, [to, `"${REDACTED}"`]);
-  const newRow = () => ({ prop: null, labels: [], values: [] });
+  const newRow = (under = '') => ({ under, prop: null, labels: [], values: [] });
   // the objects and the lists it is in. A list goes by the name it stands under: `"value": ["a", "b"]`
   const stack = [newRow()];
   const close = ({ labels, values }) => {
@@ -112,13 +114,14 @@ function redactJsonTexts(text, depth) {
     const top = stack[stack.length - 1];
     const { row, prop } = top.row ? top : { row: top, prop: top.prop };
     if (prop === null) return;
+    if (/^code$/i.test(prop) && isCredentialIn(prop, content, row.under)) { hide({ from, to }); return; }
     if (VALUE.test(prop)) row.values.push({ from, to, text: content });
     else if (LABEL.test(prop)) row.labels.push({ name: prop, from, to, text: content });
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const top = stack[stack.length - 1];
-    if (c === '{') stack.push(newRow());
+    if (c === '{') stack.push(newRow(top.prop || ''));
     else if (c === '[') stack.push(top.row ? { row: top.row, prop: top.prop } : { row: top, prop: top.prop });
     else if (c === '}' && !top.row) { close(top); if (stack.length > 1) stack.pop(); else stack[0] = newRow(); } else if (c === ']' && top.row) stack.pop();
     else if (c === ',' && !top.row) top.prop = null;
@@ -139,7 +142,7 @@ function redactJsonTexts(text, depth) {
     const to = cut ? text.length : end + 1;
     note(i, to, content);
     // nothing to find in a plain word
-    if (content.length >= 6 && /[\s:=@/"'\\-]/.test(content)) {
+    if (content.length >= 6 && !edits.has(i) && /[\s:=@/"'\\-]/.test(content)) {
       const clean = depth < MAX_NESTED ? redactAnyText(content, depth + 1) : redactSentence(content);
       if (clean !== content) edits.set(i, [to, cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
     }
@@ -202,7 +205,8 @@ function redactAnyText(text, depth = 0) {
   let last = ''; // the name the value that is asked about stands under
   const names = (name) => { const yes = redact.isSensitiveName(name) && !PLAIN_NAME.test(name); if (yes) last = name; return yes; };
   // in `{ "key": "X-Api-Key", "value": … }` the key is a label: the row is read below
-  const keep = (value) => (LABEL.test(last) && redact.isSensitiveName(value)) || !isCredentialIn(last, value);
+  // so is a `code`, by what it stands under
+  const keep = (value) => /^code$/i.test(last) || (LABEL.test(last) && redact.isSensitiveName(value)) || !isCredentialIn(last, value);
   return redactJsonTexts(redact.redactJsonLike(text, names, keep), depth);
 }
 
