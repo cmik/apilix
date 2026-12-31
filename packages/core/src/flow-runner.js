@@ -32,7 +32,7 @@ const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
 const { MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem } = require('./flow-ai');
-const { caseLabel, checkFlow, reachedNodes, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
+const { caseLabel, checkFlow, liveAiBlock, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
 const MAX_STEPS = 1000;
@@ -196,15 +196,10 @@ function prepareFlowRun(payload, options = {}) {
   }
   if (typeof payload.aiFn !== 'function') {
     // said before anything is sent, not halfway
-    const byId = new Map(subs.map((f) => [f.id, f]));
-    const toRun = new Set([flow]);
-    for (const f of toRun) { // a Set is walked while it grows
-      const { reached } = reachedNodes(f);
-      for (const n of f.nodes) if (n.type === 'flow' && reached.has(n.id) && byId.has(n.data.flowId)) toRun.add(byId.get(n.data.flowId));
-      const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live' && reached.has(n.id));
-      if (!node) continue;
-      const error = new InputError(`The flow cannot run: "${nodeLabel(node)}" calls the AI. ${typeof payload.aiUnavailable === 'string' ? payload.aiUnavailable : 'It cannot be called from here'}`);
-      error.issues = [{ level: 'error', ...(f === flow ? { nodeId: node.id } : {}), message: error.message }];
+    const found = liveAiBlock(payload.flow, payload.flows);
+    if (found) {
+      const error = new InputError(`The flow cannot run: "${nodeLabel(found.node)}" calls the AI. ${typeof payload.aiUnavailable === 'string' ? payload.aiUnavailable : 'It cannot be called from here'}`);
+      error.issues = [{ level: 'error', ...(found.flowId === flow.id ? { nodeId: found.node.id } : {}), message: error.message }];
       throw error;
     }
   }

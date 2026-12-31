@@ -1,6 +1,6 @@
 import { parseInterval, checkWebhookUrl } from '@apilix/core/monitor-alerts';
-import { checkFlow } from '@apilix/core/flow-model';
-import type { ApilixFlow, AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
+import { checkFlow, liveAiBlock, nodeLabel } from '@apilix/core/flow-model';
+import type { AiSettings, ApilixFlow, AppCollection, CollectionItem, DatabaseConnection, AppEnvironment, AppSettings, ResponseSchema, SchemaRunMode } from '../types';
 import { scriptSecretKeys } from './scriptSecrets';
 import { allowedDomainsFor } from './domains';
 import { applyInheritedAuth } from './treeHelpers';
@@ -25,6 +25,8 @@ export interface Schedule {
   /** The flow to run, instead of a collection, and the values of its inputs (the others keep those of the Start block). */
   flowId?: string;
   inputs?: Record<string, string>;
+  /** Its AI blocks may call the AI: without it, a flow that does so does not run. */
+  allowAi?: true;
   /** Run preset of the collection (requests and options); absent = every request, default options. */
   presetId?: string;
   /** Environment to run with; absent = none, or for a flow the one of its Start block. */
@@ -81,6 +83,7 @@ export function readSchedules(raw: unknown): Schedule[] {
       collectionId: r.collectionId,
       ...(typeof r.flowId === 'string' ? { flowId: r.flowId } : {}),
       ...(typeof r.flowId === 'string' && isObject(r.inputs) ? { inputs: Object.fromEntries(Object.entries(r.inputs).filter((e): e is [string, string] => typeof e[1] === 'string')) } : {}),
+      ...(typeof r.flowId === 'string' && r.allowAi === true ? { allowAi: true as const } : {}),
       ...(typeof r.presetId === 'string' ? { presetId: r.presetId } : {}),
       ...(typeof r.environmentId === 'string' ? { environmentId: r.environmentId } : {}),
       every: r.every,
@@ -95,6 +98,8 @@ export function readSchedules(raw: unknown): Schedule[] {
 }
 
 export interface ScheduleContext {
+  /** What the AI settings let out: for a bundle, the server has its own copy. */
+  ai?: Pick<AiSettings, 'sendResponseBodies' | 'maxContextTokens'>;
   flows?: ApilixFlow[];
   collections: AppCollection[];
   environments: AppEnvironment[];
@@ -147,6 +152,8 @@ export function resolveFlowSchedule(s: Schedule, ctx: ScheduleContext): { flow: 
   if (s.environmentId && !chosen) return { problem: 'The environment no longer exists' };
   const wrong = checkFlow(flow, { collections: ctx.collections, flows: ctx.flows ?? [], ...(chosen ? {} : { environments: ctx.environments }) }).issues.find(i => i.level === 'error');
   if (wrong) return { problem: wrong.message };
+  const calls = s.allowAi ? null : liveAiBlock(flow, ctx.flows ?? []);
+  if (calls) return { problem: `"${nodeLabel(calls.node)}" calls the AI: allow it in the schedule, or use a saved answer in this block` };
   const known = new Set(flowInputs(flow).map(i => i.name));
   const inputs = s.inputs ?? {};
   const gone = Object.keys(inputs).find(name => !known.has(name));
@@ -175,7 +182,7 @@ export function buildServerSchedules(schedules: Schedule[], ctx: ScheduleContext
     if (s.flowId !== undefined) {
       const found = resolveFlowSchedule(s, ctx);
       if ('problem' in found) { skipped[s.id] = found.problem; continue; }
-      out.push({ id: s.id, name: s.name, every: s.every, enabled: s.enabled, payload: buildFlowPayload(found.flow, flowSources(ctx), found.inputs, s.environmentId ? found.environment : undefined), alerts: alertsOf(s) });
+      out.push({ id: s.id, name: s.name, every: s.every, enabled: s.enabled, payload: buildFlowPayload(found.flow, flowSources(ctx), found.inputs, s.environmentId ? found.environment : undefined), ...(s.allowAi ? { allowAi: true } : {}), alerts: alertsOf(s) });
       continue;
     }
     const collection = ctx.collections.find(c => c._id === s.collectionId);

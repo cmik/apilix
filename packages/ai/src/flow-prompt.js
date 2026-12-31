@@ -57,7 +57,7 @@ function buildFlowPrompt(input, settings = {}) {
   const schema = input.schema && { ...input.schema, properties: Object.fromEntries(Object.entries(input.schema.properties).map(([key, p]) => [key, p.description ? { ...p, description: clean(p.description) } : p])) };
   if (settings.sendResponseBodies === false && input.variables) notes.push('The variables of the message were sent with their values, also those taken from a response');
   const left = max - estimateTokens(schema ? JSON.stringify(schema) : '') - estimateTokens(RULES) - estimateTokens(system) - estimateTokens(prompt);
-  if (left < 0) throw tooLarge(`The message is about ${max - left} tokens, above the ${max} of the AI settings`);
+  if (left < 0) throw tooLarge(`The message is about ${max - left} tokens, above the ${max} allowed (“Max context” in the AI settings, APILIX_AI_MAX_CONTEXT_TOKENS on the command line)`);
   const { attachment } = input;
   if (attachment) {
     const { pick, names = [] } = attachment;
@@ -75,7 +75,7 @@ function buildFlowPrompt(input, settings = {}) {
       data = REDACTED;
       notes.push(`The part of the response was not sent: "${secretName.slice(0, 80)}" is the name of a secret`);
     } else data = cleanWith((t) => redactReceived(t, names[names.length - 1]))(text);
-    if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
+    if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens allowed (“Max context” in the AI settings, APILIX_AI_MAX_CONTEXT_TOKENS on the command line)`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);
     // the data cannot close its own mark

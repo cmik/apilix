@@ -5,6 +5,7 @@ import { render, screen, cleanup, fireEvent, within, act } from '@testing-librar
 import '@testing-library/jest-dom/vitest';
 
 const state = {
+  ai: { settings: { enabled: false, features: {} } },
   runToSchedule: null as unknown,
   flowToSchedule: null as unknown,
   activeWorkspaceId: 'w1',
@@ -58,6 +59,30 @@ describe('SchedulesPanel', () => {
     fireEvent.click(screen.getByText('Export for a server'));
     expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('Review the disabled scripts'));
     expect(saveFile).not.toHaveBeenCalled();
+  });
+
+  it('asks before a schedule calls the AI', () => {
+    const before = state.flows;
+    state.flows = [...before, { id: 'ai', name: 'Sort', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'i', type: 'ai', x: 0, y: 0, data: { name: 'k', prompt: 'x' } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'i' }] } as never];
+    try {
+      render(<SchedulesPanel />);
+      fireEvent.click(screen.getByText('+ New schedule'));
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } });
+      fireEvent.change(screen.getByLabelText('Run'), { target: { value: 'flow' } });
+      fireEvent.change(screen.getByLabelText('Flow'), { target: { value: 'ai' } });
+      const box = () => screen.queryByLabelText(/Let the AI blocks of this flow call the AI/);
+      expect(screen.getByText(/this schedule does not run/)).toBeInTheDocument();
+      fireEvent.click(box()!);
+      expect(screen.getByText(/are off in Settings/)).toBeInTheDocument();
+      // another flow is another question
+      fireEvent.change(screen.getByLabelText('Flow'), { target: { value: 'f1' } });
+      expect(box()).toBeNull();
+      fireEvent.change(screen.getByLabelText('Flow'), { target: { value: 'ai' } });
+      expect(box()).not.toBeChecked();
+      fireEvent.click(box()!);
+      fireEvent.click(screen.getByText('Create'));
+      expect(stored()[0].allowAi).toBe(true);
+    } finally { state.flows = before; }
   });
 
   it('runs a flow with values for its inputs', () => {

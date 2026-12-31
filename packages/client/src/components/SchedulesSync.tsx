@@ -20,7 +20,7 @@ function message(e: unknown): string {
  * because the schedules run for as long as the app is open, not only while their tab is.
  */
 export default function SchedulesSync() {
-  const { state } = useApp();
+  const { state, syncAiConfig } = useApp();
   const snap = useSyncExternalStore(subscribeSchedules, getScheduleSnapshot);
   const lastSent = useRef<string>('');
   const [resend, setResend] = useState(0);
@@ -48,6 +48,8 @@ export default function SchedulesSync() {
       const body = JSON.stringify(schedules);
       if (body === lastSent.current) { setServerState({ skipped }); return; }
       try {
+        // the server only has the AI settings in memory: when it forgot the list, it forgot them too
+        if (schedules.some(s => (s as { allowAi?: boolean }).allowAi)) await syncAiConfig().catch(() => { /* the runs say what is wrong */ });
         const statuses = await putSchedules(schedules);
         lastSent.current = body;
         setServerState({ statuses, skipped, error: null });

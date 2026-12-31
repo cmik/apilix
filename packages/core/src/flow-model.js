@@ -398,6 +398,24 @@ function hasLooseScript(flow, flows) {
   return [flow, ...subFlows(flow, flows).flows].some((f) => (Array.isArray(f.nodes) ? f.nodes : []).some((n) => isObject(n) && n.type === 'script' && !(isObject(n.data) && id(n.data.collectionId))));
 }
 
+/**
+ * The first block that calls the AI when this flow runs, in it or in a flow it runs: neither one with a saved answer, nor one no link leads to.
+ * @returns {{ flowId: string, node: object } | null}
+ */
+function liveAiBlock(flow, flows) {
+  const byId = new Map(subFlows(flow, flows).flows.map((f) => [f.id, f]));
+  const toRun = new Set([flow]);
+  for (const raw of toRun) { // a Set is walked while it grows
+    const f = checkFlow(raw).flow;
+    if (!f) continue;
+    const { reached } = reachedNodes(f);
+    const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live' && reached.has(n.id));
+    if (node) return { flowId: f.id, node };
+    for (const n of f.nodes) if (n.type === 'flow' && reached.has(n.id) && byId.has(n.data.flowId)) toRun.add(byId.get(n.data.flowId));
+  }
+  return null;
+}
+
 /** The names of the inputs of a flow as it is stored. */
 function inputNames(raw) {
   const start = isObject(raw) && Array.isArray(raw.nodes) ? raw.nodes.find((n) => isObject(n) && n.type === 'start') : undefined;
@@ -618,5 +636,5 @@ function flowContent(flow) {
 module.exports = {
   FLOW_VERSION, MAX_FLOWS, MAX_NODES, MAX_EDGES, MAX_NAME, MAX_RULES, MAX_INPUTS, MAX_LOOP, DEFAULT_LOOP, MAX_TOGETHER, MAX_BRANCHES, MAX_CASES, MAX_CASE_NAME, MAX_FLOW_LEVELS, MAX_SCRIPT, MAX_RETRIES, MAX_WAIT_MS, MIN_INTERVAL, MAX_UNTIL_MS, MAX_DESCRIPTION, MAX_NOTE, MAX_VALUE, MAX_VALUE_NOTE, MAX_FIELDS, MIN_AI_MS, MAX_AI_MS, MAX_ANSWER_TOKENS, FIELD_TYPES,
   NODE_TYPES, OUTPUTS, isEntry, outputsOf, CASE_OPS, caseLabel, sendsRequest, PICKS, TYPE_LABEL,
-  readFlows, reachedNodes, checkFlow, subFlows, hasLooseScript, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
+  readFlows, reachedNodes, checkFlow, subFlows, hasLooseScript, liveAiBlock, findFlow, flowContent, firstWords, workspaceSecrets, nodeLabel, variableNameError, indexRequests, stopFlow,
 };

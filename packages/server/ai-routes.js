@@ -238,8 +238,10 @@ function createAiRouter(deps = {}) {
   );
 
   /** What the AI blocks may do in a flow asked by this request: as for the routes, only this machine spends the key. */
-  router.flowAi = (req) => {
-    const aiUnavailable = isLocal(req) ? flowAiProblem() : 'Only the computer that runs the Apilix server can call it';
+  router.flowAi = (req) => (isLocal(req) ? router.scheduledFlowAi() : { aiUnavailable: 'Only the computer that runs the Apilix server can call it' });
+  /** The same for a schedule, which this machine allowed to call it. */
+  router.scheduledFlowAi = () => {
+    const aiUnavailable = flowAiProblem();
     return aiUnavailable ? { aiUnavailable } : { aiFn: flowCall };
   };
 
@@ -666,4 +668,4 @@ function isAiPath(p) {
   return /^\/api\/ai(\/|$)/i.test(String(p || ''));
 }
 
-module.exports = { createAiRouter, loopbackOnly, validateSettings, isAiPath };
+module.exports = { createAiRouter, isLocal, loopbackOnly, validateSettings, isAiPath };

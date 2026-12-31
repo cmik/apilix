@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { subFlows } from '@apilix/core/flow-model';
+import { liveAiBlock, subFlows } from '@apilix/core/flow-model';
+import { aiFeatureReady } from '../utils/ai/nlContext';
 import { isVarRefOnly } from '@apilix/core/redact';
 import { useApp, generateId } from '../store';
 import { runScheduleNow } from '../api';
@@ -93,6 +94,7 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
   const flow = state.flows.find(f => f.id === s.flowId);
   const inputs = flowInputs(flow);
   // an input the flow no longer has: shown, to be removed
+  const callsAi = !!flow && liveAiBlock(flow, state.flows) !== null;
   const goneInputs = flow ? Object.keys(s.inputs ?? {}).filter(name => !inputs.some(i => i.name === name)) : [];
   function setInput(name: string, value: string | null) {
     const next = Object.fromEntries(Object.entries(s.inputs ?? {}).filter(([k]) => k !== name));
@@ -117,7 +119,8 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
 
   function submit() {
     dropMade(s.presetId);
-    const done = { ...s, name: s.name.trim() };
+    // not kept for a flow that does not call it: it could some day, without anybody asked
+    const done = { ...s, name: s.name.trim(), allowAi: callsAi ? s.allowAi : undefined };
     if (usesRun && collection) {
       // The presets made here were not kept: start from the collection without them
       const kept = removePresets(collection, new Set(made.filter(m => m.collectionId === collection._id).map(m => m.id)));
@@ -154,7 +157,7 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
           <select id="sch-kind" className={input} value={s.flowId === undefined ? 'collection' : 'flow'} onChange={e => {
             setCreatingPreset(false);
             if (e.target.value === 'flow') set({ flowId: '', collectionId: '', presetId: undefined });
-            else set({ flowId: undefined, inputs: undefined, collectionId: state.collections[0]?._id ?? '' });
+            else set({ flowId: undefined, inputs: undefined, allowAi: undefined, collectionId: state.collections[0]?._id ?? '' });
           }}>
             <option value="collection">A collection</option>
             <option value="flow">A flow</option>
@@ -163,7 +166,7 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
         {s.flowId !== undefined && (
           <div>
             <label className={label} htmlFor="sch-flow">Flow</label>
-            <select id="sch-flow" className={input} value={s.flowId} onChange={e => set({ flowId: e.target.value, inputs: undefined })}>
+            <select id="sch-flow" className={input} value={s.flowId} onChange={e => set({ flowId: e.target.value, inputs: undefined, allowAi: undefined })}>
               <option value="">{state.flows.length === 0 ? 'No flow in this workspace' : 'Select a flow…'}</option>
               {state.flows.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
@@ -235,6 +238,18 @@ function Editor({ initial, isNew, draft, flowDraft, onSave, onCancel }: { initia
             <p key={name} className="flex items-center gap-2 text-[11px] text-red-400">The flow has no input “{name}” any more. <button type="button" className={btn} onClick={() => setInput(name, null)}>Remove</button></p>
           ))}
           <p className="text-[11px] text-slate-500">Left empty, an input keeps the value of the Start block.</p>
+        </fieldset>
+      )}
+
+      {callsAi && (
+        <fieldset className="border border-slate-800 rounded p-3 space-y-1">
+          <legend className="text-[11px] uppercase tracking-wide text-slate-500 px-1">AI</legend>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={s.allowAi === true} onChange={e => set({ allowAi: e.target.checked || undefined })} /> Let the AI blocks of this flow call the AI
+          </label>
+          <p className="text-[11px] text-slate-500">Each run sends their messages to the provider of your AI settings, which may charge for them, without anybody there to read them.</p>
+          {!s.allowAi && <p className="text-[11px] text-amber-400">Without it, this schedule does not run.</p>}
+          {s.allowAi && !aiFeatureReady(state.ai.settings, 'flowAi') && <p className="text-[11px] text-amber-400">The AI blocks of flows are off in Settings → AI: turn them on, or each run fails.</p>}
         </fieldset>
       )}
 
@@ -365,6 +380,7 @@ export default function SchedulesPanel() {
     const waiting = state.collections.filter(c => snap.schedules.some(s => s.enabled && uses(s, c._id)) && pendingScripts(c, '').length > 0);
     if (waiting.length > 0) { toast.warning(`Review the disabled scripts of ${waiting.map(c => `"${c.info.name}"`).join(', ')} before exporting.`); return; }
     const { tar, bundle } = buildMonitorBundleTar(snap.schedules, {
+      ai: state.ai.settings,
       flows: state.flows,
       collections: state.collections,
       environments: state.environments,
@@ -390,7 +406,7 @@ export default function SchedulesPanel() {
       toast.success(`"${s.name}" is running.`);
     } catch (e) {
       const status = (e as { response?: { status?: number } }).response?.status;
-      toast.warning(status === 409 ? 'This schedule is already running.' : status === 429 ? 'Too many runs at once, try again in a few seconds.' : status === 404 ? 'The server does not know this schedule yet, give it a moment.' : 'The server could not be reached.');
+      toast.warning(status === 403 ? 'This schedule calls the AI: only the computer that runs the Apilix server can start it.' : status === 409 ? 'This schedule is already running.' : status === 429 ? 'Too many runs at once, try again in a few seconds.' : status === 404 ? 'The server does not know this schedule yet, give it a moment.' : 'The server could not be reached.');
     }
   }
 
