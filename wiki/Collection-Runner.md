@@ -475,6 +475,8 @@ Build standalone CLI binaries (macOS/Linux/Windows):
 npm run cli:build:binaries
 ```
 
+On Linux and Windows the Apple Silicon binary comes out unsigned unless `ldid` is installed, and macOS does not start it: build it on a Mac.
+
 ### Standalone Binary Examples
 
 After building binaries, run Apilix directly without `npm run`.
@@ -482,19 +484,19 @@ After building binaries, run Apilix directly without `npm run`.
 To download the latest CLI binary from the terminal, use GitHub CLI:
 
 ```bash
-gh release download --repo cmik/apilix --latest --pattern "apilix-*"
+gh release download --repo cmik/apilix --pattern "apilix-*"
 ```
 
-Or use curl for a direct download (macOS example):
+Or use curl for a direct download (macOS example, Apple Silicon; the Intel one is `apilix-macos`):
 
 ```bash
-curl -L -o apilix-macos https://github.com/cmik/apilix/releases/latest/download/apilix-macos
+curl -fL -o apilix-macos-arm64 https://github.com/cmik/apilix/releases/latest/download/apilix-macos-arm64
 ```
 
-macOS:
+macOS (`apilix-macos-arm64` on Apple Silicon, `apilix-macos` on Intel):
 
 ```bash
-./dist/cli/apilix-macos run ./collection.json -e ./environment.json
+./dist/cli/apilix-macos-arm64 run ./collection.json -e ./environment.json
 ```
 
 Linux:
