@@ -10,6 +10,7 @@ const SENT_AUTH = new Set(['noauth', 'inherit', 'bearer', 'basic', 'apikey']);
 /** What the browser cannot do of one block, or null. */
 function limitOf(node: FlowNode, collections: Sources['collections']): string | null {
   if (node.type === 'script') return /\.\s*db\b/.test(String(node.data.script ?? '')) ? 'its script asks a database, which a browser cannot do' : null;
+  if (node.type === 'ai') return node.data.mode === 'saved' ? null : 'a browser does not call the AI (a saved answer works)';
   if (!sendsRequest(node)) return null;
   const collection = collections.find(c => c._id === node.data.collectionId);
   const request = collection && findItemInTree(collection.item, String(node.data.requestId))?.request;

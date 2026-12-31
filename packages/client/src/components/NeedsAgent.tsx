@@ -4,6 +4,7 @@ import { useWebOnly } from '../light/useWebOnly';
 export { useWebOnly };
 
 export const OPEN_LOCAL_AGENT_EVENT = 'apilix-open-local-agent';
+export const OPEN_AI_SETTINGS_EVENT = 'apilix-open-ai-settings';
 
 /** What a feature that needs the server shows in the web version without an agent, in place of its screen. */
 export function NeedsAgent({ feature, why }: { feature: string; why: string }) {

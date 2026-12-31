@@ -6,7 +6,7 @@ import type { ApilixFlow, AppAction, AppCollection, AppState, CollectionEvent, C
 import { freeName, newId } from './flowEdit';
 import { knownSecrets } from './flowInputs';
 import { mergeImportedSchemas, readImportedSchemas, schemasUsedByItems } from './responseSchemas';
-import { approveCollection, countScripts, pendingFlowScripts, quarantineCollection, quarantineFlow } from './scriptQuarantine';
+import { approveCollection, pendingFlowScripts, pendingScripts, quarantineCollection, quarantineFlow, type PendingScript } from './scriptQuarantine';
 
 /** Of a file to import. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -77,7 +77,8 @@ export interface FlowImportPlan {
   reused: string[];
   /** What the user has to do or to know. */
   notes: string[];
-  scripts: number;
+  /** What it brings and is disabled until the user reviews it. */
+  waiting: PendingScript[];
 }
 
 const only = <T,>(found: T[]): T | undefined => (found.length === 1 ? found[0] : undefined);
@@ -220,7 +221,7 @@ export function planFlowImport(file: FlowPackage, state: Workspace, reuse = true
   if (empty.length > 0) notes.push(`Give their value to the secret variables: ${empty.slice(0, 10).join(', ')}${empty.length > 10 ? '…' : ''}.`);
   if (unknown.size > 0) notes.push(`Database connection not found: ${[...unknown].join(', ')}. Choose another one in the requests that use it.`);
   for (const name of withoutEnvironment) notes.push(`${name ? `The environment "${name}" is not in this workspace` : 'Its environment is not in this workspace'}: the flow uses the active one.`);
-  return { flows, collections, schemas: merged && merged.added > 0 ? merged.schemas : null, reused: [...new Set(reused)], notes, scripts: countScripts(collections) + pendingFlowScripts(flows).length };
+  return { flows, collections, schemas: merged && merged.added > 0 ? merged.schemas : null, reused: [...new Set(reused)], notes, waiting: [...collections.flatMap(c => pendingScripts(c, '')), ...pendingFlowScripts(flows)] };
 }
 
 function withConnections(request: CollectionRequest | undefined, to: (id: string) => string): CollectionRequest | undefined {

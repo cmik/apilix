@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { FlowPackage } from '@apilix/core/flow-package';
 import { useApp } from '../../store';
 import { applyFlowImport, importProblem, MAX_FILE_BYTES, planFlowImport, readFlowFile } from '../../utils/flowFile';
+import { countWaiting } from '../../utils/scriptQuarantine';
 import { useToast } from '../Toast';
 import FlowFileDialog from './FlowFileDialog';
 import { buttonClass, primaryClass } from './flowUi';
@@ -68,9 +69,9 @@ export default function FlowImportDialog({ onDone, onClose }: { onDone: (flowId:
           {plan.reused.length > 0 && <p>Uses the requests of your collection{plan.reused.length === 1 ? '' : 's'} {quoted(plan.reused)}.</p>}
           {plan.collections.length > 0 && <p>Adds the collection{plan.collections.length === 1 ? '' : 's'} {quoted(plan.collections.map(c => c.info.name))}.</p>}
           {file!.content.collections.length > 0 && plans!.reused.length > 0 && <label className="flex items-center gap-2"><input type="checkbox" className="accent-orange-500" checked={!reuse} onChange={e => setReuse(!e.target.checked)} />Add the requests of the file instead of using mine</label>}
-          {(plan.notes.length > 0 || plan.scripts > 0 || (file!.content.masked > 0)) && (
+          {(plan.notes.length > 0 || plan.waiting.length > 0 || (file!.content.masked > 0)) && (
             <ul aria-label="To do" className="list-disc space-y-1 rounded border border-slate-700 bg-slate-800 py-2 pl-7 pr-3 text-amber-300">
-              {plan.scripts > 0 && <li>{count(plan.scripts, 'script')} disabled until you review {plan.scripts === 1 ? 'it' : 'them'}.</li>}
+              {plan.waiting.length > 0 && <li>{countWaiting(plan.waiting)} disabled until you review {plan.waiting.length === 1 ? 'it' : 'them'}.</li>}
               {file!.content.masked > 0 && <li>{count(file!.content.masked, 'value')} masked by the export: replace each <code>&lt;redacted&gt;</code> before you run the flow.</li>}
               {plan.notes.map(n => <li key={n} className="break-words">{n}</li>)}
             </ul>

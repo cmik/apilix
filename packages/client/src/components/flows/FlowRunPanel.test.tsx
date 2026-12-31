@@ -55,6 +55,23 @@ describe('the results of a run', () => {
     ctx.settings = {};
   });
 
+  it('an AI block shows its answer in full, what it used and what was sent', () => {
+    const ai = { model: 'm-1', sent: { system: 'Be brief', prompt: 'About s3cret-key' }, answer: 'bug, in full', calls: 1, inputTokens: 1200, outputTokens: 3 };
+    const one: FlowStep = { ...step(1, ''), type: 'ai', label: 'Sort', result: undefined, value: { name: 'a', text: 'bug…' }, ai };
+    const panel = (r: FlowRun) => <FlowRunPanel run={r} focusNode={null} height={200} onStep={() => {}} onOpenRequest={() => {}} onClose={() => {}} />;
+    const { container, rerender } = render(panel({ ...run, steps: [one], ai: { calls: 3, inputTokens: 4000, outputTokens: 9 } }));
+    expect(screen.getByText('bug, in full')).toBeInTheDocument();
+    expect(container.textContent).toContain(`3 calls, ${(4000).toLocaleString()} tokens sent, 9 received`);
+    fireEvent.click(screen.getByRole('button', { name: /What was sent/ }));
+    expect(screen.getByText('About ••••••••')).toBeInTheDocument();
+    // of the history: the total comes from the steps
+    rerender(panel({ ...run, past: 'p', steps: [one, { ...one, step: 2 }] }));
+    expect(container.textContent).toContain('2 calls');
+    rerender(panel({ ...run, startedAt: 3, steps: [{ ...one, ai: { saved: true, calls: 0, inputTokens: 0, outputTokens: 0 } }] }));
+    expect(container.textContent).toContain('the AI was not called');
+    expect(container.textContent).not.toContain('AI: ');
+  });
+
   it('the steps of a flow it runs can be folded; choosing one chooses the block that runs it', () => {
     const inner = { ...step(3, 'inside'), label: 'Inner', path: [{ nodeId: 'f', flow: 'Sign in', step: 2 }] };
     const block: FlowStep = { ...step(2, ''), nodeId: 'f', type: 'flow', label: 'Sign in', path: [], result: undefined, returned: [{ name: 'token', text: 'abc' }] };

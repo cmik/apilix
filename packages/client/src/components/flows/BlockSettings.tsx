@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CASE_OPS, MAX_BRANCHES, MAX_CASE_NAME, MAX_CASES, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
+import { CASE_OPS, MAX_AI_MS, MAX_ANSWER_TOKENS, MAX_BRANCHES, MAX_CASE_NAME, MAX_CASES, MAX_FIELDS, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_AI_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
@@ -10,6 +10,7 @@ import { flowOutputs } from '../../utils/flowOutputs';
 import { flowInputs } from '../../utils/schedules';
 import { flattenRequestNames } from '../../utils/treeHelpers';
 import { jsonPaths } from '../../utils/jsonPaths';
+import { OPEN_AI_SETTINGS_EVENT, OPEN_LOCAL_AGENT_EVENT } from '../NeedsAgent';
 import VarInput from '../VarInput';
 import { BLOCKS, BlockIcon, buttonClass, fieldClass, ICON, Svg } from './flowUi';
 import ScriptTab from '../ScriptTab';
@@ -34,6 +35,8 @@ export interface BlockSettingsProps {
   onNote: (note: string) => void;
   onOpenRequest: (collectionId: string, requestId: string) => void;
   onOpenFlow: (id: string) => void;
+  /** Of an AI block: why the AI cannot be called now, its answer in the last run, and what would be sent. */
+  ai: { state: 'ready' | 'off' | 'web'; answer?: string; answerHidden?: boolean; onPreview: () => void };
   /** true: the runs pause before this block; false: the breakpoint is kept but disabled. */
   breakpoint?: boolean;
   onBreakpoint: (on: boolean | null) => void;
@@ -107,6 +110,7 @@ export default function BlockSettings(props: BlockSettingsProps) {
       )}
       {node.type === 'flow' && <FlowFields {...props} />}
       {node.type === 'script' && <ScriptFields {...props} />}
+      {node.type === 'ai' && <AiFields {...props} />}
       {node.type === 'variable' && <VariableFields {...props} />}
       {node.type === 'delay' && <NumberField label="Wait (milliseconds)" value={node.data.ms ?? 1000} min={0} max={MAX_WAIT_MS} onChange={ms => onPatch({ ms }, 'ms')} />}
       {node.type === 'end' && (
@@ -332,6 +336,69 @@ function SwitchFields({ node, requestBlocks, suggestions, bodyOf, onPatch }: Blo
       <button type="button" className={buttonClass} disabled={!free || cases.length >= MAX_CASES} onClick={() => put([...cases, { id: free, op: 'equals', value: '' }])}>Add a case</button>
       <p className="text-[11px] text-slate-500">The first case that is true wins. When none is, or when there is no value, the flow goes on by “other”; without a link there, this path ends. A link follows its case when it is moved.</p>
     </div>
+  );
+}
+
+const FIELD_KINDS: Array<[string, string]> = [['text', 'a text'], ['number', 'a number'], ['boolean', 'true or false'], ['list', 'a list of texts']];
+
+function AiFields({ node, requestBlocks, suggestions, bodyOf, onPatch, readOnly, ai }: BlockSettingsProps) {
+  const d = node.data;
+  const live = d.mode !== 'saved';
+  const json = d.output === 'json';
+  const fields = list(d.fields);
+  const waits = !!str(d.apilixPendingScript).trim() || !!str(d.apilixPendingImport).trim();
+  const name = str(d.name).trim() || 'answer';
+  const setFields = (next: Data[], key = '') => onPatch({ fields: next }, key);
+  const setField = (i: number, change: Data, key: string) => setFields(fields.map((f, n) => (n === i ? { ...f, ...change } : f)), key && `field ${i} ${key}`);
+  const link = 'underline hover:text-amber-100';
+  return (
+    <fieldset disabled={readOnly || waits} className="min-w-0 space-y-3">
+      {waits && <p className="text-[11px] text-amber-300">It came from a file or a sync: press Review above the canvas before you change it or run it.</p>}
+      {!waits && live && ai.state !== 'ready' && (
+        <p role="note" className="rounded border border-amber-800 bg-amber-900/20 px-2 py-1.5 text-[11px] text-amber-300">
+          {ai.state === 'web'
+            ? <>The web version does not call the AI by itself: use a saved answer, or <button type="button" className={link} onClick={() => window.dispatchEvent(new Event(OPEN_LOCAL_AGENT_EVENT))}>set up the local agent</button>.</>
+            : <>The AI blocks of flows are not turned on: this flow will not run. <button type="button" className={link} onClick={() => window.dispatchEvent(new Event(OPEN_AI_SETTINGS_EVENT))}>Open the AI settings</button></>}
+        </p>
+      )}
+      <Field label="Answer"><select className={fieldClass} value={live ? 'live' : 'saved'} onChange={e => onPatch({ mode: e.target.value }, '')}><option value="live">asked to the AI at each run</option><option value="saved">a saved answer, without calling the AI</option></select></Field>
+      {live && (
+        <>
+          <Field label="Message"><VarInput rows={7} className={`${fieldClass} resize-y`} value={str(d.prompt)} variableSuggestions={suggestions} placeholder={'Sort this ticket: bug, question or idea?\n{{ticket}}'} onChange={prompt => onPatch({ prompt }, 'prompt')} /></Field>
+          <label className="flex items-center gap-2 text-[11px] text-slate-300"><input type="checkbox" className="accent-orange-500" checked={d.attach === true} onChange={e => onPatch({ attach: e.target.checked }, '')} />Add a response to the message</label>
+          {d.attach === true && <div className="space-y-3 border-l border-slate-700 pl-3"><ReadFields node={node} requestBlocks={requestBlocks} bodyOf={bodyOf} onPatch={onPatch} /></div>}
+          <Field label="Instructions"><VarInput rows={3} className={`${fieldClass} resize-y`} value={str(d.system)} variableSuggestions={suggestions} placeholder="Optional: its role, the rules to follow, the language…" onChange={system => onPatch({ system }, 'system')} /></Field>
+          <div><button type="button" className={buttonClass} disabled={ai.state === 'web' || !str(d.prompt).trim()} title={ai.state === 'web' ? 'Needs the local agent' : 'The text as it would leave, secrets masked. Nothing is sent.'} onClick={ai.onPreview}>See what is sent…</button></div>
+        </>
+      )}
+      <Field label="Form of the answer"><select className={fieldClass} value={json ? 'json' : 'text'} onChange={e => onPatch({ output: e.target.value, ...(e.target.value === 'json' && fields.length === 0 ? { fields: [{ name: '', type: 'text' }] } : {}) }, '')}><option value="text">a text</option><option value="json">fields (JSON)</option></select></Field>
+      {json && (
+        <div className="space-y-1.5">
+          {fields.map((f, i) => (
+            <div key={i} className="space-y-1.5 rounded border border-slate-700 bg-slate-900/40 p-2" role="group" aria-label={`Field ${i + 1}`}>
+              <div className="flex items-end gap-1.5">
+                <div className="min-w-0 flex-1"><Field label="Name"><input aria-label="Field name" className={`${fieldClass} font-mono`} value={str(f.name)} placeholder="category" onChange={e => setField(i, { name: e.target.value }, 'name')} /></Field></div>
+                <div className="w-32 shrink-0"><Field label="Kind"><select aria-label="Field kind" className={fieldClass} value={str(f.type) || 'text'} onChange={e => setField(i, { type: e.target.value }, '')}>{!FIELD_KINDS.some(([k]) => k === (str(f.type) || 'text')) && <option value={str(f.type)}>Choose…</option>}{FIELD_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field></div>
+                <button type="button" aria-label="Remove field" title="Remove field" className="shrink-0 p-1.5 text-slate-400 hover:text-red-400" onClick={() => setFields(fields.filter((_, n) => n !== i))}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
+              </div>
+              <Field label="What to put in it"><input aria-label="Field description" className={fieldClass} maxLength={MAX_VALUE_NOTE} value={str(f.description)} placeholder="Optional: bug, question or idea" onChange={e => setField(i, { description: e.target.value || undefined }, 'description')} /></Field>
+            </div>
+          ))}
+          <button type="button" className={buttonClass} disabled={fields.length >= MAX_FIELDS} onClick={() => setFields([...fields, { name: '', type: 'text' }])}>Add a field</button>
+        </div>
+      )}
+      {!live && <Field label="Saved answer" hint={json ? 'A JSON object with the fields above' : undefined}><textarea className={`${fieldClass} resize-y font-mono`} rows={7} value={str(d.saved)} placeholder={json ? '{ "category": "bug" }' : 'What the AI would say'} onChange={e => onPatch({ saved: e.target.value }, 'saved')} /></Field>}
+      {ai.answer !== undefined && (live || ai.answer !== d.saved) && <div className="space-y-1"><button type="button" className={buttonClass} title={ai.answer.slice(0, 500)} onClick={() => onPatch({ mode: 'saved', saved: ai.answer }, '')}>Use the answer of the last run</button>{live && <p className="text-[11px] text-slate-500">It is saved in the block, which then no longer calls the AI: handy while you build the rest.</p>}</div>}
+      {ai.answerHidden && <p className="text-[11px] text-slate-500">The answer of the last run holds a secret: it cannot be saved in the block.</p>}
+      <Field label="Keep the answer in" hint={<>Used in the next blocks as <code>{`{{${name}}}`}</code>{json && fields.filter(f => str(f.name).trim()).slice(0, 5).map(f => <span key={str(f.name)}>, <code>{`{{${name}.${str(f.name).trim()}}}`}</code></span>)}</>}><input className={`${fieldClass} font-mono`} value={str(d.name)} placeholder="answer" onChange={e => onPatch({ name: e.target.value }, 'name')} /></Field>
+      {live && (
+        <>
+          <NumberField label="Length of the answer, at most (tokens)" value={d.maxTokens ?? 1024} min={16} max={MAX_ANSWER_TOKENS} hint="About 4 characters each" onChange={maxTokens => onPatch({ maxTokens }, 'maxTokens')} />
+          <NumberField label="Wait for it at most (seconds)" value={Math.round(Number(d.timeout ?? 60000) / 1000)} min={MIN_AI_MS / 1000} max={MAX_AI_MS / 1000} hint="Then “failure”" onChange={s => onPatch({ timeout: s * 1000 }, 'timeout')} />
+          <p className="text-[11px] text-slate-500">It uses the provider and the model of the AI settings, 20 calls per run at most. Secrets are masked before they leave, but a password with an ordinary look in the middle of a text can be missed: mark its variable as secret.</p>
+        </>
+      )}
+    </fieldset>
   );
 }
 

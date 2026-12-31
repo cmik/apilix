@@ -7,7 +7,7 @@ import VarInput from './components/VarInput';
 import { API_BASE } from './api';
 import { isWebOnly } from './light/mode';
 import { getAgent, onAgentChange } from './light/agent';
-import { RequiresAgent, OPEN_LOCAL_AGENT_EVENT } from './components/NeedsAgent';
+import { RequiresAgent, OPEN_AI_SETTINGS_EVENT, OPEN_LOCAL_AGENT_EVENT } from './components/NeedsAgent';
 import { apiFetch } from './utils/serverAuth';
 import { useApp, generateId } from './store';
 import type { AppEnvironment, CollectionItem, WorkspaceData, SyncConfig, SyncMetadata, ConflictPackage } from './types';
@@ -652,11 +652,13 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
-  // a feature that needs the agent asks for its settings
+  // a feature that needs the agent, or the AI, asks for its settings
   useEffect(() => {
     const open = () => openSettings('localAgent');
+    const openAi = () => openSettings('ai');
     window.addEventListener(OPEN_LOCAL_AGENT_EVENT, open);
-    return () => window.removeEventListener(OPEN_LOCAL_AGENT_EVENT, open);
+    window.addEventListener(OPEN_AI_SETTINGS_EVENT, openAi);
+    return () => { window.removeEventListener(OPEN_LOCAL_AGENT_EVENT, open); window.removeEventListener(OPEN_AI_SETTINGS_EVENT, openAi); };
   }, [openSettings]);
 
   // Phone: picking a request (or switching tab) shows it, so the drawer closes.

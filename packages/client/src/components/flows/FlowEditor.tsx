@@ -15,6 +15,8 @@ import { flowInputs } from '../../utils/schedules';
 import { flowOutputs } from '../../utils/flowOutputs';
 import { blockOf, chooseRow, clearFlowRun, flowRunKey, getFlowRun, isActive, isInner, pauseFlowRun, resumeFlowRun, showPastRun, shownFlowRun, startFlowRun, stepFlowRun, stopFlowRun, subscribeFlowRuns, type FlowStep } from '../../utils/flowRun';
 import { getLaunch, rowSecrets, setLaunch, type DataFile } from '../../utils/flowData';
+import { flowAiPreviewPayload } from '../../utils/flowAiPreview';
+import { aiFeatureReady } from '../../utils/ai/nlContext';
 import { historyOn, keepRun, readPastRun, type PastRun } from '../../utils/flowRunHistory';
 import { buildAllSecretValues, maskDeep, maskSecrets } from '../../utils/secretMask';
 import { listRequests } from '../../utils/flowRequests';
@@ -25,6 +27,7 @@ import { useIsMobile } from '../../utils/useIsMobile';
 import PendingScriptsNotice from '../PendingScriptsNotice';
 import { useToast } from '../Toast';
 import BlockSettings from './BlockSettings';
+import FlowAiPreviewDialog from './FlowAiPreviewDialog';
 import FlowBlock, { TOUCH_ZOOM, TouchContext, type BlockNode, type TouchOutputs } from './FlowBlock';
 import FlowDocsDialog from './FlowDocsDialog';
 import FlowHistoryDialog from './FlowHistoryDialog';
@@ -37,8 +40,10 @@ import { BLOCKS, BlockIcon, buttonClass, ICON, outputLabel, primaryClass, Svg } 
 const FlowDocsExport = lazy(() => import('./FlowDocsExport'));
 const FlowExportDialog = lazy(() => import('./FlowExportDialog'));
 const NODE_TYPES = { block: FlowBlock };
-const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'variable', 'delay', 'end', 'cleanup'];
+const ADDABLE: FlowNodeType[] = ['request', 'wait', 'condition', 'switch', 'loop', 'parallel', 'flow', 'script', 'ai', 'variable', 'delay', 'end', 'cleanup'];
 const SET_BY_FLOW = '(set by the flow)';
+/** The variables of an AI block: its answer, and each field of it. */
+const aiNames = (n: FlowNode): string[] => { const name = String(n.data.name ?? '').trim(); return name ? [name, ...(n.data.output === 'json' && Array.isArray(n.data.fields) ? n.data.fields : []).flatMap((f: { name?: unknown } | null) => (typeof f?.name === 'string' && f.name.trim() ? [`${name}.${f.name.trim()}`] : []))] : []; };
 const NONE: ReadonlySet<string> = new Set();
 /** Copied blocks, from one flow to another too. */
 let clipboard: FlowGraph | null = null;
@@ -48,7 +53,7 @@ interface Props { flow: ApilixFlow; onBack: () => void; onOpenFlow: (id: string)
 interface AddMenu { screen: Point; at: Point; after: { id: string; out: string } | null; requests: boolean }
 
 function Editor({ flow, onBack, onOpenFlow }: Props) {
-  const { state, dispatch } = useApp();
+  const { state, dispatch, syncAiConfig } = useApp();
   const toast = useToast();
   const phone = useIsMobile();
   const { screenToFlowPosition, fitView, setCenter, getZoom } = useReactFlow<BlockNode>();
@@ -95,6 +100,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
   if (blockMenu && !selected.has(blockMenu.id)) setBlockMenu(null);
   const selectedEdges = useMemo<ReadonlySet<string>>(() => new Set(edges.filter(e => chosenEdges.has(e.id)).map(e => e.id)), [edges, chosenEdges]);
   const webOnly = useWebOnly();
+  const aiReady = aiFeatureReady(state.ai.settings, 'flowAi') && state.ai.settings.model.trim() !== '';
   const issues = useMemo(() => [
     ...checkFlow(flow, { collections: state.collections, environments: state.environments, flows: state.flows }).issues,
     ...(webOnly ? webFlowNotes(flow, { collections: state.collections, flows: state.flows, cookieJar: state.cookieJar }) : []),
@@ -248,6 +254,8 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
       if (hides && file && row !== undefined && row !== ofRow.row) ofRow = { row, values: new Set([...typed, ...rowSecrets(file.columns, file.rows[row - 1])]) };
       return ofRow.values;
     };
+    // the server only has the AI settings in memory: it may have started again since it was given them
+    if (aiReady && withInner.some(f => f.nodes.some(n => n?.type === 'ai' && n.data?.mode !== 'saved'))) await syncAiConfig().catch(() => { /* the run says what is wrong */ });
     await startFlowRun(runKey, payload, entry => dispatch({ type: 'ADD_CONSOLE_LOG', payload: maskDeep(entry, secretsNow()), workspaceId }), {
       secrets,
       ...(file ? { data: { file: file.name, columns: file.columns, source: file.rows, total: only?.length ?? file.rows.length } } : {}),
@@ -321,13 +329,29 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
     for (const v of flowEnvironment(flow, state)?.values ?? []) if (v.enabled) { vars[v.key] = v.value; if (v.secret) secret.add(v.key); }
     for (const key of secret) if (key in vars) vars[key] = '••••••';
     if (what === 'blocks') for (const n of nodes) {
-      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : n.type === 'cleanup' ? ['flowStatus'] : [];
+      const names = n.type === 'start' && Array.isArray(n.data.inputs) ? n.data.inputs.map((i: { name?: unknown }) => i?.name) : n.type === 'variable' ? [n.data.name] : n.type === 'flow' ? flowOutputs(state.flows.find(f => f.id === n.data.flowId)) : n.type === 'ai' ? aiNames(n) : n.type === 'loop' ? [n.data.itemVar || 'item', n.data.indexVar || 'index'] : n.type === 'cleanup' ? ['flowStatus'] : [];
       for (const v of names) if (typeof v === 'string' && v.trim() && v !== '__proto__') vars[v.trim()] = SET_BY_FLOW;
     }
     return buildAllVariableSuggestions(vars);
   };
   const suggestions = useMemo(() => suggest('blocks'), [flow, nodes, state.flows, state.collections, state.environments, state.activeEnvironmentId, state.globalVariables, state.globalVariableMeta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bodyOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(shownFlowRun(run?.live ?? run)?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result?.body : undefined; };
+  const lastRun = shownFlowRun(run?.live ?? run);
+  const resultOf = (id: string) => { const from = id || (only && requestBefore(wellFormed(flow), only.id)); return from ? [...(lastRun?.steps ?? [])].reverse().find(s => s.result && !s.bodyCut && s.nodeId === from && !isInner(s))?.result : undefined; };
+  const bodyOf = (id: string) => resultOf(id)?.body;
+  const [previewed, setPreviewed] = useState<{ name: string; payload: Record<string, unknown>; hints: string[] } | null>(null);
+  function previewAi(node: FlowNode) {
+    const response = node.data.attach === true ? resultOf(String(node.data.from ?? '')) : undefined;
+    setPreviewed({
+      name: nodeLabel(node), payload: flowAiPreviewPayload(flow, node, state, lastRun, lastInputs(state.activeWorkspaceId, flow.id), response),
+      hints: [lastRun ? 'Made with the values of the last run; the long ones are shortened here.' : 'The flow has not run yet: a variable without a value stays as {{name}}.', ...(node.data.attach === true && !response ? ['The response is not in it: run the flow once.'] : [])],
+    });
+  }
+  const aiAnswer = useMemo(() => {
+    const answer = only?.type === 'ai' && !lastRun?.past ? [...(lastRun?.steps ?? [])].reverse().find(s => s.nodeId === only.id && !isInner(s) && s.ai?.calls)?.ai?.answer : undefined;
+    if (answer === undefined) return {};
+    // the flow is synced and exported: a secret has no place in it
+    return maskSecrets(answer, new Set([...knownSecrets(state), ...(lastRun?.secrets ?? [])])) === answer ? { answer } : { answerHidden: true };
+  }, [only, lastRun, state.environments, state.globalVariables, state.globalVariableMeta, state.collections, state.collectionVariables]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function resizeRun(e: ReactMouseEvent) {
     e.preventDefault();
@@ -340,7 +364,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
 
   const environment = flowEnvironment(flow, state);
   const settings = only && (
-    <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf} breakpoint={breakpoints[only.id]} onBreakpoint={on => setPause(only.id, on)}
+    <BlockSettings key={only.id} node={only} requestBlocks={requestBlocks} collections={state.collections} environments={state.environments} flows={otherFlows} onOpenFlow={onOpenFlow} suggestions={suggestions} problems={issues.filter(i => i.nodeId === only.id).map(i => i.message)} bodyOf={bodyOf} ai={{ state: webOnly ? 'web' : aiReady ? 'ready' : 'off', ...aiAnswer, onPreview: () => previewAi(only) }} breakpoint={breakpoints[only.id]} onBreakpoint={on => setPause(only.id, on)}
       onPatch={(patch, key) => change(g => patchData(g, only.id, patch), key && `${only.id} ${key}`)} onLabel={label => change(g => setLabel(g, only.id, label), `${only.id} label`)} onNote={note => change(g => setNote(g, only.id, note), `${only.id} note`)} onOpenRequest={openRequest} />
   );
   const requestPicker = menu && <RequestPicker collections={state.collections} onPick={r => add('request', Number.isNaN(menu.at.x) ? null : menu.at, menu.after, { collectionId: r.collectionId, requestId: r.requestId, name: r.name })} />;
@@ -491,7 +515,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           <div className="ml-auto flex items-center gap-1">
             <button type="button" aria-label="Undo" title="Undo" className={buttonClass} disabled={!history.canUndo} onClick={history.undo}><Svg d={ICON.undo} className="h-3.5 w-3.5" /></button>
             <button type="button" aria-label="Redo" title="Redo" className={buttonClass} disabled={!history.canRedo} onClick={history.redo}><Svg d={ICON.redo} className="h-3.5 w-3.5" /></button>
-            <button type="button" className={buttonClass} title="Put the blocks in order" onClick={() => { change(arrange); requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ maxZoom: 1, duration: 200 }))); }}><Svg d={ICON.arrange} className="h-3.5 w-3.5" />Arrange</button>
+            <button type="button" aria-label="Arrange" className={buttonClass} title="Put the blocks in order" onClick={() => { change(arrange); requestAnimationFrame(() => requestAnimationFrame(() => void fitView({ maxZoom: 1, duration: 200 }))); }}><Svg d={ICON.arrange} className="h-3.5 w-3.5" /><span className="hidden 2xl:inline">Arrange</span></button>
           </div>
         </div>
       )}
@@ -551,7 +575,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
           )}
         </div>
         {!phone && (only || selected.size + selectedEdges.size > 0) && (
-          <aside className={`${only?.type === 'script' ? 'w-[30rem] max-w-[60%]' : 'w-72'} shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900`} aria-label="Selection">
+          <aside className={`${only?.type === 'script' || only?.type === 'ai' ? 'w-[30rem] max-w-[60%]' : 'w-72'} shrink-0 overflow-y-auto border-l border-slate-700 bg-slate-900`} aria-label="Selection">
             {only ? settings : <p className="p-3 text-xs text-slate-400">{[selected.size > 0 && `${selected.size} block${selected.size > 1 ? 's' : ''}`, selectedEdges.size > 0 && `${selectedEdges.size} link${selectedEdges.size > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} selected</p>}
             {only?.type !== 'start' && (
               <div className="flex gap-1.5 border-t border-slate-700 p-3">
@@ -563,6 +587,7 @@ function Editor({ flow, onBack, onOpenFlow }: Props) {
         )}
       </div>
       {phone && phoneControls}
+      {previewed && <FlowAiPreviewDialog {...previewed} onClose={() => setPreviewed(null)} />}
       {sharing && <Suspense fallback={null}><FlowExportDialog flow={flow} onClose={() => setSharing(false)} /></Suspense>}
       {exporting && <Suspense fallback={null}><FlowDocsExport flow={flow} onClose={() => setExporting(false)} /></Suspense>}
       {writing && <FlowDocsDialog name={flow.name} onExport={() => { setWriting(false); setExporting(true); }} text={typeof flow.description === 'string' ? flow.description : ''} onClose={() => setWriting(false)}

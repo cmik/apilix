@@ -43,9 +43,9 @@ function prepareFlow(body, databaseFns, ai = {}) {
  * Pause, resume and stop are those of the Runner: POST /api/run/:runId/pause|resume|stop. Of a flow only: `step` does one
  * block then pauses again, `breakpoints` replaces those of the run (`{ [flowId]: [nodeId] }`).
  * @param {{ runStates: Map<string, { paused: boolean, stopped: boolean }>, databaseFns: (databases: object[], vars: object) => object, flowAi: (req: object) => object }} deps
- *   `flowAi`: what the AI blocks may do for this request (see ai-routes.js).
+ *   `flowAi`: what the AI blocks may do for this request (see ai-routes.js). `previewAi`: what one would send.
  */
-function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), heartbeatMs = 15000 }) {
+function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), previewAi, heartbeatMs = 15000 }) {
   /** The state of a run of a flow (those of the Runner have no steps), or a 404. */
   const flowState = (req, res) => { const state = runStates.get(req.params.runId); if (state && 'step' in state) return state; res.status(404).json({ error: 'This flow is not running' }); return null; };
   app.post('/api/run/:runId/step', (req, res) => {
@@ -62,6 +62,36 @@ function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), 
     if (!state) return undefined;
     state.breakpoints = breakpoints;
     return res.json({ ok: true });
+  });
+
+  /**
+   * What an AI block would send, without calling the AI nor anything else: the flow of the payload is a Start and that block.
+   * `variables`: those of the flow at that point, `lastResponse`: what it attaches, `aiSettings`: the limits of the AI settings.
+   */
+  app.post('/api/flow/ai-preview', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const problem = flowPayloadProblem(body);
+    if (problem) return res.status(400).json({ error: problem });
+    const nodes = body.flow && Array.isArray(body.flow.nodes) ? body.flow.nodes : [];
+    if (nodes.length !== 2 || nodes[0]?.type !== 'start' || nodes[1]?.type !== 'ai' || nodes[1].data?.mode === 'saved') return res.status(400).json({ error: 'the flow of a preview is a Start block and an AI block' });
+    const { lastResponse } = body;
+    if (lastResponse !== undefined && (!lastResponse || typeof lastResponse !== 'object' || Array.isArray(lastResponse))) return res.status(400).json({ error: 'lastResponse must be an object' });
+    let built = null;
+    let step = null;
+    const aiFn = async (input) => {
+      built = previewAi(input, body.aiSettings);
+      throw Object.assign(new Error('preview'), { notSent: true });
+    };
+    try {
+      const prepared = prepareFlow({ ...body, flows: [], collections: [], databases: [] }, databaseFns, { aiFn });
+      await executePreparedFlowRun(prepared, { lastResponse, collectSteps: false, tellVariables: true, onEvent: (event, data) => { if (event === 'step-end' && data.type === 'ai') step = data; } });
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
+      console.error('Flow error:', err);
+      return res.status(500).json({ error: 'The preview could not be made' });
+    }
+    if (!built) return res.status(400).json({ error: (step && step.message) || 'The preview could not be made' });
+    return res.json({ ...built, notes: [...((step && step.notes) || []), ...built.notes] });
   });
 
   app.post('/api/flow/run', async (req, res) => {

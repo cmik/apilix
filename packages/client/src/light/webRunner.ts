@@ -40,7 +40,7 @@ export async function runFlowInBrowser(payload: Record<string, unknown>, onEvent
   const { data } = payload;
   const rows = data === undefined ? null : await import('@apilix/core/flow-data-runner');
   if (rows) (await import('@apilix/core/flow-data')).checkFlowData(data);
-  const prepared = prepareFlowRun({ ...payload, databases: [], mongoConnections: {} });
+  const prepared = prepareFlowRun({ ...payload, databases: [], mongoConnections: {}, aiUnavailable: 'The web version cannot call it without the local agent: use a saved answer' });
   const { runId } = prepared;
   runStates.set(runId, { paused: false, stopped: false, step: null, breakpoints: payload.breakpoints });
   runAborts.set(runId, new AbortController());

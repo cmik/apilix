@@ -368,6 +368,16 @@ export async function runFlowStream(payload: Record<string, unknown>, onEvent: (
   }
 }
 
+export interface FlowAiPreview { rules: string; system: string; prompt: string; schema?: string; notes: string[]; estimatedTokens: number }
+
+/** What an AI block would send. Nothing is called. */
+export async function previewFlowAi(payload: Record<string, unknown>): Promise<FlowAiPreview> {
+  const response = await apiFetch(`${API_BASE}/flow/ai-preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  return body;
+}
+
 async function readFlowStream(payload: Record<string, unknown>, onEvent: (event: string, data: unknown) => void, signal?: AbortSignal): Promise<void> {
   const response = await apiFetch(`${API_BASE}/flow/run`, {
     method: 'POST',

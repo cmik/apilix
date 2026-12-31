@@ -277,3 +277,24 @@ test('an AI block: off until the settings turn it on, then the provider gets the
     provider.closeAllConnections(); provider.close();
   }
 });
+
+test('the preview of an AI block: what would leave, masked, without calling anything', async () => {
+  const f = { id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'kind', system: 'Be brief', prompt: 'Sort {{title}} {{pin}} {{later}}', attach: true, pick: 'body', output: 'json', fields: [{ name: 'k', type: 'text' }] })], edges: [e('s', 'next', 'i')] };
+  const ask = async (body) => { const res = await post('/flow/ai-preview', { flow: f, lastResponse: { status: 200, body: '{"a":1,"password":"hunter2-long"}', headers: {} }, environment: { pin: 'S3cretPin' }, variables: { title: 'It broke S3cretPin' }, secretKeys: ['pin'], ...body }); return { status: res.status, ...(await res.json()) }; };
+  const got = await ask({});
+  assert.equal(got.status, 200, got.error);
+  assert.match(got.prompt, /^Sort It broke <redacted> <redacted> \{\{later\}\}\n\n<data>\n/);
+  assert.match(got.prompt, /"a": ?1/);
+  assert.ok(!JSON.stringify(got).match(/S3cretPin|hunter2/));
+  assert.ok(got.notes.some((t) => t.includes('{{pin}}')));
+  assert.match(got.schema, /"k"/);
+  assert.ok(got.rules && got.estimatedTokens > 50);
+  // the limits of the screen
+  assert.ok(!(await ask({ aiSettings: { sendResponseBodies: false } })).prompt.includes(': 1'));
+  assert.match((await ask({ aiSettings: { maxContextTokens: 100 } })).error, /tokens/);
+  assert.match((await ask({ lastResponse: undefined })).error, /no response/);
+  assert.equal((await ask({ flow: { ...f, nodes: [n('s', 'start'), req('list')] } })).status, 400);
+  assert.equal((await ask({ lastResponse: 'x' })).status, 400);
+  assert.equal((await post('/flow/ai-preview', { flow: f }, {})).status, 401);
+  assert.deepEqual(hits, []);
+});

@@ -1082,7 +1082,7 @@ const databaseFns = (databases, vars) => ({
   dbRedisCommandFn: makeDatabaseRedisCommandFn(databases, vars),
   dbDynamoOperationFn: makeDatabaseDynamoOperationFn(databases, vars),
 });
-registerFlowRoutes(app, { runStates, databaseFns, flowAi: aiRouter.flowAi });
+registerFlowRoutes(app, { runStates, databaseFns, flowAi: aiRouter.flowAi, previewAi: aiRouter.previewFlow });
 
 // ─── Mock Server ───────────────────────────────────────────────────────────────
 
