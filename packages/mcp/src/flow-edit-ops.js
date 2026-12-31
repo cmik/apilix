@@ -146,6 +146,8 @@ function noCredential(data, known, redactor, where) {
   for (const c of kept(...COMPARED) ? fresh('cases') : list(data.cases)) {
     if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
+  for (const { name, description } of fresh('fields')) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
+  for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && holdsCredential(data[key], redactor, { body: true })) refuse(`"${key}"`);
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
 

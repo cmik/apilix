@@ -258,6 +258,13 @@ describe('moves between collections and folders', () => {
 });
 
 describe('flows that quote a secret', () => {
+  it('in an AI block too', () => {
+    const texts = { system: 'a k3y-value', prompt: 'b k3y-value', saved: '{"c":"k3y-value"}' };
+    const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'k3y-value', secret: true, enabled: true }] }], collections: [], globalVariables: {}, flows: [{ id: 'f', name: 'F', version: 1, edges: [], nodes: [{ id: 'a', type: 'ai', x: 0, y: 0, data: texts }] }] } as unknown as WorkspaceData;
+    expect(JSON.stringify(redactDoc(data).flows)).not.toContain('k3y-value');
+    expect(restoreSecrets(redactDoc(data), data).flows).toEqual(data.flows);
+  });
+
   it('are handed out without it, and come back whole', () => {
     const flow = (value: string) => ({ id: 'sec1', name: 'F', version: 1, edges: [], nodes: [{ id: 'sec1', type: 'variable', x: 0, y: 0, data: { name: 'v', mode: 'value', value } }] });
     const data = { environments: [{ _id: 'e', name: 'E', values: [{ key: 'k', value: 'sec1', secret: true, enabled: true }] }], collections: [], globalVariables: {}, flows: [flow('a sec1 b')] } as unknown as WorkspaceData;

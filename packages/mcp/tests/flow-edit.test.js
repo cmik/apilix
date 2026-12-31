@@ -176,6 +176,8 @@ test('a literal credential is refused wherever it is', () => {
   refused(add('condition', rules({ on: 'variable', name: 'password', op: 'equals', value: 'hunter2-hunter2' })), /literal credential/);
   refused(add('condition', rules({ on: 'response', assertion: { type: 'header', name: 'Authorization', op: 'equals', value: 'Bearer abcdef123456' } })), /literal credential/);
   refused(add('end', { message: 'https://bob:pass1234@h/' }), /literal credential/);
+  for (const key of ['prompt', 'system', 'saved']) refused(add('ai', { name: 'k', prompt: 'x', [key]: 'see https://bob:pass1234@h/' }), /literal credential/);
+  refused(add('ai', { name: 'k', prompt: 'x', output: 'json', fields: [{ name: 'a', description: 'https://bob:pass1234@h/' }] }), /literal credential/);
   refused(add('variable', { name: 'payload', mode: 'value', value: '{"password":"hunter2-hunter2"}' }), /literal credential/);
   refused(add('delay', { ms: 1 }, { label: 'https://bob:pass1234@h/' }), /literal credential/);
   refused(() => patch(doc, { flow: 'F', description: 'see https://bob:pass1234@h/' }), /literal credential/);

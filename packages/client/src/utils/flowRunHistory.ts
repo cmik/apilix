@@ -167,10 +167,10 @@ export async function compactSteps(steps: readonly FlowStep[], secrets: Iterable
   const brief = <T>(v: T): T => (left > 0 ? v : shorten(v));
   const shorten = <T>(v: T): T => (typeof v === 'string' ? v.slice(0, 200) as T : Array.isArray(v) ? v.map(shorten) as T : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorten(x)])) as T : v);
   const compact = (full: FlowStep): FlowStep => {
-    const { result: r, variables, label, message, value, returned, rules, notes, path, ...rest } = full;
+    const { result: r, variables, label, message, value, returned, rules, notes, path, ai, ...rest } = full;
     const step: FlowStep = {
       ...rest, label: text(label), path: path.map(p => (p.flow === undefined ? p : { ...p, flow: text(p.flow) })),
-      ...brief({ ...(message === undefined ? {} : { message: text(message) }), ...(value && { value: deep(value) }), ...(returned && { returned: deep(returned) }), ...(rules && { rules: deep(rules) }), ...(notes && { notes: deep(notes) }) }),
+      ...brief({ ...(message === undefined ? {} : { message: text(message) }), ...(value && { value: deep(value) }), ...(returned && { returned: deep(returned) }), ...(rules && { rules: deep(rules) }), ...(notes && { notes: deep(notes) }), ...(ai && { ai: deep(ai) }) }),
     };
     left -= size(step);
     if (r) {

@@ -56,6 +56,8 @@ const MAX_TOLD_NAMES = 200;
 /** Values made from secrets that are recognised wherever they go. */
 const MAX_QUIET = 500;
 const MAX_TOLD = 8_000_000;
+/** Values hidden from the AI. */
+const MAX_AI_SECRETS = 5000;
 const DOTS = '••••••';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -269,7 +271,18 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const note = (secret) => {
     for (const form of secret.length < 4 ? [secret] : encodedForms(secret)) { untold.add(form); longest = Math.max(longest, form.length); }
   };
+  /** For the AI blocks: every value the secrets have, or had before a script renewed them. A response can still hold an old one. */
+  const forTheAi = new Set();
+  const callsAi = typeof payload.aiFn === 'function' && [flow, ...subs].some((f) => f.nodes.some((n) => n.type === 'ai'));
+  const keepForAi = (name, value, secret = secretNames.has(name)) => {
+    if (!callsAi || forTheAi.size >= MAX_AI_SECRETS) return;
+    const text = asText(value);
+    // known by its name only: a short value would be found in ordinary words
+    if (secret ? text.length >= 4 : text.length >= 8 && isSecretInput(name)) for (const form of encodedForms(text)) forTheAi.add(form);
+  };
+  const keepAllForAi = (scope) => { if (callsAi) for (const name of Object.keys(scope)) keepForAi(name, scope[name]); };
   const noteSecret = (name, value) => {
+    keepForAi(name, value);
     const secret = String(value ?? '');
     if (options.tellVariables && secret !== '' && secretNames.has(name) && !untold.has(secret)) note(secret);
   };
@@ -491,23 +504,16 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const forAi = (...texts) => {
       const vars = { ...variables() };
       const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...askedNames]);
-      const secretValues = new Set(askedSecrets);
-      const scopes = [environment, globals, row(), ...collectionVariables.values(), ...collectionDefaults.values()];
-      for (const scope of scopes) {
-        for (const name of Object.keys(scope)) {
-          const value = asText(scope[name]);
-          // known by its name only: a short value would be found in ordinary words
-          if (secret.has(name) ? value.length >= 4 : value.length >= 8 && isSecretInput(name)) secretValues.add(value);
-        }
-      }
+      for (const name of Object.keys(vars)) if (secret.has(name)) keepForAi(name, vars[name], true);
       for (const name of Object.keys(vars)) if (secret.has(name) || isSecretInput(name)) vars[name] = '<redacted>';
-      return { resolved: texts.map((text) => resolveVariables(text, vars)), secretValues: [...secretValues] };
+      return { resolved: texts.map((text) => resolveVariables(text, vars)), secretValues: [...new Set([...askedSecrets, ...forTheAi])] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
       // in a loop, its item or its position when they go by this name: until the next turn, as the requests will see it
       const frame = frameOf(name);
       (frame ? frame.vars : flowVars)[name] = value;
+      keepForAi(name, value, secret || untoldToo || secretNames.has(name));
       (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
       if (secret) names.add(name); else names.delete(name);
@@ -600,12 +606,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
       environment = { ...next };
       for (const name of Object.keys(kept)) if (has(own, name)) environment[name] = own[name]; else delete environment[name];
       noteChanges(written.environment, own, environment);
+      keepAllForAi(environment);
     };
     const takeCollectionVariables = (collectionId, next) => {
       noteChanges(written.collections.get(collectionId), collectionVariables.get(collectionId), next);
       collectionVariables.set(collectionId, next);
+      keepAllForAi(next);
     };
-    const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; };
+    const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; keepAllForAi(next); };
 
     const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set(), onValue: noteSecret });
     /** The names scripts wrote, even with the value they had. */
@@ -664,6 +672,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
       const untoldNames = values.filter(([name, value]) => frame.hidden.has(name) || frame.quiet || isQuiet('', value)).map(([name]) => name);
       frame.untold = new Set(untoldNames);
+      for (const [name, value] of values) keepForAi(name, value, frame.hidden.has(name) || frame.untold.has(name));
       for (const [name, value] of values) if (frame.untold.has(name)) noteQuiet(asText(value));
     }
 
@@ -989,14 +998,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const notes = [];
         if (d.mode === 'saved') answer = d.output === 'json' ? JSON.parse(d.saved) : d.saved;
         else {
-          const budgetLeft = MAX_AI_CALLS - prepared.ai.calls;
-          if (budgetLeft <= 0) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);
-          const attempts = d.output === 'json' && budgetLeft > 1 ? 2 : 1;
           let attachment;
           if (d.attach) {
-            const text = asText(pickValue(d, responseOf(d.from)));
-            const keys = d.pick === 'json' ? parsePath(d.path).filter((k) => typeof k === 'string') : [];
-            attachment = { pick: d.pick, name: d.pick === 'header' ? d.header : keys[keys.length - 1], text };
+            let text;
+            try { text = asText(pickValue(d, responseOf(d.from))); } catch (e) {
+              if (!(e instanceof BlockError)) throw e;
+              return failed(withoutSecret(e.message, '', 'the response has no such value'));
+            }
+            attachment = { pick: d.pick, names: d.pick === 'header' ? [d.header] : d.pick === 'json' ? parsePath(d.path).filter((k) => typeof k === 'string') : [], text };
           }
           const { resolved, secretValues } = forAi(d.system, d.prompt);
           const count = (usage) => { used.inputTokens += (usage && usage.inputTokens) || 0; used.outputTokens += (usage && usage.outputTokens) || 0; };
@@ -1004,10 +1013,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
           let ended = null;
           const until = Date.now() + Math.min(d.timeout, budget.left());
           let watching;
-          prepared.ai.calls += attempts; // kept while it runs: other branches may call too
+          // one more call of the run, if it has any left: other branches may call too
+          const take = () => { if (ended || prepared.ai.calls >= MAX_AI_CALLS) return false; prepared.ai.calls++; used.calls++; return true; };
+          if (!take()) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);
           try {
             const calling = payload.aiFn({
-              system: resolved[0], prompt: resolved[1], attachment, secretValues, maxTokens: d.maxTokens, timeoutMs: d.timeout, attempts, signal: ac.signal, onAttempt: () => { used.calls++; },
+              system: resolved[0], prompt: resolved[1], variables: `${d.system}${d.prompt}`.includes('{{'), attachment, secretValues, maxTokens: d.maxTokens, timeoutMs: d.timeout, mayRetry: take, signal: ac.signal,
               ...(d.output === 'json' ? { schema: answerSchema(d.fields), validate: (data) => answerProblem(d.fields, data) } : {}),
             });
             const r = await Promise.race([calling, new Promise((_, no) => {
@@ -1024,12 +1035,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
             told = { model: r.model, sent: r.sent };
           } catch (e) {
             if (!ended) count(e && e.usage);
+            if (!ended && e && e.notSent) { used.calls--; prepared.ai.calls--; }
             const message = ended || withoutSecret(String((e && e.message) || e), '', 'the AI could not answer (the error quotes a secret)');
             return { ...failed(message, { ai: used, notes }), ...(halt.stopped ? { out: null } : {}) };
           } finally {
             clearInterval(watching);
-            used.calls = Math.min(used.calls, attempts);
-            prepared.ai.calls -= attempts - used.calls;
             for (const key of Object.keys(used)) aiUsed[key] += used[key];
           }
         }
@@ -1258,6 +1268,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     return { walk, clean, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
+  for (const scope of [payload.environment, payload.globals, payload.variables, ...startCollectionVariables.values(), ...collectionDefaults.values()]) if (isObject(scope)) keepAllForAi(scope);
   send('run-id', { runId });
   const given = isObject(payload.inputs) ? payload.inputs : {};
   for (const [name, value] of Object.entries(isObject(payload.variables) ? payload.variables : {})) askSecret(name, value);

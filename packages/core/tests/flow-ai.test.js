@@ -29,7 +29,6 @@ function fake(reply = 'ok') {
   const asked = [];
   const aiFn = async (input) => {
     asked.push(input);
-    input.onAttempt();
     const answer = typeof reply === 'function' ? await reply(input, asked.length) : reply;
     return { answer, model: 'm', usage: { inputTokens: 10, outputTokens: 2 }, notes: [], sent: { system: input.system, prompt: input.prompt } };
   };
@@ -83,9 +82,9 @@ test('without the AI, nothing is sent, also when the block is in a flow it runs'
 test('a response is attached, whole or in part', async () => {
   const { asked, aiFn } = fake();
   await run(flow([get, ai('a', { attach: true, from: 'g', path: 'ticket.title' }), ai('b', { attach: true, pick: 'body' }), ai('c', { attach: true, pick: 'header', header: 'Content-Type' })], 's>g g>a a>b b>c'), { aiFn });
-  assert.deepEqual(asked[0].attachment, { pick: 'json', name: 'title', text: 'Broken' });
+  assert.deepEqual(asked[0].attachment, { pick: 'json', names: ['ticket', 'title'], text: 'Broken' });
   assert.match(asked[1].attachment.text, /^\{"ticket"/);
-  assert.deepEqual(asked[2].attachment, { pick: 'header', name: 'Content-Type', text: 'application/json' });
+  assert.deepEqual(asked[2].attachment, { pick: 'header', names: ['Content-Type'], text: 'application/json' });
 });
 
 test('secrets are not put in the message, and are given to be masked elsewhere', async () => {
@@ -113,7 +112,7 @@ test('the calls of a run are counted together: loops, branches, second tries', a
 
   const twice = [];
   const json = flow([n('l', 'loop', { mode: 'count', count: '30' }), ai('a', { output: 'json', fields: [{ name: 'k' }] })], 's>l l>a');
-  const again = await run(json, { aiFn: async (i) => { twice.push(i.attempts); for (let k = 0; k < i.attempts; k++) i.onAttempt(); return { answer: { k: 'v' }, usage: {} }; } });
+  const again = await run(json, { aiFn: async (i) => { twice.push(i.mayRetry()); return { answer: { k: 'v' }, usage: {} }; } });
   assert.equal(again.ai.calls, MAX_AI_CALLS);
   assert.equal(twice.length, MAX_AI_CALLS / 2);
 });
@@ -127,7 +126,7 @@ test('the rows of a data file share the calls, and their use is added up', async
 });
 
 test('a Stop, or the time of the block, ends the call', async () => {
-  const never = (signals) => (i) => { i.onAttempt(); signals.push(i.signal); return new Promise(() => {}); };
+  const never = (signals) => (i) => { signals.push(i.signal); return new Promise(() => {}); };
   const signals = [];
   const runState = { paused: false, stopped: false };
   setTimeout(() => stopFlow(runState), 120);
@@ -173,4 +172,36 @@ test('what is wrong in a block', () => {
 test('the export to n8n says that it cannot take this block yet', () => {
   const f = flow([ai('a')], 's>a');
   assert.throws(() => flowToN8n({ flow: f, flows: [f], collections: [] }), /AI block/);
+});
+
+test('ten JSON blocks at the same time use the calls that are left, no more', async () => {
+  const { asked, aiFn } = fake(async () => { await new Promise((r) => setTimeout(r, 20)); return { k: 'v' }; });
+  const data = { output: 'json', fields: [{ name: 'k' }] };
+  const f = flow([n('l', 'loop', { mode: 'count', count: '10' }), ai('a', data), n('m', 'loop', { mode: 'count', count: '10', together: 10 }), ai('b', data)], 's>l l>a l.done>m m>b');
+  const out = await run(f, { aiFn });
+  assert.deepEqual([out.status, asked.length], ['passed', 20]);
+});
+
+test('a call that was not made does not count', async () => {
+  const out = await run(flow([ai('a')], 's>a'), { aiFn: async () => { throw Object.assign(new Error('too long'), { notSent: true }); } });
+  assert.deepEqual([out.status, out.ai.calls], ['failed', 0]);
+});
+
+test('a response that cannot be read takes the failure way, and no earlier answer is left', async () => {
+  const { asked, aiFn } = fake();
+  const read = { attach: true, path: 'nothing.here' };
+  const f = flow([get, ai('a'), ai('b', read), n('v', 'variable', { name: 'x', value: '{{answer}}' }), n('c', 'cleanup'), ai('d', { name: 'other' }), ai('e', { ...read, name: 'other' }), n('w', 'variable', { name: 'y', value: '{{other}}' })], 's>g g>a a>b b.failure>v c>d d>e e>w');
+  const out = await run(f, { aiFn });
+  assert.equal(asked.length, 2);
+  assert.match(step(out, 'b').message, /"nothing.here" is not in the response/);
+  assert.equal(step(out, 'v').value.text, '{{answer}}');
+  assert.equal(step(out, 'w').value.text, '{{other}}');
+});
+
+test('a secret is masked as it is written in JSON, and by the value it had before a script changed it', async () => {
+  const { asked, aiFn } = fake();
+  const tricky = 'pa"ss\\wo\nrd99';
+  const renew = n('r', 'script', { script: 'apx.environment.set("sess", "session-NEW-value"); apx.environment.set("refreshToken", "renewed-one-1");' });
+  await run(flow([renew, ai('a')], 's>r r>a'), { aiFn, environment: { pin: tricky, sess: 'session-OLD-value', refreshToken: 'renewed-one-0' }, hiddenKeys: ['pin', 'sess'] });
+  for (const value of [JSON.stringify(tricky).slice(1, -1), 'session-OLD-value', 'session-NEW-value', 'renewed-one-0', 'renewed-one-1']) assert.ok(asked[0].secretValues.includes(value), value);
 });

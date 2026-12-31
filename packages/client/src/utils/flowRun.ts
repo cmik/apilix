@@ -25,6 +25,8 @@ export interface FlowStep {
   rules?: Array<{ name: string; passed: boolean; error?: string | null }>;
   result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
   notes?: string[];
+  /** Of an AI block: what it used, and what was sent, its secrets masked. */
+  ai?: { model?: string; saved?: boolean; sent?: { system: string; prompt: string }; calls: number; inputTokens: number; outputTokens: number };
   /** The variables of the flow after the step, and those it changed elsewhere: these come first. */
   variables?: StepVariable[];
   /** Some variables, or all, are not told: there are too many. */

@@ -31,14 +31,13 @@ function createProvider(config, transport = {}) {
   /**
    * @param {{ system?: string, messages: Array<{role:'user'|'assistant', content:string}>,
    *   schema?: object|string, schemaName?: string, signal?: AbortSignal, maxTokens?: number,
-   *   validate?: (data: any) => string|null, attempts?: 1|2, onAttempt?: () => void }} req
-   *   `validate`: used instead of the schema to check the answer (what is wrong, or null). `attempts`: 1, not to ask again after an invalid answer.
+   *   validate?: (data: any) => string|null, mayRetry?: () => boolean }} req
+   *   `validate`: used instead of the schema to check the answer (what is wrong, or null). `mayRetry`: asked before a second call, after an invalid answer.
    * @returns {Promise<{ data: any, usage: {inputTokens:number, outputTokens:number}, model: string, latencyMs: number, retries: number, truncated: boolean }>}
    *   An error for an invalid answer has the `usage` it cost.
    */
   async function complete(req) {
-    const { system, messages, signal, maxTokens, validate, onAttempt } = req;
-    const last = req.attempts === 1 ? 0 : 1;
+    const { system, messages, signal, maxTokens, validate, mayRetry } = req;
     const invalid = (message, opts) => Object.assign(new AiError('INVALID_OUTPUT', message, opts), { usage });
     const schemaName = typeof req.schema === 'string' ? req.schema : req.schemaName;
     const schema = typeof req.schema === 'string' ? schemas.get(req.schema) : req.schema;
@@ -48,7 +47,6 @@ function createProvider(config, transport = {}) {
     let msgs = messages;
     for (let attempt = 0; attempt < 2; attempt++) {
       let r;
-      if (onAttempt) onAttempt();
       try {
         r = await impl.call({ config: cfg, transport, system, messages: msgs, schema, schemaName, signal, maxTokens });
       } catch (err) {
@@ -66,7 +64,7 @@ function createProvider(config, transport = {}) {
       if (r.truncated === true || (maxTokens && r.usage.outputTokens >= maxTokens - 8)) {
         throw invalid('The model response was too long and was cut off. Ask for a shorter request, without large inline content.', { truncated: true });
       }
-      if (attempt === last) {
+      if (attempt === 1 || (mayRetry && !mayRetry())) {
         throw invalid(`The model returned output that does not match the expected structure (${v.formatted})`);
       }
       msgs = [

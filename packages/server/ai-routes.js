@@ -216,7 +216,7 @@ function createAiRouter(deps = {}) {
    */
   async function flowCall({ timeoutMs, ...input }) {
     const problem = flowAiProblem();
-    if (problem) throw new ai.AiError('DISABLED', problem);
+    if (problem) throw Object.assign(new ai.AiError('DISABLED', problem), { notSent: true });
     const { settings, apiKey } = config;
     try {
       const provider = createConfiguredProvider(settings, apiKey, timeoutMs);

@@ -16,12 +16,17 @@ const RULES = 'You are one step of an automated workflow: your answer is read by
 const MAX_DATA_CHARS = 2_000_000;
 const MIN_DATA_TOKENS = 50;
 
+/** `notSent`: the provider was not called. */
+const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), { notSent: true });
+
 /**
  * What is sent, masked.
  * @param {{ system?: string, prompt: string, secretValues?: string[],
- *   attachment?: { pick: 'json'|'header'|'status'|'body', name?: string, text: string } }} input  `name`: of the header, or the last key of the path
+ *   schema?: object, variables?: boolean,
+ *   attachment?: { pick: 'json'|'header'|'status'|'body', names?: string[], text: string } }} input  `names`: the header, or the keys of the path;
+ *   `schema`: of the answer, an object whose fields can have a description; `variables`: does the message use some?
  * @param {{ maxContextTokens?: number, sendResponseBodies?: boolean }} settings
- * @returns {{ system: string, prompt: string, notes: string[] }}
+ * @returns {{ system: string, prompt: string, schema?: object, notes: string[] }}
  */
 function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
@@ -30,40 +35,42 @@ function buildFlowPrompt(input, settings = {}) {
   const system = clean(input.system);
   let prompt = clean(input.prompt);
   const notes = [];
-  const left = max - estimateTokens(RULES) - estimateTokens(system) - estimateTokens(prompt);
-  if (left < 0) throw new AiError('TOO_LARGE', `The message is about ${max - left} tokens, above the ${max} of the AI settings`);
+  const schema = input.schema && { ...input.schema, properties: Object.fromEntries(Object.entries(input.schema.properties).map(([key, p]) => [key, p.description ? { ...p, description: clean(p.description) } : p])) };
+  if (settings.sendResponseBodies === false && input.variables) notes.push('The variables of the message were sent with their values, also those taken from a response');
+  const left = max - estimateTokens(schema ? JSON.stringify(schema) : '') - estimateTokens(RULES) - estimateTokens(system) - estimateTokens(prompt);
+  if (left < 0) throw tooLarge(`The message is about ${max - left} tokens, above the ${max} of the AI settings`);
   const { attachment } = input;
   if (attachment) {
-    const { pick, name } = attachment;
+    const { pick, names = [] } = attachment;
     const text = String(attachment.text).slice(0, MAX_DATA_CHARS);
     let data;
     if (pick === 'status') data = text;
     else if (settings.sendResponseBodies === false) {
       data = clean(JSON.stringify(shapeOfText(text)));
       notes.push('Only the structure of the response was sent: the AI settings keep the content of responses here');
-    } else if (pick === 'header') data = redactContext({ response: { headers: [{ key: name, value: text }] } }, options).value.response.headers[0].value;
-    else data = name && core.isSensitiveKey(name) ? core.REDACTED : clean(text);
-    if (left < MIN_DATA_TOKENS) throw new AiError('TOO_LARGE', `There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
+    } else if (pick === 'header') data = clean(redactContext({ response: { headers: [{ key: names[0], value: text }] } }, options).value.response.headers[0].value);
+    else data = names.some((name) => core.isSensitiveKey(name)) ? core.REDACTED : clean(text);
+    if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);
     // the data cannot close its own mark
     prompt += `\n\n<data>\n${cut.text.replace(/<(\/?)data/gi, '<$1_data')}\n</data>`;
   }
-  return { system, prompt, notes };
+  return { system, prompt, ...(schema ? { schema } : {}), notes };
 }
 
 /**
- * @param {object} input  Of `buildFlowPrompt`, and `{ provider, settings, schema?, validate?, maxTokens?, attempts?, onAttempt?, signal? }`.
+ * @param {object} input  Of `buildFlowPrompt`, and `{ provider, settings, validate?, maxTokens?, mayRetry?, signal? }`.
  *   With a `schema`, `validate(data)` says what is wrong in the answer, or null.
  * @returns {Promise<{ answer: any, model: string, usage: object, latencyMs: number, truncated: boolean, notes: string[], sent: { system: string, prompt: string } }>}
  */
-async function runFlowPrompt({ provider, settings, schema, validate, maxTokens, attempts, onAttempt, signal, ...input }) {
-  const { system, prompt, notes } = buildFlowPrompt(input, settings);
+async function runFlowPrompt({ provider, settings, validate, maxTokens, mayRetry, signal, ...input }) {
+  const { system, prompt, schema, notes } = buildFlowPrompt(input, settings);
   const r = await provider.complete({
     system: system ? `${RULES}\n\n${system}` : RULES,
     messages: [{ role: 'user', content: prompt }],
     ...(schema ? { schema, schemaName: 'answer', validate } : {}),
-    maxTokens, attempts, onAttempt, signal,
+    maxTokens, mayRetry, signal,
   });
   return { answer: r.data, model: r.model, usage: r.usage, latencyMs: r.latencyMs, truncated: r.truncated === true, notes, sent: { system, prompt } };
 }
