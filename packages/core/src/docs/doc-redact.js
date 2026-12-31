@@ -522,6 +522,7 @@ function applyEdits(text, edits) {
  * linear.
  */
 function resyncEdits(text, names = isSensitiveKey, keep) {
+  if (typeof text !== 'string') return []; // an object can claim any length
   const n = text.length;
   const edits = [];
   let covered = 0;
@@ -545,6 +546,7 @@ function resyncEdits(text, names = isSensitiveKey, keep) {
 }
 
 function redactJsonLike(text, names, keep) {
+  if (typeof text !== 'string') return redactJsonLike(String(text), names, keep);
   const first = applyEdits(text, scanJsonLike(text, 0, false, false, names, keep).edits);
   return applyEdits(first, resyncEdits(first, names, keep));
 }

@@ -32,6 +32,7 @@ export default function AiConsentModal({ destination, onAccept, onCancel }: Prop
           </p>
           <ul className="list-disc pl-4 space-y-1">
             <li>Sent: method, URL, headers, body, scripts, response status/headers/body and variable <em>names</em>.</li>
+            <li>If you also turn on the AI blocks of flows: a flow you run calls the AI by itself, and sends the <em>values</em> of the variables written in its messages.</li>
             <li>Masked first: values of variables marked secret are never sent, and credential-looking values (tokens, passwords, cookies, API keys) are replaced by <code className="text-slate-300">&lt;redacted&gt;</code>.</li>
             <li>Nothing is sent until you use an AI feature. You can review the exact payload with “See what will be sent”.</li>
             <li>Apilix keeps a local usage log (feature, model, token counts) without any prompt or reply content.</li>

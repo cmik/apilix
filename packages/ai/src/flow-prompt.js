@@ -100,4 +100,4 @@ async function runFlowPrompt({ provider, settings, validate, maxTokens, mayRetry
   return { answer: r.data, model: r.model, usage: r.usage, latencyMs: r.latencyMs, truncated: r.truncated === true, notes, sent: { system, prompt } };
 }
 
-module.exports = { buildFlowPrompt, runFlowPrompt };
+module.exports = { FLOW_RULES: RULES, buildFlowPrompt, runFlowPrompt };

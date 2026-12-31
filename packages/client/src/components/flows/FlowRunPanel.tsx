@@ -3,7 +3,7 @@ import { useApp } from '../../store';
 import { rowSecrets } from '../../utils/flowData';
 import FlowRows from './FlowRows';
 import { buildAllSecretValues, maskSecrets } from '../../utils/secretMask';
-import { blockOf, branchOf, isActive, isInner, orderSteps, shownFlowRun, type FlowRun, type FlowStep, type PausedAt, type StepVariable } from '../../utils/flowRun';
+import { blockOf, branchOf, isActive, isInner, orderSteps, shownFlowRun, withAi, type FlowRun, type FlowStep, type PausedAt, type StepVariable } from '../../utils/flowRun';
 import { allDescendants } from '../../utils/childRequests';
 import BlockedDomainsNotice from '../BlockedDomainsNotice';
 import UntrustedCertificateNotice from '../UntrustedCertificateNotice';
@@ -50,6 +50,32 @@ function StepVariables({ step, mask }: { step: Pick<FlowStep, 'variables' | 'var
   );
 }
 
+/** What an AI block used and sent. */
+function AiDetail({ ai, mask }: { ai: NonNullable<FlowStep['ai']>; mask: (text: string) => string }) {
+  const [open, setOpen] = useState(false);
+  const text = 'max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200';
+  if (ai.saved) return <p className="text-slate-400">Its saved answer: the AI was not called.</p>;
+  return (
+    <>
+      <p className="text-slate-400">{ai.model && <><span className="text-fuchsia-300">{ai.model}</span> · </>}{tokensOf(ai)}{ai.calls > 1 && ` · ${ai.calls} calls`}</p>
+      {ai.sent && (
+        <div>
+          <button type="button" className="text-[11px] font-medium text-slate-400 hover:text-slate-200" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? '▾' : '▸'} What was sent</button>
+          {open && <div className="mt-1 space-y-2">{ai.sent.system && <Section title="Instructions"><pre className={text}>{mask(ai.sent.system)}</pre></Section>}<Section title="Message"><pre className={text}>{mask(ai.sent.prompt)}</pre></Section></div>}
+        </div>
+      )}
+    </>
+  );
+}
+const tokensOf = (ai: { inputTokens: number; outputTokens: number }) => `${ai.inputTokens.toLocaleString()} tokens sent, ${ai.outputTokens.toLocaleString()} received`;
+
+/** Of the whole run, the flows it runs and all its rows included. */
+function aiTotal(run: FlowRun): string {
+  // the history keeps the steps, not the total
+  const used = run.ai ?? (run.data ? run.data.rows.flatMap(r => r.steps) : run.steps).reduce(withAi, undefined);
+  return used ? ` · AI: ${used.calls} call${used.calls === 1 ? '' : 's'}, ${tokensOf(used)}` : '';
+}
+
 const placeOf = (path: FlowStep['path']) => path.map(l => (l.flow !== undefined ? `in ${l.flow}` : l.cleanup ? 'cleanup' : l.branch ? `branch ${l.branch}` : `turn ${l.turn} of ${l.of}`)).join(', ');
 
 /** Where the run is paused, with the variables of that moment. */
@@ -87,9 +113,10 @@ function StepDetail({ step, mask, tab, onTab, onOpenRequest }: { step: FlowStep;
       )}
       {told && tab === 'variables' ? <StepVariables step={step} mask={mask} /> : <>
       {step.message && <p className={step.ok ? 'text-slate-300' : 'text-red-400'}>{mask(step.message)}</p>}
-      {step.value && <Section title={`{{${step.value.name}}}`}><pre className="whitespace-pre-wrap break-all rounded bg-slate-950 p-2 font-mono text-slate-200">{mask(step.value.text) || '(empty)'}</pre></Section>}
+      {step.value && <Section title={`{{${step.value.name}}}`}><pre className={`max-h-80 overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-2 font-mono text-slate-200 ${step.ai ? 'break-words' : 'break-all'}`}>{mask(step.ai?.answer ?? step.value.text) || '(empty)'}</pre></Section>}
       {step.returned && <Section title="Given back"><dl className="space-y-0.5 font-mono text-[11px]">{step.returned.map(v => <div key={v.name} className="break-all"><dt className="inline text-slate-400">{v.name}: </dt><dd className="inline text-slate-200">{mask(v.text) || '(empty)'}</dd></div>)}</dl></Section>}
       {step.rules && <Section title={`Rules: ${step.out}`}><ul className="space-y-0.5">{step.rules.map((rule, i) => <li key={i} className={rule.passed ? 'text-emerald-400' : 'text-red-400'}>{rule.passed ? '✓' : '✗'} {mask(rule.name)}{rule.error && <span className="text-slate-400"> — {mask(rule.error)}</span>}</li>)}</ul></Section>}
+      {step.ai && <AiDetail ai={step.ai} mask={mask} />}
       {step.notes?.map(n => <p key={n} className="text-amber-300">{n}</p>)}
       {r && (
         <>
@@ -178,7 +205,7 @@ export default function FlowRunPanel({ run: whole, focusNode, height, phone = fa
       <div className="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5 text-xs">
         <span role="status" className={`font-semibold capitalize ${TONE[whole.status]}`} data-testid="flow-status">{whole.stoppedAt && whole.status === 'running' && !whole.cleaning ? 'stopping' : whole.cleaning && whole.status === 'running' ? 'cleaning up' : whole.status}</span>
         {run.past && <span className="shrink-0 text-slate-300" data-testid="flow-past">Run of {new Date(run.startedAt).toLocaleString()}</span>}
-        <span className="min-w-0 truncate text-slate-400" title={mask(whole.message)}>{whole.data ? `${whole.data.rows.length} of ${whole.data.total} row${whole.data.total === 1 ? '' : 's'} · ${whole.data.file}` : `${whole.steps.length} step${whole.steps.length === 1 ? '' : 's'}`} · {whole.durationMs} ms{whole.message ? ` · ${mask(whole.message)}` : ''}</span>
+        <span className="min-w-0 truncate text-slate-400" title={mask(whole.message)}>{whole.data ? `${whole.data.rows.length} of ${whole.data.total} row${whole.data.total === 1 ? '' : 's'} · ${whole.data.file}` : `${whole.steps.length} step${whole.steps.length === 1 ? '' : 's'}`} · {whole.durationMs} ms{aiTotal(whole)}{whole.message ? ` · ${mask(whole.message)}` : ''}</span>
         <button type="button" aria-label="Close the results" disabled={isActive(whole)} className="ml-auto p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30" onClick={onClose}><Svg d={ICON.close} className="h-3.5 w-3.5" /></button>
       </div>
       {byCollection.map(([collectionId, hosts]) => <BlockedDomainsNotice key={collectionId} hosts={[...hosts]} collectionId={collectionId} />)}

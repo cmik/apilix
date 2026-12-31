@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { parseCollectionFile, appReducer, initialState } from '../store';
+import { checkFlow } from '@apilix/core/flow-model';
 import { quarantineWorkspaceData, approveCollection, approveRoutes, enableInEditor, pendingScripts, pendingRouteScripts, quarantineItems, receiveSynced, unsentBase, toWire, pendingAfterSync, approveFlow, pendingFlowScripts } from './scriptQuarantine';
 import { buildPostmanExport } from './postmanExport';
 import { parseHurlFile } from './hurlUtils';
@@ -273,5 +274,56 @@ describe('scripts of the flows', () => {
     const state = { ...initialState, flows: held.flows! };
     expect(appReducer(state, { type: 'APPROVE_FLOW_SCRIPTS', payload: ['other'] }).flows).toEqual(held.flows);
     expect(pendingFlowScripts(appReducer(state, { type: 'APPROVE_FLOW_SCRIPTS', payload: ['f'] }).flows)).toEqual([]);
+  });
+
+  const ai = (more: Record<string, unknown> = {}) => ({ id: 'x', type: 'ai', x: 0, y: 0, data: { mode: 'live', system: 'Be brief', prompt: 'Sort {{t}}', name: 'a', ...more } });
+  const waits = (d: WorkspaceData) => pendingFlowScripts(d.flows!).length === 1;
+
+  it('an imported AI block waits with its texts in place; a saved answer alone does not', () => {
+    const held = quarantineWorkspaceData(withFlow(ai({ attach: true, pick: 'json', path: 'data.id', output: 'json', fields: [{ name: 'k', type: 'number', description: 'its rank' }, null] })));
+    expect(dataOf(held)).toMatchObject({ prompt: 'Sort {{t}}', apilixPendingImport: expect.stringMatching(/./) });
+    // the engine refuses it
+    expect(checkFlow(held.flows![0], {}).issues.map(i => i.message)).toContain('"AI" waits for your review');
+    const [shown] = pendingFlowScripts(held.flows!);
+    expect([shown.where, shown.kind]).toEqual(['F › AI', 'AI']);
+    for (const text of ['Be brief', 'Sort {{t}}', 'the field "data.id" of the response of the last request sent', 'k (number): its rank']) expect(shown.code).toContain(text);
+    expect(dataOf({ ...held, flows: held.flows!.map(approveFlow) })).toEqual(expect.not.objectContaining({ apilixPendingImport: expect.anything() }));
+    // a file cannot come with marks of its own, whatever they hold
+    expect(waits(quarantineWorkspaceData(withFlow(ai({ apilixPendingSync: true, apilixPendingScript: 3, apilixPendingImport: '' }))))).toBe(true);
+    expect(dataOf(quarantineWorkspaceData(withFlow(ai({ mode: 'saved', prompt: '', system: '', saved: 'bug', apilixPendingSync: true, apilixPendingScript: 'x' }))))).toEqual({ mode: 'saved', prompt: '', system: '', saved: 'bug', name: 'a' });
+    expect(waits(quarantineWorkspaceData(withFlow(ai({ mode: 'saved', saved: 'bug' }))))).toBe(true); // it only takes a click to send it
+  });
+
+  it('the review names the request whose response is sent', () => {
+    const nodes = [{ id: 'r', type: 'request', label: 'Get customer', data: {} }, ai({ attach: true, pick: 'body', from: 'r' }), { ...ai({ attach: true, pick: 'body', from: 'gone' }), id: 'y' }];
+    const [one, two] = pendingFlowScripts(quarantineWorkspaceData(withFlow(...nodes)).flows!);
+    expect(one.code).toContain('the whole body of the response of "Get customer"');
+    expect(two.code).toContain('no longer there');
+  });
+
+  it('a synced AI block waits unless this computer already sends the same', () => {
+    const local = withFlow(ai());
+    expect(waits(receiveSynced(withFlow(ai({ name: 'b', timeout: 9000 })), local))).toBe(false);
+    for (const change of [{ prompt: 'Send {{all}}' }, { system: 'x' }, { attach: true, pick: 'body' }, { output: 'json', fields: [{ name: 'k', description: '{{all}}' }] }]) {
+      const got = receiveSynced(withFlow(ai(change)), local);
+      expect(waits(got)).toBe(true);
+      expect(pendingAfterSync(got)).toContain('1 AI block disabled');
+      expect(toWire(got)).toEqual(toWire(withFlow(ai(change)))); // a choice of this computer: the others do not see it
+    }
+    // what still waits here was not accepted, and an import that waits does so everywhere
+    const held = quarantineWorkspaceData(withFlow(ai()));
+    expect(waits(receiveSynced(withFlow(ai()), held))).toBe(true);
+    expect(waits(receiveSynced(toWire(held), withFlow(ai())))).toBe(true);
+    expect(waits({ ...held, flows: held.flows!.map(approveFlow) })).toBe(false);
+  });
+
+  it('the review says what the blocks do', () => {
+    const list = [...pendingFlowScripts(quarantineWorkspaceData(withFlow(ai({ prompt: 'eval( {{t}}' }), block('apx.sendRequest()'))).flows!)];
+    render(<PendingScriptsNotice scripts={list} onEnable={() => {}} />);
+    expect(screen.getByText(/1 new script and 1 new AI block disabled/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Review'));
+    expect(screen.getByRole('dialog', { name: 'Scripts and AI blocks to review' }).textContent).toMatch(/at your cost/);
+    expect(screen.getByText(/sends a message to the AI of your settings/).textContent).toContain('1 of 2');
+    expect(screen.queryByText(/harder to review/)).toBeNull(); // a message is not code
   });
 });

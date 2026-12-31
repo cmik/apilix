@@ -15,6 +15,8 @@ interface VarInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>
   value: string;
   onChange: (value: string) => void;
   variableSuggestions?: VariableSuggestion[];
+  /** A text of several lines: this many are shown. */
+  rows?: number;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -32,8 +34,11 @@ export default function VarInput({
   onBlur,
   className,
   type,
+  rows,
   ...rest
 }: VarInputProps) {
+  // the same events and the same caret: only the element differs
+  const Box = (rows ? 'textarea' : 'input') as 'input';
   const isPassword = type === 'password';
   const [revealed, setRevealed] = useState(false);
   // Never carry a revealed state over when the field switches between secret and plain.
@@ -116,8 +121,9 @@ export default function VarInput({
 
   return (
     <div className="relative flex-1 min-w-0">
-      <input
+      <Box
         ref={inputRef}
+        {...(rows ? { rows } : {})}
         value={value}
         onChange={e => {
           onChange(e.target.value);
@@ -125,7 +131,7 @@ export default function VarInput({
         }}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
-        type={isPassword && revealed ? 'text' : type}
+        type={rows ? undefined : isPassword && revealed ? 'text' : type}
         // The input must always fill its wrapper: otherwise it keeps its intrinsic width, overflows the
         // (positioned) wrapper in narrow rows and paints over the sibling buttons (lock, delete…).
         className={`${className ?? ''} w-full min-w-0${isPassword ? ' pr-8' : ''}`}

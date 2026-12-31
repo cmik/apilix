@@ -1423,7 +1423,7 @@ export interface WorkspaceSnapshot {
 
 export type AiProviderKind = 'anthropic' | 'openai-compat' | 'azure-openai';
 export type AiFeatureKey =
-  | 'nlGenerate' | 'assertSuggest' | 'diagnose' | 'scriptAssist' | 'docDescribe' | 'dataGen' | 'smartImport';
+  | 'nlGenerate' | 'assertSuggest' | 'diagnose' | 'scriptAssist' | 'docDescribe' | 'dataGen' | 'smartImport' | 'flowAi';
 export type AiRequestKey = AiFeatureKey | 'test' | 'preview';
 /** `needs-reentry`: the stored key could not be decrypted on this machine; `unavailable`: no OS keychain. */
 export type AiKeyStatus = 'none' | 'ok' | 'needs-reentry' | 'session-only' | 'unavailable';

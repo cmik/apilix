@@ -243,6 +243,22 @@ function createAiRouter(deps = {}) {
     return aiUnavailable ? { aiUnavailable } : { aiFn: flowCall };
   };
 
+  /** What an AI block would send, with the settings of the screen: those of the server are only there once the AI is on. */
+  router.previewFlow = (input, settings) => {
+    const { schema, ...built } = ai.buildFlowPrompt(input, limitsOf(settings));
+    const text = schema ? JSON.stringify(schema, null, 2) : '';
+    return { ...built, rules: ai.FLOW_RULES, ...(text ? { schema: text } : {}), estimatedTokens: [ai.FLOW_RULES, built.system, built.prompt, text].reduce((n, t) => n + Math.ceil(t.length / 4), 0) };
+  };
+  function limitsOf(settings) {
+    const base = (config && config.settings) || {};
+    const override = settings && typeof settings === 'object' ? settings : {};
+    return {
+      maxContextTokens: Number.isInteger(override.maxContextTokens) ? override.maxContextTokens : base.maxContextTokens,
+      redactSecrets: typeof override.redactSecrets === 'boolean' ? override.redactSecrets : base.redactSecrets,
+      sendResponseBodies: typeof override.sendResponseBodies === 'boolean' ? override.sendResponseBodies : base.sendResponseBodies,
+    };
+  }
+
   /**
    * Run one AI call under the shared guards: enabled + key, one request at a time,
    * abort on client disconnect, uniform logging and error mapping.
@@ -542,13 +558,7 @@ function createAiRouter(deps = {}) {
     if ((variables !== undefined && !Array.isArray(variables)) || (secretValues !== undefined && !Array.isArray(secretValues))) {
       return res.status(400).json({ error: 'variables and secretValues must be arrays', code: 'BAD_REQUEST' });
     }
-    const base = (config && config.settings) || {};
-    const override = settings && typeof settings === 'object' ? settings : {};
-    const merged = {
-      maxContextTokens: Number.isInteger(override.maxContextTokens) ? override.maxContextTokens : base.maxContextTokens,
-      redactSecrets: typeof override.redactSecrets === 'boolean' ? override.redactSecrets : base.redactSecrets,
-      sendResponseBodies: typeof override.sendResponseBodies === 'boolean' ? override.sendResponseBodies : base.sendResponseBodies,
-    };
+    const merged = limitsOf(settings);
     const variablesMeta = (variables || []).slice(0, 500)
       .filter(v => v && typeof v.name === 'string')
       .map(v => ({ name: v.name.slice(0, 200), scope: typeof v.scope === 'string' ? v.scope.slice(0, 40) : undefined, secret: v.secret === true }));

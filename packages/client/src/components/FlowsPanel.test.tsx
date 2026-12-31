@@ -13,7 +13,8 @@ vi.mock('../api', async (original) => ({ ...(await original<object>()), ...api }
 import FlowsPanel from './FlowsPanel';
 import { loadSchedulesFor, resetScheduleStore, setSchedules } from '../utils/scheduleStore';
 import { showFlowsUsing } from '../utils/flowUse';
-import BlockSettings from './flows/BlockSettings';
+import { DEFAULT_AI_SETTINGS } from '../utils/aiDefaults';
+import BlockSettings, { type BlockSettingsProps } from './flows/BlockSettings';
 import FlowDocsDialog from './flows/FlowDocsDialog';
 
 beforeAll(() => {
@@ -35,7 +36,7 @@ function App({ flows, more = {} }: { flows: ApilixFlow[]; more?: object }) {
     if (a.type === 'FLOW_DELETE') return s.filter(f => f.id !== a.payload);
     return s;
   }, flows);
-  ctx.current = { dispatch: a => (a.type === 'SCHEDULE_FLOW' ? sent(a) : a.type === 'ADD_CONSOLE_LOG' ? consoleLog(a.payload) : dispatch(a)), state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ...more } as unknown as AppState };
+  ctx.current = { dispatch: a => (a.type === 'SCHEDULE_FLOW' ? sent(a) : a.type === 'ADD_CONSOLE_LOG' ? consoleLog(a.payload) : dispatch(a)), state: { activeWorkspaceId: `w${workspace}`, flows: state, collections: [], environments: [], activeEnvironmentId: null, globalVariables: {}, collectionVariables: {}, settings: {}, ai: { settings: DEFAULT_AI_SETTINGS }, ...more } as unknown as AppState };
   return <FlowsPanel />;
 }
 
@@ -149,7 +150,7 @@ describe('the list of flows', () => {
   it('a Wait until block: its rules read its own response, its limits are checked', () => {
     const onPatch = vi.fn();
     const node = { id: 'w', type: 'wait' as const, x: 0, y: 0, data: { collectionId: '', requestId: '', rules: [{ on: 'response', from: '', assertion: { type: 'status', op: 'class', value: '2xx' } }], interval: 2000, timeout: 60000 } };
-    render(<BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    render(<BlockSettings ai={{ state: 'ready', onPreview: () => {} }} onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Choose…' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Response of')).toBeNull();
     fireEvent.change(screen.getByLabelText('For at most (seconds)'), { target: { value: '90' } });
@@ -340,10 +341,10 @@ describe('the list of flows', () => {
 });
 
 describe('the settings of a block', () => {
-  function Form({ type, data }: { type: 'condition' | 'delay' | 'loop'; data: Record<string, unknown> }) {
+  function Form({ type, data, ai = { state: 'ready', onPreview: () => {} } }: { type: 'condition' | 'delay' | 'loop' | 'ai'; data: Record<string, unknown>; ai?: BlockSettingsProps['ai'] }) {
     const [d, setD] = useState(data);
     seen = d;
-    return <BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
+    return <BlockSettings ai={ai} onBreakpoint={() => {}} onNote={() => {}} node={{ id: 'n', type, x: 0, y: 0, data: d }} requestBlocks={[]} collections={[]} environments={[]} flows={[]} onOpenFlow={() => {}} suggestions={[]} problems={[]} bodyOf={() => '{"data":{"items":[1]}}'} onPatch={p => setD(x => ({ ...x, ...p }))} onLabel={() => {}} onOpenRequest={() => {}} />;
   }
   let seen: Record<string, any> = {};
 
@@ -361,10 +362,44 @@ describe('the settings of a block', () => {
     expect(seen.rules).toEqual([]);
   });
 
+  it('an AI block: its message, the fields of its answer, and the answer it keeps', () => {
+    const data = { mode: 'live', prompt: '', name: 'answer', output: 'text' };
+    const preview = vi.fn();
+    const { rerender } = render(<Form type="ai" data={data} ai={{ state: 'off', onPreview: preview }} />);
+    expect(screen.getByRole('note').textContent).toMatch(/not turned on/);
+    expect(screen.getByRole('button', { name: /See what is sent/ })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Sort {{t}}' } });
+    expect(screen.getByLabelText('Message').tagName).toBe('TEXTAREA');
+    fireEvent.click(screen.getByRole('button', { name: /See what is sent/ }));
+    expect(preview).toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Add a response to the message'));
+    expect(screen.getByLabelText('Response of')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Form of the answer'), { target: { value: 'json' } });
+    fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'kind' } });
+    expect(screen.getByText('{{answer.kind}}')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Remove field'));
+    expect(seen).toMatchObject({ prompt: 'Sort {{t}}', attach: true, output: 'json', fields: [] });
+    rerender(<Form type="ai" data={data} ai={{ state: 'ready', answer: '{"kind":"bug"}', onPreview: preview }} />);
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the answer of the last run' }));
+    expect(seen).toMatchObject({ mode: 'saved', saved: '{"kind":"bug"}' });
+    expect(screen.queryByLabelText('Message')).toBeNull();
+    // one the flow could not hold would keep it from running
+    rerender(<Form type="ai" data={data} ai={{ state: 'ready', answer: 'x'.repeat(20001), onPreview: preview }} />);
+    expect(screen.getByText(/too long to be saved/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use the answer of the last run' })).toBeNull();
+  });
+
+  it('an AI block that waits for a review can be read, not changed', () => {
+    render(<Form type="ai" data={{ mode: 'live', prompt: 'x', name: 'a', apilixPendingImport: 'review' }} />);
+    expect(screen.getByLabelText('Message')).toBeDisabled();
+    expect(screen.getByText(/press Review/)).toBeInTheDocument();
+  });
+
   it('an input has its name and its value on two lines, and can be removed', () => {
     const onPatch = vi.fn();
     const node = { id: 's', type: 'start' as const, x: 0, y: 0, data: { inputs: [{ name: 'id', value: '42' }, { name: 'url', value: 'https://example.com' }] } };
-    render(<BlockSettings onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
+    render(<BlockSettings ai={{ state: 'ready', onPreview: () => {} }} onBreakpoint={() => {}} onNote={() => {}} node={node} requestBlocks={[]} collections={[]} environments={[]} flows={[]} suggestions={[]} problems={[]} bodyOf={() => undefined} onPatch={onPatch} onLabel={vi.fn()} onOpenRequest={vi.fn()} onOpenFlow={vi.fn()} />);
     const row = within(screen.getByRole('group', { name: 'Input 2' }));
     expect(row.getByText('Default value')).toBeInTheDocument();
     // side by side in this narrow panel, the name left no room for the value and the cross

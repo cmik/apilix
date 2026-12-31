@@ -9,6 +9,8 @@ export const MAX_EDGES: number;
 export const MAX_NAME: number;
 export const MAX_DESCRIPTION: number;
 export const MAX_NOTE: number;
+/** Characters of a value, of a message to the AI, of its saved answer. */
+export const MAX_VALUE: number;
 export const MAX_VALUE_NOTE: number;
 export const MAX_RULES: number;
 export const MAX_INPUTS: number;
@@ -21,6 +23,11 @@ export const MAX_CASES: number;
 export const MAX_CASE_NAME: number;
 export const MAX_FLOW_LEVELS: number;
 export const MAX_SCRIPT: number;
+/** Of an AI block: the fields of its answer, its length, how long to wait for it. */
+export const MAX_FIELDS: number;
+export const MAX_ANSWER_TOKENS: number;
+export const MIN_AI_MS: number;
+export const MAX_AI_MS: number;
 export const MAX_RETRIES: number;
 export const MAX_WAIT_MS: number;
 /** Of a Wait until block, in milliseconds: between two requests, and in all. */

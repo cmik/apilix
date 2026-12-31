@@ -377,3 +377,14 @@ test('turns at the same time keep the codes of their errors; a first try is coun
   const out = await run(flow([ai('a', { timeout: 1000 })], 's>a'), { aiFn: slow });
   assert.deepEqual(out.ai, { calls: 2, inputTokens: 7000, outputTokens: 500 });
 });
+
+test('the app gets the answer in full, unless it holds a secret; the others do not', async () => {
+  const long = 'x '.repeat(400) + 'end';
+  const f = flow([ai('a')], 's>a');
+  assert.equal(step(await run(f, { aiFn: fake(long).aiFn }, { tellVariables: true }), 'a').ai.answer, long);
+  assert.equal(step(await run(f, { aiFn: fake(long).aiFn }), 'a').ai.answer, undefined);
+  const told = step(await run(f, { aiFn: fake(`${long} S3cretPin-9`).aiFn, environment: { pin: 'S3cretPin-9' }, hiddenKeys: ['pin'] }, { tellVariables: true }), 'a');
+  assert.equal(told.ok, true);
+  assert.equal(told.ai.answer, undefined);
+  assert.equal(step(await run(flow([ai('a', { mode: 'saved', saved: long })], 's>a'), {}, { tellVariables: true }), 'a').ai.answer, undefined);
+});

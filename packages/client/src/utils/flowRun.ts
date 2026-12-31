@@ -26,7 +26,7 @@ export interface FlowStep {
   result?: RunnerIterationResult & { skipped?: boolean; warnings?: string[]; collectionId?: string };
   notes?: string[];
   /** Of an AI block: what it used, and what was sent, its secrets masked. */
-  ai?: { model?: string; saved?: boolean; sent?: { system: string; prompt: string }; calls: number; inputTokens: number; outputTokens: number };
+  ai?: { model?: string; saved?: boolean; sent?: { system: string; prompt: string }; /** In full, when it holds no secret. */ answer?: string; calls: number; inputTokens: number; outputTokens: number };
   /** The variables of the flow after the step, and those it changed elsewhere: these come first. */
   variables?: StepVariable[];
   /** Some variables, or all, are not told: there are too many. */
@@ -98,7 +98,12 @@ export interface FlowRun {
   seen?: string[];
   /** Values typed for this run that its results do not show. */
   secrets?: string[];
+  /** What its AI blocks used so far, all rows included. */
+  ai?: AiUse;
 }
+export interface AiUse { calls: number; inputTokens: number; outputTokens: number }
+/** This total with the step added. */
+export const withAi = (sum: AiUse | undefined, { ai }: Pick<FlowStep, 'ai'>): AiUse | undefined => (ai && ai.calls > 0 ? { calls: (sum?.calls ?? 0) + ai.calls, inputTokens: (sum?.inputTokens ?? 0) + ai.inputTokens, outputTokens: (sum?.outputTokens ?? 0) + ai.outputTokens } : sum);
 
 /** Characters of response bodies kept for one run; the oldest go first. */
 export const MAX_KEPT_BODIES = 30_000_000;
@@ -236,14 +241,15 @@ export function applyFlowEvent(run: FlowRun, event: string, data: unknown): Flow
   }
   if (event === 'step-end') {
     const step = data as FlowStep;
-    if (isInner(step)) return { ...now, steps: trimBodies([...run.steps, step]) };
+    const ai = withAi(run.ai, step);
+    if (isInner(step)) return { ...now, ai, steps: trimBodies([...run.steps, step]) };
     const was = run.nodes.get(step.nodeId);
     const active = Math.max(0, (was?.active ?? 0) - 1);
     const failed = !step.ok || (was?.failed === true && (was.active ?? 0) > 0);
     // the status shown is that of the failure, when there was one
     const status = step.ok && failed ? was?.status : step.result?.status;
     return {
-      ...now,
+      ...now, ai,
       steps: trimBodies([...run.steps, step]),
       nodes: new Map(run.nodes).set(step.nodeId, { state: active > 0 ? 'running' : failed ? 'failed' : 'ok', active, failed, count: (was?.count ?? 0) + (step.type === 'loop' && step.out === 'done' ? 0 : 1), /* the turns of a loop, not its end */ ms: step.durationMs, ...(typeof status === 'number' && status > 0 ? { status } : {}) }),
       taken: step.out ? new Set(run.taken).add(`${step.out} ${step.nodeId}`) : run.taken,

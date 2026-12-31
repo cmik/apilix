@@ -1,7 +1,7 @@
 import type { AiFeatureKey, AiSettings } from '../types';
 
 export const AI_FEATURE_KEYS: AiFeatureKey[] = [
-  'nlGenerate', 'assertSuggest', 'diagnose', 'scriptAssist', 'docDescribe', 'dataGen', 'smartImport',
+  'nlGenerate', 'assertSuggest', 'diagnose', 'scriptAssist', 'docDescribe', 'dataGen', 'smartImport', 'flowAi',
 ];
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -20,6 +20,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
     docDescribe: false,
     dataGen: false,
     smartImport: false,
+    flowAi: false,
   },
 };
 

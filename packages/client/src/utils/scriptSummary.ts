@@ -8,6 +8,7 @@ export interface ScriptSignal { id: string; label: string; scripts: number }
 
 const SIGNALS: Array<{ id: string; label: string; words: string[] }> = [
   { id: 'send', label: 'sends requests of its own', words: ['sendRequest', 'executeRequest'] },
+  { id: 'ai', label: 'sends a message to the AI of your settings, at your cost', words: [] },
   { id: 'variables', label: 'reads or changes variables', words: ['environment', 'globals', 'collectionVariables', 'apx.collection', 'pm.collection', 'variables', 'iterationData', 'apx.flow', 'pm.flow'] },
   { id: 'database', label: 'reads or changes a database', words: ['.db.', 'mongoQuery', 'redisCommand', 'dynamoOperation'] },
   { id: 'request', label: 'reads or changes the request being sent', words: ['apx.request', 'pm.request'] },
@@ -17,6 +18,6 @@ const SIGNALS: Array<{ id: string; label: string; words: string[] }> = [
 
 export function summarizeScripts(scripts: PendingScript[]): ScriptSignal[] {
   return SIGNALS
-    .map(({ id, label, words }) => ({ id, label, scripts: scripts.filter((s) => (id === 'database' && s.kind === 'MongoDB') || words.some((w) => s.code.includes(w))).length }))
+    .map(({ id, label, words }) => ({ id, label, scripts: scripts.filter((s) => (s.kind === 'AI' ? id === 'ai' : (id === 'database' && s.kind === 'MongoDB') || words.some((w) => s.code.includes(w)))).length }))
     .filter((s) => s.scripts > 0);
 }

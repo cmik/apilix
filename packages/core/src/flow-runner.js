@@ -1149,6 +1149,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
           setVariable(name, value, secret, untoldToo);
           return { name, text: secret || untoldToo || quotesInput(value, '') ? DOTS : shown(value) };
         });
+        // in full for the app, which can keep it in the block: a run has few of them
+        if (options.tellVariables && d.mode !== 'saved' && !show.some((v) => v.text === DOTS)) extra.ai.answer = text;
         return { out: 'success', value: show[0], ...(show.length > 1 ? { returned: show.slice(1) } : {}), ...extra };
       },
       async parallel(node, step) {
@@ -1371,13 +1373,15 @@ async function executePreparedFlowRun(prepared, options = {}) {
     return { walk, clean, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
+  // of a preview: the variables an AI block had answered
+  for (const name of options.aiAnswers || []) if (isObject(payload.variables) && has(payload.variables, name)) noteAnswer(name, payload.variables[name]);
   for (const scope of [payload.environment, payload.globals, payload.variables, ...startCollectionVariables.values(), ...collectionDefaults.values()]) if (isObject(scope)) keepAllForAi(scope);
   send('run-id', { runId });
   const given = isObject(payload.inputs) ? payload.inputs : {};
   for (const [name, value] of Object.entries(isObject(payload.variables) ? payload.variables : {})) askSecret(name, value);
   const lane = createLane({
     environment: payload.environment || {}, globals: payload.globals || {}, cookies: payload.cookies || {}, collectionVariables: startCollectionVariables,
-    flowVars: isObject(payload.variables) ? payload.variables : {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph: mainGraph,
+    flowVars: isObject(payload.variables) ? payload.variables : {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: options.lastResponse, lastCollection: undefined, halt: root, budget: mainBudget, around: [], graph: mainGraph,
     call: { inputs: new Map(Object.entries(given).map(([name, value]) => [name, { value: String(value) }])), trail: [], finish },
   });
   const ended = await lane.walk(mainGraph.start);

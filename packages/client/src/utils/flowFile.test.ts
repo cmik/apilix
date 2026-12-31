@@ -37,7 +37,7 @@ describe('the file of a flow', () => {
     expect(plan.flows[0].id).not.toBe('f1');
     expect(plan.flows[0].nodes[2].data.flowId).toBe(plan.flows[1].id);
     expect(plan.schemas?.map(s => s.name)).toEqual(['Order']);
-    expect(plan.scripts).toBe(2);
+    expect(plan.waiting).toHaveLength(2);
     expect(c.event).toBeUndefined();
     expect(plan.flows[0].nodes[3].data.script).toBeUndefined();
     expect(plan.notes).toHaveLength(2);
@@ -124,7 +124,7 @@ describe('the file of a flow', () => {
   it('exports a script that waits for a review as it was received', () => {
     const waiting = { ...flow, nodes: [node('s', 'start'), node('x', 'script', { collectionId: '', apilixPendingScript: 'let a = 1' })] };
     expect(fileOf({}, state({ flows: [waiting] })).flow.nodes[1].data).toEqual({ collectionId: '', apilixPendingScript: 'let a = 1' });
-    expect(planFlowImport(fileOf({}, state({ flows: [waiting] })), state()).scripts).toBe(1);
+    expect(planFlowImport(fileOf({}, state({ flows: [waiting] })), state()).waiting).toHaveLength(1);
   });
 
   it('is refused when it is not one, or when there is no room', () => {
