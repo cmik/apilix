@@ -12,7 +12,7 @@ test('the message and the response are masked, by value and by name', () => {
   const all = `${r.system} ${r.prompt}`;
   for (const secret of ['S3cretValue', 'abcdefghijkl123', 'pw-123456']) assert.ok(!all.includes(secret), secret);
   assert.match(r.prompt, /<data>\n[\s\S]*"title":\s*"Hi"[\s\S]*\n<\/data>$/);
-  assert.deepEqual(r.notes, []);
+  assert.deepEqual(r.notes.map((x) => /looks like a credential/.test(x)), [true]);
 });
 
 test('a header and a part of the JSON go by their name', () => {
@@ -99,7 +99,7 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
 });
 
 test('a hostile response is read in a short time', () => {
-  for (const s of ['<password>', '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+  for (const s of ['<password>', '<name>key</name><value>', '\'a\':\'', 'password:\n ', ' key="token" value="',  '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
     const from = Date.now();
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
@@ -160,4 +160,28 @@ test('credentials one level deeper: the value of a code, the elements of an XML'
   assert.ok(sent('{"error":{"code":{"value":"insufficient_funds"}}}').includes('insufficient_funds'));
   assert.ok(sent('<r><password a="1"><v>supersecret</v><v><![CDATA[other]]></v></password><user>ada</user></r>').includes('<r><password a="1"><v><redacted></v><v><redacted></v></password><user>ada</user></r>'));
   assert.ok(sent('<html><code><b>npm install</b></code><p>Hello</p></html>').includes('<b>npm install</b></code><p>Hello</p>'));
+});
+
+test('an INI, the blocks of a YAML, the pairs of Python and the rows of an XML', () => {
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  const is = (text, out) => assert.ok(sent(text).includes(`<data>\n${out}\n</data>`), sent(text));
+  is('user = ada\npassword = hunterXY', 'user = ada\npassword = <redacted>');
+  is('db:\n  password: |\n    hunterXY\n    more: x\n  user: ada', 'db:\n  password: |\n    <redacted>\n    <redacted>\n  user: ada');
+  is('passwords:\n- hunterXY\n- a: letmein\nuser: ada', 'passwords:\n- <redacted>\n- a: <redacted>\nuser: ada');
+  is("{'password': 'hunterXY', 'user': 'ada'}", "{'password': '<redacted>', 'user': 'ada'}");
+  is('<r><name>password</name><value>hunterXY</value><name>city</name><value>Paris</value></r>', '<r><name>password</name><value><redacted></value><name>city</name><value>Paris</value></r>');
+  is('<c><add name="password" value="hunterXY"/><add name="city" value="Paris"/></c>', '<c><add name="password" value="<redacted>"/><add name="city" value="Paris"/></c>');
+});
+
+test('what was hidden in the message is told, and the name of an answer is not cut by a secret', () => {
+  const answers = { testResult: 'bug', 'a.key': 'K-1' };
+  const ok = buildFlowPrompt({ prompt: 'Sort {{testResult}} {"key": "{{a.key}}", "code": "the code of the error"}', answers, secretValues: ['test'] });
+  assert.deepEqual([ok.prompt, ok.notes], ['Sort bug {"key": "K-1", "code": "the code of the error"}', []]);
+  assert.match(buildFlowPrompt({ prompt: 'Like {"password": "yes or no"}' }).notes[0], /looks like a credential/);
+});
+
+test('the structure of a long response is still told', () => {
+  const text = JSON.stringify(Array.from({ length: 60000 }, (_, id) => ({ id, title: 'a title that is long enough' })));
+  assert.ok(text.length > 2_000_000);
+  assert.ok(buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }, { sendResponseBodies: false }).prompt.includes('title'));
 });

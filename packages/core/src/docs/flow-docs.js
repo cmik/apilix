@@ -15,6 +15,7 @@ const { encodedForms } = require('../script-secrets');
 const redact = require('./doc-redact');
 const { esc, renderMarkdownSafe, themeCss, BASE_CSS } = require('./doc-html');
 const { inline: escaped, span, table: grid } = require('./doc-markdown');
+const { maskAnswer } = require('../flow-ai');
 const { isCredential, redactSentence, flowProse, closed } = require('./flow-text');
 
 const FORMATS = ['html', 'markdown'];
@@ -60,7 +61,7 @@ function maskDeep(v, mask, clean, depth = 0) {
   if (typeof v === 'string') return mask(v);
   if (depth > 20 || !v || typeof v !== 'object') return v;
   if (Array.isArray(v)) return v.map((x) => maskDeep(x, mask, clean, depth + 1));
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, STRUCTURE.has(k) && typeof x === 'string' ? x : WRITTEN.has(k) && typeof x === 'string' ? clean(x) : maskDeep(x, mask, clean, depth + 1)]));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, STRUCTURE.has(k) && typeof x === 'string' ? x : k === 'saved' && v.output === 'json' && typeof x === 'string' ? maskAnswer(v.fields, x, mask) : WRITTEN.has(k) && typeof x === 'string' ? clean(x) : maskDeep(x, mask, clean, depth + 1)]));
 }
 
 /** collection id -> request id -> { name, method, url, collection } of the requests that are wanted. */

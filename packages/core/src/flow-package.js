@@ -9,7 +9,7 @@
  * a credential is masked too unless `includeCredentials`. A file that is read is untrusted: it is rebuilt from known pieces.
  */
 
-const { FIELD_TYPES, sameTypes } = require('./flow-ai');
+const { maskAnswer } = require('./flow-ai');
 const { MAX_FLOWS, readFlows, sendsRequest, subFlows } = require('./flow-model');
 const { encodedForms } = require('./script-secrets');
 const redact = require('./docs/doc-redact');
@@ -79,8 +79,10 @@ function mapTexts(v, fn, key = '', depth = 0) {
   if (!v || typeof v !== 'object') return v;
   if (depth > MAX_DEPTH) return undefined;
   if (Array.isArray(v)) return v.map((x) => mapTexts(x, fn, key, depth + 1));
-  return Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, mapTexts(x, fn, k, depth + 1)]));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, isSavedJson(v, k) ? maskAnswer(v.fields, x, (t) => fn(t, k)) : mapTexts(x, fn, k, depth + 1)]));
 }
+/** The saved answer of an AI block, when it is a JSON: it has to stay one. */
+const isSavedJson = (o, key) => key === 'saved' && o.output === 'json' && typeof o.saved === 'string' && Array.isArray(o.fields);
 
 /** Kinds of keys that are known by how they begin. */
 const KNOWN_KEY = /(?<![\w-])(?:eyJ[\w-]{8,4000}(?:\.[\w-]{1,8000}){1,2}|(?:sk|pk|rk)_(?:live|test)_\w{8,300}|sk-[\w-]{16,300}|gh[a-z]_\w{16,300}|github_pat_\w{16,300}|glpat-[\w-]{16,300}|xox[a-z]-[\w-]{10,300}|AKIA[0-9A-Z]{12,40}|AIza[\w-]{16,100})/g;
@@ -246,7 +248,7 @@ function cleaner(includeCredentials) {
       else if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = !includeCredentials && isHidden(names, x, v.type === 'header' ? 'header' : at, compared) ? hide(x) : walk(x, 'value', 'row', depth + 1);
       // the saved answer of an AI block, kept in a variable of this name
       else if (k === 'saved' && typeof x === 'string' && v.output !== 'json' && !includeCredentials && isHidden(names, x, at, false)) out[k] = hide(x);
-      else if (k === 'saved' && v.output === 'json' && typeof x === 'string' && Array.isArray(v.fields)) out[k] = sameTypes(v.fields.filter(isObject).map((f) => ({ name: f.name, type: FIELD_TYPES.includes(f.type) ? f.type : 'text' })), plain(x, k), x);
+      else if (isSavedJson(v, k)) out[k] = maskAnswer(v.fields, x, (t) => plain(t, k));
       else if (k === 'key' || (k === 'name' && 'value' in v)) out[k] = x;
       // what the cases of a Switch block are compared with: a field of a response, or a variable
       else if (k === 'cases') out[k] = walk(x, k, at, depth + 1, [...namesOf(v), ...(str(v.value).match(/[^{}]{1,200}(?=\}\})/g) ?? [])]);

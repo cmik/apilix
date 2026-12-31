@@ -16,6 +16,10 @@ const RULES = 'You are one step of an automated workflow: your answer is read by
 /** Above what the largest context holds: what is cut here would be cut later anyway. */
 const MAX_DATA_CHARS = 2_000_000;
 const MIN_DATA_TOKENS = 50;
+const REF = /\{\{([^{}]{1,300})\}\}/g;
+/** Characters no font has a sign for: they stand for the names of answers. */
+const FIRST_MARK = 0xe000;
+const MAX_MARKS = 6000;
 
 /** `notSent`: the provider was not called. */
 const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), { notSent: true });
@@ -34,11 +38,21 @@ function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
   const clean = (text) => (text ? scrubSecretValues(scrubTokenPatterns(redactAnyText(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
   const answers = input.answers || {};
-  const fill = (text) => text.replace(/\{\{([^{}]{1,300})\}\}/g, (ref, name) => (Object.prototype.hasOwnProperty.call(answers, name.trim()) ? scrubSecretValues(scrubTokenPatterns(String(answers[name.trim()])), input.secretValues) : ref));
+  // the names of the answers are out of the way while the rest is masked: a secret can be a piece of one
+  const marks = new Map(Object.keys(answers).slice(0, MAX_MARKS).map((name, i) => [name, `{{${String.fromCharCode(FIRST_MARK + i)}}}`]));
+  const byMark = new Map([...marks].map(([name, mark]) => [mark, name]));
+  let hidden = false;
+  const cleanAround = (text) => {
+    const marked = String(text || '').replace(REF, (ref, name) => marks.get(name.trim()) ?? ref);
+    const masked = clean(marked);
+    if (masked !== marked) hidden = true;
+    return masked.replace(REF, (ref) => (byMark.has(ref) ? scrubSecretValues(scrubTokenPatterns(String(answers[byMark.get(ref)])), input.secretValues) : ref));
+  };
   const max = settings.maxContextTokens > 0 ? settings.maxContextTokens : 8000;
-  const system = fill(clean(input.system));
-  let prompt = fill(clean(input.prompt));
+  const system = cleanAround(input.system);
+  let prompt = cleanAround(input.prompt);
   const notes = [];
+  if (hidden) notes.push('Something in the message or the instructions looks like a credential: "<redacted>" was sent in its place');
   const schema = input.schema && { ...input.schema, properties: Object.fromEntries(Object.entries(input.schema.properties).map(([key, p]) => [key, p.description ? { ...p, description: clean(p.description) } : p])) };
   if (settings.sendResponseBodies === false && input.variables) notes.push('The variables of the message were sent with their values, also those taken from a response');
   const left = max - estimateTokens(schema ? JSON.stringify(schema) : '') - estimateTokens(RULES) - estimateTokens(system) - estimateTokens(prompt);
@@ -46,13 +60,14 @@ function buildFlowPrompt(input, settings = {}) {
   const { attachment } = input;
   if (attachment) {
     const { pick, names = [] } = attachment;
-    const text = String(attachment.text).slice(0, MAX_DATA_CHARS);
+    const whole = String(attachment.text);
+    const text = whole.slice(0, MAX_DATA_CHARS);
     // what the user chose goes by its names: `password.value` is a password, `error.code` is not a credential
     const secretName = pick === 'json' ? names.find((name, i) => isCredentialIn(name, text, names[i - 1])) : undefined;
     let data;
     if (pick === 'status') data = text;
     else if (settings.sendResponseBodies === false) {
-      data = clean(JSON.stringify(shapeOfText(text)));
+      data = clean(JSON.stringify(shapeOfText(whole)));
       notes.push('Only the structure of the response was sent: the AI settings keep the content of responses here');
     } else if (pick === 'header') data = clean(redactContext({ response: { headers: [{ key: names[0], value: text }] } }, options).value.response.headers[0].value);
     else if (secretName !== undefined) {

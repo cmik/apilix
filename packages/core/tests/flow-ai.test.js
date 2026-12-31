@@ -295,5 +295,9 @@ test('an answer copied in another variable, or given to another flow, is not a s
 test('an AI block nothing leads to does not keep the flow from running', async () => {
   const out = await run(flow([ai('a'), n('d', 'delay', { ms: 1 })], 's>d'));
   assert.equal(out.status, 'passed');
+  const inner = flow([ai('a')], 's>a', [], 'inner');
+  const outer = (links) => { const f = flow([n('r', 'flow', { flowId: 'inner' }), n('d', 'delay', { ms: 1 })], links); return prepare(f, { flows: [f, inner] }); };
+  assert.ok(outer('s>d'));
+  assert.throws(() => outer('s>d d.next>r'), /calls the AI/);
   assert.throws(() => prepare(flow([ai('a'), n('c', 'cleanup'), n('d', 'delay', { ms: 1 })], 's>d c>a')), /calls the AI/);
 });

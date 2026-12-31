@@ -38,14 +38,28 @@ function answerProblem(fields, data) {
   return Object.keys(data).length > fields.length ? 'it has fields that were not asked for' : null;
 }
 
-/** A saved answer once masked (`clean`): what took the place of a number, a boolean or a list is of that type again, or the block could not use it. */
-function sameTypes(fields, clean, saved) {
-  let now; let was;
-  try { now = JSON.parse(clean); was = JSON.parse(saved); } catch { return clean; }
-  if (answerProblem(fields, was) !== null || answerProblem(fields, now) === null) return clean;
+/**
+ * A saved JSON answer without its credentials: masked field by field (`mask`: a text to the same without them). What takes
+ * the place of a number, a boolean or a list is of that type, or the block could not use it.
+ * @param {unknown} rawFields  as they are stored
+ */
+function maskAnswer(rawFields, saved, mask) {
+  const fields = (Array.isArray(rawFields) ? rawFields : []).filter((f) => f && typeof f === 'object' && typeof f.name === 'string').map((f) => ({ name: f.name, type: FIELD_TYPES.includes(f.type) ? f.type : 'text' }));
+  let data;
+  try { data = JSON.parse(saved); } catch { return mask(saved); }
+  if (answerProblem(fields, data) !== null) return mask(saved);
   const stand = { number: () => 0, boolean: (v) => v, list: () => ['<redacted>'], text: () => '<redacted>' };
-  for (const f of fields) if (!IS[f.type](now[f.name])) now[f.name] = stand[f.type](was[f.name]);
-  return JSON.stringify(now, null, 2);
+  let changed = false;
+  const out = fields.map((f) => {
+    const alone = JSON.stringify({ [f.name]: data[f.name] });
+    const clean = mask(alone);
+    if (clean === alone) return [f.name, data[f.name]];
+    changed = true;
+    let value;
+    try { value = JSON.parse(clean)[f.name]; } catch { /* a number that became a mark */ }
+    return [f.name, IS[f.type](value) ? value : stand[f.type](data[f.name])];
+  });
+  return changed ? JSON.stringify(Object.fromEntries(out), null, 2) : saved;
 }
 
-module.exports = { sameTypes, FIELD_TYPES, MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem };
+module.exports = { maskAnswer, FIELD_TYPES, MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem };

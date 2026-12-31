@@ -192,8 +192,11 @@ function prepareFlowRun(payload, options = {}) {
   }
   if (typeof payload.aiFn !== 'function') {
     // said before anything is sent, not halfway
-    for (const f of [flow, ...subs]) {
+    const byId = new Map(subs.map((f) => [f.id, f]));
+    const toRun = new Set([flow]);
+    for (const f of toRun) { // a Set is walked while it grows
       const { reached } = reachedNodes(f);
+      for (const n of f.nodes) if (n.type === 'flow' && reached.has(n.id) && byId.has(n.data.flowId)) toRun.add(byId.get(n.data.flowId));
       const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live' && reached.has(n.id));
       if (!node) continue;
       const error = new InputError(`The flow cannot run: "${nodeLabel(node)}" calls the AI. ${typeof payload.aiUnavailable === 'string' ? payload.aiUnavailable : 'It cannot be called from here'}`);
