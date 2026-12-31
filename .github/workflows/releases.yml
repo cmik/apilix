@@ -164,20 +164,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pkg-
 
-      - name: Build macOS CLI binary
+      - name: Build macOS CLI binaries
         run: npm run cli:build:mac
 
-      - name: Smoke test macOS CLI binary
+      - name: Smoke test macOS CLI binaries
         shell: bash
         run: |
           set -euo pipefail
 
-          BIN="$(find dist/cli -maxdepth 1 -type f | head -n 1 || true)"
-          if [[ -z "$BIN" ]]; then
-            echo "macOS CLI binary not found in dist/cli"
-            exit 1
-          fi
-          chmod +x "$BIN"
+          # Intel (run through Rosetta on this machine) and Apple Silicon
+          file dist/cli/apilix-macos | grep -q x86_64
+          file dist/cli/apilix-macos-arm64 | grep -q arm64
+          codesign --verify dist/cli/apilix-macos dist/cli/apilix-macos-arm64 # arm64 programs do not start without a signature
 
           export PORT=19092
           node scripts/smoke-server.js "$PORT" &
@@ -206,12 +204,15 @@ jobs:
           }
           JSON
 
-          "$BIN" run .tmp-cli-smoke/collection.json -e .tmp-cli-smoke/environment.json --reporter json --no-color > .tmp-cli-smoke/report.json
-          node -e "const fs=require('fs'); const report=JSON.parse(fs.readFileSync('.tmp-cli-smoke/report.json','utf8')); if (report.summary.failed!==0 || report.summary.errors!==0) { console.error(report.summary); process.exit(1); }"
+          for BIN in dist/cli/apilix-macos dist/cli/apilix-macos-arm64; do
+            echo "$BIN"
+            "$BIN" run .tmp-cli-smoke/collection.json -e .tmp-cli-smoke/environment.json --reporter json --no-color > .tmp-cli-smoke/report.json
+            node -e "const fs=require('fs'); const report=JSON.parse(fs.readFileSync('.tmp-cli-smoke/report.json','utf8')); if (report.summary.failed!==0 || report.summary.errors!==0) { console.error(report.summary); process.exit(1); }"
+          done
 
           rm -rf .tmp-cli-smoke
 
-      - name: Upload macOS CLI binary as artifact
+      - name: Upload macOS CLI binaries as artifact
         uses: actions/upload-artifact@v4
         with:
           name: cli-binaries-macos

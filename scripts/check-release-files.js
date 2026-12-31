@@ -16,6 +16,7 @@ const expectedFiles = (version) => [
   `Apilix Setup ${version}.exe`,
   'apilix-linux',
   'apilix-macos',
+  'apilix-macos-arm64',
   'apilix-win.exe',
 ];
 

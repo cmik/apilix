@@ -291,11 +291,12 @@ Pre-built `apilix` binaries for macOS, Linux, and Windows are available on the [
 
 | Platform | File |
 |---|---|
-| macOS | `apilix-macos` |
+| macOS, Apple Silicon (M1 and later) | `apilix-macos-arm64` |
+| macOS, Intel | `apilix-macos` |
 | Linux | `apilix-linux` |
 | Windows | `apilix-win.exe` |
 
-Download the binary, make it executable (macOS/Linux: `chmod +x apilix-macos`), and run it directly:
+Download the binary, make it executable (macOS/Linux: `chmod +x apilix-macos-arm64`), and run it directly:
 
 If you want to fetch the latest binary from the terminal, GitHub CLI is the easiest option:
 
@@ -306,11 +307,11 @@ gh release download --repo cmik/apilix --pattern "apilix-*"
 Or use curl for a direct download:
 
 ```bash
-curl -L -o apilix-macos https://github.com/cmik/apilix/releases/latest/download/apilix-macos
+curl -L -o apilix-macos-arm64 https://github.com/cmik/apilix/releases/latest/download/apilix-macos-arm64
 ```
 
 ```bash
-./apilix-macos run ./collection.json -e ./environment.json
+./apilix-macos-arm64 run ./collection.json -e ./environment.json
 ```
 
 ### Build from Source

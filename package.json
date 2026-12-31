@@ -18,9 +18,11 @@
     "cli": "node bin/apilix.js",
     "cli:help": "node bin/apilix.js --help",
     "build:sandbox": "node scripts/build-sandbox.js",
-    "cli:build:binaries": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-macos-x64,node22-linux-x64,node22-win-x64 --out-path dist/cli",
+    "cli:build:binaries": "npm run cli:build:mac && npm run cli:build:linux && npm run cli:build:win",
     "cli:build:linux": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-linux-x64 --output dist/cli/apilix-linux",
-    "cli:build:mac": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-macos-x64 --output dist/cli/apilix-macos",
+    "cli:build:mac": "npm run cli:build:mac:x64 && npm run cli:build:mac:arm64",
+    "cli:build:mac:arm64": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-macos-arm64 --output dist/cli/apilix-macos-arm64",
+    "cli:build:mac:x64": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-macos-x64 --output dist/cli/apilix-macos",
     "cli:build:win": "pkg . --no-bytecode --public --public-packages \"*\" --compress GZip --targets node22-win-x64 --output dist/cli/apilix-win.exe",
     "server": "node packages/server/index.js",
     "agent": "node packages/server/agent.js",
@@ -86,6 +88,7 @@
     ],
     "targets": [
       "node22-macos-x64",
+      "node22-macos-arm64",
       "node22-linux-x64",
       "node22-win-x64"
     ],

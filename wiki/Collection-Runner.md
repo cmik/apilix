@@ -485,16 +485,16 @@ To download the latest CLI binary from the terminal, use GitHub CLI:
 gh release download --repo cmik/apilix --latest --pattern "apilix-*"
 ```
 
-Or use curl for a direct download (macOS example):
+Or use curl for a direct download (macOS example, Apple Silicon; the Intel one is `apilix-macos`):
 
 ```bash
-curl -L -o apilix-macos https://github.com/cmik/apilix/releases/latest/download/apilix-macos
+curl -L -o apilix-macos-arm64 https://github.com/cmik/apilix/releases/latest/download/apilix-macos-arm64
 ```
 
-macOS:
+macOS (`apilix-macos-arm64` on Apple Silicon, `apilix-macos` on Intel):
 
 ```bash
-./dist/cli/apilix-macos run ./collection.json -e ./environment.json
+./dist/cli/apilix-macos-arm64 run ./collection.json -e ./environment.json
 ```
 
 Linux:
