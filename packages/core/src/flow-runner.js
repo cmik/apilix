@@ -1373,6 +1373,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
     return { walk, clean, watch, changesSince, snapshot, written, startTurn: (d) => startTurn(d, around[around.length - 1]) };
   }
 
+  // of a preview: the variables an AI block had answered
+  for (const name of options.aiAnswers || []) if (isObject(payload.variables) && has(payload.variables, name)) noteAnswer(name, payload.variables[name]);
   for (const scope of [payload.environment, payload.globals, payload.variables, ...startCollectionVariables.values(), ...collectionDefaults.values()]) if (isObject(scope)) keepAllForAi(scope);
   send('run-id', { runId });
   const given = isObject(payload.inputs) ? payload.inputs : {};

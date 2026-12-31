@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CASE_OPS, MAX_AI_MS, MAX_ANSWER_TOKENS, MAX_BRANCHES, MAX_CASE_NAME, MAX_CASES, MAX_FIELDS, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_AI_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
+import { CASE_OPS, MAX_AI_MS, MAX_ANSWER_TOKENS, MAX_BRANCHES, MAX_CASE_NAME, MAX_CASES, MAX_FIELDS, MAX_INPUTS, MAX_LOOP, MAX_NAME, MAX_NOTE, MAX_RETRIES, MAX_RULES, MAX_TOGETHER, MAX_VALUE, MAX_VALUE_NOTE, MAX_UNTIL_MS, MAX_WAIT_MS, MIN_AI_MS, MIN_INTERVAL, nodeLabel } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment, FlowNode } from '../../types';
 import { OPS, type AssertionType } from '../../utils/itemAssertions';
 import { CLASSES, FORMATS, JSON_TYPES, NEW_ROW, OP_LABELS, TYPE_LABELS, VALUELESS } from '../../utils/assertionLabels';
@@ -388,7 +388,8 @@ function AiFields({ node, requestBlocks, suggestions, bodyOf, onPatch, readOnly,
         </div>
       )}
       {!live && <Field label="Saved answer" hint={json ? 'A JSON object with the fields above' : undefined}><textarea className={`${fieldClass} resize-y font-mono`} rows={7} value={str(d.saved)} placeholder={json ? '{ "category": "bug" }' : 'What the AI would say'} onChange={e => onPatch({ saved: e.target.value }, 'saved')} /></Field>}
-      {ai.answer !== undefined && (live || ai.answer !== d.saved) && <div className="space-y-1"><button type="button" className={buttonClass} title={ai.answer.slice(0, 500)} onClick={() => onPatch({ mode: 'saved', saved: ai.answer }, '')}>Use the answer of the last run</button>{live && <p className="text-[11px] text-slate-500">It is saved in the block, which then no longer calls the AI: handy while you build the rest.</p>}</div>}
+      {ai.answer !== undefined && ai.answer.length > MAX_VALUE && <p className="text-[11px] text-slate-500">The answer of the last run is too long to be saved in the block ({MAX_VALUE.toLocaleString()} characters at most).</p>}
+      {ai.answer !== undefined && ai.answer.length <= MAX_VALUE && (live || ai.answer !== d.saved) && <div className="space-y-1"><button type="button" className={buttonClass} title={ai.answer.slice(0, 500)} onClick={() => onPatch({ mode: 'saved', saved: ai.answer }, '')}>Use the answer of the last run</button>{live && <p className="text-[11px] text-slate-500">It is saved in the block, which then no longer calls the AI: handy while you build the rest.</p>}</div>}
       {ai.answerHidden && <p className="text-[11px] text-slate-500">The answer of the last run holds a secret: it cannot be saved in the block.</p>}
       <Field label="Keep the answer in" hint={<>Used in the next blocks as <code>{`{{${name}}}`}</code>{json && fields.filter(f => str(f.name).trim()).slice(0, 5).map(f => <span key={str(f.name)}>, <code>{`{{${name}.${str(f.name).trim()}}}`}</code></span>)}</>}><input className={`${fieldClass} font-mono`} value={str(d.name)} placeholder="answer" onChange={e => onPatch({ name: e.target.value }, 'name')} /></Field>
       {live && (

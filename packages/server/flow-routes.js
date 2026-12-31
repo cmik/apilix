@@ -66,7 +66,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), 
 
   /**
    * What an AI block would send, without calling the AI nor anything else: the flow of the payload is a Start and that block.
-   * `variables`: those of the flow at that point, `lastResponse`: what it attaches, `aiSettings`: the limits of the AI settings.
+   * `variables`: those of the flow at that point, `aiAnswers`: those an AI block had answered, `lastResponse`: what it attaches, `aiSettings`: the limits of the AI settings.
    */
   app.post('/api/flow/ai-preview', async (req, res) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
@@ -74,7 +74,8 @@ function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), 
     if (problem) return res.status(400).json({ error: problem });
     const nodes = body.flow && Array.isArray(body.flow.nodes) ? body.flow.nodes : [];
     if (nodes.length !== 2 || nodes[0]?.type !== 'start' || nodes[1]?.type !== 'ai' || nodes[1].data?.mode === 'saved') return res.status(400).json({ error: 'the flow of a preview is a Start block and an AI block' });
-    const { lastResponse } = body;
+    const { lastResponse, aiAnswers } = body;
+    if (aiAnswers !== undefined && !(Array.isArray(aiAnswers) && aiAnswers.every((x) => typeof x === 'string'))) return res.status(400).json({ error: 'aiAnswers must be names of variables' });
     if (lastResponse !== undefined && (!lastResponse || typeof lastResponse !== 'object' || Array.isArray(lastResponse))) return res.status(400).json({ error: 'lastResponse must be an object' });
     let built = null;
     let step = null;
@@ -84,7 +85,7 @@ function registerFlowRoutes(app, { runStates, databaseFns, flowAi = () => ({}), 
     };
     try {
       const prepared = prepareFlow({ ...body, flows: [], collections: [], databases: [] }, databaseFns, { aiFn });
-      await executePreparedFlowRun(prepared, { lastResponse, collectSteps: false, tellVariables: true, onEvent: (event, data) => { if (event === 'step-end' && data.type === 'ai') step = data; } });
+      await executePreparedFlowRun(prepared, { lastResponse, aiAnswers, collectSteps: false, tellVariables: true, onEvent: (event, data) => { if (event === 'step-end' && data.type === 'ai') step = data; } });
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ error: err.message, issues: err.issues || [] });
       console.error('Flow error:', err);

@@ -384,6 +384,10 @@ describe('the settings of a block', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use the answer of the last run' }));
     expect(seen).toMatchObject({ mode: 'saved', saved: '{"kind":"bug"}' });
     expect(screen.queryByLabelText('Message')).toBeNull();
+    // one the flow could not hold would keep it from running
+    rerender(<Form type="ai" data={data} ai={{ state: 'ready', answer: 'x'.repeat(20001), onPreview: preview }} />);
+    expect(screen.getByText(/too long to be saved/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use the answer of the last run' })).toBeNull();
   });
 
   it('an AI block that waits for a review can be read, not changed', () => {

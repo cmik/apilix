@@ -9,6 +9,8 @@ export const MAX_EDGES: number;
 export const MAX_NAME: number;
 export const MAX_DESCRIPTION: number;
 export const MAX_NOTE: number;
+/** Characters of a value, of a message to the AI, of its saved answer. */
+export const MAX_VALUE: number;
 export const MAX_VALUE_NOTE: number;
 export const MAX_RULES: number;
 export const MAX_INPUTS: number;

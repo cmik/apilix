@@ -286,12 +286,19 @@ describe('scripts of the flows', () => {
     expect(checkFlow(held.flows![0], {}).issues.map(i => i.message)).toContain('"AI" waits for your review');
     const [shown] = pendingFlowScripts(held.flows!);
     expect([shown.where, shown.kind]).toEqual(['F › AI', 'AI']);
-    for (const text of ['Be brief', 'Sort {{t}}', 'the field "data.id" of a response', 'k (number): its rank']) expect(shown.code).toContain(text);
+    for (const text of ['Be brief', 'Sort {{t}}', 'the field "data.id" of the response of the last request sent', 'k (number): its rank']) expect(shown.code).toContain(text);
     expect(dataOf({ ...held, flows: held.flows!.map(approveFlow) })).toEqual(expect.not.objectContaining({ apilixPendingImport: expect.anything() }));
     // a file cannot come with marks of its own, whatever they hold
     expect(waits(quarantineWorkspaceData(withFlow(ai({ apilixPendingSync: true, apilixPendingScript: 3, apilixPendingImport: '' }))))).toBe(true);
     expect(dataOf(quarantineWorkspaceData(withFlow(ai({ mode: 'saved', prompt: '', system: '', saved: 'bug', apilixPendingSync: true, apilixPendingScript: 'x' }))))).toEqual({ mode: 'saved', prompt: '', system: '', saved: 'bug', name: 'a' });
     expect(waits(quarantineWorkspaceData(withFlow(ai({ mode: 'saved', saved: 'bug' }))))).toBe(true); // it only takes a click to send it
+  });
+
+  it('the review names the request whose response is sent', () => {
+    const nodes = [{ id: 'r', type: 'request', label: 'Get customer', data: {} }, ai({ attach: true, pick: 'body', from: 'r' }), { ...ai({ attach: true, pick: 'body', from: 'gone' }), id: 'y' }];
+    const [one, two] = pendingFlowScripts(quarantineWorkspaceData(withFlow(...nodes)).flows!);
+    expect(one.code).toContain('the whole body of the response of "Get customer"');
+    expect(two.code).toContain('no longer there');
   });
 
   it('a synced AI block waits unless this computer already sends the same', () => {

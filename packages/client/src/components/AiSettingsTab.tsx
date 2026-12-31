@@ -24,7 +24,7 @@ const FEATURES: { key: AiFeatureKey; label: string; hint?: string }[] = [
   { key: 'docDescribe', label: 'Complete missing documentation descriptions' },
   { key: 'dataGen', label: 'Generate test data' },
   { key: 'smartImport', label: 'Smart import' },
-  { key: 'flowAi', label: 'AI blocks of flows', hint: 'A flow you run can then call the AI by itself, up to 20 times per run. What is sent is masked, and shown in the results of the run.' },
+  { key: 'flowAi', label: 'AI blocks of flows', hint: 'A flow you run can then call the AI by itself, up to 20 times per run. It sends the message of each AI block with the values of its variables. Secrets are masked, and the results of the run show what was sent.' },
 ];
 
 /**

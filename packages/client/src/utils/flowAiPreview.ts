@@ -1,16 +1,39 @@
-import type { ApilixFlow, FlowNode } from '../types';
+import { sendsRequest } from '@apilix/core/flow-model';
+import type { ApilixFlow, AppState, FlowNode } from '../types';
 import { drawable, drawableEdges } from './flowEdit';
 import { flowInputs } from './schedules';
-import { buildFlowPayload, flowCollections, type FlowRunSources } from './flowPayload';
+import { buildFlowPayload, type FlowRunSources } from './flowPayload';
 import { isInner, type FlowRun, type FlowStep } from './flowRun';
 
 const MASKED = '••••••';
 
 /** The variables of the flow when it reached this block for the last time, or else after the block before it. */
 function lastVariables(flow: ApilixFlow, node: FlowNode, steps: readonly FlowStep[]): FlowStep['variables'] {
-  const before = new Set(drawableEdges(flow.edges, drawable(flow.nodes)).filter(e => e.to === node.id).map(e => e.from));
+  // by the link it came by: a loop says "each" at each turn and "done" once its item is gone
+  const before = new Set(drawableEdges(flow.edges, drawable(flow.nodes)).filter(e => e.to === node.id).map(e => `${e.out} ${e.from}`));
   const own = [...steps].reverse().filter(s => !isInner(s) && s.variables);
-  return (own.find(s => before.has(s.nodeId)) ?? own.find(s => s.nodeId === node.id))?.variables;
+  return (own.find(s => before.has(`${s.out} ${s.nodeId}`)) ?? own.find(s => s.nodeId === node.id))?.variables;
+}
+
+/** The collection whose variables the block sees: the one of the last block before it that has one. */
+function collectionBefore(flow: ApilixFlow, id: string, collections: AppState['collections']): AppState['collections'][number] | undefined {
+  const nodes = drawable(flow.nodes);
+  const edges = drawableEdges(flow.edges, nodes);
+  const seen = new Set([id]);
+  for (const at of seen) { // a Set is walked while it grows: nearest first
+    const n = at === id ? undefined : nodes.find(x => x.id === at);
+    const found = n && (sendsRequest(n) || n.type === 'script') && n.data.collectionId ? collections.find(c => c._id === n.data.collectionId) : undefined;
+    if (found) return found;
+    for (const e of edges) if (e.to === at) seen.add(e.from);
+  }
+  return undefined;
+}
+
+const uncut = (text: string) => text.replace(/…$/, '');
+/** The variables that still hold what an AI block answered: a run sends these as they are, whatever they are called. */
+function answersIn(variables: Record<string, string>, steps: readonly FlowStep[]): string[] {
+  const told = steps.filter(s => s.ai && s.ok).flatMap(s => [...(s.value ? [s.value] : []), ...(s.returned ?? [])]).filter(v => v.text !== MASKED);
+  return [...new Set(told.filter(v => Object.prototype.hasOwnProperty.call(variables, v.name) && variables[v.name].startsWith(uncut(v.text))).map(v => v.name))];
 }
 
 /** What the server needs to say what this AI block would send: that block alone, with the values of the last run. */
@@ -24,14 +47,19 @@ export function flowAiPreviewPayload(flow: ApilixFlow, node: FlowNode, state: Fl
   const payload = buildFlowPayload(alone, state);
   const hidden = [...payload.hiddenKeys as string[]];
   const variables: Record<string, string> = {};
-  const put = (name: string, value: string, secret = false) => { if (name === '__proto__') return; variables[name] = value; if (secret) hidden.push(name); };
-  for (const c of flowCollections(flow, state.collections, state.flows)) {
-    for (const v of c.variable ?? []) if (v.key) put(v.key, state.collectionVariables[c._id]?.[v.key] ?? v.value ?? '', (v as { secret?: boolean }).secret === true || v.type === 'secret');
+  const put = (name: string, value: string) => { if (name !== '__proto__') variables[name] = value; };
+  const c = collectionBefore(flow, node.id, state.collections);
+  if (c) {
+    const rows = (c.variable ?? []).filter(v => v.key) as Array<{ key: string; value?: string; type?: string; secret?: boolean; disabled?: boolean }>;
+    // as in a run: what it was made with, the globals, then what was saved in it
+    for (const v of rows) if (!v.disabled && !(v.key in state.globalVariables)) put(v.key, v.value ?? '');
+    for (const [key, value] of Object.entries(state.collectionVariables[c._id] ?? {})) put(key, value);
+    for (const v of rows) if (v.secret === true || v.type === 'secret') hidden.push(v.key);
   }
   for (const key of Object.keys(payload.environment as object)) delete variables[key]; // the environment wins, and is in the payload
   for (const { name, value } of flowInputs(flow)) put(name, inputs[name] || value);
   // a value that a run does not tell is a secret
-  for (const v of lastVariables(flow, node, run?.steps ?? []) ?? []) if (v.text !== undefined && v.scope !== 'collection') put(v.name, v.text, v.text === MASKED);
+  for (const v of lastVariables(flow, node, run?.steps ?? []) ?? []) if (v.text !== undefined && v.scope !== 'collection') { put(v.name, v.text); if (v.text === MASKED) hidden.push(v.name); }
   const { maxContextTokens, sendResponseBodies } = state.ai.settings;
-  return { ...payload, collections: [], variables, hiddenKeys: hidden, aiSettings: { maxContextTokens, sendResponseBodies }, ...(response ? { lastResponse: response } : {}) };
+  return { ...payload, collections: [], variables, hiddenKeys: hidden, aiAnswers: answersIn(variables, run?.steps ?? []), aiSettings: { maxContextTokens, sendResponseBodies }, ...(response ? { lastResponse: response } : {}) };
 }

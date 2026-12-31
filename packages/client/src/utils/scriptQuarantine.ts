@@ -9,7 +9,7 @@
  * Sync: setting a script aside is a choice of this computer, so it never leaves it. The remote, the merge and the
  * comparisons only see the scripts as they were received (`toWire`); `receiveSynced` makes the local copy.
  */
-import { readFlows } from '@apilix/core/flow-model';
+import { nodeLabel, readFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, CollectionEvent, CollectionItem, MockRoute, WorkspaceData } from '../types';
 
 export interface PendingScript { where: string; kind: string; code: string }
@@ -108,14 +108,16 @@ const aiAside = (d: AiData): AiData => { const clean = without(d, MARKS); return
 
 const PICKED: Record<string, string> = { status: 'the status', body: 'the whole body' };
 /** What an AI block sends, for the review window. */
-function aiText(d: AiData): string {
+function aiText(d: AiData, flow: ApilixFlow): string {
   const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v));
   const pick = str(d.pick) || 'json';
+  const source = d.from ? flow.nodes.find((n) => n?.id === d.from) : undefined;
+  const from = !d.from ? 'the last request sent' : source ? `"${nodeLabel({ ...source, data: source.data ?? {} })}"` : 'a request that is no longer there';
   return [
     d.mode === 'saved' && 'Uses its saved answer: nothing is sent, unless it is set to ask the AI.',
     filled(d.system) && `Instructions:\n${str(d.system)}`,
     `Message:\n${str(d.prompt) || '(empty)'}`,
-    d.attach === true && `With ${pick === 'json' ? `the field "${str(d.path)}"` : pick === 'header' ? `the header "${str(d.header)}"` : PICKED[pick] ?? pick} of a response`,
+    d.attach === true && `With ${pick === 'json' ? `the field "${str(d.path)}"` : pick === 'header' ? `the header "${str(d.header)}"` : PICKED[pick] ?? pick} of the response of ${from}`,
     d.output === 'json' && `Fields of the answer:\n${fieldsOf(d).map((f) => `${str(f?.name)} (${str(f?.type) || 'text'})${f?.description ? `: ${str(f.description)}` : ''}`).join('\n')}`,
     filled(d.saved) && `Saved answer:\n${str(d.saved)}`,
   ].filter(Boolean).join('\n\n');
@@ -351,7 +353,7 @@ export const pendingFlowScripts = (flows: readonly ApilixFlow[]): PendingScript[
   for (const n of f.nodes) {
     if (!n?.data || typeof n.data !== 'object') continue;
     if (n.type === 'script') for (const code of waitingCode(texts(n.data as Held))) out.push({ where: `${f.name} › ${n.label || 'Script'}`, kind: 'flow', code });
-    if (n.type === 'ai' && aiWaits(n.data)) out.push({ where: `${f.name} › ${n.label || 'AI'}`, kind: 'AI', code: aiText(n.data) });
+    if (n.type === 'ai' && aiWaits(n.data)) out.push({ where: `${f.name} › ${n.label || 'AI'}`, kind: 'AI', code: aiText(n.data, f) });
   }
   return out;
 });

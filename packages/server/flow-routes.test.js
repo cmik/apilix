@@ -289,6 +289,11 @@ test('the preview of an AI block: what would leave, masked, without calling anyt
   assert.ok(got.notes.some((t) => t.includes('{{pin}}')));
   assert.match(got.schema, /"k"/);
   assert.ok(got.rules && got.estimatedTokens > 50);
+  // what an AI block answered is no secret, whatever its field is called
+  const about = { ...f, nodes: [f.nodes[0], { ...f.nodes[1], data: { name: 'x', prompt: 'It is {{answer.key}}, {{other.key}}' } }] };
+  const variables = { 'answer.key': 'login-problem-7', 'other.key': 'zk39-aab1-77' };
+  assert.equal((await ask({ flow: about, variables, aiAnswers: ['answer.key'] })).prompt, 'It is login-problem-7, <redacted>');
+  assert.equal((await ask({ aiAnswers: 'x' })).status, 400);
   // the limits of the screen
   assert.ok(!(await ask({ aiSettings: { sendResponseBodies: false } })).prompt.includes(': 1'));
   assert.match((await ask({ aiSettings: { maxContextTokens: 100 } })).error, /tokens/);
