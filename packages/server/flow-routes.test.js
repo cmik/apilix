@@ -244,7 +244,7 @@ test('an AI block: off until the settings turn it on, then the provider gets the
     res.end(JSON.stringify({ choices: [{ message: { content: 'bug' } }], usage: { prompt_tokens: 9, completion_tokens: 1 } }));
   }); });
   await new Promise((r) => provider.listen(0, '127.0.0.1', r));
-  const configure = (features, enabled = true) => fetch(`${api}/ai/config`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-apilix-token': TOKEN }, body: JSON.stringify({ apiKey: 'K-123456', settings: { enabled, provider: 'openai-compat', baseUrl: `http://127.0.0.1:${provider.address().port}`, model: 'm', features } }) });
+  const configure = (features, enabled = true, model = 'm') => fetch(`${api}/ai/config`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-apilix-token': TOKEN }, body: JSON.stringify({ apiKey: 'K-123456', settings: { enabled, provider: 'openai-compat', baseUrl: `http://127.0.0.1:${provider.address().port}`, model, features } }) });
   const f = flow([n('i', 'ai', { name: 'kind', prompt: 'Sort {{title}} {{pin}}' }), n('v', 'variable', { name: 'x', value: '{{kind}}!' })], [e('s', 'next', 'i'), e('i', 'success', 'v')]);
   const payload = { environment: { title: 'It broke', pin: 'S3cretPin' }, secretKeys: ['pin'] };
   // what the payload says about the AI counts for nothing
@@ -259,6 +259,8 @@ test('an AI block: off until the settings turn it on, then the provider gets the
     await refused(/AI features are off/);
     assert.equal((await configure({})).status, 200);
     await refused(/AI blocks of flows are off/);
+    await configure({ flowAi: true }, true, '');
+    await refused(/No model is chosen/);
     await configure({ flowAi: true });
     await refused(/Only the computer that runs/, { 'x-forwarded-for': '10.0.0.1' });
     assert.equal(asked.length, 0);

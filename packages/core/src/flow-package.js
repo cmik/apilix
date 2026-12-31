@@ -13,7 +13,7 @@ const { maskAnswer } = require('./flow-ai');
 const { MAX_FLOWS, readFlows, sendsRequest, subFlows } = require('./flow-model');
 const { encodedForms } = require('./script-secrets');
 const redact = require('./docs/doc-redact');
-const { isCredential, redactSentence, redactAnyText } = require('./docs/flow-text');
+const { isCredential, redactSentence, redactAnyText, withoutPrivateKeys } = require('./docs/flow-text');
 
 const { REDACTED } = redact;
 const FLOW_FILE_VERSION = 1;
@@ -111,23 +111,6 @@ function isSecretValue(name, value) {
   if (v === '' || v === REDACTED || isFlag(v) || redact.isVarRefOnly(v)) return false;
   if (!isSecretName(name)) return redact.isSensitiveKey(String(name)) && looksLikeKey(v) && isCredential(name, v);
   return !(/tokens$/i.test(name) && /^\d+$/.test(v)); // how many
-}
-
-/** Up to its end, or to the end of the text it is in. */
-function withoutPrivateKeys(text) {
-  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/g;
-  let out = '';
-  let at = 0;
-  for (let m = begin.exec(text); m; m = begin.exec(text)) {
-    const from = begin.lastIndex;
-    const end = /-----END [A-Z ]{0,40}PRIVATE KEY-----|["'`]|$/g;
-    end.lastIndex = from;
-    const stop = end.exec(text);
-    out += text.slice(at, m.index) + REDACTED;
-    at = stop[0].startsWith('-') ? end.lastIndex : stop.index;
-    begin.lastIndex = Math.max(at, from);
-  }
-  return out + text.slice(at);
 }
 
 /** What a file must not hold of a request, a collection or a flow. `found`: the credentials it masked, to look for elsewhere. */

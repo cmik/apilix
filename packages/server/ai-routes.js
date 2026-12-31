@@ -207,6 +207,7 @@ function createAiRouter(deps = {}) {
   function flowAiProblem() {
     if (!config || !config.settings.enabled) return 'The AI features are off: turn them on in the AI settings';
     if (config.settings.features.flowAi !== true) return 'The AI blocks of flows are off: turn them on in the AI settings';
+    if (!config.settings.model) return 'No model is chosen in the AI settings';
     return config.settings.provider !== 'openai-compat' && !config.apiKey ? 'No API key is configured in the AI settings' : null;
   }
 

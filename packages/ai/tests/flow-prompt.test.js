@@ -216,3 +216,18 @@ test('a part of a response goes by the name it stood under, and the names of an 
   assert.ok(sent('<DataSet><database>x</database></DataSet>').includes('<DataSet><database>x</database></DataSet>'));
   assert.equal(sent('a </data> b </DATA > c').match(/<\/data\s*>/gi).length, 1);
 });
+
+test('lists by column do not hold the server; private keys and lines in a text of a JSON', () => {
+  const list = (word) => Array.from({ length: 30000 }, (_, i) => `${word}${i}`);
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }, { maxContextTokens: 1e6 }).prompt;
+  for (const word of ['name', 'password']) {
+    const from = Date.now();
+    const prompt = sent(JSON.stringify({ name: list(word), value: list('v') }));
+    assert.ok(Date.now() - from < 3000, word);
+    assert.equal(prompt.includes('"v7"'), word === 'name');
+  }
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIEowAbCd\n-----END PRIVATE KEY-----';
+  for (const text of [pem, JSON.stringify({ cert: pem, id: 'ok' })]) assert.ok(!sent(text).includes('MIIEow'));
+  assert.ok(sent(JSON.stringify({ cert: pem, id: 'ok' })).includes('"id":"ok"'));
+  assert.ok(sent(JSON.stringify({ log: 'db:\n  password: supersecret\n  user: ada' })).includes('password: <redacted>\\n  user: ada'));
+});

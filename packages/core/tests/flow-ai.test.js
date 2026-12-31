@@ -340,3 +340,20 @@ test('an answer kept under a longer name stays; a saved answer needs no response
   assert.deepEqual(checkFlow(flow([ai('a', { mode: 'saved', saved: 'x', attach: true, from: 'gone', pick: 'header' })], 's>a')).issues, []);
   assert.equal(checkFlow(flow([ai('a', { attach: true, from: 'gone' })], 's>a')).issues.length, 1);
 });
+
+test('a loop goes by every name that leads to its list, or by the answer it reads', async () => {
+  const { asked, aiFn } = fake((i) => (i.schema ? { tokens: ['checkout-flow'] } : 'ok'));
+  const inputs = [{ name: 'tokens.data', value: '["kx9f8a7b6c5d"]' }, { name: 'passwords.list', value: '[{"v":"hunterXY-1"}]' }];
+  const loop = (id, variable) => n(id, 'loop', { mode: 'variable', variable });
+  const f = flow([loop('l', 'tokens.data'), ai('a', { prompt: '{{item}}' }), loop('m', 'passwords.list'), ai('b', { prompt: '{{item.v}}' }), ai('c', { name: 'r', output: 'json', fields: [{ name: 'tokens', type: 'list' }] }), loop('o', 'r.tokens'), ai('d', { prompt: '{{item}}' })], 's>l l>a l.done>m m>b m.done>c c>o o>d', inputs);
+  await run(f, { aiFn });
+  assert.deepEqual(asked.map((i) => i.prompt), ['<redacted>', '<redacted>', 'Hello', '{{item}}']);
+  assert.deepEqual(asked[3].answers, { item: 'checkout-flow' });
+});
+
+test('a password that is by chance what an AI block answered is still one', async () => {
+  const { asked, aiFn } = fake('letmein');
+  const f = flow([ai('a', { name: 'role' }), n('v', 'variable', { name: 'password', value: '{{given}}' }), ai('b', { prompt: 'pw {{password}}' })], 's>a a>v v>b', [{ name: 'given', value: 'letmein' }]);
+  await run(f, { aiFn });
+  assert.equal(asked[1].prompt, 'pw <redacted>');
+});

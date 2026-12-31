@@ -6,7 +6,7 @@
  */
 
 const { REDACTED } = require('@apilix/core/redact');
-const { isCredentialIn, redactAnyText, redactReceived } = require('@apilix/core/flow-text');
+const { isCredentialIn, redactAnyText, redactReceived, withoutPrivateKeys } = require('@apilix/core/flow-text');
 const { AiError } = require('./errors');
 const { redactContext, scrubSecretValues, scrubTokenPatterns } = require('./redact');
 const { estimateTokens, truncateText } = require('./budget');
@@ -36,7 +36,7 @@ const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), {
  */
 function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
-  const cleanWith = (redact) => (text) => (text ? scrubSecretValues(scrubTokenPatterns(redact(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
+  const cleanWith = (redact) => (text) => (text ? scrubSecretValues(scrubTokenPatterns(redact(withoutPrivateKeys(scrubSecretValues(text, input.secretValues)))), input.secretValues) : '');
   const clean = cleanWith(redactAnyText);
   const answers = input.answers || {};
   // the names of the answers are out of the way while the rest is masked: a secret can be a piece of one

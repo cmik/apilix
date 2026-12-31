@@ -91,8 +91,26 @@ function isCredentialIn(name, value, parent = '') {
   return !(isCodeOrKey(name) && (SHORT_CODE.test(value) || WORDS.test(value) || (/^code$/i.test(name) && CODE_OF.test(parent))));
 }
 
+/** Without the private keys (PEM) in it, each up to its end, or to the end of the text it is in. */
+function withoutPrivateKeys(text) {
+  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/g;
+  let out = '';
+  let at = 0;
+  for (let m = begin.exec(text); m; m = begin.exec(text)) {
+    const from = begin.lastIndex;
+    const end = /-----END [A-Z ]{0,40}PRIVATE KEY-----|["'`]|$/g;
+    end.lastIndex = from;
+    const stop = end.exec(text);
+    out += text.slice(at, m.index) + REDACTED;
+    at = stop[0].startsWith('-') ? end.lastIndex : stop.index;
+    begin.lastIndex = Math.max(at, from);
+  }
+  return out + text.slice(at);
+}
+
 const LABEL = /^(?:name|key|header|field|param|parameter)$/i;
 const VALUE = /^(?:value|val)$/i;
+const MAX_LABELS = 20;
 const MAX_NESTED = 3; // a JSON in a text of a JSON...
 
 /**
@@ -109,7 +127,11 @@ function redactJsonTexts(text, depth, parent = '') {
   const stack = [root];
   const nameOver = (top) => top.prop || (top === root || top.row === root ? parent : '');
   const close = ({ labels, values }) => {
-    for (const v of values) if (labels.some((l) => isCredentialIn(l.text, v.text))) hide(v);
+    if (values.length > 0) {
+      // only those that name a credential, once each: `{ "name": […], "value": […] }` can be long
+      const names = [...new Set(labels.filter((l) => isCredential(l.text, 'x-0')).map((l) => l.text))];
+      for (const v of values) if (names.length > MAX_LABELS || names.some((name) => isCredentialIn(name, v.text))) hide(v);
+    }
     // `{ "key": "secret_9f8a" }` without a value beside it is a key, not a label
     if (values.length === 0) for (const l of labels) if (isCredentialIn(l.name, l.text)) hide(l);
   };
@@ -149,7 +171,8 @@ function redactJsonTexts(text, depth, parent = '') {
     note(i, to, content);
     // nothing to find in a plain word
     if (content.length >= 6 && !edits.has(i) && /[\s:=@/"'\\-]/.test(content)) {
-      const clean = depth < MAX_NESTED ? redactAnyText(content, depth + 1) : redactSentence(content);
+      const read = depth < MAX_NESTED ? redactAnyText(content, depth + 1) : redactSentence(content);
+      const clean = content.includes('\n') && !readsAsJson(content) ? maskLines(read) : read; // a YAML, a log
       if (clean !== content) edits.set(i, [to, cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
     }
     i = to - 1;
@@ -391,4 +414,4 @@ function closed(text) {
   return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
 }
 
-module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, redactReceived, flowProse, closed };
+module.exports = { isCredential, isCredentialIn, redactSentence, redactAnyText, redactReceived, withoutPrivateKeys, flowProse, closed };

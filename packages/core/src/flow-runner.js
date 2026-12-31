@@ -286,11 +286,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** What an AI block answered is no secret, whatever its fields are called: it was not given any. The values, by variable. */
   const answered = new Map();
   const isAnswer = (name, value) => answered.has(name) && answered.get(name).has(value);
-  const answeredValues = new Set();
   const fieldsOf = new Map(); // variable of a JSON answer -> those of its fields
-  const noteAnswer = (name, value) => { if (!answered.has(name)) answered.set(name, new Set()); answered.get(name).add(value); answeredValues.add(value); };
-  /** An answer copied as it is in another variable, or given to another flow, is still one. */
-  const copiesAnswer = (name, value) => { if (!answeredValues.has(value)) return false; noteAnswer(name, value); return true; };
+  const noteAnswer = (name, value) => { if (!answered.has(name)) answered.set(name, new Set()); answered.get(name).add(value); };
   /** By its name: `password`, `login.token`; not `ticket.key` with PROJ-12. */
   const byName = (name, value) => !SETTING_NAME.test(name) && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
   /** Where a value was read tells more than the variable it is kept in: `access_token` in `x`, the `code` of one of the `errors` in `item.code`. */
@@ -325,7 +322,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
     const text = asText(value);
     if (text === '' || !isSecretInput(name)) return;
     askedNames.add(name);
-    if (!copiesAnswer(name, value)) keepForAi(name, value, !SETTING_NAME.test(name) && !ORDINARY.test(text));
+    if (!isAnswer(name, value)) keepForAi(name, value, !SETTING_NAME.test(name) && !ORDINARY.test(text));
     if (text.trim().length >= 4) for (const form of encodedForms(text)) askedSecrets.add(form).add(form.toLowerCase()); // a host is told in lower case
   };
   /** By its name in the template (a value can be short, or cut), or by its value, unless that is a word the author wrote. */
@@ -535,6 +532,14 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const names = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...[...askedNames].filter((name) => !SETTING_NAME.test(name) && !isAnswer(name, vars[name]))]);
       return (name) => names.has(name) || soundsSecret(name, asText(vars[name]));
     };
+    /** `{{answer}}` alone: an answer copied as it is, or given to another flow, is still one. By what is written, not by an equal value. */
+    const isAnswerRef = (template) => {
+      const ref = /^\s*\{\{([^{}]*)\}\}\s*$/.exec(String(template ?? ''));
+      if (!callsAi || !ref) return false;
+      const name = ref[1].trim();
+      const vars = variables();
+      return has(vars, name) && isAnswer(name, vars[name]);
+    };
     /** Is this text made from one of them? What is copied from it is not told either. */
     const madeFromHidden = (template) => {
       if (!callsAi || !String(template ?? '').includes('{{')) return false;
@@ -562,7 +567,6 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const frame = frameOf(name);
       (frame ? frame.vars : flowVars)[name] = value;
       const kept = secret || untoldToo || secretNames.has(name);
-      if (!kept) copiesAnswer(name, value);
       keepForAi(name, value, kept);
       (frame ? frame.written : written.vars)?.add(name);
       const names = frame ? frame.hidden : hidden;
@@ -720,9 +724,11 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
       const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
       const from = frame.from || []; // the names that lead to the list
-      if (from.length > 0) for (const [name, value] of values) {
+      const inSecrets = from.some((n) => /passw|pwd|secret|token|credential/i.test(n) && isCredentialIn(n, 'x-0')); // `passwords.list`: whatever its fields are called
+      if (frame.fromAnswer) for (const [name, value] of values) noteAnswer(name, value);
+      else if (from.length > 0) for (const [name, value] of values) {
         const own = name === d.itemVar ? null : name.slice(d.itemVar.length + 1);
-        judge(name, value, frame.fromHidden || (own === null ? !isObject(item) && isCredentialIn(from[from.length - 1], value, from[from.length - 2]) : isCredentialIn(own, value, from[from.length - 1])));
+        judge(name, value, frame.fromHidden || inSecrets || (own === null ? !isObject(item) && from.some((n, i) => isCredentialIn(n, value, from[i - 1])) : isCredentialIn(own, value, from[from.length - 1])));
         if (callsAi && own === null && isObject(item)) readUnder.set(name, new Map([[value, from[from.length - 1]]]));
       }
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
@@ -925,6 +931,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         for (const input of node.data.inputs) {
           const given = call.inputs.get(input.name);
           const value = given ? given.value : resolve(input.value);
+          if (given && given.fromAnswer) noteAnswer(input.name, value);
           if (given ? given.fromHidden : madeFromHidden(input.value)) judge(input.name, value, true);
           askSecret(input.name, value);
           setVariable(input.name, value, (given && given.secret) || holdsSecret(input.value, value), (given && given.quiet) || isQuiet(input.value, value));
@@ -1125,7 +1132,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const d = node.data;
         const inner = graphs.get(d.flowId);
         let result = null; // set by its End block
-        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value), quiet: isQuiet(i.value, value), fromHidden: madeFromHidden(i.value) }]; }));
+        const inputs = new Map(d.inputs.map((i) => { const value = resolve(i.value); return [i.name, { value, secret: holdsSecret(i.value, value), quiet: isQuiet(i.value, value), fromHidden: madeFromHidden(i.value), fromAnswer: isAnswerRef(i.value) }]; }));
         const lane = createLane({
           ...snapshot(), flowVars: {}, hidden: new Set(), quiet: new Set(), responses: new Map(), last: undefined, lastCollection: undefined, around: [], graph: inner,
           halt: { get paused() { return halt.paused; }, get stopped() { return halt.stopped || result !== null; } },
@@ -1148,7 +1155,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const { status, message, step: at, values = [] } = result || { ...ended, status: ended.status === 'failed' ? 'failed' : 'passed' };
         // an output this end does not give must not keep the value of an earlier call
         for (const name of inner.outputs) if (!values.some((v) => v.name === name)) dropVariable(name);
-        for (const v of values) { if (v.fromHidden) judge(v.name, v.value, true); setVariable(v.name, v.value, v.secret, v.quiet); }
+        for (const v of values) { if (v.fromAnswer) noteAnswer(v.name, v.value); if (v.fromHidden) judge(v.name, v.value, true); setVariable(v.name, v.value, v.secret, v.quiet); }
         const returned = values.map((v) => ({ name: v.name, text: v.secret || v.quiet ? DOTS : shown(v.value) }));
         const more = returned.length > 0 ? { returned } : {};
         if (dirty && status === 'passed') return { out: 'failure', ok: false, ...more, message: dirty.message, cause: dirty.step };
@@ -1188,7 +1195,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           }
           if (total > items.length) notes.push(`${total} turns asked, limited to ${items.length} by the block`);
           const from = d.mode === 'variable' ? d.variable.split('.') : d.mode === 'count' ? [] : parsePath(d.path).filter((k) => typeof k === 'string');
-          frame = { nodeId: node.id, from, fromHidden: d.mode === 'variable' && madeFromHidden(`{{${d.variable}}}`), index: 0, items, vars: {}, hidden: new Set(), untold: new Set(), secret: d.mode === 'variable' && isProtected(d.variable), quiet: d.mode === 'variable' && (secretNames.has(d.variable) || quietNow().includes(d.variable)) };
+          frame = { nodeId: node.id, from, fromHidden: d.mode === 'variable' && madeFromHidden(`{{${d.variable}}}`), fromAnswer: d.mode === 'variable' && isAnswerRef(`{{${d.variable}}}`), index: 0, items, vars: {}, hidden: new Set(), untold: new Set(), secret: d.mode === 'variable' && isProtected(d.variable), quiet: d.mode === 'variable' && (secretNames.has(d.variable) || quietNow().includes(d.variable)) };
           frames.push(frame);
         }
         if (frame.index === 0 && d.together > 1 && frame.items.length > 1 && nextOf(node, 'each')) {
@@ -1234,7 +1241,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
           // its own name counts too: a response read in `password`
           judge(d.name, value, byName(d.name, value) || names.some((name, i) => isCredentialIn(name, value, names[i - 1])) || (d.pick === 'header' && isSensitiveHeader(d.header)));
           if (callsAi && names.length > 0) readUnder.set(d.name, (readUnder.get(d.name) || new Map()).set(value, names[names.length - 1]));
-        } else if (madeFromHidden(d.value)) judge(d.name, value, true);
+        } else if (isAnswerRef(d.value)) noteAnswer(d.name, value);
+        else if (madeFromHidden(d.value)) judge(d.name, value, true);
         setVariable(d.name, value, secret, untoldToo);
         return { out: 'next', value: { name: d.name, text: secret || untoldToo ? DOTS : shown(value) } };
       },
@@ -1248,7 +1256,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
       end(node) {
         const text = resolve(node.data.message);
         const message = holdsSecret(node.data.message, text) || isQuiet(node.data.message, text) || quotesInput(text, node.data.message) ? node.data.message : text;
-        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value), quiet: isQuiet(v.value, value), fromHidden: madeFromHidden(v.value) }; });
+        const values = node.data.values.map((v) => { const value = resolve(v.value); return { name: v.name, value, secret: holdsSecret(v.value, value), quiet: isQuiet(v.value, value), fromHidden: madeFromHidden(v.value), fromAnswer: isAnswerRef(v.value) }; });
         return { out: null, end: node.data.status, values, ok: node.data.status === 'success', ...(message ? { message } : {}) };
       },
     };
