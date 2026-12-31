@@ -357,6 +357,8 @@ An AI agent can read flows through the [MCP server](MCP-Server), and create or c
 
 **Version 1.0.0-beta.40 and earlier do not know flows, and remove them from a workspace as soon as they save it.** This matters when you go back to an older version, or share a workspace by sync with someone who has not updated: update every device first. The flows can be found again in a [snapshot](Workspaces) taken before.
 
+Version 1.0.0-beta.41 keeps every flow, but cannot run one that uses a **Wait until**, **Switch** or **Cleanup** block.
+
 A workspace export holds its flows; the export of a single collection does not. A [flow file](#give-a-flow-to-someone-else) needs a version that has **Flows → Import**.
 
 ## Limits
