@@ -47,7 +47,7 @@ const { parseSteps, formatLoadSummary, formatProgress } = require('./load');
 const { createPoolLeases } = require('@apilix/core/pool-leases');
 const { flowDomains, readWorkspace, parseInputs, chooseEnvironment, withoutEncrypted, formatStep, formatOutcome } = require('./flow');
 
-const { hasLooseScript, stopFlow, subFlows, workspaceSecrets } = require('@apilix/core/flow-model');
+const { hasLooseScript, liveAiBlock, stopFlow, subFlows, workspaceSecrets } = require('@apilix/core/flow-model');
 const { looksEncrypted, unreadableDatabase } = require('@apilix/core/stored-secrets');
 const { dbTlsOptions, mysqlKeyOptions, normalizeBudgets, evaluateBudgets, runLoad, selectLoadItems, buildLoadReportHtml, LoadGuardError, LoadInputError } = require('@apilix/core');
 
@@ -952,6 +952,7 @@ function createProgram(io) {
     .description('Run one flow of a workspace file (Workspaces > Export), or a flow file (Flows > Export). Exit code 1 when the flow fails')
     .option('--flow <name|id>', 'The flow to run (not needed when the workspace has only one, nor for a flow file)')
     .option('--var <name=value>', 'Set an input of the flow (repeatable)', collectOption)
+    .option('--no-ai', 'Do not let the AI blocks call the AI: only their saved answers are used (they call it with the APILIX_AI_* variables, see apilix docs)')
     .addOption(new Option('--hide-secret-inputs').hideHelp()) // for `apilix monitor`: its alerts quote the report
     .option('--csv <file>', 'Run the flow once per row of this CSV file: a column is the input of the same name, or a variable')
     .option('--data <file>', 'The same with a JSON file: a list of objects')
@@ -1164,19 +1165,19 @@ const AI_PROVIDERS = ['anthropic', 'openai-compat'];
 // The language is interpolated into the model's system prompt: accept a plain name only.
 const AI_LANGUAGE_RE = /^[\p{L}\p{M} ()-]{1,40}$/u;
 
-/** Read the AI configuration from APILIX_AI_* variables. Throws a usage error when it is incomplete. */
-function readAiEnv(env) {
+/** Read the AI configuration from APILIX_AI_* variables. Throws a usage error when it is incomplete, about `who`. */
+function readAiEnv(env, who = '--ai-describe') {
   const provider = String(env.APILIX_AI_PROVIDER || 'anthropic').trim();
   if (!AI_PROVIDERS.includes(provider)) throw new Error(`APILIX_AI_PROVIDER must be one of: ${AI_PROVIDERS.join(', ')}`);
   const model = String(env.APILIX_AI_MODEL || '').trim();
-  if (!model) throw new Error('--ai-describe requires APILIX_AI_MODEL (and APILIX_AI_API_KEY for Anthropic)');
+  if (!model) throw new Error(`${who} requires APILIX_AI_MODEL (and APILIX_AI_API_KEY for Anthropic)`);
   const apiKey = String(env.APILIX_AI_API_KEY || '').trim();
-  if (provider === 'anthropic' && !apiKey) throw new Error('--ai-describe requires APILIX_AI_API_KEY for the anthropic provider');
+  if (provider === 'anthropic' && !apiKey) throw new Error(`${who} requires APILIX_AI_API_KEY for the anthropic provider`);
   const baseUrl = String(env.APILIX_AI_BASE_URL || '').trim();
   if (baseUrl && !/^https?:\/\//i.test(baseUrl)) throw new Error('APILIX_AI_BASE_URL must be an http(s) URL');
   const warnings = [];
   if (baseUrl && /^http:\/\//i.test(baseUrl) && !isLocalHost(baseUrl)) {
-    warnings.push('APILIX_AI_BASE_URL uses plain http:// to a non-local host: the API key and the (redacted) documentation data travel unencrypted. Use https://.');
+    warnings.push('APILIX_AI_BASE_URL uses plain http:// to a non-local host: the API key and the (redacted) data travel unencrypted. Use https://.');
   }
   return { provider, model, apiKey, baseUrl, warnings };
 }
@@ -1212,6 +1213,27 @@ async function describeWithAi({ collection, folder, includeExamples, language, s
     const detail = err && err.code ? `${err.message} (${err.code})` : (err && err.message) || 'unknown error';
     return { descriptions: undefined, warnings: [`AI descriptions skipped: ${detail}`], failed: true };
   }
+}
+
+/** What the AI blocks of a flow may do, for `prepareFlowRun`: `{ aiFn }`, or `{ aiUnavailable }` with the reason. */
+function flowAi(allowed, io) {
+  if (allowed === false) return { aiUnavailable: 'It is not allowed to (--no-ai, or a monitor target without "allowAi": true)' };
+  let cfg;
+  try { cfg = readAiEnv(io.env || {}, 'It'); } catch (e) { return { aiUnavailable: e.message }; }
+  let ai;
+  try { ai = require('@apilix/ai'); } catch { return { aiUnavailable: 'AI support is not available in this build of the CLI' }; }
+  for (const w of cfg.warnings) io.stderr.write(`Warning: ${w}\n`);
+  io.stderr.write(`AI: the AI blocks call ${cfg.model} (credentials are redacted before sending)\n`);
+  const aiFn = async ({ timeoutMs, ...input }) => {
+    try {
+      const provider = ai.createProvider({ kind: cfg.provider, baseUrl: cfg.baseUrl || undefined, model: cfg.model, apiKey: cfg.apiKey, ...(timeoutMs ? { timeoutMs } : {}) });
+      return await ai.runFlowPrompt({ ...input, provider, settings: {} });
+    } catch (err) {
+      if (err instanceof ai.AiError) throw err;
+      throw new Error('the AI could not be called');
+    }
+  };
+  return { aiFn };
 }
 
 /** `apilix docs <workspace> --flow <name>`. */
@@ -1583,6 +1605,9 @@ async function runFlowCommand(args, io) {
   const secretKeys = f.allowScriptSecrets ? [] : Object.fromEntries(workspace.collections.filter((c) => c && typeof c._id === 'string').map((c) => [c._id, (f.allowScriptSecretsOf || []).includes(c._id) ? [] : [...new Set([...secretVariableNames(environmentJson, globalsJson, c), ...secretGlobals])]]));
   // a script that goes by no collection: kept from every secret, even those the collections may read (a block can copy them into the flow)
   if (!f.allowScriptSecrets && hasLooseScript(flow, flows)) secretKeys[''] = [...new Set([...[{}, ...workspace.collections].flatMap((c) => secretVariableNames(environmentJson, globalsJson, c || {})), ...secretGlobals])];
+  const callsAi = liveAiBlock(flow, flows) !== null;
+  // what scripts may read is still kept from the AI
+  const hiddenKeys = callsAi ? [...new Set([...[{}, ...workspace.collections].flatMap((c) => secretVariableNames(environmentJson, globalsJson, c || {})), ...secretGlobals])] : [];
   // each query brings the variables of the moment
   const sqlApi = createCliDbQueryFn(databases);
   const mongoApi = createCliMongoQueryFn(databases);
@@ -1614,6 +1639,7 @@ async function runFlowCommand(args, io) {
       schemas: workspace.responseSchemas || [],
       schemaMode: f.schemaMode,
       secretKeys,
+      ...(callsAi ? { hiddenKeys, ...flowAi(f.ai, io) } : {}),
       allowedDomains: flowDomains(workspace, parseHostPatterns(f.allowDomain, '--allow-domain')),
       databases,
       dbQueryFn: sqlApi.query,
@@ -1637,6 +1663,7 @@ async function runFlowCommand(args, io) {
     const untrusted = new Map(steps.flatMap((s) => (s.result && s.result.untrustedHosts) || []).map((h) => [h.host, h.reason]));
     if (untrusted.size > 0) io.stderr.write(certificateHint(untrusted));
     io.stderr.write(`${formatOutcome(run, prepared.flow.name, chalk)}\n`);
+    if (run.ai && run.ai.calls > 0) io.stderr.write(`AI: ${run.ai.calls} call${run.ai.calls === 1 ? '' : 's'} (${run.ai.inputTokens} input / ${run.ai.outputTokens} output tokens)\n`);
     if (f.reporter === 'json' && steps.some((s) => s.bodyDropped)) warn('the responses are too large to be all in the report: those of some rows are left out.');
     // the report says which values each row had
     if (data) for (const row of run.rows) row.data = Object.fromEntries(data.columns.map((name, i) => [name, data.rows[row.row - 1][i]]).filter(([, value]) => value !== null));

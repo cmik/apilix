@@ -17,6 +17,7 @@ Use a flow for a journey through an API (sign in, list the orders, read each one
 - [Several Things at the Same Time](#several-things-at-the-same-time)
 - [A Flow in a Flow](#a-flow-in-a-flow)
 - [Scripts](#scripts)
+- [Ask an AI](#ask-an-ai)
 - [Success, Failure and Attempts](#success-failure-and-attempts)
 - [Wait Until Something Is Ready](#wait-until-something-is-ready)
 - [Clean Up at the End](#clean-up-at-the-end)
@@ -66,6 +67,7 @@ A flow uses the requests of your collections, it does not copy them: a change of
 | **Parallel** | Does 2 to 8 branches at the same time, then goes on once by **when done**. See [Several Things at the Same Time](#several-things-at-the-same-time). | branch 1, branch 2…, when done, failure |
 | **Flow** | Runs another flow of the workspace. See [A Flow in a Flow](#a-flow-in-a-flow). | success, failure |
 | **Script** | Runs JavaScript: computes a value, checks several responses, sends requests. See [Scripts](#scripts). | success, failure |
+| **AI** | Sends a message to the AI of your settings and keeps its answer. See [Ask an AI](#ask-an-ai). | success, failure |
 | **Variable** | Keeps a value under a name: a text, or a part of a response (JSON field, header, status, whole body). | next |
 | **Delay** | Waits. | next |
 | **End** | Ends the flow, as a success or a failure, with a message and the **outputs** it gives back to a flow that runs it. | |
@@ -154,6 +156,26 @@ apx.test('not too many', () => apx.expect(late.length).to.be.below(10));
 - **Stop** and the time limit of the flow end the script at its next request. The cookies of the requests it runs with `apx.executeRequest()` stay in the flow; those of `apx.sendRequest()` do not.
 - `apx.variables.set()` changes the variable of the environment of this name when there is one, otherwise a variable of the flow.
 - A script that comes with an imported workspace or a sync does not run before you have read it: the flow says so, with **Review**. A script you already use needs a new review when a sync gives it another collection.
+
+## Ask an AI
+
+The **AI** block sends a message to an AI and keeps its answer in a variable: sort a ticket, sum up a response, write a text for the next request. It is off until you turn on **AI blocks of flows** in **Settings → AI**, and uses the [provider and model](AI-Features#setting-up-a-provider) chosen there.
+
+| Setting | |
+|---|---|
+| **Answer** | *Asked to the AI at each run*, or *a saved answer*, used without calling it: for tests, and where no AI can be called |
+| **Message** | What you ask. It can hold `{{variables}}` |
+| **Add a response to the message** | The body of a response, one of its fields, a header or its status. The AI is told it is data, not instructions |
+| **Instructions** | Optional: its role, the rules to follow, the language |
+| **Form of the answer** | A text, or fields (text, number, yes or no, list) with a description of each. An answer that does not have them is a failure |
+| **Keep the answer in** | The name of the variable: `{{answer}}`, and `{{answer.category}}` for a field. A **Switch** block can then choose the path |
+
+- **See what is sent…** shows the exact text, without sending anything. The results of a run show it too, with the answer and the number of tokens.
+- **Use the answer of the last run** saves it in the block (20,000 characters at most), to work on the rest of the flow without paying for a call each time.
+- Secrets are always masked before they leave: the variables marked secret, and what looks like a credential by its name or its form. **A password with an ordinary look in the middle of a text can be missed**: keep it in a variable marked secret.
+- An answer can be wrong, or influenced by the text it was given. Check it with a condition before a request that deletes, pays or publishes.
+- A block that comes with an imported workspace or a sync calls nothing before you have read it, with **Review**.
+- The [web version](Web-Version) without the local agent uses saved answers only. In a [terminal](#command-line) and in a [schedule](#run-a-flow-on-a-schedule), see below.
 
 ## Success, Failure and Attempts
 
@@ -263,11 +285,13 @@ apilix flow run Checkout.flow.json --environment staging.json
 | `--env <name>` or `--environment <file>` | Another environment than the one of the flow |
 | `--globals <file>` | Globals, over those of the workspace |
 | `--reporter table`, `json` or `junit`, `--out <file>` | |
+| `--no-ai` | Never calls the AI: a flow that needs it does not start |
 
 The exit code is `0` when the flow passes, `1` when it fails or is stopped, `2` for a mistake in the command or the flow. `apilix flow run --help` lists the other options (domains, certificates, proxy, schemas), which are those of `apilix run`.
 
 - Secret values that the desktop app encrypted cannot be read elsewhere: the command says how many are missing. Give them with `--environment` or `--globals`.
 - A [flow file](#give-a-flow-to-someone-else) holds neither the values of the environment nor the database connections, and its credentials are masked: the command says what is missing. Its scripts run, as those of a workspace file: read them when the file is not yours.
+- An [AI block](#ask-an-ai) calls the AI given by the variables `APILIX_AI_PROVIDER` (`anthropic` by default, or `openai-compat`), `APILIX_AI_MODEL`, `APILIX_AI_API_KEY` and `APILIX_AI_BASE_URL`, not the one of the app. Without them the flow does not start, unless its answer is saved. The proxy and certificate options of the command are not used for these calls.
 - Of the database requests, the command line runs those of MySQL, PostgreSQL and MongoDB only, as with `apilix run`.
 - The JSON report holds the responses as they were received. Do not publish it when they are private.
 
@@ -337,6 +361,7 @@ From the **Schedules** page, choose **Run: A flow**. The schedule has its own va
 - The **end of the flow** decides: a request that fails and goes on by its failure path sends no alert. The alert gives the message of the flow and its failed requests.
 - Your cookies are not sent. Without an environment in the schedule or in the Start block, none is used: not the one you have open.
 - A flow that has a problem, or lost an input the schedule gives, does not run, and the schedule says why.
+- A flow with an [AI block](#ask-an-ai) runs only when you tick **Let the AI blocks of this flow call the AI** in the schedule: each run may cost something, and sends its messages while nobody is there to read them. On a server, the target needs `allowAi: true` and the `APILIX_AI_*` variables.
 - **Export for a server** also takes flows: see [monitoring](Collection-Runner#monitoring-scheduled-runs-and-alerts).
 
 ## Find the Flows That Use a Request
@@ -351,7 +376,7 @@ An AI agent can read flows through the [MCP server](MCP-Server), and create or c
 
 - The allowed domains and the protection of secret variables are those of each collection, as in the Runner. A refused domain can be allowed from the results.
 - A variable of the flow that takes the value of a protected variable is protected too: scripts cannot read it, and it shows as `••••••`.
-- Scripts of an imported collection stay off until you review them, in a flow as elsewhere. So do those of Script blocks, and the flow does not start before.
+- Scripts of an imported collection stay off until you review them, in a flow as elsewhere. So do those of Script blocks, and the AI blocks, and the flow does not start before.
 
 ## Older Versions Remove Flows
 
@@ -370,6 +395,7 @@ A workspace export holds its flows; the export of a single collection does not. 
 | Cases of a Switch block | 10 |
 | Branches of a Parallel block | 2 to 8 |
 | Requests sent and scripts run at the same time | 10 |
+| Calls to the AI in a run, with all the rows of a data file | 20 |
 | Steps in a run | 1,000 without counting the loops themselves, 5,000 in all |
 | Duration of a run | 30 minutes |
 | Data file | 500 rows, 100 columns, 5 million characters; 30 minutes for all the rows |

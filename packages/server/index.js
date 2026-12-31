@@ -3145,6 +3145,7 @@ const scheduler = createScheduler({
     executePreparedFlowRun,
     databaseFns,
     loadDataSource: loadPayloadDataSource,
+    flowAi: aiRouter.scheduledFlowAi,
     prepareDatabases: (payload) => {
       payload.mongoConnections = payload.mongoConnections || {};
       const dbList = Array.isArray(payload.databases) ? payload.databases : [];

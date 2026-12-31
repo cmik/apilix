@@ -119,12 +119,13 @@ function loadMonitorConfig(text, label, baseDir, env = {}) {
     const flow = str(t.flow, `${at}.flow`);
     if (flow !== undefined) {
       for (const key of ['collection', 'collectionVars', 'csv', 'preset', 'tags']) if (t[key] !== undefined) throw new Error(`${at}.${key} is for a collection: this target runs a flow`);
-    } else for (const key of ['workspace', 'inputs']) if (t[key] !== undefined) throw new Error(`${at}.${key} is for a flow: name it in "flow"`);
+    } else for (const key of ['workspace', 'inputs', 'allowAi']) if (t[key] !== undefined) throw new Error(`${at}.${key} is for a flow: name it in "flow"`);
+    if (t.allowAi !== undefined && typeof t.allowAi !== 'boolean') throw new Error(`${at}.allowAi must be true or false`);
     return {
       name,
       ...(flow === undefined
         ? { collection: abs(str(t.collection, `${at}.collection`, true)) }
-        : { flow, workspace: abs(str(t.workspace, `${at}.workspace`, true)), inputs: flowInputs(t.inputs, `${at}.inputs`) }),
+        : { flow, workspace: abs(str(t.workspace, `${at}.workspace`, true)), inputs: flowInputs(t.inputs, `${at}.inputs`), allowAi: t.allowAi === true }),
       environment: file('environment'),
       globals: file('globals'),
       collectionVars: file('collectionVars'),
@@ -201,7 +202,7 @@ async function monitorTarget(config, target, state, deps) {
   const reportFile = path.join(dir, `${stamp(now)}.json`);
 
   const argv = [...(target.flow === undefined ? ['run', target.collection] : ['flow', 'run', target.workspace, `--flow=${target.flow}`]), '--reporter', 'json', '--out', reportFile, '--no-color'];
-  if (target.flow !== undefined) argv.push('--hide-secret-inputs');
+  if (target.flow !== undefined) argv.push('--hide-secret-inputs', ...(target.allowAi ? [] : ['--no-ai']));
   for (const [input, value] of Object.entries(target.inputs || {})) argv.push(`--var=${input}=${value}`);
   if (target.environment) argv.push('-e', target.environment);
   if (target.globals) argv.push('--globals', target.globals);

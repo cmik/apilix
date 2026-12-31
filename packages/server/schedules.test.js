@@ -317,8 +317,29 @@ describe('a schedule that runs a flow', () => {
     const f = (data) => ({ id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', prompt: 'x', ...data })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] });
     const live = await execute({ flow: f({}), collections: [] }, { runState: {} });
     assert.equal(live.exitCode, 2);
-    assert.match(live.message, /A schedule does not call it/);
+    assert.match(live.message, /This schedule is not allowed to/);
     assert.equal((await execute({ flow: f({ mode: 'saved', saved: 'yes' }), collections: [] }, { runState: {} })).exitCode, 0);
+  });
+
+  it('calls the AI when the schedule allows it, as the settings are at each run', async () => {
+    let ai = { aiFn: async () => ({ answer: 'bug', model: 'm', usage: { inputTokens: 1, outputTokens: 1 }, sent: {} }) };
+    const execute = createCoreExecutor({ executePreparedFlowRun: core.executePreparedFlowRun, flowAi: () => ai });
+    const p = { flow: { id: 'f', name: 'F', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', prompt: 'x' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] }, collections: [] };
+    const allowed = await execute(p, { runState: {}, allowAi: true });
+    assert.deepEqual([allowed.exitCode, allowed.report.ai.calls], [0, 1]);
+    assert.equal((await execute({ ...p, allowAi: true }, { runState: {} })).exitCode, 2); // the payload does not decide
+    ai = { aiUnavailable: 'It is off' };
+    assert.match((await execute(p, { runState: {}, allowAi: true })).message, /It is off/);
+    // only the machine that holds the key can allow it
+    const seen = [];
+    const h = harness(async (_payload, options) => { seen.push(options.allowAi); return { exitCode: 0 }; });
+    for (const mayAllowAi of [true, false]) {
+      h.scheduler.sync([sched({ allowAi: true })], { mayAllowAi });
+      h.scheduler.runNow('s1');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.deepEqual(seen, [true, false]);
+    h.scheduler.stop();
   });
 
   it('passes or fails as the flow does, with its inputs', async () => {

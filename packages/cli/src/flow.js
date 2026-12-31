@@ -130,7 +130,7 @@ function formatStep(step, chalk) {
   const where = branch ? ` [branch ${branch}]` : '';
   // a Switch block says the value it compared: only the way it took is printed
   const told = step.type === 'condition' ? ` → ${step.out}` : step.type === 'switch' && step.ok ? ` → ${String(step.message).split(' → ').pop()}` : step.message ? `  ${step.message}` : '';
-  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${['request', 'wait', 'script', 'delay'].includes(step.type) ? `  (${step.durationMs} ms)` : ''}`;
+  const line = `${'  '.repeat(step.path.length)}${MARK[step.ok]} ${step.label}${where}${status}${told}${['request', 'wait', 'script', 'ai', 'delay'].includes(step.type) ? `  (${step.durationMs} ms)` : ''}`;
   return step.ok ? line : chalk.red(line);
 }
 

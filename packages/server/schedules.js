@@ -12,9 +12,10 @@
  *   POST /api/schedules/:id/run                            run it now            -> 202 { started: true }
  *                                                           (404 unknown, 409 already running, 429 too many runs at once)
  *
- * A schedule: { id, name, every: "15m", enabled, payload, alerts }.
+ * A schedule: { id, name, every: "15m", enabled, payload, allowAi, alerts }.
  *   `payload`: what `POST /api/run` takes (collection, environment, globals, presets already applied, ...), or what
  *   `POST /api/flow/run` takes when it has a `flow`.
+ *   `allowAi`: true when the AI blocks of its flow may call the AI. Only this machine can say so: it holds the key.
  *   `alerts`:  { webhooks: [{ url, format }], alertAfter, onRecovery, repeatEvery }.
  * Webhook URLs are secrets: they are never returned, logged or put in an error.
  */
@@ -23,6 +24,7 @@ const express = require('express');
 const { parseInterval, checkWebhookUrl, summarizeOutcome, settleOutcome } = require('@apilix/core/monitor-alerts');
 const { summarizeRun } = require('@apilix/core/runner-reporters');
 const { flowPayloadProblem, prepareFlow } = require('./flow-routes');
+const { isLocal } = require('./ai-routes');
 const { evaluateBudgets, normalizeBudgets } = require('@apilix/core/budgets');
 
 const MAX_SCHEDULES = 20;
@@ -81,6 +83,7 @@ function validateSchedule(raw, index) {
     everyMs,
     enabled: raw.enabled !== false,
     payload: raw.payload,
+    allowAi: raw.allowAi === true,
     alerts: { webhooks, alertAfter, onRecovery: a.onRecovery !== false, repeatEveryMs },
   };
 }
@@ -91,7 +94,7 @@ function hostOf(url) {
 
 /**
  * @param {object} deps
- *   execute(payload, { runState }) -> Promise<{ exitCode: number, report?: object, message?: string, stopped?: boolean }>
+ *   execute(payload, { runState, allowAi }) -> Promise<{ exitCode: number, report?: object, message?: string, stopped?: boolean }>
  *     `stopped`: cut before its end, it says nothing about what it watches: no result, no alert
  *   fetch, now(), setTimer/clearTimer, log(line), maxConcurrent
  */
@@ -128,7 +131,7 @@ function createScheduler(deps) {
     const started = now();
     let exitCode; let report; let message; let cut;
     try {
-      ({ exitCode, report, message, stopped: cut } = await deps.execute(config.payload, { runState }));
+      ({ exitCode, report, message, stopped: cut } = await deps.execute(config.payload, { runState, allowAi: config.allowAi }));
     } catch (e) {
       exitCode = 2;
       message = e && e.message ? String(e.message).slice(0, 300) : 'The run failed';
@@ -177,11 +180,11 @@ function createScheduler(deps) {
   }
 
   return {
-    /** Replace the list. Throws ScheduleInputError before changing anything when an entry is invalid. */
-    sync(list) {
+    /** Replace the list. Throws ScheduleInputError before changing anything when an entry is invalid. `mayAllowAi`: does this machine ask? */
+    sync(list, { mayAllowAi = false } = {}) {
       if (!Array.isArray(list)) throw new ScheduleInputError('schedules must be a list');
       if (list.length > MAX_SCHEDULES) throw new ScheduleInputError(`At most ${MAX_SCHEDULES} schedules`);
-      const clean = list.map(validateSchedule);
+      const clean = list.map(validateSchedule).map((c) => ({ ...c, allowAi: c.allowAi && mayAllowAi }));
       const seen = new Set();
       for (const c of clean) {
         if (seen.has(c.id)) throw new ScheduleInputError(`The id "${c.id}" is used twice`);
@@ -243,10 +246,10 @@ function createScheduler(deps) {
  * An `execute` for the scheduler built on the core runner. Exit codes as `apilix run`: 0 passed, 1 failures or
  * errors, 3 only a performance budget exceeded, 2 the run could not be prepared.
  */
-function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, databaseFns, prepareDatabases, loadDataSource }) {
-  async function executeFlow(payload, { runState }) {
+function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, databaseFns, prepareDatabases, loadDataSource, flowAi }) {
+  async function executeFlow(payload, { runState, allowAi }) {
     let prepared;
-    try { prepared = prepareFlow(payload, databaseFns || (() => ({})), { aiUnavailable: 'A schedule does not call it: use a saved answer in this block' }); } catch (e) {
+    try { prepared = prepareFlow(payload, databaseFns || (() => ({})), allowAi && flowAi ? flowAi() : { aiUnavailable: 'This schedule is not allowed to: allow it in the schedule, or use a saved answer in this block' }); } catch (e) {
       return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The flow could not be prepared' };
     }
     // an alert and the history name the requests that failed
@@ -254,8 +257,8 @@ function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun
     return { exitCode: run.status === 'passed' ? 0 : 1, stopped: run.status === 'stopped', report: { kind: 'flow', ...run } };
   }
 
-  return async function execute(payload, { runState }) {
-    if (payload.flow) return executeFlow(payload, { runState });
+  return async function execute(payload, { runState, allowAi }) {
+    if (payload.flow) return executeFlow(payload, { runState, allowAi });
     let prepared;
     try {
       const copy = { ...payload };
@@ -288,7 +291,7 @@ function createScheduleRouter(scheduler) {
   router.get('/', (_req, res) => res.json({ schedules: scheduler.status() }));
   router.put('/', (req, res) => {
     try {
-      res.json({ schedules: scheduler.sync(req.body && req.body.schedules) });
+      res.json({ schedules: scheduler.sync(req.body && req.body.schedules, { mayAllowAi: isLocal(req) }) });
     } catch (e) {
       if (e instanceof ScheduleInputError) return res.status(400).json({ error: e.message });
       throw e;

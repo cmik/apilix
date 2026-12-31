@@ -1,4 +1,4 @@
-import { hasLooseScript, subFlows } from '@apilix/core/flow-model';
+import { hasLooseScript, liveAiBlock, subFlows } from '@apilix/core/flow-model';
 import type { ApilixFlow, AppCollection, AppEnvironment } from '../types';
 import { buildPostmanExport } from './postmanExport';
 import { presetsOf } from './runPresets';
@@ -60,6 +60,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
   const flowFileNames = new Set<string>();
   let globalsFile: string | undefined;
   let caFile: string | undefined;
+  let callsAi = false;
 
   // what the app would not run (no request, a deleted collection...) is not exported either
   const notRunnable = buildServerSchedules(schedules, ctx).skipped;
@@ -142,6 +143,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
       const { name, webhooks } = named(s);
       const target: Record<string, unknown> = { name, flow: found.flow.id, workspace: flowFile(found.flow, collections), every: s.every, schemaMode: ctx.schemaMode };
       if (Object.keys(found.inputs).length > 0) target.inputs = found.inputs;
+      if (s.allowAi) { target.allowAi = true; callsAi ||= liveAiBlock(found.flow, ctx.flows ?? []) !== null; }
       if (found.environment) target.environment = envFile(found.environment);
       const readers = collections.filter(c => scriptsReadSecrets([c]));
       if (ctx.settings?.protectScriptSecrets === false) target.allowScriptSecrets = true; // a script without a collection reads them too
@@ -190,6 +192,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     '# One variable per webhook: the URL the alert is posted to (a secret, which is why it is not in monitor.json).',
     '# Copy this file to .env, fill it in, and keep it out of version control.',
     ...(webhookVariables.length > 0 ? webhookVariables.map(v => `${v}=`) : ['# This bundle has no webhook: failures are only kept in the reports.']),
+    ...(callsAi ? ['', '# The AI the AI blocks call (anthropic or openai-compat; the address is for openai-compat). The key is not exported.', 'APILIX_AI_PROVIDER=', 'APILIX_AI_MODEL=', 'APILIX_AI_API_KEY=', 'APILIX_AI_BASE_URL='] : []),
     '',
   ].join('\n'));
   add('README.txt', [
@@ -202,6 +205,7 @@ export function buildMonitorBundle(schedules: Schedule[], ctx: ScheduleContext):
     '',
     'Scripts cannot read secret variables, unless a target in monitor.json has "allowScriptSecrets": true',
     '(set for the collections you allowed in the app).',
+    ...(callsAi ? ['The AI blocks of a flow call the AI only when its target has "allowAi": true, with the APILIX_AI_* variables of .env.'] : []),
     '',
     'The environments and variables are written as they are in the app, secrets included: keep this folder private.',
     'Reports and the alert state are kept in monitor-reports/. Database connections of the app are not part of a',

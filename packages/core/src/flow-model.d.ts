@@ -52,6 +52,8 @@ export function checkFlow(raw: unknown, context?: { collections?: unknown[]; env
 export function subFlows(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): { flows: ApilixFlow[]; via: Map<string, string>; problems: Array<{ nodeId: string; message: string }> };
 /** Does this flow, or one it runs, have a script that goes by no collection? */
 export function hasLooseScript(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): boolean;
+/** The first block that calls the AI when this flow runs, in it or in a flow it runs. */
+export function liveAiBlock(flow: Pick<ApilixFlow, 'id' | 'name' | 'nodes'>, flows: unknown): { flowId: string; node: FlowNode } | null;
 export function findFlow(flows: unknown, wanted: string): { flow: ApilixFlow | null; error?: string };
 export function flowContent(flow: unknown): unknown;
 /** The beginning of a description on one line, without the marks of Markdown. */

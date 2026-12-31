@@ -126,6 +126,18 @@ describe('a schedule that runs a flow', () => {
     expect((own as unknown as { nodes: Array<{ data: object }> }).nodes[0].data).toEqual({ inputs: [{ name: 'who', value: 'ada' }, { name: 'pw', value: '' }] });
   });
 
+  it('a flow that calls the AI runs when the schedule allows it', () => {
+    const asks = (data: object) => ({ id: 'f', name: 'F', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'i', type: 'ai', x: 0, y: 0, label: 'Sort', data: { name: 'k', prompt: 'x', ...data } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'i' }] }) as never;
+    const caller = { id: 'g', name: 'G', version: 1, nodes: [{ id: 's', type: 'start', x: 0, y: 0, data: {} }, { id: 'x', type: 'flow', x: 0, y: 0, data: { flowId: 'f', name: 'F', inputs: [] } }], edges: [{ id: 'e', from: 's', out: 'next', to: 'x' }] } as never;
+    expect(why(s(), { flows: [asks({})] })).toContain('"Sort" calls the AI: allow it in the schedule');
+    expect(why(s({ flowId: 'g' }), { flows: [asks({}), caller] })).toContain('"Sort" calls the AI');
+    expect(why(s(), { flows: [asks({ mode: 'saved', saved: 'bug' })] })).toBeUndefined();
+    const built = (one: Schedule, f: never) => buildServerSchedules([one], ctx({ flows: [f] })).schedules[0] as { allowAi?: boolean };
+    expect([built(s({ allowAi: true }), asks({})).allowAi, 'allowAi' in built(s(), flow())]).toEqual([true, false]);
+    // kept, for a flow only, and only a real yes
+    expect(readSchedules([s({ allowAi: true }), { ...s(), id: 'b', allowAi: 'yes' }, { ...sched({}), id: 'c', allowAi: true }]).map(x => x.allowAi)).toEqual([true, undefined, undefined]);
+  });
+
   it('sends the flow with its environment, or the one of the schedule, and never the cookies', () => {
     const p = payload(s({ inputs: { who: 'bob' } }), { flows: [flow({ environmentId: 'e1' })] });
     expect(p).toMatchObject({ environment: { host: 'x' }, inputs: { who: 'bob' }, cookies: {}, collectionVariables: { c1: { v: '2' } } });
