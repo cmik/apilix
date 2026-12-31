@@ -291,12 +291,12 @@ Pre-built `apilix` binaries for macOS, Linux, and Windows are available on the [
 
 | Platform | File |
 |---|---|
-| macOS, Apple Silicon (M1 and later) | `apilix-macos-arm64` |
-| macOS, Intel | `apilix-macos` |
+| macOS, Intel (or Apple Silicon with Rosetta) | `apilix-macos` |
+| macOS, Apple Silicon (M1 and later) | `apilix-macos-arm64`, from 1.0.0-beta.43 |
 | Linux | `apilix-linux` |
 | Windows | `apilix-win.exe` |
 
-Download the binary, make it executable (macOS/Linux: `chmod +x apilix-macos-arm64`), and run it directly:
+Download the binary, make it executable (macOS/Linux: `chmod +x apilix-macos`), and run it directly. The examples use the Intel file for macOS: put the name of yours.
 
 If you want to fetch the latest binary from the terminal, GitHub CLI is the easiest option:
 
@@ -307,11 +307,11 @@ gh release download --repo cmik/apilix --pattern "apilix-*"
 Or use curl for a direct download:
 
 ```bash
-curl -L -o apilix-macos-arm64 https://github.com/cmik/apilix/releases/latest/download/apilix-macos-arm64
+curl -fL -o apilix-macos https://github.com/cmik/apilix/releases/latest/download/apilix-macos
 ```
 
 ```bash
-./apilix-macos-arm64 run ./collection.json -e ./environment.json
+./apilix-macos run ./collection.json -e ./environment.json
 ```
 
 ### Build from Source
@@ -321,6 +321,8 @@ To build standalone `apilix` binaries yourself using `pkg`:
 ```bash
 npm run cli:build:binaries
 ```
+
+On Linux and Windows the Apple Silicon binary comes out unsigned unless `ldid` is installed, and macOS does not start it: build it on a Mac.
 
 Output directory:
 
