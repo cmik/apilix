@@ -222,3 +222,12 @@ test('flow docs: the cleanup comes last, and a failure in it does not stop it', 
   // one that has lost its Start
   assert.match(make('markdown', { ...f, nodes: f.nodes.filter((x) => x.id !== 's'), edges: f.edges.slice(1) }).content, /### 1\. Cleanup/);
 });
+
+test('flow docs: an AI block says what it sends and keeps, not its message', () => {
+  const f = (data) => ({ id: 'f3', name: 'Sort', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'kind', prompt: 'my long message', ...data })], edges: [e('s', 'next', 'i')] });
+  const live = make('markdown', f({ attach: true, path: 'title', output: 'json', fields: [{ name: 'a' }, { name: 'b' }] })).content;
+  assert.match(live, /Sends a message to the AI, with `title` in the last response, and keeps its answer in `\{\{kind\}\}`, with these fields: `a`, `b`\./);
+  assert.ok(!live.includes('my long message'));
+  assert.match(make('markdown', f({ mode: 'saved', saved: 'x' })).content, /Uses a saved answer of the AI, kept in `\{\{kind\}\}`\./);
+  assert.match(make('html', f({})).content, /AI/);
+});

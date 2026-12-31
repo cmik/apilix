@@ -171,6 +171,7 @@ function buildFlowDoc(raw, context, options) {
     parallel: (d) => [`Runs ${d.branches} branches at the same time, then goes on when all are done. When a branch fails, ${d.onFailure === 'wait' ? 'the others go on to their end' : 'the others stop'}.`],
     flow: (d) => { const f = flows.get(d.flowId); return [`Runs the flow "${text(f ? f.name : d.name)}"${d.inputs.length > 0 ? ' with these values:' : '.'}`]; },
     script: (d) => { const where = collectionName(d.collectionId); return [`Runs a script${d.script.trim() ? ` of ${count(d.script.trim().split('\n').length, 'line')}` : ''}${where ? `, with the variables of the collection "${where}"` : ''}.`]; },
+    ai: (d) => [d.mode === 'saved' ? 'Uses a saved answer of the AI' : `Sends a message to the AI${d.attach ? ', with ' : ''}`, ...(d.mode !== 'saved' && d.attach ? read(d) : []), d.mode === 'saved' ? ', kept in ' : ', and keeps its answer in ', variable(d.name), ...(d.output === 'json' ? [', with these fields: ', ...d.fields.flatMap((f, i) => [...(i > 0 ? [', '] : []), { code: text(f.name) }])] : []), '.'],
     variable: (d) => (d.mode === 'response' ? ['Sets ', variable(d.name), ' to ', ...read(d), '.'] : ['Sets ', variable(d.name), ' to ', ...(d.value === '' ? ['an empty text'] : [{ code: named([d.name], d.value) }]), '.']),
     delay: (d) => [`Waits ${seconds(d.ms)}.`],
     end: (d) => [`Ends the flow as a ${d.status}${d.message ? `: ${text(d.message)}` : '.'}`],
@@ -232,7 +233,7 @@ function buildFlowDoc(raw, context, options) {
 
 // ─── HTML ────────────────────────────────────────────────────────────────────
 
-const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', switch: '#84cc16', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', variable: '#f59e0b', delay: '#64748b', end: '#ef4444', cleanup: '#06b6d4' };
+const COLOR = { start: '#10b981', request: '#f97316', wait: '#eab308', condition: '#0ea5e9', switch: '#84cc16', loop: '#a855f7', parallel: '#14b8a6', flow: '#6366f1', script: '#ec4899', ai: '#d946ef', variable: '#f59e0b', delay: '#64748b', end: '#ef4444', cleanup: '#06b6d4' };
 const WIDTH = 208;
 const HEAD = 42;
 const LINE = 18;

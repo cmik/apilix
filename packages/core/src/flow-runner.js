@@ -30,6 +30,7 @@ const { applyInheritedAuth } = require('./inherit-auth');
 const { isResultFailed } = require('./rerun-select');
 const { evaluateAssertions, describeAssertion, parsePath, readPath } = require('./assertions');
 const { xmlToObject, looksLikeXml } = require('./xml-object');
+const { MAX_AI_CALLS, MAX_ANSWER, answerSchema, answerProblem } = require('./flow-ai');
 const { caseLabel, checkFlow, subFlows, nodeLabel, outputsOf, sendsRequest, variableNameError } = require('./flow-model');
 
 /** A flow that goes round in circles (a condition that never changes) stops here. The turns of the loops are not counted... */
@@ -42,7 +43,7 @@ const MAX_CLEANUP_ALL_STEPS = 500;
 const MAX_CLEANUPS_STEPS = 5000;
 const MAX_CLEANUP_MS = 2 * 60 * 1000;
 /** Where a cleanup goes on after a block that failed. */
-const ONWARD = { request: 'success', wait: 'ready', flow: 'success', script: 'success', parallel: 'done', loop: 'done', variable: 'next', delay: 'next', switch: 'other', condition: 'false' };
+const ONWARD = { request: 'success', wait: 'ready', flow: 'success', script: 'success', ai: 'success', parallel: 'done', loop: 'done', variable: 'next', delay: 'next', switch: 'other', condition: 'false' };
 /** Requests of a flow being sent at the same time, whatever its branches and loops. */
 const MAX_AT_ONCE = 10;
 /** What a request has left to end its scripts once its time is over, before it is no longer waited for. */
@@ -161,7 +162,8 @@ function newCookies(before, after) {
 /**
  * Check a flow and what it needs before anything is sent.
  * @param {object} payload  `{ flow, flows?, collections, environment, environments?, collectionVariables: { [collectionId]: {} }, globals, inputs?, ... }`,
- *   `flows`: those of the workspace, or at least the ones the flow runs; the rest as for a collection run (cookies, databases, schemas, secretKeys, allowedDomains, dbQueryFn...)
+ *   `flows`: those of the workspace, or at least the ones the flow runs; the rest as for a collection run (cookies, databases, schemas, secretKeys, allowedDomains, dbQueryFn...).
+ *   `aiFn`: calls the AI for the AI blocks (the input of `runFlowPrompt` of @apilix/ai); without it a flow that needs one is refused, `aiUnavailable` says why
  */
 function prepareFlowRun(payload, options = {}) {
   if (!isObject(payload) || !payload.flow) throw new InputError('Missing flow');
@@ -181,7 +183,17 @@ function prepareFlowRun(payload, options = {}) {
     const items = applyInheritedAuth(collection.item, collection.auth);
     byCollection.set(collection._id, { collection, items, requests: new Map(flattenItemsWithScripts(items, collection.event).map((r) => [r.id, r])) });
   }
-  return { payload, flow, subs, byCollection, runId: options.runId || generateRunId() };
+  if (typeof payload.aiFn !== 'function') {
+    // said before anything is sent, not halfway
+    for (const f of [flow, ...subs]) {
+      const node = f.nodes.find((n) => n.type === 'ai' && n.data.mode === 'live');
+      if (!node) continue;
+      const error = new InputError(`The flow cannot run: "${nodeLabel(node)}" calls the AI. ${typeof payload.aiUnavailable === 'string' ? payload.aiUnavailable : 'It cannot be called from here'}`);
+      error.issues = [{ level: 'error', ...(f === flow ? { nodeId: node.id } : {}), message: error.message }];
+      throw error;
+    }
+  }
+  return { payload, flow, subs, byCollection, ai: { calls: 0 }, runId: options.runId || generateRunId() };
 }
 
 /**
@@ -195,6 +207,7 @@ function prepareFlowRun(payload, options = {}) {
  *   Protected values and those of `payload.hiddenKeys` (names) are not told.
  *   With `options.hideAsked`, the secret variables and what the inputs with the name of a secret were given are masked in what an alert tells of each request.
  *   `ranMs`: `durationMs` without the pauses. `payload.variables`: variables the flow has from the start (see flow-data-runner.js).
+ *   `ai`: what the AI blocks used (`{ calls, inputTokens, outputTokens }`), when one ran. Their steps have it too, with the `model` and what was `sent`, masked.
  *   `cleanup`: how the Cleanup block went (`{ status, message? }`), when there is one.
  *   `options.runState`: `paused` and `stopped`, read all along, and `cut` for the cleanup (see `stopFlow` in flow-model.js); `breakpoints` (`{ [flowId]: [nodeId] }`): the run pauses before
  *   these blocks; `step: 'asked'` with `paused: false`: do one block, then pause again. Each of these pauses sends a `paused`
@@ -300,6 +313,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   let told = 0;
   const collectionDefaults = new Map([...byCollection].map(([key, { collection }]) => [key, buildVariables({}, {}, {}, {}, Array.isArray(collection.variable) ? collection.variable.filter(isObject) : [])]));
   let count = 0;
+  let aiUsed = null;
   /** Set by what ends the whole flow, from any lane: an End block, a limit. */
   let over = null;
   const finish = (status, message, step) => { if (!over) over = { status, message, ...(status === 'failed' && step ? { failedStep: step } : {}) }; };
@@ -469,6 +483,25 @@ async function executePreparedFlowRun(prepared, options = {}) {
       const asked = String(template ?? '');
       const names = [...protectedNames(), ...(options.tellVariables ? [...secretNames, ...quietNow()] : [])];
       return holdsSecret('', text) || isQuiet('', text) || quotesInput(text, template) || (asked.includes('{{') && names.some((name) => asked.includes(name))) ? instead : text;
+    };
+    /**
+     * Texts for the AI. A variable that is a secret, or has the name of one, is never put in; `secretValues` are those to
+     * mask wherever else they are, in a response for example.
+     */
+    const forAi = (...texts) => {
+      const vars = { ...variables() };
+      const secret = new Set([...protectedNames(), ...secretNames, ...quietNow(), ...askedNames]);
+      const secretValues = new Set(askedSecrets);
+      const scopes = [environment, globals, row(), ...collectionVariables.values(), ...collectionDefaults.values()];
+      for (const scope of scopes) {
+        for (const name of Object.keys(scope)) {
+          const value = asText(scope[name]);
+          // known by its name only: a short value would be found in ordinary words
+          if (secret.has(name) ? value.length >= 4 : value.length >= 8 && isSecretInput(name)) secretValues.add(value);
+        }
+      }
+      for (const name of Object.keys(vars)) if (secret.has(name) || isSecretInput(name)) vars[name] = '<redacted>';
+      return { resolved: texts.map((text) => resolveVariables(text, vars)), secretValues: [...secretValues] };
     };
     const SECRET_RULE = 'The rule is not met (a value is a secret)';
     const setVariable = (name, value, secret, untoldToo) => {
@@ -943,6 +976,76 @@ async function executePreparedFlowRun(prepared, options = {}) {
           },
         };
       },
+      /** The answer goes in a variable, and each field of a JSON one in `name.field`. */
+      async ai(node) {
+        const d = node.data;
+        const names = [d.name, ...(d.fields || []).map((f) => `${d.name}.${f.name}`)];
+        const used = { calls: 0, inputTokens: 0, outputTokens: 0 };
+        aiUsed ??= { ...used };
+        // the answer of an earlier turn is not the one of this block
+        const failed = (message, extra = {}) => { for (const name of names) dropVariable(name); return { out: 'failure', ok: false, message, ...extra }; };
+        let answer;
+        let told = { saved: true };
+        const notes = [];
+        if (d.mode === 'saved') answer = d.output === 'json' ? JSON.parse(d.saved) : d.saved;
+        else {
+          const budgetLeft = MAX_AI_CALLS - prepared.ai.calls;
+          if (budgetLeft <= 0) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);
+          const attempts = d.output === 'json' && budgetLeft > 1 ? 2 : 1;
+          let attachment;
+          if (d.attach) {
+            const text = asText(pickValue(d, responseOf(d.from)));
+            const keys = d.pick === 'json' ? parsePath(d.path).filter((k) => typeof k === 'string') : [];
+            attachment = { pick: d.pick, name: d.pick === 'header' ? d.header : keys[keys.length - 1], text };
+          }
+          const { resolved, secretValues } = forAi(d.system, d.prompt);
+          const count = (usage) => { used.inputTokens += (usage && usage.inputTokens) || 0; used.outputTokens += (usage && usage.outputTokens) || 0; };
+          const ac = new AbortController();
+          let ended = null;
+          const until = Date.now() + Math.min(d.timeout, budget.left());
+          let watching;
+          prepared.ai.calls += attempts; // kept while it runs: other branches may call too
+          try {
+            const calling = payload.aiFn({
+              system: resolved[0], prompt: resolved[1], attachment, secretValues, maxTokens: d.maxTokens, timeoutMs: d.timeout, attempts, signal: ac.signal, onAttempt: () => { used.calls++; },
+              ...(d.output === 'json' ? { schema: answerSchema(d.fields), validate: (data) => answerProblem(d.fields, data) } : {}),
+            });
+            const r = await Promise.race([calling, new Promise((_, no) => {
+              watching = setInterval(() => {
+                if (halt.stopped || budget.outOfTime()) ended = 'the run ended before the AI answered';
+                else if (Date.now() >= until) ended = `the AI did not answer within ${Math.round(d.timeout / 1000)} s`;
+                if (ended) { no(new Error(ended)); ac.abort(); }
+              }, 50);
+            })]);
+            count(r.usage);
+            answer = r.answer;
+            notes.push(...(r.notes || []));
+            if (r.truncated) notes.push('The answer was cut: raise its length in the block');
+            told = { model: r.model, sent: r.sent };
+          } catch (e) {
+            if (!ended) count(e && e.usage);
+            const message = ended || withoutSecret(String((e && e.message) || e), '', 'the AI could not answer (the error quotes a secret)');
+            return { ...failed(message, { ai: used, notes }), ...(halt.stopped ? { out: null } : {}) };
+          } finally {
+            clearInterval(watching);
+            used.calls = Math.min(used.calls, attempts);
+            prepared.ai.calls -= attempts - used.calls;
+            for (const key of Object.keys(used)) aiUsed[key] += used[key];
+          }
+        }
+        const extra = { ai: { ...told, ...used }, notes };
+        if (d.output === 'json') { const wrong = answerProblem(d.fields, answer); if (wrong) return failed(`the answer cannot be used: ${wrong}`, extra); }
+        const text = d.output === 'json' ? JSON.stringify(answer) : String(answer ?? '').trim();
+        if (text === '') return failed('the AI gave an empty answer', extra);
+        if (text.length > MAX_ANSWER) return failed(`the answer is longer than ${MAX_ANSWER} characters`, extra);
+        const show = [[d.name, text], ...(d.fields || []).map((f) => [`${d.name}.${f.name}`, asText(answer[f.name])])].map(([name, value]) => {
+          const secret = holdsSecret('', value);
+          const untoldToo = isQuiet('', value);
+          setVariable(name, value, secret, untoldToo);
+          return { name, text: secret || untoldToo || quotesInput(value, '') ? DOTS : shown(value) };
+        });
+        return { out: 'success', value: show[0], ...(show.length > 1 ? { returned: show.slice(1) } : {}), ...extra };
+      },
       async parallel(node, step) {
         return branchesTogether(node, step);
       },
@@ -1085,7 +1188,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         visit ??= { node, seen: false };
         if ((await gate({ family, halt, graph }, visit, () => ({ nodeId: node.id, type: node.type, label: nodeLabel(node), path: at, ...(options.tellVariables ? tell(look(), look()) : {}) }))) === 'stopped') return { status: 'stopped' };
         if (halt.stopped || budget.atLimit()) return { status: 'stopped' };
-        const sends = sendsRequest(node) || node.type === 'script';
+        const sends = sendsRequest(node) || node.type === 'script' || node.type === 'ai';
         if (sends) {
           await slots.take();
           if (halt.stopped || budget.atLimit() || !mayGo({ family, halt })) { slots.give(); continue; }
@@ -1174,7 +1277,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   runState.cleaning = false;
   // what the flow failed for stays what is said first
   if (cleaned && cleaned.status !== 'passed' && over.status === 'passed') over = { status: cleaned.status, message: cleaned.message, ...(cleaned.step ? { failedStep: cleaned.step } : {}) };
-  const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, durationMs: Date.now() - startedAt };
+  const outcome = { runId, ...over, ...(cleaned ? { cleanup: { status: cleaned.status, ...(cleaned.message ? { message: cleaned.message } : {}) } } : {}), stepCount: count, ...(aiUsed ? { ai: aiUsed } : {}), durationMs: Date.now() - startedAt };
   send('flow-end', outcome);
   if (options.hideAsked) {
     // with the secret variables: a request can use one without any input

@@ -28,7 +28,7 @@ const valuesOf = (columns, row, keep) => Object.fromEntries(columns.map((c, i) =
  *   of the bodies kept in `steps`, over which those of a row are left out (`bodyDropped`).
  *   Events: `run-id`, `data-start` (`{ rows, columns }`), then for each row `row-start` (`{ row, index, of }`), the events of the
  *   flow, `row-end` (`{ row, status, message, ... }`, as `flow-end`), and at the end `flow-end` with the whole.
- * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, total, passed, failed, skipped, durationMs, rows: object[] }>}
+ * @returns {Promise<{ runId, status: 'passed'|'failed'|'stopped', message: string, total, passed, failed, skipped, ai?, durationMs, rows: object[] }>}
  *   `rows`: those that ran, `{ row, ...outcome, steps }`. `skipped`: those that did not, or were stopped.
  */
 async function executeFlowDataRun(prepared, data, options = {}) {
@@ -86,7 +86,9 @@ async function executeFlowDataRun(prepared, data, options = {}) {
   const skipped = wanted.length - passed - failed;
   const status = runState.stopped && skipped > 0 ? 'stopped' : failed > 0 || skipped > 0 ? 'failed' : 'passed';
   const parts = [`${passed} of ${wanted.length} row${wanted.length === 1 ? '' : 's'} passed`, failed > 0 && `${failed} failed`, skipped > 0 && `${skipped} did not run to the end`].filter(Boolean);
-  const summary = { runId, status, message: `${parts.join(', ')}${why ? ` (${why})` : ''}`, total: wanted.length, passed, failed, skipped, durationMs: Date.now() - from };
+  const used = done.filter((r) => r.ai);
+  const sum = (key) => used.reduce((n, r) => n + r.ai[key], 0);
+  const summary = { runId, status, message: `${parts.join(', ')}${why ? ` (${why})` : ''}`, total: wanted.length, passed, failed, skipped, ...(used.length > 0 ? { ai: { calls: sum('calls'), inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens') } } : {}), durationMs: Date.now() - from };
   tell('flow-end', summary);
   return { ...summary, rows: done };
 }

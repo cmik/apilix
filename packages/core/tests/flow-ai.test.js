@@ -1,0 +1,176 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { prepareFlowRun, executePreparedFlowRun } = require('../src/flow-runner');
+const { executeFlowDataRun } = require('../src/flow-data-runner');
+const { checkFlow, stopFlow, MAX_FIELDS } = require('../src/flow-model');
+const { MAX_AI_CALLS, answerProblem } = require('../src/flow-ai');
+const { flowToN8n } = require('../src/flow-n8n');
+
+const seen = [];
+const server = http.createServer((req, res) => { seen.push(req.url); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ticket":{"title":"Broken","password":"hunter2-long"},"access_token":"abcdefgh12"}'); });
+let base;
+test.before(async () => { await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`; });
+test.after(() => { server.closeAllConnections(); server.close(); });
+test.beforeEach(() => { seen.length = 0; });
+
+const n = (id, type, data = {}) => ({ id, type, x: 0, y: 0, data });
+const ai = (id, data = {}) => n(id, 'ai', { name: 'answer', prompt: 'Hello', ...data });
+const OUT = { start: 'next', cleanup: 'next', variable: 'next', loop: 'each', parallel: 'b1' };
+const flow = (nodes, text, inputs = [], id = 'f') => {
+  const all = [n('s', 'start', { inputs }), ...nodes];
+  return { id, name: id, version: 1, nodes: all, edges: text.split(' ').map((l) => { const [left, to] = l.split('>'); const [from, out] = left.split('.'); return { id: l, from, out: out || OUT[all.find((x) => x.id === from).type] || 'success', to }; }) };
+};
+const collections = () => [{ _id: 'c', info: { name: 'C' }, variable: [], item: [{ id: 'get', name: 'get', request: { method: 'GET', url: { raw: `${base}/get?a={{answer}}` } } }] }];
+const get = n('g', 'request', { collectionId: 'c', requestId: 'get', name: 'get' });
+/** An AI that keeps what it was asked. */
+function fake(reply = 'ok') {
+  const asked = [];
+  const aiFn = async (input) => {
+    asked.push(input);
+    input.onAttempt();
+    const answer = typeof reply === 'function' ? await reply(input, asked.length) : reply;
+    return { answer, model: 'm', usage: { inputTokens: 10, outputTokens: 2 }, notes: [], sent: { system: input.system, prompt: input.prompt } };
+  };
+  return { asked, aiFn };
+}
+const prepare = (f, payload = {}) => prepareFlowRun({ flow: f, collections: collections(), ...payload });
+const run = (f, payload, options) => executePreparedFlowRun(prepare(f, payload), options);
+const step = (out, id) => out.steps.find((s) => s.nodeId === id);
+
+test('a text answer goes in a variable the next blocks read', async () => {
+  const { asked, aiFn } = fake('  bug \n');
+  const out = await run(flow([ai('a', { system: 'You sort {{what}}', prompt: 'Sort: {{title}}' }), get], 's>a a>g', [{ name: 'title', value: 'It broke' }, { name: 'what', value: 'tickets' }]), { aiFn });
+  assert.equal(out.status, 'passed');
+  assert.deepEqual([asked[0].system, asked[0].prompt, asked[0].attachment, asked[0].schema, asked[0].maxTokens], ['You sort tickets', 'Sort: It broke', undefined, undefined, 1024]);
+  assert.deepEqual(seen, ['/get?a=bug']);
+  assert.deepEqual(step(out, 'a').value, { name: 'answer', text: 'bug' });
+  assert.deepEqual(step(out, 'a').ai, { model: 'm', sent: { system: 'You sort tickets', prompt: 'Sort: It broke' }, calls: 1, inputTokens: 10, outputTokens: 2 });
+  assert.deepEqual(out.ai, { calls: 1, inputTokens: 10, outputTokens: 2 });
+});
+
+test('a JSON answer: its fields are variables, one that does not fit is a failure and leaves none', async () => {
+  const fields = [{ name: 'kind' }, { name: 'score', type: 'number', description: '0 to 10' }, { name: 'tags', type: 'list' }];
+  const { asked, aiFn } = fake((_, call) => (call === 1 ? { kind: 'bug', score: 7, tags: ['a', 'b'] } : { kind: 'bug' }));
+  const seenTags = n('l', 'loop', { mode: 'variable', variable: 'answer.tags' });
+  const f = flow([ai('a', { output: 'json', fields }), seenTags, n('v', 'variable', { name: 'x', value: '{{item}}-{{answer.score}}' }), ai('b', { output: 'json', fields }), n('w', 'variable', { name: 'y', value: '{{answer.kind}}' })], 's>a a>l l>v l.done>b b.failure>w');
+  const out = await run(f, { aiFn });
+  assert.equal(out.status, 'passed');
+  assert.deepEqual(asked[0].schema.required, ['kind', 'score', 'tags']);
+  assert.deepEqual(asked[0].schema.properties.score, { type: 'number', description: '0 to 10' });
+  assert.deepEqual(step(out, 'a').returned.map((r) => r.name), ['answer.kind', 'answer.score', 'answer.tags']);
+  assert.deepEqual(out.steps.filter((s) => s.nodeId === 'v').map((s) => s.value.text), ['a-7', 'b-7']);
+  assert.match(step(out, 'b').message, /"score" is missing/);
+  assert.equal(step(out, 'w').value.text, '{{answer.kind}}'); // not the one of the first answer
+});
+
+test('a saved answer calls nobody, and needs no AI', async () => {
+  const out = await run(flow([ai('a', { mode: 'saved', prompt: '', output: 'json', fields: [{ name: 'ok', type: 'boolean' }], saved: '{"ok":true}' }), n('v', 'variable', { name: 'x', value: '{{answer.ok}}' })], 's>a a>v'));
+  assert.equal(step(out, 'v').value.text, 'true');
+  assert.equal(step(out, 'a').ai.saved, true);
+  assert.equal(out.ai.calls, 0);
+});
+
+test('without the AI, nothing is sent, also when the block is in a flow it runs', () => {
+  const inner = flow([ai('a')], 's>a', [], 'in');
+  const outer = flow([get, n('x', 'flow', { flowId: 'in' })], 's>g g>x');
+  assert.throws(() => prepare(outer, { flows: [inner], aiUnavailable: 'It is off' }), /calls the AI. It is off/);
+  assert.throws(() => prepare(inner), /cannot be called from here/);
+  assert.throws(() => prepare(inner, { aiFn: 'x' }), /cannot be called/);
+});
+
+test('a response is attached, whole or in part', async () => {
+  const { asked, aiFn } = fake();
+  await run(flow([get, ai('a', { attach: true, from: 'g', path: 'ticket.title' }), ai('b', { attach: true, pick: 'body' }), ai('c', { attach: true, pick: 'header', header: 'Content-Type' })], 's>g g>a a>b b>c'), { aiFn });
+  assert.deepEqual(asked[0].attachment, { pick: 'json', name: 'title', text: 'Broken' });
+  assert.match(asked[1].attachment.text, /^\{"ticket"/);
+  assert.deepEqual(asked[2].attachment, { pick: 'header', name: 'Content-Type', text: 'application/json' });
+});
+
+test('secrets are not put in the message, and are given to be masked elsewhere', async () => {
+  const { asked, aiFn } = fake();
+  const f = flow([n('v', 'variable', { name: 'copy', value: 'x{{pin}}x{{key}}' }), ai('a', { prompt: '{{pin}} {{key}} {{copy}} {{password}} {{sessionToken}} {{plain}}' })], 's>v v>a', [{ name: 'password', value: 'abc' }]);
+  await run(f, { aiFn, environment: { pin: '12', key: 'S3cretValue', sessionToken: 'looks-like-one', plain: 'hello', hid: 'hidden-one' }, secretKeys: { c: ['pin', 'key'] }, hiddenKeys: ['hid'] }, { tellVariables: true });
+  assert.equal(asked[0].prompt, '<redacted> <redacted> <redacted> <redacted> <redacted> hello');
+  for (const value of ['S3cretValue', 'looks-like-one', 'hidden-one']) assert.ok(asked[0].secretValues.includes(value), value);
+  assert.ok(!asked[0].secretValues.includes('hello'));
+});
+
+test('an error that quotes a secret is not told', async () => {
+  const out = await run(flow([ai('a')], 's>a'), { environment: { key: 'S3cretValue' }, secretKeys: ['key'], aiFn: async () => { throw new Error('bad S3cretValue'); } });
+  assert.equal(out.status, 'failed');
+  assert.ok(!JSON.stringify(out).includes('S3cretValue'));
+});
+
+test('the calls of a run are counted together: loops, branches, second tries', async () => {
+  const { asked, aiFn } = fake();
+  const f = flow([n('l', 'loop', { mode: 'count', count: '30', together: 5 }), ai('a'), n('v', 'variable', { name: 'x', value: '1' })], 's>l l>a a.failure>v');
+  const out = await run(f, { aiFn });
+  assert.equal(asked.length, MAX_AI_CALLS);
+  assert.equal(out.ai.calls, MAX_AI_CALLS);
+  assert.match(out.steps.findLast((s) => s.nodeId === 'a').message, /has made its 20 calls/);
+
+  const twice = [];
+  const json = flow([n('l', 'loop', { mode: 'count', count: '30' }), ai('a', { output: 'json', fields: [{ name: 'k' }] })], 's>l l>a');
+  const again = await run(json, { aiFn: async (i) => { twice.push(i.attempts); for (let k = 0; k < i.attempts; k++) i.onAttempt(); return { answer: { k: 'v' }, usage: {} }; } });
+  assert.equal(again.ai.calls, MAX_AI_CALLS);
+  assert.equal(twice.length, MAX_AI_CALLS / 2);
+});
+
+test('the rows of a data file share the calls, and their use is added up', async () => {
+  const { asked, aiFn } = fake();
+  const rows = Array.from({ length: 25 }, (_, i) => [String(i)]);
+  const out = await executeFlowDataRun(prepare(flow([ai('a', { prompt: '{{x}}' })], 's>a', [{ name: 'x', value: '' }]), { aiFn }), { columns: ['x'], rows });
+  assert.equal(asked.length, MAX_AI_CALLS);
+  assert.deepEqual([out.passed, out.failed, out.ai.calls, out.ai.inputTokens], [20, 5, 20, 200]);
+});
+
+test('a Stop, or the time of the block, ends the call', async () => {
+  const never = (signals) => (i) => { i.onAttempt(); signals.push(i.signal); return new Promise(() => {}); };
+  const signals = [];
+  const runState = { paused: false, stopped: false };
+  setTimeout(() => stopFlow(runState), 120);
+  const from = Date.now();
+  const out = await run(flow([ai('a')], 's>a'), { aiFn: never(signals) }, { runState });
+  assert.equal(out.status, 'stopped');
+  assert.ok(Date.now() - from < 2000);
+  assert.equal(signals[0].aborted, true);
+
+  const prepared = prepare(flow([ai('a', { timeout: 5000 })], 's>a'), { aiFn: never(signals) });
+  prepared.flow.nodes.find((x) => x.id === 'a').data.timeout = 100;
+  const late = await executePreparedFlowRun(prepared);
+  assert.match(late.message, /did not answer within/);
+  assert.equal(late.ai.calls, 1);
+  assert.equal(signals[1].aborted, true);
+});
+
+test('an empty answer is a failure; in the cleanup it does not keep the rest from running', async () => {
+  const { aiFn } = fake('  ');
+  const f = flow([ai('a'), n('c', 'cleanup'), ai('b'), n('v', 'variable', { name: 'x', value: '1' })], 's>a c>b b>v');
+  const out = await run(f, { aiFn });
+  assert.match(out.message, /empty answer/);
+  assert.ok(step(out, 'v'));
+});
+
+test('what is wrong in a block', () => {
+  const wrong = (data) => checkFlow(flow([ai('a', data)], 's>a')).issues.filter((i) => i.level === 'error').map((i) => i.message).join(' ');
+  assert.equal(wrong({}), '');
+  assert.match(wrong({ prompt: ' ' }), /has no message/);
+  assert.match(wrong({ name: '__proto__' }), /variable name/);
+  assert.match(wrong({ mode: 'x', output: 'y' }), /where its answer comes from.*what kind/);
+  assert.match(wrong({ apilixPendingImport: 'Hello' }), /waits for your review/);
+  assert.match(wrong({ output: 'json' }), /no field/);
+  assert.match(wrong({ output: 'json', fields: [{ name: 'a b' }, { name: 'constructor' }, { name: 'k' }, { name: 'k' }, { name: 'z', type: 'date' }] }), /field 1 needs.*field 2 needs.*"k" is there twice.*"z" is of an unknown kind/);
+  assert.match(wrong({ output: 'json', fields: Array.from({ length: MAX_FIELDS + 1 }, (_, i) => ({ name: `f${i}` })) }), /more than 20 fields/);
+  assert.match(wrong({ mode: 'saved' }), /no saved answer/);
+  assert.match(wrong({ mode: 'saved', output: 'json', fields: [{ name: 'k' }], saved: '{"k":1}' }), /"k" is not a text/);
+  assert.match(wrong({ attach: true, from: 'nobody' }), /reads the response of a block that is not there/);
+  assert.equal(wrong({ from: 'nobody' }), ''); // nothing is attached
+  assert.equal(answerProblem([{ name: 'k', type: 'text' }], JSON.parse('{"k":"v","__proto__":1}')), 'it has fields that were not asked for');
+});
+
+test('the export to n8n says that it cannot take this block yet', () => {
+  const f = flow([ai('a')], 's>a');
+  assert.throws(() => flowToN8n({ flow: f, flows: [f], collections: [] }), /AI block/);
+});

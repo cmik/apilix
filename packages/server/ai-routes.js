@@ -21,7 +21,7 @@ const { buildDocModel } = require('@apilix/core/docs');
 const PROVIDERS = ['anthropic', 'openai-compat', 'azure-openai'];
 const AZURE_DEPLOYMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const AZURE_API_VERSION_RE = /^\d{4}-\d{2}-\d{2}(-preview)?$/;
-const FEATURE_KEYS = ['nlGenerate', 'assertSuggest', 'diagnose', 'scriptAssist', 'docDescribe', 'dataGen', 'smartImport'];
+const FEATURE_KEYS = ['nlGenerate', 'assertSuggest', 'diagnose', 'scriptAssist', 'docDescribe', 'dataGen', 'smartImport', 'flowAi'];
 const DEFAULT_BASES = { anthropic: 'https://api.anthropic.com', 'openai-compat': 'https://api.openai.com/v1' };
 const MAX_LOG_ENTRIES = 200;
 // Routes that dry-run model-written scripts (child processes): global sliding-window cap on top of the
@@ -34,13 +34,15 @@ const MAX_SUGGEST_BODY_CHARS = 900000;
 // themselves with these headers (Apilix itself never sits behind one when run locally).
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'via'];
 
-function loopbackOnly(req, res, next) {
+function isLocal(req) {
   const headers = req.headers || {};
-  if (PROXY_HEADERS.some(h => headers[h] !== undefined)) {
-    return res.status(403).json({ error: 'Forbidden: loopback only', code: 'FORBIDDEN' });
-  }
+  if (PROXY_HEADERS.some(h => headers[h] !== undefined)) return false;
   const addr = req.socket && req.socket.remoteAddress;
-  if (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') return next();
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function loopbackOnly(req, res, next) {
+  if (isLocal(req)) return next();
   return res.status(403).json({ error: 'Forbidden: loopback only', code: 'FORBIDDEN' });
 }
 
@@ -201,6 +203,45 @@ function createAiRouter(deps = {}) {
     res.json({ ok: true });
   });
 
+  /** What keeps the AI blocks of flows from calling it, or null. */
+  function flowAiProblem() {
+    if (!config || !config.settings.enabled) return 'The AI features are off: turn them on in the AI settings';
+    if (config.settings.features.flowAi !== true) return 'The AI blocks of flows are off: turn them on in the AI settings';
+    return config.settings.provider !== 'openai-compat' && !config.apiKey ? 'No API key is configured in the AI settings' : null;
+  }
+
+  /**
+   * One call for an AI block. The settings are read each time: turned off during a run, they stop the next calls.
+   * No lock here, the branches of a flow can call together: the run counts its calls itself (MAX_AI_CALLS).
+   */
+  async function flowCall({ timeoutMs, ...input }) {
+    const problem = flowAiProblem();
+    if (problem) throw new ai.AiError('DISABLED', problem);
+    const { settings, apiKey } = config;
+    try {
+      const provider = createConfiguredProvider(settings, apiKey, timeoutMs);
+      const r = await ai.runFlowPrompt({ ...input, provider, settings });
+      logCall({ feature: 'flowAi', model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, latencyMs: r.latencyMs, ok: true });
+      return r;
+    } catch (err) {
+      logCall({ feature: 'flowAi', model: settings.model, ok: false, code: isAiError(err) ? err.code : 'INTERNAL' });
+      if (isAiError(err)) throw err;
+      logger.error('AI block error: INTERNAL');
+      throw new Error('the AI could not be called');
+    }
+  }
+
+  const createConfiguredProvider = (settings, apiKey, timeoutMs) => createProviderImpl(
+    { kind: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey, ...(settings.apiVersion ? { apiVersion: settings.apiVersion } : {}), ...(timeoutMs ? { timeoutMs } : {}) },
+    getTransport(settings.baseUrl || DEFAULT_BASES[settings.provider]),
+  );
+
+  /** What the AI blocks may do in a flow asked by this request: as for the routes, only this machine spends the key. */
+  router.flowAi = (req) => {
+    const aiUnavailable = isLocal(req) ? flowAiProblem() : 'Only the computer that runs the Apilix server can call it';
+    return aiUnavailable ? { aiUnavailable } : { aiFn: flowCall };
+  };
+
   /**
    * Run one AI call under the shared guards: enabled + key, one request at a time,
    * abort on client disconnect, uniform logging and error mapping.
@@ -232,10 +273,7 @@ function createAiRouter(deps = {}) {
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     try {
       if (settings.provider !== 'openai-compat' && !apiKey) throw new ai.AiError('NO_PROVIDER', 'No API key is configured');
-      const provider = createProviderImpl(
-        { kind: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey, ...(settings.apiVersion ? { apiVersion: settings.apiVersion } : {}) },
-        getTransport(settings.baseUrl || DEFAULT_BASES[settings.provider]),
-      );
+      const provider = createConfiguredProvider(settings, apiKey);
       const r = await fn({ provider, settings, signal: ac.signal });
       const usage = r.usage || { inputTokens: 0, outputTokens: 0 };
       logCall({ feature, model: r.model || settings.model, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, latencyMs: r.latencyMs, ok: true });

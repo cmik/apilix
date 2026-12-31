@@ -246,7 +246,7 @@ function createScheduler(deps) {
 function createCoreExecutor({ prepareCollectionRun, executePreparedCollectionRun, executePreparedFlowRun, databaseFns, prepareDatabases, loadDataSource }) {
   async function executeFlow(payload, { runState }) {
     let prepared;
-    try { prepared = prepareFlow(payload, databaseFns || (() => ({}))); } catch (e) {
+    try { prepared = prepareFlow(payload, databaseFns || (() => ({})), { aiUnavailable: 'A schedule does not call it: use a saved answer in this block' }); } catch (e) {
       return { exitCode: 2, message: e && e.message ? String(e.message).slice(0, 300) : 'The flow could not be prepared' };
     }
     // an alert and the history name the requests that failed

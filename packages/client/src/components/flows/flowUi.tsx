@@ -13,6 +13,7 @@ export const BLOCKS: Record<FlowNodeType, { label: string; help: string; dot: st
   parallel: { label: 'Parallel', help: 'Do several things at the same time, then go on when all are done', dot: 'bg-teal-500', text: 'text-teal-300', icon: <path d="M4 12h4m0 0V6h12M8 12h12M8 12v6h12" /> },
   flow: { label: 'Flow', help: 'Run another flow of this workspace, and use the values it returns', dot: 'bg-indigo-500', text: 'text-indigo-300', icon: <path d="M4 4h6v6H4zM14 14h6v6h-6zM7 10v4a3 3 0 0 0 3 3h4" /> },
   script: { label: 'Script', help: 'Compute, check or send with JavaScript, using the variables and responses of the flow', dot: 'bg-pink-500', text: 'text-pink-300', icon: <path d="M8 7l-5 5 5 5M16 7l5 5-5 5" /> },
+  ai: { label: 'AI', help: 'Send a message to the AI of the settings, and use its answer in the next blocks', dot: 'bg-fuchsia-500', text: 'text-fuchsia-300', icon: <path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8zM19 16v4M17 18h4" /> },
   variable: { label: 'Variable', help: 'Keep a value of a response, or any text, for the next blocks', dot: 'bg-amber-500', text: 'text-amber-300', icon: <path d="M8 4c-3 0-1 7-4 8 3 1 1 8 4 8m8-16c3 0 1 7 4 8-3 1-1 8-4 8" /> },
   delay: { label: 'Delay', help: 'Wait before going on', dot: 'bg-slate-500', text: 'text-slate-400', icon: <path d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" /> },
   end: { label: 'End', help: 'Stop here, as a success or a failure', dot: 'bg-red-500', text: 'text-red-400', icon: <path d="M6 6h12v12H6z" /> },
@@ -64,6 +65,7 @@ export function blockSummary(node: FlowNode): string {
     case 'loop': return `${d.mode === 'count' ? `${str(d.count) || '1'} times` : d.mode === 'variable' ? `items of {{${str(d.variable)}}}` : `items of ${str(d.path) || 'the response'}`}${Number(d.together) > 1 ? `, ${str(d.together)} at once` : ''}`;
     case 'parallel': return d.onFailure === 'wait' ? 'waits for every branch' : 'stops at the first failure';
     case 'script': { if (d.apilixPendingScript || d.apilixPendingImport) return 'waits for your review'; const n = typeof d.script === 'string' && d.script.trim() ? d.script.trim().split('\n').length : 0; return `${n} line${n === 1 ? '' : 's'}`; }
+    case 'ai': return d.apilixPendingScript || d.apilixPendingImport ? 'waits for your review' : d.name ? `{{${str(d.name)}}}${d.mode === 'saved' ? ' ← saved answer' : ''}` : 'no variable yet';
     case 'variable': return d.name ? `{{${str(d.name)}}}${d.mode === 'response' ? ` ← ${readSummary(d)}` : ''}` : 'no name yet';
     case 'delay': return `${Number(d.ms ?? 1000) / 1000} s`;
     case 'end': { const n = Array.isArray(d.values) ? d.values.filter((v: { name?: unknown }) => v?.name).length : 0; return `${d.status === 'failure' ? 'failure' : 'success'}${n > 0 ? `, returns ${n} value${n > 1 ? 's' : ''}` : ''}`; }
