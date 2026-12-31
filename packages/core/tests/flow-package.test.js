@@ -316,3 +316,10 @@ test('long texts are read in a bounded time', () => {
   build({}, ws);
   assert.ok(Date.now() - at < 4000, `${Date.now() - at} ms`);
 });
+
+test('the texts of an AI block leave without the credentials written in them', () => {
+  const f = { id: 'ai', name: 'AI', version: 1, nodes: [n('s', 'start'), n('i', 'ai', { name: 'k', system: 'Log in with password: hunter22x', prompt: 'curl -u bob:pass12345 then sort: urgent or not', saved: 'token: tok-1234567' })], edges: [{ id: '1', from: 's', out: 'next', to: 'i' }] };
+  const text = JSON.stringify(buildFlowPackage(f, { flows: [f], collections: [] }).file);
+  assert.ok(!/hunter22x|pass12345|tok-1234567/.test(text), text);
+  assert.ok(text.includes('then sort: urgent or not'));
+});

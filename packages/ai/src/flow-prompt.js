@@ -6,7 +6,7 @@
  */
 
 const { REDACTED } = require('@apilix/core/redact');
-const { isCredential, redactAnyText } = require('@apilix/core/flow-text');
+const { isCredentialIn, redactAnyText } = require('@apilix/core/flow-text');
 const { AiError } = require('./errors');
 const { redactContext, scrubSecretValues, scrubTokenPatterns } = require('./redact');
 const { estimateTokens, truncateText } = require('./budget');
@@ -45,7 +45,7 @@ function buildFlowPrompt(input, settings = {}) {
     const { pick, names = [] } = attachment;
     const text = String(attachment.text).slice(0, MAX_DATA_CHARS);
     // what the user chose goes by its names: `password.value` is a password, `error.code` is not a credential
-    const secretName = pick === 'json' ? names.find((name) => isCredential(name, text)) : undefined;
+    const secretName = pick === 'json' ? names.find((name, i) => isCredentialIn(name, text, names[i - 1])) : undefined;
     let data;
     if (pick === 'status') data = text;
     else if (settings.sendResponseBodies === false) {

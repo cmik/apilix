@@ -213,3 +213,23 @@ test('with too many secrets to hide, the AI is no longer called', async () => {
   assert.match(out.message, /too many secret values/);
   assert.equal(asked.length, 0);
 });
+
+test('the fields of an answer are not taken for secrets by their names; what is left out is told', async () => {
+  const { asked, aiFn } = fake((i) => (i.schema ? { key: 'category', code: 'bug' } : 'ok'));
+  const f = flow([ai('a', { output: 'json', fields: [{ name: 'key' }, { name: 'code' }] }), ai('b', { prompt: '{{answer.key}} {{answer.code}} {{myPassword}}', name: 'other' })], 's>a a>b');
+  const out = await run(f, { aiFn, environment: { myPassword: 'long-password-1' } });
+  assert.equal(asked[1].prompt, 'category bug <redacted>');
+  assert.ok(!asked[1].secretValues.includes('category'));
+  assert.deepEqual(step(out, 'b').notes, ['Not sent, as a secret or by its name: {{myPassword}}']);
+});
+
+test('the fields of an earlier answer under the same name are gone', async () => {
+  const { aiFn } = fake((i) => (i.schema ? { kind: 'bug' } : 'hello'));
+  const f = flow([ai('a', { output: 'json', fields: [{ name: 'kind' }] }), ai('b'), n('v', 'variable', { name: 'x', value: '{{answer}} {{answer.kind}}' })], 's>a a>b b>v');
+  assert.equal(step(await run(f, { aiFn }), 'v').value.text, 'hello {{answer.kind}}');
+});
+
+test('an id too long for a number is refused rather than changed', () => {
+  assert.match(answerProblem([{ name: 'id', type: 'number' }], JSON.parse('{"id":12345678901234567890}')), /too long for a number/);
+  assert.equal(answerProblem([{ name: 'id', type: 'number' }], { id: 1.5 }), null);
+});

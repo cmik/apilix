@@ -36,7 +36,7 @@ const STRUCTURE = new Set(['id', '_id', 'type', 'from', 'to', 'out', 'collection
 const NAMES = new Set(['name', 'key', 'path', 'variable', 'header', 'itemVar', 'indexVar', 'distinctField', 'database', 'collection', 'service', 'tags']);
 const CODE = new Set(['exec', 'script', 'apilixPendingScript', 'apilixPendingImport']);
 /** What the user writes for others to read. */
-const PROSE = new Set(['description', 'note', 'message', 'label']);
+const PROSE = new Set(['description', 'note', 'message', 'label', 'prompt', 'system', 'saved']);
 /** Under `auth`, all is taken for a credential but these. */
 const PLAIN_AUTH = new Set(['key', 'in', 'username', 'clientId', 'scopes', 'authSource', 'headerPrefix', 'addTokenTo', 'algorithm', 'signatureMethod', 'version', 'realm', 'region', 'service', 'domain', 'workstation']);
 /** Of an OAuth session, not of a configuration. */

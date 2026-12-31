@@ -21,7 +21,7 @@ function answerSchema(fields) {
 
 const IS = {
   text: (v) => typeof v === 'string',
-  number: (v) => typeof v === 'number' && Number.isFinite(v),
+  number: (v) => typeof v === 'number' && Number.isFinite(v) && (!Number.isInteger(v) || Number.isSafeInteger(v)),
   boolean: (v) => typeof v === 'boolean',
   list: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
 };
@@ -32,6 +32,7 @@ function answerProblem(fields, data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return 'it is not a JSON object';
   for (const f of fields) {
     if (!Object.prototype.hasOwnProperty.call(data, f.name)) return `the field "${f.name}" is missing`;
+    if (f.type === 'number' && typeof data[f.name] === 'number' && !IS.number(data[f.name])) return `the field "${f.name}" is too long for a number: ask for a text`;
     if (!IS[f.type](data[f.name])) return `the field "${f.name}" is not ${EXPECTED[f.type]}`;
   }
   return Object.keys(data).length > fields.length ? 'it has fields that were not asked for' : null;

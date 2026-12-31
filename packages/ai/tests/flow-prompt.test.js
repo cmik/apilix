@@ -83,11 +83,16 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
   same('Write a basic summary of this ticket');
   same('Is it urgent? Answer with code=1 for yes and code=2 for no.\nTicket: the printer is on fire');
   same('Q&A: what is the key? Token count & more');
+  same('[Ticket] The printer shows an error code: what should the user do?');
+  same('{{unset}} key: explain what this code: means');
+  same('{"a":"it is a basic thing: ok, \\u00e9","n":[1,2.50]}');
   same('Read {"id":12345678901234567890,"n":1.0}');
   const sent = (text, names = []) => buildFlowPrompt({ prompt: 'x', attachment: { pick: names.length ? 'json' : 'body', names, text } });
   assert.ok(sent('{"id":12345678901234567890,"password":"q-1","error":{"code":"CARD_DECLINED"}}').prompt.includes('{"id":12345678901234567890,"password":"<redacted>","error":{"code":"CARD_DECLINED"}}'));
   assert.ok(sent('CARD_DECLINED', ['error', 'code']).prompt.includes('CARD_DECLINED'));
   assert.ok(sent('75001', ['address', 'postal_code']).prompt.includes('75001'));
+  assert.ok(sent('ERR-12', ['errors', 'code']).prompt.includes('ERR-12'));
+  assert.ok(sent('not_enough_money', ['error', 'code']).prompt.includes('not_enough_money'));
   const hidden = sent('4/0AX4XfWh-x9', ['code']);
   assert.ok(!hidden.prompt.includes('4/0AX4XfWh'));
   assert.match(hidden.notes[0], /"code" is the name of a secret/);
@@ -99,4 +104,13 @@ test('a hostile response is read in a short time', () => {
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
   }
+});
+
+test('a credential in a text of a JSON, or under a label, is masked too', () => {
+  const sent = (text) => buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text } }).prompt;
+  assert.ok(sent('{"log":"{\\"password\\":\\"hunter22x\\",\\"id\\":12345678901234567890}"}').includes('{"log":"{\\"password\\":\\"<redacted>\\",\\"id\\":12345678901234567890}"}'));
+  assert.ok(!sent('{"message":"password: hunter22x"}').includes('hunter22x'));
+  assert.ok(!sent('{"a":"cut password: hunter22x').includes('hunter22x'));
+  const rows = sent('[{"key":"X-Api-Key","value":"k-123456789"},{"value":987654321,"name":"pin_token"},{"name":"city","value":"Paris"}]');
+  assert.ok(!/k-123456789|987654321/.test(rows) && rows.includes('Paris') && rows.includes('X-Api-Key'));
 });

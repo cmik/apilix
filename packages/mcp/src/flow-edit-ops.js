@@ -147,6 +147,7 @@ function noCredential(data, known, redactor, where) {
     if ((!ORDER.test(c.op) && comparedNames(data).some((n) => underName(n, c.value))) || [c.value, c.name].some((v) => holdsCredential(v, redactor, { body: true }))) refuse('a case');
   }
   for (const { name, description } of fresh('fields')) if (holdsCredential(description, redactor, { body: true })) refuse(`the description of "${String(name).slice(0, 80)}"`);
+  if (!kept('name', 'saved') && data.output !== 'json' && underName(data.name, data.saved)) refuse('"saved"');
   for (const key of ['prompt', 'system', 'saved']) if (!kept(key) && holdsCredential(data[key], redactor, { body: true })) refuse(`"${key}"`);
   for (const key of ['message', 'script', 'count']) if (!kept(key) && holdsCredential(data[key], redactor, { code: key === 'script' })) refuse(`"${key}"`);
 }
@@ -268,8 +269,10 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const { data } = cleanBlock(node);
   for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
-  const waiting = { script: ['script'], ai: ['prompt', 'system'] }[type];
-  if (waiting && old && waiting.every((key) => String(data[key] || '') === String(raw[key] || ''))) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
+  // so does an AI block, until each text it came with is another one
+  const textsOf = (d) => (type === 'ai' ? [d.prompt, d.system, ...list(d.fields).map((f) => f && f.description)] : type === 'script' ? [d.script] : []).map((v) => String(v || ''));
+  const [before, now] = [textsOf(raw), textsOf(data)];
+  if (old && before.length > 0 && (before.some((v) => v && now.includes(v)) || before.every((v) => !v) && now.every((v) => !v))) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
   // an error that was there is no reason to refuse, unless it is in what the agent wrote
   const rest = cleanBlock({ ...node, data: Object.fromEntries(Object.entries(node.data).filter(([key]) => !touched(key))) }).errors;
   const left = knownErrors.filter((e) => rest.includes(e));
