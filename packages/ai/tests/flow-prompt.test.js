@@ -77,3 +77,26 @@ test('the values of variables are not held back with the responses: a note says 
   assert.match(buildFlowPrompt({ prompt: 'Write to a@b.c', variables: true }, { sendResponseBodies: false }).notes.join(), /variables of the message were sent/);
   assert.deepEqual(buildFlowPrompt({ prompt: 'x', variables: true }).notes, []);
 });
+
+test('ordinary words, long ids and codes are sent as they are written', () => {
+  const same = (prompt) => assert.equal(buildFlowPrompt({ prompt }).prompt, prompt);
+  same('Write a basic summary of this ticket');
+  same('Is it urgent? Answer with code=1 for yes and code=2 for no.\nTicket: the printer is on fire');
+  same('Q&A: what is the key? Token count & more');
+  same('Read {"id":12345678901234567890,"n":1.0}');
+  const sent = (text, names = []) => buildFlowPrompt({ prompt: 'x', attachment: { pick: names.length ? 'json' : 'body', names, text } });
+  assert.ok(sent('{"id":12345678901234567890,"password":"q-1","error":{"code":"CARD_DECLINED"}}').prompt.includes('{"id":12345678901234567890,"password":"<redacted>","error":{"code":"CARD_DECLINED"}}'));
+  assert.ok(sent('CARD_DECLINED', ['error', 'code']).prompt.includes('CARD_DECLINED'));
+  assert.ok(sent('75001', ['address', 'postal_code']).prompt.includes('75001'));
+  const hidden = sent('4/0AX4XfWh-x9', ['code']);
+  assert.ok(!hidden.prompt.includes('4/0AX4XfWh'));
+  assert.match(hidden.notes[0], /"code" is the name of a secret/);
+});
+
+test('a hostile response is read in a short time', () => {
+  for (const s of ['"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+    const from = Date.now();
+    buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
+    assert.ok(Date.now() - from < 5000, s);
+  }
+});

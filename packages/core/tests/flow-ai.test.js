@@ -205,3 +205,11 @@ test('a secret is masked as it is written in JSON, and by the value it had befor
   await run(flow([renew, ai('a')], 's>r r>a'), { aiFn, environment: { pin: tricky, sess: 'session-OLD-value', refreshToken: 'renewed-one-0' }, hiddenKeys: ['pin', 'sess'] });
   for (const value of [JSON.stringify(tricky).slice(1, -1), 'session-OLD-value', 'session-NEW-value', 'renewed-one-0', 'renewed-one-1']) assert.ok(asked[0].secretValues.includes(value), value);
 });
+
+test('with too many secrets to hide, the AI is no longer called', async () => {
+  const { asked, aiFn } = fake();
+  const environment = Object.fromEntries(Array.from({ length: 11000 }, (_, i) => [`k${i}`, `value-${i}`]));
+  const out = await run(flow([ai('a')], 's>a'), { aiFn, environment, hiddenKeys: Object.keys(environment) });
+  assert.match(out.message, /too many secret values/);
+  assert.equal(asked.length, 0);
+});

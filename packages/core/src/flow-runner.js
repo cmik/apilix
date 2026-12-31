@@ -56,8 +56,8 @@ const MAX_TOLD_NAMES = 200;
 /** Values made from secrets that are recognised wherever they go. */
 const MAX_QUIET = 500;
 const MAX_TOLD = 8_000_000;
-/** Values hidden from the AI. */
-const MAX_AI_SECRETS = 5000;
+/** Values hidden from the AI: past that, it is no longer called. */
+const MAX_AI_SECRETS = 10000;
 const DOTS = '••••••';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -275,7 +275,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
   const forTheAi = new Set();
   const callsAi = typeof payload.aiFn === 'function' && [flow, ...subs].some((f) => f.nodes.some((n) => n.type === 'ai'));
   const keepForAi = (name, value, secret = secretNames.has(name)) => {
-    if (!callsAi || forTheAi.size >= MAX_AI_SECRETS) return;
+    if (!callsAi || forTheAi.size > MAX_AI_SECRETS) return;
     const text = asText(value);
     // known by its name only: a short value would be found in ordinary words
     if (secret ? text.length >= 4 : text.length >= 8 && isSecretInput(name)) for (const form of encodedForms(text)) forTheAi.add(form);
@@ -1013,6 +1013,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
           let ended = null;
           const until = Date.now() + Math.min(d.timeout, budget.left());
           let watching;
+          if (forTheAi.size > MAX_AI_SECRETS) return failed('the run has seen too many secret values to hide them all from the AI');
           // one more call of the run, if it has any left: other branches may call too
           const take = () => { if (ended || prepared.ai.calls >= MAX_AI_CALLS) return false; prepared.ai.calls++; used.calls++; return true; };
           if (!take()) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);

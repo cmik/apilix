@@ -268,7 +268,8 @@ function buildBlock(doc, file, block, old, shown, merge, ignored, redactor) {
   const { data } = cleanBlock(node);
   for (const key of asStored) if (has(data, key)) data[key] = raw[key];
   // a script that waits for the user's review keeps waiting: only another script takes its place
-  if (type === 'script' && old && String(data.script || '') === String(raw.script || '')) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
+  const waiting = { script: ['script'], ai: ['prompt', 'system'] }[type];
+  if (waiting && old && waiting.every((key) => String(data[key] || '') === String(raw[key] || ''))) for (const key of PENDING) if (raw[key] !== undefined) { data[key] = raw[key]; node.data[key] = raw[key]; }
   // an error that was there is no reason to refuse, unless it is in what the agent wrote
   const rest = cleanBlock({ ...node, data: Object.fromEntries(Object.entries(node.data).filter(([key]) => !touched(key))) }).errors;
   const left = knownErrors.filter((e) => rest.includes(e));

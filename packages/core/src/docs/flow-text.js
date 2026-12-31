@@ -78,6 +78,17 @@ function redactSentence(text) {
   return redactWords(kept).replace(/\{\{__v(\d{1,9})__\}\}/g, (m, n) => refs[n] ?? m);
 }
 
+/**
+ * A text of any kind (a sentence, a JSON or a part of one, XML) without its credentials, the rest as it was written: the
+ * words of a sentence, and the digits of a long id, are left alone.
+ */
+function redactAnyText(text) {
+  if (!/^\s*[{[]/.test(text)) return redactSentence(text);
+  let last = ''; // the name the value that is asked about stands under
+  const names = (name) => { const yes = redact.isSensitiveName(name) && !PLAIN_NAME.test(name); if (yes) last = name; return yes; };
+  return redact.redactUrlsInText(redact.redactJsonLike(text, names, (value) => !isCredential(last, value)), false, true);
+}
+
 const literalPart = (value) => value.replace(/\{\{[^{}]*\}\}/g, '');
 
 function redactWords(text) {
@@ -157,4 +168,4 @@ function closed(text) {
   return fences.open() ? `${text}\n${' '.repeat(fences.open().indent)}${fences.open().mark}` : text;
 }
 
-module.exports = { isCredential, redactSentence, flowProse, closed };
+module.exports = { isCredential, redactSentence, redactAnyText, flowProse, closed };

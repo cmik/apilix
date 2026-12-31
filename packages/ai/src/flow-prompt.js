@@ -5,9 +5,10 @@
  * Secrets are always masked, whatever the settings say: a flow runs without anybody reading what it sends.
  */
 
-const core = require('@apilix/core/redact');
+const { REDACTED } = require('@apilix/core/redact');
+const { isCredential, redactAnyText } = require('@apilix/core/flow-text');
 const { AiError } = require('./errors');
-const { redactContext } = require('./redact');
+const { redactContext, scrubSecretValues, scrubTokenPatterns } = require('./redact');
 const { estimateTokens, truncateText } = require('./budget');
 const { shapeOfText } = require('./shape');
 
@@ -30,7 +31,7 @@ const tooLarge = (message) => Object.assign(new AiError('TOO_LARGE', message), {
  */
 function buildFlowPrompt(input, settings = {}) {
   const options = { secretValues: input.secretValues, redactSecrets: true };
-  const clean = (text) => (text ? redactContext({ text }, options).value.text : '');
+  const clean = (text) => (text ? scrubSecretValues(scrubTokenPatterns(redactAnyText(scrubSecretValues(text, input.secretValues))), input.secretValues) : '');
   const max = settings.maxContextTokens > 0 ? settings.maxContextTokens : 8000;
   const system = clean(input.system);
   let prompt = clean(input.prompt);
@@ -43,13 +44,18 @@ function buildFlowPrompt(input, settings = {}) {
   if (attachment) {
     const { pick, names = [] } = attachment;
     const text = String(attachment.text).slice(0, MAX_DATA_CHARS);
+    // what the user chose goes by its names: `password.value` is a password, `error.code` is not a credential
+    const secretName = pick === 'json' ? names.find((name) => isCredential(name, text)) : undefined;
     let data;
     if (pick === 'status') data = text;
     else if (settings.sendResponseBodies === false) {
       data = clean(JSON.stringify(shapeOfText(text)));
       notes.push('Only the structure of the response was sent: the AI settings keep the content of responses here');
     } else if (pick === 'header') data = clean(redactContext({ response: { headers: [{ key: names[0], value: text }] } }, options).value.response.headers[0].value);
-    else data = names.some((name) => core.isSensitiveKey(name)) ? core.REDACTED : clean(text);
+    else if (secretName !== undefined) {
+      data = REDACTED;
+      notes.push(`The part of the response was not sent: "${secretName.slice(0, 80)}" is the name of a secret`);
+    } else data = clean(text);
     if (left < MIN_DATA_TOKENS) throw tooLarge(`There is no room left for the response: the message alone takes the ${max} tokens of the AI settings`);
     const cut = truncateText(data, left);
     if (cut.truncated) notes.push(`The response was too long: only its beginning was sent (about ${left} of ${cut.originalTokens} tokens)`);

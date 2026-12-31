@@ -398,3 +398,13 @@ test('a switch: its cases are outputs; a masked case comes back whole, a literal
   const plain = create(doc, { name: 'P', blocks: blocks({ value: '{{state}}', cases: [{ ...cases[0], value: 'hunter2-hunter2' }] }, {}) }).doc;
   refused(() => patch(plain, { flow: 'P', blocks: [{ id: 'w', settings: { value: '{{password}}' } }] }), /a case would hold a literal credential/);
 });
+
+test('an AI block: its credentials are masked and kept, and it goes on waiting for a review until its message is another one', () => {
+  const data = { mode: 'live', system: '', prompt: 'Read {"password":"hunter2-hunter2"}', attach: false, name: 'k', output: 'json', maxTokens: 1024, timeout: 60000, saved: '{"token":"abcd-1234-efgh-5678"}', fields: [{ name: 'a', type: 'text', description: 'as {"password":"hunter3-hunter3"}' }], apilixPendingImport: 'x' };
+  const doc = workspace([stored([{ id: 'i', type: 'ai', data }])]);
+  const seen = show(doc, 'f');
+  assert.ok(!/hunter|abcd-1234/.test(JSON.stringify(seen)));
+  const block = seen.blocks.find((b) => b.id === 'i');
+  assert.deepEqual(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { ...block.settings, maxTokens: 50 } }] }), 'i'), { ...data, maxTokens: 50 });
+  assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine' } }] }), 'i').apilixPendingImport, undefined);
+});
