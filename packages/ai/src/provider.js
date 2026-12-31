@@ -64,7 +64,7 @@ function createProvider(config, transport = {}) {
       if (r.truncated === true || (maxTokens && r.usage.outputTokens >= maxTokens - 8)) {
         throw invalid('The model response was too long and was cut off. Ask for a shorter request, without large inline content.', { truncated: true });
       }
-      if (attempt === 1 || (mayRetry && !mayRetry())) {
+      if (attempt === 1 || (mayRetry && !mayRetry({ ...usage }))) {
         throw invalid(`The model returned output that does not match the expected structure (${v.formatted})`);
       }
       msgs = [

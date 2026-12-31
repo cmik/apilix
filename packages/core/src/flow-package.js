@@ -230,7 +230,7 @@ function cleaner(includeCredentials) {
       if (k === 'value' && secret) out[k] = '';
       else if (k === 'value' && names.length > 0 && x !== null && typeof x !== 'object') out[k] = !includeCredentials && isHidden(names, x, v.type === 'header' ? 'header' : at, compared) ? hide(x) : walk(x, 'value', 'row', depth + 1);
       // the saved answer of an AI block, kept in a variable of this name
-      else if (k === 'saved' && typeof x === 'string' && v.output !== 'json' && !includeCredentials && isHidden(names, x, at, false)) out[k] = hide(x);
+      else if (k === 'saved' && typeof x === 'string' && v.output !== 'json' && !includeCredentials && typeof v.name === 'string' && isHidden([v.name], x, at, false)) out[k] = hide(x);
       else if (isSavedJson(v, k)) out[k] = maskAnswer(v.fields, x, (t) => plain(t, k));
       else if (k === 'key' || (k === 'name' && 'value' in v)) out[k] = x;
       // what the cases of a Switch block are compared with: a field of a response, or a variable

@@ -99,7 +99,7 @@ test('ordinary words, long ids and codes are sent as they are written', () => {
 });
 
 test('a hostile response is read in a short time', () => {
-  for (const s of ['<a name="key" ', '<a>', '<param name="key">', '{a:"', ',a:\'b', 'token:\n', '<password>', '<name>key</name><value>', '\'a\':\'', 'password:\n ', ' key="token" value="',  '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
+  for (const s of [';a =', ' -H "a:', ' a=b', '<a name="key" ', '<a>', '<param name="key">', '{a:"', ',a:\'b', 'token:\n', '<password>', '<name>key</name><value>', '\'a\':\'', 'password:\n ', ' key="token" value="',  '<password><a>x', '<password x', 'x {"a":"b"} ', '{"key":"secret_1a"', '"a":"\\', '{{', '"a":', '<a ', 'a:b@', '&a=', '\\"']) {
     const from = Date.now();
     buildFlowPrompt({ prompt: 'x', attachment: { pick: 'body', text: `{${s.repeat(200000)}` } }, { maxContextTokens: 200000 });
     assert.ok(Date.now() - from < 5000, s);
@@ -230,4 +230,11 @@ test('lists by column do not hold the server; private keys and lines in a text o
   for (const text of [pem, JSON.stringify({ cert: pem, id: 'ok' })]) assert.ok(!sent(text).includes('MIIEow'));
   assert.ok(sent(JSON.stringify({ cert: pem, id: 'ok' })).includes('"id":"ok"'));
   assert.ok(sent(JSON.stringify({ log: 'db:\n  password: supersecret\n  user: ada' })).includes('password: <redacted>\\n  user: ada'));
+});
+
+test('connection strings and the headers of a curl', () => {
+  const sent = (prompt) => buildFlowPrompt({ prompt }).prompt;
+  assert.equal(sent('x Server=h;User=ada;Password=supersecret;Port=1'), 'x Server=h;User=ada;Password=<redacted>;Port=1');
+  assert.equal(sent('Password=supersecret;Server=h'), 'Password=<redacted>;Server=h');
+  assert.equal(sent("curl -H 'X-Api-Key: supersecretkey' -H 'Accept: text/plain' x"), "curl -H 'X-Api-Key: <redacted>' -H 'Accept: text/plain' x");
 });

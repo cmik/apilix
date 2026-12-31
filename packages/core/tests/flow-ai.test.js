@@ -357,3 +357,23 @@ test('a password that is by chance what an AI block answered is still one', asyn
   await run(f, { aiFn });
   assert.equal(asked[1].prompt, 'pw <redacted>');
 });
+
+test('a script that keeps the token of a response does not make it readable', async () => {
+  const { asked, aiFn } = fake();
+  const own = collections();
+  own[0].item[0].event = [{ listen: 'test', script: { exec: ["apx.environment.set('mine', apx.response.json().access_token); apx.environment.set('title', apx.response.json().ticket.title)"] } }];
+  const f = flow([get, n('c', 'script', { collectionId: 'c', script: "apx.flow.set('t', apx.response.json().access_token)" }), ai('a', { prompt: '{{t}} {{mine}} {{title}}' })], 's>g g>c c>a');
+  const out = await run(f, { aiFn, collections: own });
+  assert.equal(out.status, 'passed', out.message);
+  assert.equal(asked[0].prompt, '<redacted> <redacted> Broken');
+});
+
+test('turns at the same time keep the codes of their errors; a first try is counted when the second does not end', async () => {
+  const { asked, aiFn } = fake();
+  const value = JSON.stringify(['insufficient_funds', 'card_declined_x', 'expired_card_y'].map((code) => ({ code })));
+  await run(flow([n('l', 'loop', { mode: 'variable', variable: 'errors', together: 3 }), n('d', 'delay', { ms: 30 }), ai('a', { prompt: '{{item}}' })], 's>l l>d d.next>a', [{ name: 'errors', value }]), { aiFn });
+  assert.ok(asked.length === 3 && asked.every((i) => !i.prompt.includes('<redacted>')));
+  const slow = async ({ mayRetry }) => { mayRetry({ inputTokens: 7000, outputTokens: 500 }); await new Promise(() => {}); };
+  const out = await run(flow([ai('a', { timeout: 1000 })], 's>a'), { aiFn: slow });
+  assert.deepEqual(out.ai, { calls: 2, inputTokens: 7000, outputTokens: 500 });
+});

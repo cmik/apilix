@@ -319,6 +319,11 @@ const redactReceived = (text, parent = '') => (readsAsJson(text) ? redactAnyText
 
 /** `'password': 'abc'`, `{password: "abc"}`: as Python and JavaScript write it. */
 const QUOTED_PAIR = /(?:(["'])([^"'\\\n]{1,100})\1|(?<=[{,]\s{0,20})([A-Za-z_$][\w$-]{0,60}))(\s{0,5}:\s{0,5})(["'])((?:(?!\5)[^\\\n]|\\.){1,2000})\5/g;
+/** `Server=h;Password=abc;` */
+const IN_CONNECTION = /(;\s{0,3})([A-Za-z][\w-]{0,40})(\s{0,3}=\s{0,3})([^;"'<>\s]{1,300})/g;
+const FIRST_IN_CONNECTION = /(^|[\s"'])([A-Za-z][\w-]{0,40})(=)([^;"'<>\s]{1,300})(?=;)/g;
+/** `curl -H 'X-Api-Key: abc'` */
+const HEADER_OPTION = /(\s(?:-H|--header)[ =]{1,3}(["']))([A-Za-z][\w-]{0,60})(:\s{0,3})([^"'\n<]{1,2000})(?=\2)/g;
 /** `<name>password</name><value>abc</value>`. */
 const XML_ROW = /<(name|key|header|field|param|parameter)>([^<>]{1,200})<\/\1>(\s{0,200})<(value|val)>([^<>]{1,20000})<\/\4>/gi;
 /** `<add key="password" value="abc"/>`, `<meta content="abc" name="csrf-token">`: in any order. */
@@ -341,6 +346,9 @@ function redactWords(text) {
   return whole
     .replace(JSON_PAIR, (m, name, sign, value, number) => (isCredential(name, value ?? number) && (value ?? number) !== REDACTED ? `"${name}"${sign}"${REDACTED}"` : m))
     .replace(QUOTED_PAIR, (m, q, quoted, bare, sign, q2, value) => { const name = quoted ?? bare; return !/^code$/i.test(name) && isCredentialIn(name, value) && value !== REDACTED ? `${m.slice(0, m.length - value.length - 1)}${REDACTED}${q2}` : m; })
+    .replace(IN_CONNECTION, (m, before, name, sign, value) => (isCredential(name, value) ? `${before}${name}${sign}${REDACTED}` : m))
+    .replace(FIRST_IN_CONNECTION, (m, before, name, sign, value) => (isCredential(name, value) ? `${before}${name}${sign}${REDACTED}` : m))
+    .replace(HEADER_OPTION, (m, before, q, name, sign, value) => (isCredential(name, value) ? `${before}${name}${sign}${REDACTED}` : m))
     .replace(SCHEME, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
     .replace(USER_OPTION, (m, before, value) => (redact.isVarRefOnly(value) ? m : before + REDACTED))
     .replace(OPTION, (m, before, name, value) => (isCredential(name, value) ? before + REDACTED : m))

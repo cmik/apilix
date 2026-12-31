@@ -60,6 +60,10 @@ const MAX_TOLD = 8_000_000;
 /** Values hidden from the AI: past that, it is no longer called. */
 const MAX_AI_SECRETS = 10000;
 /** About a credential without being one: `tokenUrl`, `authMode`. */
+/** Whatever is under one of these is one. */
+const STRONG_NAME = /passw|pwd|secret|token|credential/i;
+/** Values of a response that are looked at. */
+const MAX_HEARD = 50000;
 const SETTING_NAME = /(?:url|uri|endpoint|mode|type|expir\w{0,10})$/i;
 /** Words and addresses are only hidden where the variable stands: elsewhere they can be there by themselves. */
 const ORDINARY = /^(?:[A-Za-z]{1,40}(?: [A-Za-z]{1,40}){0,10}|https?:\/\/.*)$/;
@@ -655,7 +659,26 @@ async function executePreparedFlowRun(prepared, options = {}) {
       return { context, kept };
     };
     /** Keep the environment that came back, but for the variables of the flow that were lent to it. */
+    /** What a script keeps of a response goes by where it was: `access_token` in `t`. */
+    const hearResponse = (result) => {
+      if (!callsAi || !result || result.error) return;
+      for (const [name, value] of Object.entries(result.headers || {})) if (isSensitiveHeader(name)) for (const v of [value].flat()) heard.add(String(v));
+      let data;
+      try { data = bodyData(result); } catch { return; }
+      const next = [[data, '', '', false]];
+      for (let i = 0; i < next.length && i < MAX_HEARD; i++) {
+        const [v, name, parent, inSecret] = next[i];
+        if (v && typeof v === 'object') {
+          const inside = inSecret || (STRONG_NAME.test(name) && isCredentialIn(name, 'x-0'));
+          // an item of a list goes by the name of the list
+          for (const [key, x] of Object.entries(v)) if (next.length < MAX_HEARD) next.push(Array.isArray(v) ? [x, name, parent, inside] : [x, key, name, inside]);
+        // a `key` or a `code` that is a plain word is most often the one of a thing
+        } else if (typeof v === 'string' && v.length >= 6 && (inSecret || (isCredentialIn(name, v, parent) && (!/^(?:key|code)$/i.test(name) || /\d/.test(v))))) heard.add(v);
+      }
+    };
+    const judgeCopies = (before, next) => { if (heard.size > 0) for (const [name, value] of Object.entries(next)) if ((before || {})[name] !== value && heard.has(asText(value))) judge(name, value, true); };
     const takeEnvironment = (next, kept) => {
+      judgeCopies(environment, next);
       const own = environment;
       environment = { ...next };
       for (const name of Object.keys(kept)) if (has(own, name)) environment[name] = own[name]; else delete environment[name];
@@ -663,11 +686,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
       keepAllForAi(environment);
     };
     const takeCollectionVariables = (collectionId, next) => {
+      judgeCopies(collectionVariables.get(collectionId), next);
       noteChanges(written.collections.get(collectionId), collectionVariables.get(collectionId), next);
       collectionVariables.set(collectionId, next);
       keepAllForAi(next);
     };
-    const takeGlobals = (next) => { noteChanges(written.globals, globals, next); globals = next; keepAllForAi(next); };
+    const takeGlobals = (next) => { judgeCopies(globals, next); noteChanges(written.globals, globals, next); globals = next; keepAllForAi(next); };
 
     const newSink = () => ({ environment: new Set(), collectionVariables: new Set(), globals: new Set(), onValue: noteSecret });
     /** The names scripts wrote, even with the value they had. */
@@ -694,6 +718,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const error = String((e && e.message) || e);
         result = { status: 0, statusText: 'Error', responseTime: 0, headers: {}, body: '', size: 0, testResults: [], scriptLogs: [], error, ...(e && e.domainBlocked ? { domainBlocked: true } : {}) };
       } finally { clearTimeout(late); }
+      hearResponse(result);
       if (result.updatedEnvironment) takeEnvironment(result.updatedEnvironment, kept);
       if (result.updatedCollectionVariables) takeCollectionVariables(node.data.collectionId, result.updatedCollectionVariables);
       if (result.updatedGlobals) takeGlobals(result.updatedGlobals);
@@ -724,12 +749,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
       if (isObject(item)) for (const key of Object.keys(item).slice(0, MAX_ITEM_FIELDS)) frame.vars[`${d.itemVar}.${key}`] = asText(item[key]);
       const values = Object.entries(frame.vars).filter(([name]) => name !== d.indexVar);
       const from = frame.from || []; // the names that lead to the list
-      const inSecrets = from.some((n) => /passw|pwd|secret|token|credential/i.test(n) && isCredentialIn(n, 'x-0')); // `passwords.list`: whatever its fields are called
+      const inSecrets = from.some((n) => STRONG_NAME.test(n) && isCredentialIn(n, 'x-0')); // `passwords.list`: whatever its fields are called
       if (frame.fromAnswer) for (const [name, value] of values) noteAnswer(name, value);
       else if (from.length > 0) for (const [name, value] of values) {
         const own = name === d.itemVar ? null : name.slice(d.itemVar.length + 1);
         judge(name, value, frame.fromHidden || inSecrets || (own === null ? !isObject(item) && from.some((n, i) => isCredentialIn(n, value, from[i - 1])) : isCredentialIn(own, value, from[from.length - 1])));
-        if (callsAi && own === null && isObject(item)) readUnder.set(name, new Map([[value, from[from.length - 1]]]));
+        if (callsAi && own === null && isObject(item)) readUnder.set(name, (readUnder.get(name) || new Map()).set(value, from[from.length - 1]));
       }
       frame.hidden = new Set(values.filter(([, value]) => frame.secret || holdsSecret('', value)).map(([name]) => name));
       const untoldNames = values.filter(([name, value]) => frame.hidden.has(name) || frame.quiet || isQuiet('', value)).map(([name]) => name);
@@ -1080,7 +1105,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
           let watching;
           if (forTheAi.size > MAX_AI_SECRETS) return failed('the run has seen too many secret values to hide them all from the AI');
           // one more call of the run, if it has any left: other branches may call too
-          const take = () => { if (ended || prepared.ai.calls >= MAX_AI_CALLS) return false; prepared.ai.calls++; used.calls++; return true; };
+          let spent; // by the first try, when the second does not end
+          const take = (usage) => { spent = usage; if (ended || prepared.ai.calls >= MAX_AI_CALLS) return false; prepared.ai.calls++; used.calls++; return true; };
           if (!take()) return failed(`the run has made its ${MAX_AI_CALLS} calls to the AI`);
           try {
             const calling = payload.aiFn({
@@ -1100,7 +1126,7 @@ async function executePreparedFlowRun(prepared, options = {}) {
             if (r.truncated) notes.push('The answer was cut: raise its length in the block');
             told = { model: r.model, sent: r.sent };
           } catch (e) {
-            if (!ended) count(e && e.usage);
+            count(ended ? spent : e && e.usage);
             if (!ended && e && e.notSent) { used.calls--; prepared.ai.calls--; }
             const message = ended || withoutSecret(String((e && e.message) || e), '', 'the AI could not answer (the error quotes a secret)');
             return { ...failed(message, { ai: used, notes }), ...(halt.stopped ? { out: null } : {}) };
