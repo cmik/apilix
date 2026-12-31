@@ -410,5 +410,8 @@ test('an AI block: its credentials are masked and kept, and it goes on waiting f
   assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine' } }] }), 'i').apilixPendingImport, 'x'); // its saved answer and the description of its field are still those it came with
   assert.equal(dataOf(patch(doc, { flow: 'f', blocks: [{ id: 'i', settings: { prompt: 'Mine', saved: '', fields: [{ name: 'a' }] } }] }), 'i').apilixPendingImport, undefined);
   const named = { ...data, output: 'text', mode: 'saved', name: 'apiKey', saved: 'letmein-please-99', prompt: '' };
-  assert.ok(!JSON.stringify(show(workspace([stored([{ id: 'i', type: 'ai', data: named }])]), 'f')).includes('letmein'));
+  const kept = workspace([stored([{ id: 'i', type: 'ai', data: named }])]);
+  assert.ok(!JSON.stringify(show(kept, 'f')).includes('letmein'));
+  for (const settings of [{ name: 'k' }, { output: 'json', fields: [{ name: 'a' }] }]) refused(() => patch(kept, { flow: 'f', blocks: [{ id: 'i', settings }] }), /can only be sent back unchanged/);
+  assert.equal(dataOf(patch(kept, { flow: 'f', blocks: [{ id: 'i', settings: { maxTokens: 50 } }] }), 'i').saved, 'letmein-please-99');
 });

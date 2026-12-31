@@ -96,31 +96,38 @@ const MAX_NESTED = 3; // a JSON in a text of a JSON...
  * label (`{ "name": "X-Api-Key", "value": "abc" }`). One pass; what is not changed stays as it was written.
  */
 function redactJsonTexts(text, depth) {
-  let out = '';
-  let last = 0;
-  let prop = null; // the name before the value that comes
-  const rows = [{}];
+  if (typeof text !== 'string') return '';
   const edits = new Map(); // where they begin: one by the label of a row takes the place of the one of its text
   const hide = ({ from, to }) => edits.set(from, [to, `"${REDACTED}"`]);
-  const label = (row) => {
-    if (row.value && row.label && !row.done && isCredentialIn(row.label.text, row.value.text)) { row.done = true; hide(row.value); }
+  const newRow = () => ({ prop: null, labels: [], values: [] });
+  // the objects and the lists it is in. A list goes by the name it stands under: `"value": ["a", "b"]`
+  const stack = [newRow()];
+  const close = ({ labels, values }) => {
+    for (const v of values) if (labels.some((l) => isCredentialIn(l.text, v.text))) hide(v);
+    // `{ "key": "secret_9f8a" }` without a value beside it is a key, not a label
+    if (values.length === 0) for (const l of labels) if (isCredentialIn(l.name, l.text)) hide(l);
   };
-  /** `{ "key": "secret_9f8a" }` without a value beside it is a key, not a label. */
-  const close = (row) => { if (row.label && !row.value && isCredentialIn(row.label.name, row.label.text)) hide(row.label); };
+  /** A text or a number under the current name. */
+  const note = (from, to, content) => {
+    const top = stack[stack.length - 1];
+    const { row, prop } = top.row ? top : { row: top, prop: top.prop };
+    if (prop === null) return;
+    if (VALUE.test(prop)) row.values.push({ from, to, text: content });
+    else if (LABEL.test(prop)) row.labels.push({ name: prop, from, to, text: content });
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '{') { rows.push({}); prop = null; } else if (c === '}') { close(rows[rows.length - 1]); if (rows.length > 1) rows.pop(); else rows[0] = {}; prop = null; } else if (c === ',') prop = null;
-    const row = rows[rows.length - 1];
-    if (c !== '"') {
-      if (prop !== null && VALUE.test(prop) && /[\d-]/.test(c)) {
-        const from = i;
-        while (i + 1 < text.length && /[\w.+-]/.test(text[i + 1])) i++;
-        row.value = { from, to: i + 1, text: text.slice(from, i + 1) };
-        label(row);
-        prop = null;
-      }
-      continue;
+    const top = stack[stack.length - 1];
+    if (c === '{') stack.push(newRow());
+    else if (c === '[') stack.push(top.row ? { row: top.row, prop: top.prop } : { row: top, prop: top.prop });
+    else if (c === '}' && !top.row) { close(top); if (stack.length > 1) stack.pop(); else stack[0] = newRow(); } else if (c === ']' && top.row) stack.pop();
+    else if (c === ',' && !top.row) top.prop = null;
+    else if (/[\d-]/.test(c)) {
+      const from = i;
+      while (i + 1 < text.length && /[\w.+-]/.test(text[i + 1])) i++;
+      note(from, i + 1, text.slice(from, i + 1));
     }
+    if (c !== '"') continue;
     let end = i + 1;
     while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
     const cut = end >= text.length;
@@ -128,20 +135,19 @@ function redactJsonTexts(text, depth) {
     try { content = JSON.parse(`"${content}"`); } catch { /* cut, or not quite a JSON: as it is written */ }
     let after = end + 1;
     while (after < text.length && /\s/.test(text[after])) after++;
-    if (!cut && text[after] === ':') { prop = content; i = after; continue; }
-    const span = [i, cut ? text.length : end + 1];
-    if (prop !== null && VALUE.test(prop)) row.value = { from: span[0], to: span[1], text: content };
-    if (prop !== null && LABEL.test(prop)) row.label = { name: prop, from: span[0], to: span[1], text: content };
-    label(row);
+    if (!cut && text[after] === ':' && !top.row) { top.prop = content; i = after; continue; }
+    const to = cut ? text.length : end + 1;
+    note(i, to, content);
     // nothing to find in a plain word
-    if (!(row.done && row.value.from === i) && content.length >= 6 && /[\s:=@/"'\\-]/.test(content)) {
+    if (content.length >= 6 && /[\s:=@/"'\\-]/.test(content)) {
       const clean = depth < MAX_NESTED ? redactAnyText(content, depth + 1) : redactSentence(content);
-      if (clean !== content) edits.set(span[0], [span[1], cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
+      if (clean !== content) edits.set(i, [to, cut ? JSON.stringify(clean).slice(0, -1) : JSON.stringify(clean)]);
     }
-    prop = null;
-    i = span[1] - 1;
+    i = to - 1;
   }
-  for (const row of rows) close(row); // those of a JSON that was cut
+  for (const row of stack) if (!row.row) close(row); // those of a JSON that was cut
+  let out = '';
+  let last = 0;
   for (const [from, [to, by]] of [...edits].sort((a, b) => a[0] - b[0])) { out += text.slice(last, from) + by; last = to; }
   return out + text.slice(last);
 }
@@ -155,6 +161,7 @@ function readsAsJson(text) {
 
 /** Where the JSON objects of a sentence stand ("Sort this: {…}"), one that is cut to the end of the text. One pass. */
 function objectsIn(text) {
+  if (typeof text !== 'string') return [];
   const found = [];
   const start = /\{\s*"/g;
   for (let hit = start.exec(text); hit; hit = start.exec(text)) {
@@ -172,7 +179,14 @@ function objectsIn(text) {
 }
 
 function byParts(text, depth) {
-  const objects = /^\s*</.test(text) || depth >= MAX_NESTED ? [] : objectsIn(text);
+  const objects = depth >= MAX_NESTED ? [] : objectsIn(text);
+  if (/^\s*<(?!redacted>)/.test(text)) {
+    // an XML or an HTML is read as a whole, after the JSON it holds
+    let whole = '';
+    let at = 0;
+    for (const [from, to] of objects) { whole += text.slice(at, from) + redactAnyText(text.slice(from, to), depth + 1); at = to; }
+    return redactSentence(whole + text.slice(at));
+  }
   let out = '';
   let last = 0;
   for (const [from, to] of objects) { out += redactSentence(text.slice(last, from)) + redactAnyText(text.slice(from, to), depth + 1); last = to; }

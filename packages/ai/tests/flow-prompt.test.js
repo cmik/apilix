@@ -125,3 +125,17 @@ test('a JSON in the middle of a message, a key without a label, a value before i
   assert.ok(!sent('{"id":1,"key":"apikey-live-9a8b7c6d5e4f').includes('9a8b7c'));
   assert.ok(!sent('{"value":"sid=abc123def; token=xyz987654","name":"Cookie"}').includes('abc123def'));
 });
+
+test('a JSON among tags, rows with lists or with several labels', () => {
+  const sent = (prompt) => buildFlowPrompt({ prompt }).prompt;
+  const body = '{"password":{"value":"hunterXY"},"tokens":["abcdefgh"],"n":"ok"}';
+  for (const around of [`<ticket>${body}</ticket> sort it`, `<redacted> ${body}`, `<html><script>${body}</script></html>`]) {
+    assert.ok(!/hunterXY|abcdefgh/.test(sent(around)), sent(around));
+    assert.ok(sent(around).includes('"n":"ok"'));
+  }
+  assert.ok(!sent('<a><password>hunter22x</password></a>').includes('hunter22x'));
+  assert.equal(sent('{"headers":[{"name":"X-Api-Key","value":["k-123456789","zz-987654321",42424242]},{"name":"Accept","value":["a/b"]}]}'),
+    '{"headers":[{"name":"X-Api-Key","value":["<redacted>","<redacted>","<redacted>"]},{"name":"Accept","value":["a/b"]}]}');
+  assert.ok(!sent('{"key":"api_key","name":"Production","value":"k-123456789"}').includes('k-123456789'));
+  assert.ok(!sent('{"name":"password","field":"login","value":"hunter22"}').includes('hunter22'));
+});

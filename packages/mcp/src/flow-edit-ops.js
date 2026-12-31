@@ -57,6 +57,8 @@ function restore(given, shown, real, where, merge) {
       out[key] = hidden(v) ? real[key] : v;
     }
     const keepsValue = hidden(shown.value) && (own.value === undefined || hidden(own.value)) && out.mode !== 'response';
+    // the saved answer of an AI block is masked for the name of its variable, when it is a text
+    if (hidden(shown.saved) && (own.saved === undefined || hidden(own.saved)) && ['name', 'output'].some((key) => own[key] !== undefined && own[key] !== shown[key])) refuse();
     if (keepsValue && own.name !== undefined && own.name !== shown.name) refuse();
   } else {
     const kept = hidden(own);

@@ -59,6 +59,10 @@ const MAX_QUIET = 500;
 const MAX_TOLD = 8_000_000;
 /** Values hidden from the AI: past that, it is no longer called. */
 const MAX_AI_SECRETS = 10000;
+/** About a credential without being one: `tokenUrl`, `authMode`. */
+const SETTING_NAME = /(?:url|uri|endpoint|mode|type|expir\w{0,10})$/i;
+/** Words and addresses are only hidden where the variable stands: elsewhere they can be there by themselves. */
+const ORDINARY = /^(?:[A-Za-z]{1,40}(?: [A-Za-z]{1,40}){0,10}|https?:\/\/.*)$/;
 const DOTS = '••••••';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -275,15 +279,16 @@ async function executePreparedFlowRun(prepared, options = {}) {
   /** For the AI blocks: every value the secrets have, or had before a script renewed them. A response can still hold an old one. */
   const forTheAi = new Set();
   const callsAi = typeof payload.aiFn === 'function' && [flow, ...subs].some((f) => f.nodes.some((n) => n.type === 'ai'));
-  /** What an AI block answered is no secret, whatever its fields are called: it was not given any. The last values, by variable. */
+  /** What an AI block answered is no secret, whatever its fields are called: it was not given any. The values, by variable. */
   const answered = new Map();
+  const isAnswer = (name, value) => answered.has(name) && answered.get(name).has(value);
   /** By its name: `password`, `login.token`; not `ticket.key` with PROJ-12. */
-  const soundsSecret = (name, value) => answered.get(name) !== value && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
+  const soundsSecret = (name, value) => !isAnswer(name, value) && !SETTING_NAME.test(name) && name.split('.').some((part, i, all) => isCredentialIn(part, value, all[i - 1]));
   const keepForAi = (name, value, secret = secretNames.has(name)) => {
     if (!callsAi || forTheAi.size > MAX_AI_SECRETS) return;
     const text = asText(value);
     // known by its name only: a short value would be found in ordinary words
-    if (secret ? text.length >= 4 : text.length >= 8 && soundsSecret(name, text)) for (const form of encodedForms(text)) forTheAi.add(form);
+    if (secret ? text.length >= 4 : text.length >= 8 && !ORDINARY.test(text) && soundsSecret(name, text)) for (const form of encodedForms(text)) forTheAi.add(form);
   };
   const keepAllForAi = (scope) => { if (callsAi) for (const name of Object.keys(scope)) keepForAi(name, scope[name]); };
   const noteSecret = (name, value) => {
@@ -998,8 +1003,8 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const used = { calls: 0, inputTokens: 0, outputTokens: 0 };
         aiUsed ??= { ...used };
         // the answer of an earlier turn is not the one of this block
-        const forget = () => { for (const name of Object.keys(row())) if (name === d.name || name.startsWith(`${d.name}.`)) dropVariable(name); };
-        const failed = (message, extra = {}) => { forget(); return { out: 'failure', ok: false, message, ...extra }; };
+        const forget = (own) => { for (const [name, value] of Object.entries(row())) if ((name === d.name ? own : name.startsWith(`${d.name}.`)) && isAnswer(name, value)) dropVariable(name); };
+        const failed = (message, extra = {}) => { forget(true); return { out: 'failure', ok: false, message, ...extra }; };
         let answer;
         let told = { saved: true };
         const notes = [];
@@ -1057,11 +1062,12 @@ async function executePreparedFlowRun(prepared, options = {}) {
         const text = d.output === 'json' ? JSON.stringify(answer) : String(answer ?? '').trim();
         if (text === '') return failed('the AI gave an empty answer', extra);
         if (text.length > MAX_ANSWER) return failed(`the answer is longer than ${MAX_ANSWER} characters`, extra);
-        forget();
+        forget(false);
         const show = [[d.name, text], ...(d.fields || []).map((f) => [`${d.name}.${f.name}`, asText(answer[f.name])])].map(([name, value]) => {
           const secret = holdsSecret('', value);
           const untoldToo = isQuiet('', value);
-          answered.set(name, value);
+          if (!answered.has(name)) answered.set(name, new Set());
+          answered.get(name).add(value);
           setVariable(name, value, secret, untoldToo);
           return { name, text: secret || untoldToo || quotesInput(value, '') ? DOTS : shown(value) };
         });

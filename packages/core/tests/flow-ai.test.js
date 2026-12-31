@@ -244,3 +244,26 @@ test('a credential known by its name is masked, also when an AI block will use t
   assert.equal(asked[1].prompt, 'PROJ-1234 bug: It broke PROJ-1234 <redacted>');
   assert.equal(asked[2].prompt, 'done [{"key":"PROJ-1234","code":"bug","title":"It broke PROJ-1234","token":"<redacted>"}]');
 });
+
+test('turns at the same time do not take the answers of each other for secrets', async () => {
+  const { asked, aiFn } = fake((i, call) => (i.schema ? { key: `category-number-${call}x9` } : 'ok'));
+  const f = flow([n('l', 'loop', { mode: 'count', count: '3', together: 3 }), ai('a', { output: 'json', fields: [{ name: 'key' }] }), n('d', 'delay', { ms: 50 }), ai('b', { name: 'other', prompt: 'got {{answer.key}}' })], 's>l l>a a>d d.next>b');
+  await run(f, { aiFn });
+  assert.deepEqual(asked.filter((i) => !i.schema).map((i) => i.prompt).sort(), [1, 2, 3].map((k) => `got category-number-${k}x9`));
+});
+
+test('settings about a credential, and words, are not hidden everywhere', async () => {
+  const { asked, aiFn } = fake();
+  await run(flow([ai('a', { prompt: 'To the customer about {{tokenUrl}}' })], 's>a'), { aiFn, environment: { authMode: 'customer', tokenUrl: 'https://api.example.com', password: 'administrator' } });
+  assert.equal(asked[0].prompt, 'To the customer about https://api.example.com');
+  assert.deepEqual(asked[0].secretValues, []);
+});
+
+test('only what an AI block gave is taken away with its answer', async () => {
+  const { aiFn } = fake((_, call) => (call < 3 ? 'ok' : ''));
+  const note = n('v', 'variable', { name: 'r.note', value: 'mine' });
+  const f = flow([note, ai('a', { name: 'r' }), n('l', 'loop', { mode: 'count', count: '1' }), ai('b', { name: 'item' }), n('w', 'variable', { name: 'x', value: '{{r}} {{r.note}} {{item}}' }), ai('c', { name: 'r' }), n('z', 'variable', { name: 'y', value: '{{r}} {{r.note}}' })], 's>v v>a a>l l>b l.done>w w>c c.failure>z');
+  const out = await run(f, { aiFn });
+  assert.equal(step(out, 'w').value.text, 'ok mine {{item}}');
+  assert.equal(step(out, 'z').value.text, '{{r}} mine');
+});
